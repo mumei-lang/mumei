@@ -1131,7 +1131,7 @@ fn evaluate_verify(
             };
             match crate::commands::evidence::evaluate_signature_acceptance(
                 options,
-                &signature_inputs.trust,
+                crate::commands::evidence::SignatureInputSource::Preloaded(&signature_inputs.trust),
                 &fingerprint,
                 signed_produced_at,
             ) {

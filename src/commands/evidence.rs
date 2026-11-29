@@ -13,7 +13,7 @@ use mumei_core::source_evidence::{
 use mumei_core::verification_evidence::{self, MAX_INPUT_BYTES, SCHEMA_VERSION};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path};
+use std::{borrow::Cow, io::Write, path::Path};
 use z3::{Config, Context, Solver};
 
 const TEXT: &str = "Evidence v1 representation valid.\n\
@@ -1083,6 +1083,12 @@ pub(super) struct SignatureInputBytes {
     revocation_signature: Option<Result<Vec<u8>, &'static str>>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SignatureInputSource<'a> {
+    Disk,
+    Preloaded(&'a SignatureInputBytes),
+}
+
 pub(super) fn signature_options(args: &SignatureArgs) -> SignatureOptions<'_> {
     SignatureOptions {
         signature: args.signature.as_deref().map(Path::new),
@@ -1251,15 +1257,23 @@ pub(super) fn read_signature_inputs(options: SignatureOptions<'_>) -> SignatureI
     }
 }
 
-fn signature_input_bytes<'a>(
-    input: &'a Option<Result<Vec<u8>, &'static str>>,
-) -> Result<&'a [u8], &'static str> {
-    input
-        .as_ref()
-        .expect("configured signature input was not read")
-        .as_ref()
-        .map(Vec::as_slice)
-        .map_err(|error| *error)
+fn signature_input<'a>(
+    source: SignatureInputSource<'a>,
+    preloaded_field: impl FnOnce(&'a SignatureInputBytes) -> &'a Option<Result<Vec<u8>, &'static str>>,
+    path: Option<&Path>,
+) -> Result<Cow<'a, [u8]>, &'static str> {
+    match source {
+        SignatureInputSource::Disk => {
+            let path = path.ok_or("missing component")?;
+            super::input::read_regular(path, MAX_INPUT_BYTES as u64).map(Cow::Owned)
+        }
+        SignatureInputSource::Preloaded(inputs) => preloaded_field(inputs)
+            .as_ref()
+            .expect("configured signature input was not read")
+            .as_ref()
+            .map(|bytes| Cow::Borrowed(bytes.as_slice()))
+            .map_err(|error| *error),
+    }
 }
 
 pub(super) fn load_signature_acceptance(
@@ -1269,7 +1283,7 @@ pub(super) fn load_signature_acceptance(
 ) -> Result<Option<SignatureAcceptance>, &'static str> {
     evaluate_signature_acceptance(
         options,
-        &read_signature_inputs(options),
+        SignatureInputSource::Disk,
         evidence_fingerprint,
         signed_produced_at,
     )
@@ -1277,7 +1291,7 @@ pub(super) fn load_signature_acceptance(
 
 pub(super) fn evaluate_signature_acceptance(
     options: SignatureOptions<'_>,
-    inputs: &SignatureInputBytes,
+    input_source: SignatureInputSource<'_>,
     evidence_fingerprint: &str,
     signed_produced_at: Option<Option<&str>>,
 ) -> Result<Option<SignatureAcceptance>, &'static str> {
@@ -1302,21 +1316,33 @@ pub(super) fn evaluate_signature_acceptance(
         })
         .transpose()?;
 
-    let envelope = parse_signature_envelope(signature_input_bytes(&inputs.envelope)?)?;
+    let envelope_bytes =
+        signature_input(input_source, |inputs| &inputs.envelope, options.signature)?;
+    let envelope = parse_signature_envelope(envelope_bytes.as_ref())?;
 
     let registry_bytes = options
         .key_registry
-        .map(|_| signature_input_bytes(&inputs.key_registry))
+        .map(|path| signature_input(input_source, |inputs| &inputs.key_registry, Some(path)))
         .transpose()?;
     let registry = registry_bytes
+        .as_deref()
         .map(producer_signature::parse_key_registry)
         .transpose()
         .map_err(|_| "invalid producer key registry")?;
-    let registry_digest = registry_bytes.map(producer_signature::subject_digest);
+    let registry_digest = registry_bytes
+        .as_deref()
+        .map(producer_signature::subject_digest);
 
     let registry_signature = options
         .registry_signature
-        .map(|_| parse_signature_envelope(signature_input_bytes(&inputs.registry_signature)?))
+        .map(|path| {
+            let bytes = signature_input(
+                input_source,
+                |inputs| &inputs.registry_signature,
+                Some(path),
+            )?;
+            parse_signature_envelope(bytes.as_ref())
+        })
         .transpose()?;
     if options
         .registry_key
@@ -1327,9 +1353,10 @@ pub(super) fn evaluate_signature_acceptance(
 
     let revocation_bytes = options
         .revocation_list
-        .map(|_| signature_input_bytes(&inputs.revocation_list))
+        .map(|path| signature_input(input_source, |inputs| &inputs.revocation_list, Some(path)))
         .transpose()?;
     let revocation_list = revocation_bytes
+        .as_deref()
         .map(producer_signature::parse_revocation_list)
         .transpose()
         .map_err(|_| "invalid key-revocation list")?;
@@ -1340,11 +1367,20 @@ pub(super) fn evaluate_signature_acceptance(
     {
         return Err("--min-revocation-version requires a mumei.key-revocation-list/v2 document");
     }
-    let revocation_digest = revocation_bytes.map(producer_signature::subject_digest);
+    let revocation_digest = revocation_bytes
+        .as_deref()
+        .map(producer_signature::subject_digest);
 
     let revocation_signature = options
         .revocation_signature
-        .map(|_| parse_signature_envelope(signature_input_bytes(&inputs.revocation_signature)?))
+        .map(|path| {
+            let bytes = signature_input(
+                input_source,
+                |inputs| &inputs.revocation_signature,
+                Some(path),
+            )?;
+            parse_signature_envelope(bytes.as_ref())
+        })
         .transpose()?;
     if options
         .revocation_key
@@ -2378,6 +2414,32 @@ mod tests {
         assert!(matches!(
             load_signature_acceptance(options, &fingerprint, None),
             Err("missing component")
+        ));
+    }
+
+    #[test]
+    fn load_signature_acceptance_validates_before_reading_envelope() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing_envelope = directory.path().join("missing-envelope.json");
+        let fingerprint = "0".repeat(64);
+        let options = SignatureOptions {
+            signature: Some(&missing_envelope),
+            producer_key: None,
+            expected_producer_key: None,
+            reference_time: None,
+            max_age_seconds: None,
+            key_registry: None,
+            registry_signature: None,
+            registry_key: None,
+            revocation_list: None,
+            revocation_signature: None,
+            revocation_key: None,
+            min_revocation_version: None,
+        };
+
+        assert!(matches!(
+            load_signature_acceptance(options, &fingerprint, None),
+            Err("--signature requires --producer-key")
         ));
     }
 
