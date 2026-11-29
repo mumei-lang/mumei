@@ -10065,11 +10065,59 @@ entry:
         let (secret_key_hex, producer_key) = producer_signature::generate_keypair();
         let secret_key =
             producer_signature::decode_secret_key_bytes(secret_key_hex.into_bytes()).unwrap();
-        let envelope =
-            producer_signature::sign(&evidence_bytes, &secret_key, "read-evaluate-test", None)
-                .unwrap();
+        let envelope = producer_signature::sign(
+            &evidence_bytes,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
         let envelope_bytes = serde_json::to_vec(&envelope).unwrap();
         fs::write(&signature_path, &envelope_bytes).unwrap();
+
+        let (root_secret_hex, root_public_key) = producer_signature::generate_keypair();
+        let root_secret =
+            producer_signature::decode_secret_key_bytes(root_secret_hex.into_bytes()).unwrap();
+        let registry_path = dir.path().join("registry.json");
+        let registry_signature_path = dir.path().join("registry.sig.json");
+        let registry_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::PRODUCER_KEY_REGISTRY_SCHEMA,
+            "registry": {
+                "read-evaluate-test": {
+                    "principal": "read-evaluate-test",
+                    "not_before": "2026-01-01T00:00:00Z",
+                    "not_after": "2026-12-31T23:59:59Z",
+                }
+            },
+        }))
+        .unwrap();
+        fs::write(&registry_path, &registry_bytes).unwrap();
+        let registry_envelope =
+            producer_signature::sign(&registry_bytes, &root_secret, "root-key", None).unwrap();
+        fs::write(
+            &registry_signature_path,
+            serde_json::to_vec(&registry_envelope).unwrap(),
+        )
+        .unwrap();
+
+        let revocation_list_path = dir.path().join("revocation.json");
+        let revocation_signature_path = dir.path().join("revocation.sig.json");
+        let revocation_list_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::KEY_REVOCATION_LIST_V2_SCHEMA,
+            "list_version": 1,
+            "issued_at": "2026-01-02T00:00:00Z",
+            "revoked_keys": [],
+        }))
+        .unwrap();
+        fs::write(&revocation_list_path, &revocation_list_bytes).unwrap();
+        let revocation_envelope =
+            producer_signature::sign(&revocation_list_bytes, &root_secret, "root-key", None)
+                .unwrap();
+        fs::write(
+            &revocation_signature_path,
+            serde_json::to_vec(&revocation_envelope).unwrap(),
+        )
+        .unwrap();
         let manifest_bytes = serde_json::to_vec(&serde_json::json!({
             "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
             "bundle": "bundle",
@@ -10079,6 +10127,16 @@ entry:
             "signature": {
                 "envelope": "evidence.sig.json",
                 "producer_key": producer_key,
+                "expected_producer_key": "read-evaluate-test",
+                "reference_time": "2026-01-02T04:00:00Z",
+                "max_age_seconds": 7200,
+                "key_registry": "registry.json",
+                "registry_signature": "registry.sig.json",
+                "registry_key": root_public_key,
+                "revocation_list": "revocation.json",
+                "revocation_signature": "revocation.sig.json",
+                "revocation_key": root_public_key,
+                "min_revocation_version": 1,
             },
         }))
         .unwrap();
@@ -10100,9 +10158,13 @@ entry:
             &mut foreign_evidence,
         )
         .unwrap();
-        let foreign_envelope =
-            producer_signature::sign(&foreign_evidence, &secret_key, "read-evaluate-test", None)
-                .unwrap();
+        let foreign_envelope = producer_signature::sign(
+            &foreign_evidence,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
         for role in BundleFile::ALL {
             fs::write(
                 bundle.join(role.file_name()),
@@ -10122,6 +10184,14 @@ entry:
             serde_json::to_vec(&foreign_envelope).unwrap(),
         )
         .unwrap();
+        for path in [
+            &registry_path,
+            &registry_signature_path,
+            &revocation_list_path,
+            &revocation_signature_path,
+        ] {
+            fs::write(path, b"invalid trust input").unwrap();
+        }
 
         let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
         assert_eq!(
@@ -10137,6 +10207,9 @@ entry:
         assert!(fresh_layers
             .iter()
             .any(|(_, status)| *status == LayerStatus::Failed));
+        assert!(fresh_layers
+            .iter()
+            .any(|(name, status)| { *name == "signature" && *status == LayerStatus::Failed }));
     }
 
     #[test]
