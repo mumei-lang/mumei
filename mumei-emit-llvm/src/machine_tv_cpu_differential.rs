@@ -1664,6 +1664,263 @@ setcc_chain_tests!(
     ),
 );
 
+/// Prove one arithmetic immediate form: same structure as the register
+/// forms, with the right operand a constant written independently into the
+/// reference. Small-magnitude immediates only — the imm32 sign-extension
+/// boundary of the encoding is an explicit exclusion documented in
+/// `MACHINE_TV_INDEPENDENT_SEMANTICS.md`.
+fn prove_immediate_arithmetic_form(
+    assembly: &str,
+    width: u32,
+    is_subtraction: bool,
+    immediate: u64,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(width - 1, 0);
+    let right = BV::from_u64(context, immediate, width);
+    let (expected, expected_carry, expected_overflow) = if is_subtraction {
+        subtraction_reference(context, &left, &right, width)
+    } else {
+        addition_reference(context, &left, &right, width)
+    };
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, width);
+    assert_proved_equal(context, &value, &expected, "flag value");
+    assert_proved_bool_equal(context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(context, &overflow, &expected_overflow, "OF");
+}
+
+/// Prove one logical immediate form against the independent bitwise
+/// reference with a constant right operand.
+fn prove_immediate_logical_form(
+    assembly: &str,
+    width: u32,
+    operation: BitwiseReference,
+    immediate: u64,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(width - 1, 0);
+    let right = BV::from_u64(context, immediate, width);
+    let expected = bitwise_reference(&left, &right, operation);
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("logical immediate form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Prove one cmp immediate form: operand capture with a constant source,
+/// no register writes.
+fn prove_immediate_cmp_form(assembly: &str, width: u32, immediate: u64, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let FlagState::Compare {
+        left,
+        right,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("cmp immediate form did not produce compare flags");
+    };
+    assert_eq!(*actual, width, "unexpected cmp flag width");
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = BV::from_u64(context, immediate, width);
+    assert_proved_equal(context, left, &reference_left, "cmp left operand");
+    assert_proved_equal(context, right, &reference_right, "cmp right operand");
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &initial[7],
+        "cmp must not write registers",
+    );
+}
+
+/// Prove one test immediate form: flag value is the bitwise AND with a
+/// constant source, no register writes.
+fn prove_immediate_test_form(assembly: &str, width: u32, immediate: u64, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = BV::from_u64(context, immediate, width);
+    let expected = reference_left.bvand(&reference_right);
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("test immediate form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected test flag width");
+    assert_proved_equal(context, value, &expected, "test flag value");
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &initial[7],
+        "test must not write registers",
+    );
+}
+
+macro_rules! immediate_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $kind:tt, $imm:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the immediate form; scope and
+            /// exclusion discipline match the register-form proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                immediate_form_tests!(@prove $kind, $assembly, $width, $imm, &context);
+            }
+        )*
+    };
+    (@prove add, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_arithmetic_form($assembly, $width, false, $imm, $context)
+    };
+    (@prove sub, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_arithmetic_form($assembly, $width, true, $imm, $context)
+    };
+    (@prove and, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::And, $imm, $context)
+    };
+    (@prove or, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::Or, $imm, $context)
+    };
+    (@prove xor, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::Xor, $imm, $context)
+    };
+    (@prove cmp, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_cmp_form($assembly, $width, $imm, $context)
+    };
+    (@prove test, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_test_form($assembly, $width, $imm, $context)
+    };
+}
+
+immediate_form_tests!(
+    (
+        addq_imm5_form_matches_independent_reference_semantics,
+        "addq $5, %rdi",
+        64,
+        add,
+        5
+    ),
+    (
+        addq_imm_neg1_form_matches_independent_reference_semantics,
+        "addq $-1, %rdi",
+        64,
+        add,
+        u64::MAX
+    ),
+    (
+        addq_imm_large_positive_form_matches_independent_reference_semantics,
+        "addq $0x7fffffff, %rdi",
+        64,
+        add,
+        0x7fffffff
+    ),
+    (
+        subq_imm5_form_matches_independent_reference_semantics,
+        "subq $5, %rdi",
+        64,
+        sub,
+        5
+    ),
+    (
+        subq_imm_neg1_form_matches_independent_reference_semantics,
+        "subq $-1, %rdi",
+        64,
+        sub,
+        u64::MAX
+    ),
+    (
+        addl_imm5_form_matches_independent_reference_semantics,
+        "addl $5, %edi",
+        32,
+        add,
+        5
+    ),
+    (
+        subl_imm_neg1_form_matches_independent_reference_semantics,
+        "subl $-1, %edi",
+        32,
+        sub,
+        0xffffffff
+    ),
+    (
+        andq_imm_mask_form_matches_independent_reference_semantics,
+        "andq $0xff, %rdi",
+        64,
+        and,
+        0xff
+    ),
+    (
+        orq_imm_neg1_form_matches_independent_reference_semantics,
+        "orq $-1, %rdi",
+        64,
+        or,
+        u64::MAX
+    ),
+    (
+        xorl_imm_mask_form_matches_independent_reference_semantics,
+        "xorl $0xff, %edi",
+        32,
+        xor,
+        0xff
+    ),
+    (
+        cmpq_imm5_form_matches_independent_reference_semantics,
+        "cmpq $5, %rdi",
+        64,
+        cmp,
+        5
+    ),
+    (
+        cmpl_imm_neg1_form_matches_independent_reference_semantics,
+        "cmpl $-1, %edi",
+        32,
+        cmp,
+        0xffffffff
+    ),
+    (
+        testq_imm_mask_form_matches_independent_reference_semantics,
+        "testq $0xff, %rdi",
+        64,
+        test,
+        0xff
+    ),
+    (
+        testl_imm_neg1_form_matches_independent_reference_semantics,
+        "testl $-1, %edi",
+        32,
+        test,
+        0xffffffff
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
