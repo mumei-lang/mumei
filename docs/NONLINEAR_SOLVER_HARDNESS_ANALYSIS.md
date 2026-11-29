@@ -9,7 +9,7 @@
 - 現状の非線形処理は「Z3 の既定 `smt` solver を 1 本だけ使い、bounded low-degree の窓（P10-D / C-2）に入る atom だけ `smt.arith.nl.*` パラメータを上書きする」構造です。tactic の選択、`qfnia` / `qfnra-nlsat` の排他利用、portfolio はありません（§1）。
 - `std/` + `benchmarks/` + `tests/fixtures/` の 140 ファイル・496 atom を実測した結果、`nonlinear_arithmetic` タグ付きの atom は 35 件でした。窓内の 11 件はすべて Z3 `unsat` で確定しました。窓外の 24 件は、22 件が Z3 `unsat` でしたが、certificate 上は `escalation_reason = nonlinear_arithmetic` を保持しています。残りは `unknown` 1 件（finite-field）と `trusted` 1 件です（§2）。
 - 非線形 atom の phase query 455 本を 6 通りの Z3 設定で replay しました。判定結果（sat / unsat）は `qfnra-nlsat` 以外のすべての設定で一致しました。nlsat-first が実際に変えている `arith.nl.delay = 0` は、判定にも時間にも測定できる影響を与えていません（§3）。
-- 実測で見つかった hardness のホットスポットは **Gröbner basis heuristic** でした。`product_of_nonnegatives` の spec validation query は、in-process では 10 s timeout で `unknown`、既定設定の replay では 7.6–8.0 s かかります。`smt.arith.nl.grobner=false` にすると 0.59 s、`smt` tactic または `qfnra-nlsat` では 0.011 s で `unsat` になりました（§3.3）。
+- 実測で見つかった hardness のホットスポットは **Gröbner basis heuristic** でした。`product_of_nonnegatives` の spec validation query は、in-process では spec validation の上限（5 s + interrupt 猶予 0.5 s）に達して `unknown`、既定設定の replay では 7.6–8.0 s かかります。`smt.arith.nl.grobner=false` にすると 0.59 s、`smt` tactic または `qfnra-nlsat` では 0.011 s で `unsat` になりました（§3.3）。
 - 改善案の優先度（§5）は、P1 が「Gröbner の切り分けと nlsat-first パラメータの見直し」と「unknown 時の bounded tactic fallback を verification 本体へ移植すること」です。P2 は「spec validation への nlsat-first 適用」と「仕様の書き方ガイド」、P3 は「部分的な証明分割」と「Lean 側の受け皿の拡充」です。
 - 付随発見として、`std/math/pow_nat.mm` の `mumei verify` が debug build で main thread の stack overflow により abort します（§2.4）。本 PR では修正せず、別 issue 候補とします。
 
@@ -98,7 +98,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 
 ### 2.3 ファイル単位の所要時間
 
-`nonlinear_polynomial.mm` 10.4 s、`safe_mul.mm` 7.1 s、`fixed_point.mm` 5.8 s、`contracts.mm` 4.0 s が上位で、すべて非線形 atom を含むファイルです。最長の `nonlinear_polynomial.mm` は、時間の大半が §3.3 の 1 query の 10 s timeout によるものです。
+`nonlinear_polynomial.mm` 10.4 s、`safe_mul.mm` 7.1 s、`fixed_point.mm` 5.8 s、`contracts.mm` 4.0 s が上位で、すべて非線形 atom を含むファイルです。最長の `nonlinear_polynomial.mm` では §3.3 の query が spec validation の上限（5 s + 0.5 s）に達しています。残りの時間の内訳（他の spec validation check も上限近くまで走ったかどうか）は未測定です。
 
 ### 2.4 付随発見: `std/math/pow_nat.mm` の abort
 
@@ -148,7 +148,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 
 | 実行 | 結果 | 時間 |
 |---|---|---:|
-| in-process（spec validation、10 s） | **unknown** | 約 10 s（このファイル全体で 10.4 s） |
+| in-process（spec validation、上限 5 s + 0.5 s） | **unknown** | 上限到達（このファイル全体で 10.4 s。内訳は未測定） |
 | replay default | unsat | 7.6–8.0 s |
 | `smt.arith.nl.delay=0` | unsat | 7.67 s |
 | `smt.arith.nl.nra=false` | unsat | 7.93 s |
@@ -158,7 +158,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 | `qfnra-nlsat` / `smt` tactic | unsat | 0.011 s |
 
 - 時間を消費しているのは Gröbner heuristic です。nlsat-first はこれを明示的に `true` にしていますが、既定値も `true` なので、現状は no-op です。
-- この unknown は spec validation 側の結果で、spec validation の unknown は許容されるため、atom 自体は verified になります。ただしこの 1 query で 10 s の timeout 予算を使い切っています。予算が厳しい CI や、`--solver-timeout` を小さくした場合には、spec health の診断が欠けることになります。
+- この unknown は spec validation 側の結果で、spec validation の unknown は許容されるため、atom 自体は verified になります。spec validation の timeout は `min(--solver-timeout, DEFAULT_SPEC_VALIDATION_TIMEOUT_MS = 5000)` で、`check_with_deadline` が 0.5 s の猶予後に interrupt します。この 1 query だけで上限まで使い切っています。予算が厳しい CI や、`--solver-timeout` を小さくした場合には、spec health の診断が欠けることになります。
 - 同じ設定を `safe_multiply` 0012（sat 側、約 0.8 s）に当てても時間は変わりませんでした。Gröbner の影響は「上下界つきの積の符号」のような unsat 側の query に偏っていると考えられます（標本は 2 本なので仮説です）。
 
 ## 4. 現状設計の整理
@@ -167,7 +167,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 |---|---|---|
 | tactic 選択 | なし（既定 solver 1 本） | portfolio・fallback なし。native bundle の recheck だけが `smt` tactic で再試行する |
 | nlsat/LRA | 排他ではない（`arith.solver = 6` の中の `nla` 拡張） | nlsat-first の実効差分は `delay` 10 → 0 だけで、実測では効果なし |
-| timeout | 10 s ×（文字列 2 / 配列 3）、非線形の倍率なし | spec validation の Gröbner 起因 unknown が予算を食う |
+| timeout | 本体 10 s ×（文字列 2 / 配列 3）、非線形の倍率なし。spec validation は 5 s 上限 | spec validation の Gröbner 起因 unknown が上限まで予算を食う |
 | unknown の扱い | nlsat-first は `reason_unknown` から timeout / unknown を区別し、Lean へ降格 | 降格の前に安価な再試行がない |
 | Lean escalation | 窓外は Z3 が `unsat` でも `nonlinear_arithmetic` reason を保持 | escalation 母数は solver ではなく構文的な窓が決める |
 
