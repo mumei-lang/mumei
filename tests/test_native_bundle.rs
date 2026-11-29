@@ -8952,3 +8952,302 @@ fn verify_bundle_rejects_a_forged_signature() {
         .unwrap();
     assert_eq!(signature_layer["status"], "failed");
 }
+
+struct RotationFixture {
+    work: std::path::PathBuf,
+    id: String,
+    descriptor: std::path::PathBuf,
+    producer_key_a: String,
+    producer_key_b: String,
+    root_public: String,
+}
+
+fn public_key_of(secret: &str) -> String {
+    producer_signature::decode_secret_key_bytes(secret.as_bytes().to_vec())
+        .unwrap()
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+}
+
+fn sign_record(record: &Path, secret: &Path, key_id: &str, output_path: &Path) {
+    let signed = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["evidence", "sign"])
+        .arg(record)
+        .args(["--key-file"])
+        .arg(secret)
+        .args(["--producer-key-id", key_id, "--json"])
+        .output()
+        .unwrap();
+    assert_success(&signed);
+    fs::write(output_path, signed.stdout).unwrap();
+}
+
+/// Build a bundle plus a producer-signed object-acceptance descriptor and a
+/// root-of-truth key, the shared base for registry/revocation rotation tests.
+fn rotation_fixture(root: &Path, producer_key_id: &str) -> RotationFixture {
+    const PRODUCER_A: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const PRODUCER_B: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const ROOT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let work = subdir(root, "work");
+    let (source, bundle, id) = build(&work);
+    let key_a = work.join("producer-a.key");
+    fs::write(&key_a, PRODUCER_A).unwrap();
+    let signature = work.join("descriptor.sig.json");
+    let descriptor = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&bundle)
+        .arg(&source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key_a)
+        .args(["--producer-key-id", producer_key_id, "--signature-output"])
+        .arg(&signature)
+        .args(["--produced-at", "2026-01-02T03:04:05Z"])
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    fs::write(&descriptor, &accepted.stdout).unwrap();
+    let root_key = work.join("root.key");
+    fs::write(&root_key, ROOT).unwrap();
+    RotationFixture {
+        work,
+        id,
+        descriptor,
+        producer_key_a: public_key_of(PRODUCER_A),
+        producer_key_b: public_key_of(PRODUCER_B),
+        root_public: public_key_of(ROOT),
+    }
+}
+
+fn write_registry(
+    work: &Path,
+    entries: serde_json::Value,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let registry = work.join("registry.json");
+    fs::write(
+        &registry,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": "mumei.producer-key-registry/v1",
+            "registry": entries,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let signature = work.join("registry.sig.json");
+    sign_record(&registry, &work.join("root.key"), "root-key", &signature);
+    (registry, signature)
+}
+
+fn write_revocation_v2(
+    work: &Path,
+    revoked: &[&str],
+    list_version: u64,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let list = work.join("revocation.json");
+    fs::write(
+        &list,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": "mumei.key-revocation-list/v2",
+            "list_version": list_version,
+            "issued_at": "2026-01-02T00:00:00Z",
+            "revoked_keys": revoked,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let signature = work.join("revocation.sig.json");
+    sign_record(&list, &work.join("root.key"), "root-key", &signature);
+    (list, signature)
+}
+
+fn rotation_manifest(fixture: &RotationFixture, min_revocation_version: Option<u64>) -> String {
+    format!(
+        r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{}", "expected_producer_key": "bundle-producer", "subject": "descriptor.json", "reference_time": "2026-01-02T04:00:00Z", "max_age_seconds": 7200, "key_registry": "registry.json", "registry_signature": "registry.sig.json", "registry_key": "{}", "revocation_list": "revocation.json", "revocation_signature": "revocation.sig.json", "revocation_key": "{}"{}}}}}"#,
+        fixture.id,
+        fixture.producer_key_a,
+        fixture.root_public,
+        fixture.root_public,
+        min_revocation_version
+            .map(|version| format!(r#", "min_revocation_version": {version}"#))
+            .unwrap_or_default(),
+    )
+}
+
+fn verify_layer_statuses(output: &Output) -> (String, String) {
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let layers = descriptor["layers"].as_array().unwrap();
+    let signature = layers
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap()["status"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (
+        descriptor["verdict"].as_str().unwrap().to_owned(),
+        signature,
+    )
+}
+
+#[test]
+fn verify_bundle_accepts_the_full_registry_revocation_chain() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &[], 1);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(1))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "accepted");
+    assert_eq!(signature, "passed");
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    for removed in [
+        "key_binding",
+        "key_authenticity",
+        "key_revocation",
+        "registry_authenticity",
+        "revocation_list_authenticity",
+        "revocation_list_rollback",
+        "envelope_freshness",
+    ] {
+        assert!(!not_performed.contains(&removed), "{removed} still listed");
+    }
+    assert!(not_performed.contains(&"clock_authenticity"));
+}
+
+#[test]
+fn verify_bundle_rejects_a_revoked_producer_key() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &["bundle-producer"], 2);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(2))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "rejected");
+    assert_eq!(signature, "failed");
+}
+
+#[test]
+fn verify_bundle_rejects_a_rolled_back_revocation_list() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    // The consumer pins version 3 as the minimum; a version-2 list is a
+    // rollback even though it is root-signed and otherwise well-formed.
+    write_revocation_v2(&fixture.work, &[], 2);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(3))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "rejected");
+    assert_eq!(signature, "failed");
+}
+
+#[test]
+fn verify_bundle_key_rotation_flow() {
+    // Rotation drill: producer key A signs, the operator rotates to key B by
+    // registering B and revoking A in a newer list. Signatures made by A
+    // stop verifying; re-signing the same descriptor with B verifies again.
+    const PRODUCER_B: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "key-a");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "key-a": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            },
+            "key-b": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &["key-a"], 2);
+
+    // The pre-rotation signature (producer key id "key-a") is now rejected.
+    let manifest_a = fixture.work.join("verify-a.json");
+    fs::write(
+        &manifest_a,
+        rotation_manifest(&fixture, Some(2)).replace("bundle-producer", "key-a"),
+    )
+    .unwrap();
+    let output_a = verify_bundle_cli(&manifest_a);
+    assert!(!output_a.status.success());
+    let (verdict_a, signature_a) = verify_layer_statuses(&output_a);
+    assert_eq!(verdict_a, "rejected");
+    assert_eq!(signature_a, "failed");
+
+    // Re-sign the same descriptor with key B under the post-rotation registry.
+    let key_b = fixture.work.join("producer-b.key");
+    fs::write(&key_b, PRODUCER_B).unwrap();
+    let signed_b = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["evidence", "sign"])
+        .arg(&fixture.descriptor)
+        .args(["--key-file"])
+        .arg(&key_b)
+        .args(["--producer-key-id", "key-b", "--json"])
+        .args(["--produced-at", "2026-01-02T03:30:00Z"])
+        .output()
+        .unwrap();
+    assert_success(&signed_b);
+    fs::write(fixture.work.join("descriptor.sig.json"), signed_b.stdout).unwrap();
+    let manifest_b = fixture.work.join("verify-b.json");
+    fs::write(
+        &manifest_b,
+        rotation_manifest(&fixture, Some(2))
+            .replace("bundle-producer", "key-b")
+            .replace(&fixture.producer_key_a, &fixture.producer_key_b),
+    )
+    .unwrap();
+    let output_b = verify_bundle_cli(&manifest_b);
+    assert_success(&output_b);
+    let (verdict_b, signature_b) = verify_layer_statuses(&output_b);
+    assert_eq!(verdict_b, "accepted");
+    assert_eq!(signature_b, "passed");
+}
