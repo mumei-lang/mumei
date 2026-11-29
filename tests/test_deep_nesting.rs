@@ -113,6 +113,12 @@ fn very_deep_arithmetic_fails_with_diagnostic_not_crash() {
         !stderr.contains("stack overflow") && !stderr.contains("has overflowed its stack"),
         "verifier aborted with a stack overflow on depth-500 input:\n{stderr}"
     );
+    // A clean verdict failure exits with a nonzero code; a crash would be
+    // signal termination, for which `code()` is None on unix.
+    assert!(
+        output.status.code().is_some(),
+        "depth-500 input should exit with a verdict code rather than a fatal signal:\n{stderr}"
+    );
     let json_start = stdout
         .find('{')
         .unwrap_or_else(|| panic!("no JSON verdict for depth-500 input:\n{stdout}\n{stderr}"));
@@ -121,5 +127,10 @@ fn very_deep_arithmetic_fails_with_diagnostic_not_crash() {
         payload.get("status").and_then(Value::as_str),
         Some("failed"),
         "depth-500 input should fail cleanly, got: {stdout}"
+    );
+    assert_eq!(
+        payload.get("failure_type").and_then(Value::as_str),
+        Some("constraint_budget_exceeded"),
+        "depth-500 input should fail through the budget guard, got: {stdout}"
     );
 }
