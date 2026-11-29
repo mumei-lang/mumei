@@ -256,3 +256,46 @@ atom psum_ok(a: [i64], s: [i64], n: i64) -> i64
         acc
     }
 ```
+
+## 5. 提案 (A) の実施結果（2026-11-30）
+
+意味論・シグネチャを変えずに `std/list.mm` の `fold_sum` / `fold_count_gte` / `fold_all_gte` / `fold_any_gte` の ensures とループ不変量を強化し、`docs/SPEC_GUIDE.md` に "Whole-array property templates" を追加した。`fold_min_index` / `fold_max_index` は配列引数を持たないため、強化にはシグネチャ変更が必要で、本スライスの対象外とした。`fold_left` は `f` の契約が `result >= 0` のみで、強化できる性質がない。
+
+| atom | 旧 ensures | 新 ensures（追加部分） |
+| --- | --- | --- |
+| `fold_sum` | `result >= 0` | `forall(k, 0, n, arr[k] <= result) && (n == 0 => result == 0) && (n == 1 => result == arr[0])` |
+| `fold_count_gte` | `0 <= result <= n` | `(result == n \|\| exists(k, 0, n, arr[k] < threshold)) && (result == 0 \|\| exists(k, 0, n, arr[k] >= threshold))` |
+| `fold_all_gte` | `result ∈ {0,1}` | `(result == 1 => forall(k, 0, n, arr[k] >= threshold)) && (result == 0 => exists(k, 0, n, arr[k] < threshold))` |
+| `fold_any_gte` | `result ∈ {0,1}` | `(result == 1 => exists(k, 0, n, arr[k] >= threshold)) && (result == 0 => forall(k, 0, n, arr[k] < threshold))` |
+
+### 5.1 非空虚性の証拠
+
+1. **組込み vacuity check**（`mumei verify --enable-vacuity-check`、verifier 自身の body 変異）: 旧契約は 4 atom すべてが `Specification is vacuous` になる（生存変異: `fold_sum` は `constant:0->1`、`fold_count_gte` は 2 件、`fold_all_gte` / `fold_any_gte` は各 3 件）。新契約は 4 atom すべて `Vacuity check passed`（kill 7/7、9/9、8/8、8/8）。
+2. **手書き body 変異**（同じ変異を旧契約版と新契約版の両方に適用）:
+
+| atom | 変異 | 旧契約 | 新契約 |
+| --- | --- | --- | --- |
+| `fold_sum` | `let i = 1`（先頭を飛ばす） | failed（不変量の初期成立） | failed（不変量の初期成立） |
+| `fold_sum` | `acc = acc + 0`（加算しない） | **verified（生存）** | failed（不変量の保存） |
+| `fold_sum` | `let acc = 1`（初期値の水増し） | **verified（生存）** | failed（不変量の初期成立） |
+| `fold_count_gte` | 増分しない | **verified（生存）** | failed（不変量の保存） |
+| `fold_count_gte` | 条件反転 `<` | **verified（生存）** | failed（不変量の保存） |
+| `fold_count_gte` | 厳密化 `>` | **verified（生存）** | failed（不変量の保存） |
+| `fold_count_gte` | `let i = 1` | failed | failed |
+| `fold_all_gte` | `let all = 0` | **verified（生存）** | failed（不変量の初期成立） |
+| `fold_all_gte` | 厳密化 `>` | **verified（生存）** | failed（不変量の保存） |
+| `fold_all_gte` | else 側で 0 にしない | **verified（生存）** | failed（不変量の保存） |
+| `fold_all_gte` | `let i = 1` | failed | failed |
+| `fold_any_gte` | `let any = 1` | **verified（生存）** | failed（不変量の初期成立） |
+| `fold_any_gte` | then 側で 1 にしない | **verified（生存）** | failed（不変量の保存） |
+| `fold_any_gte` | 厳密化 `>` | **verified（生存）** | failed（不変量の保存） |
+| `fold_any_gte` | `let i = 1` | failed | failed |
+
+   旧契約で生存した 12 変異は新契約ですべて検出された。`let i = 1` は `n == 0` で `i <= n` が崩れるため、旧契約でも検出される。
+
+3. **ensures 変異**（body と不変量は元のまま、ensures だけを誤った性質に変える）: `fold_sum` の `arr[k] < result` と `n == 1 => result == arr[0] + 1`、`fold_count_gte` の 2 つの端点での証人の向きの反転、`fold_all_gte` / `fold_any_gte` の証人・全称の向きの反転と境界のずれ、計 8 件がすべて `Postcondition (ensures) is not satisfied` になる。新 ensures は不変量から機械的に従うだけの恒真式ではない。
+
+### 5.2 残る制限
+
+- **呼び出し側での利用**: 配列引数を量化する callee の ensures は、現状では呼び出し側の証明に使えない。probe では、`allpos` の `result == 1 => forall(k, 0, n, arr[k] > 0)` から、呼び出し側で `result == 1 => arr[0] > 0` を示せない（failed）。同じ配列に対するスカラーの事後条件 `result == 1 => arr[0] > 0` は伝播する（verified）。したがって本スライスの強化は atom 自身の証拠の強化であり、呼び出し側の検証力は変わらない。fail-closed（証明できないだけ）で健全性の問題はない。原因の特定と修正は別スライスとする。
+- **合計値・個数そのもの**: 依然として表現できない（§3 案 B の対象）。`fold_sum` の新 ensures は下界と `n <= 1` の厳密値までである。
