@@ -10,18 +10,20 @@ pub(crate) fn unknown_fallback_budget_ms(timeout_ms: u64) -> u64 {
 }
 
 pub(crate) fn recheck_unknown_with_smt_tactic<'ctx>(
-    solver: &Solver<'ctx>,
     ctx: &'ctx Context,
+    assertions: &[Bool<'ctx>],
     tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> SatResult {
-    let retry_solver = smt_tactic_solver(solver, ctx, tracked, timeout_ms);
+    let retry_solver = smt_tactic_solver(ctx, assertions, tracked, timeout_ms);
     super::phase_artifacts::check(&retry_solver)
 }
 
+/// The assertions must be snapshotted before the first check because Z3 may
+/// replace the solver's assertions with preprocessed forms during `check`.
 pub(crate) fn smt_tactic_solver<'ctx>(
-    solver: &Solver<'ctx>,
     ctx: &'ctx Context,
+    assertions: &[Bool<'ctx>],
     tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> Solver<'ctx> {
@@ -33,8 +35,8 @@ pub(crate) fn smt_tactic_solver<'ctx>(
     params.set_u32("rlimit", UNKNOWN_FALLBACK_RESOURCE_LIMIT);
     retry_solver.set_params(&params);
 
-    for assertion in solver.get_assertions() {
-        retry_solver.assert(&assertion);
+    for assertion in assertions {
+        retry_solver.assert(assertion);
     }
     for literal in tracked {
         retry_solver.assert(literal);
@@ -66,8 +68,9 @@ mod tests {
         solver.assert(&result._eq(&(&a * &b)));
         solver.assert(&result.ge(&zero).not());
 
+        let assertions = solver.get_assertions();
         assert_eq!(
-            recheck_unknown_with_smt_tactic(&solver, &ctx, &[], 5_000),
+            recheck_unknown_with_smt_tactic(&ctx, &assertions, &[], 5_000),
             SatResult::Unsat
         );
     }
@@ -81,13 +84,14 @@ mod tests {
 
         solver.assert_and_track(&x.gt(&Int::from_i64(&ctx, 5)), &p);
         solver.assert(&x.lt(&Int::from_i64(&ctx, 3)));
+        let assertions = solver.get_assertions();
 
         assert_eq!(
-            recheck_unknown_with_smt_tactic(&solver, &ctx, &[p], 5_000),
+            recheck_unknown_with_smt_tactic(&ctx, &assertions, &[p], 5_000),
             SatResult::Unsat
         );
         assert_eq!(
-            recheck_unknown_with_smt_tactic(&solver, &ctx, &[], 5_000),
+            recheck_unknown_with_smt_tactic(&ctx, &assertions, &[], 5_000),
             SatResult::Sat
         );
     }

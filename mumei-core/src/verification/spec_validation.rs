@@ -132,6 +132,7 @@ pub(crate) fn check_with_deadline(
     ctx: &Context,
     timeout_ms: u64,
 ) -> SatResult {
+    let assertions = solver.get_assertions();
     let result = check_with_deadline_once(solver, ctx, timeout_ms);
     if result != SatResult::Unknown {
         return result;
@@ -139,8 +140,12 @@ pub(crate) fn check_with_deadline(
 
     let retry_budget_ms =
         crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
-    let retry_solver =
-        crate::verification::unknown_fallback::smt_tactic_solver(solver, ctx, &[], retry_budget_ms);
+    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+        ctx,
+        &assertions,
+        &[],
+        retry_budget_ms,
+    );
     check_with_deadline_once(&retry_solver, ctx, retry_budget_ms)
 }
 
@@ -1708,6 +1713,32 @@ atom passthrough_clean(x: i64) -> i64
         assert_eq!(result.status, "satisfiable");
         assert!(result.checked_requires);
         assert_eq!(result.checked_ensures, 1);
+    }
+
+    #[test]
+    fn bounded_nonnegative_product_proves_ensures_implication() {
+        let source = include_str!("../../../benchmarks/arithmetic/nonlinear_polynomial.mm");
+        let atom = crate::parser::parse_module(source)
+            .into_iter()
+            .find_map(|item| match item {
+                crate::parser::Item::Atom(atom) if atom.name == "product_of_nonnegatives" => {
+                    Some(atom)
+                }
+                _ => None,
+            })
+            .expect("benchmark should contain product_of_nonnegatives");
+
+        let result = check_spec_satisfiability(&atom, &ModuleEnv::new()).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.ensures_implication_checks, 2);
+        assert!(
+            result
+                .diagnostics
+                .contains(&"ensures clause 1 implies clause 2 under requires".to_string()),
+            "expected the product non-negativity implication to be proved: {:?}",
+            result.diagnostics
+        );
     }
 
     #[test]
