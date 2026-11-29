@@ -127,6 +127,10 @@ pub fn check_spec_satisfiability(
     check_spec_satisfiability_with_property_based(atom, module_env, None, false, false)
 }
 
+/// Runs the original timed check and retries `unknown` only to prove `Unsat`.
+///
+/// A `Sat` result must come from the original solver so callers can read its
+/// model; a `Sat` retry has no model available on that solver.
 pub(crate) fn check_with_deadline(
     solver: &Solver<'_>,
     ctx: &Context,
@@ -146,7 +150,15 @@ pub(crate) fn check_with_deadline(
         &[],
         retry_budget_ms,
     );
-    check_with_deadline_once(&retry_solver, ctx, retry_budget_ms)
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    accept_retry_result(result, retry_result)
+}
+
+fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
+    match (original, retry) {
+        (SatResult::Unknown, SatResult::Unsat) => SatResult::Unsat,
+        (original, _) => original,
+    }
 }
 
 fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
@@ -1738,6 +1750,26 @@ atom passthrough_clean(x: i64) -> i64
                 .contains(&"ensures clause 1 implies clause 2 under requires".to_string()),
             "expected the product non-negativity implication to be proved: {:?}",
             result.diagnostics
+        );
+    }
+
+    #[test]
+    fn retry_result_is_accepted_only_when_unknown_becomes_unsat() {
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unsat),
+            SatResult::Unsat
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Sat),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unknown),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Sat, SatResult::Unsat),
+            SatResult::Sat
         );
     }
 
