@@ -113,7 +113,7 @@ use std::path::Path;
 /// each task group fresh solver symbols, preventing branch facts from leaking
 /// across sibling branches.
 ///
-/// Version 53 retries machine-TV equivalence queries that return `unknown`
+/// Version 54 retries machine-TV equivalence queries that return `unknown`
 /// with a hundredfold solver resource limit and escalates path-feasibility
 /// budgets; branch-merged nonlinear cases that were inconclusive may now be
 /// proved or refuted.
@@ -124,7 +124,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 53;
+pub const VERIFIER_POLICY_VERSION: u32 = 54;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3409,7 +3409,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "8b63cd50fc7fa24ec44e321a41ce3104f3bfadcd9bb9eb27eab7f6ce2d71ff84"
+            "187baa6f4ab02ba88a0011554fc3b3ce718f5f8d4f8360d2ee6c6a9f0569a077"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3422,7 +3422,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_53() {
+    fn effect_free_proof_hash_matches_policy_version_54() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3431,7 +3431,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "80d812b2ff06b5e3802af898dfc7b785eba8a89836b573708caaa23902258ca7"
+            "db02efee7d22428a3d8e0479d1e478ec757e9292bb6aedb7a9cbc2ab086fc617"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
