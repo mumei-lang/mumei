@@ -563,6 +563,120 @@ body: { if x >= 0 { x } else { 0 } };
 
 Use this style instead of an existential postcondition when the returned value is the witness.
 
+### Whole-array property templates
+
+These patterns state properties of a whole array with bounded `forall` / `exists`, and every template here has been verified. Write the loop invariant with the same shape as the `ensures` and with the loop counter `i` in place of `n`. The invariant then carries the property over the prefix `[0, i)`, and at loop exit `i == n` gives the `ensures`.
+
+All elements satisfy a predicate (boolean flag result):
+
+```mumei
+atom all_gte(arr: [i64], n: i64, threshold: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result >= 0 && result <= 1 && (result == 1 => forall(k, 0, n, arr[k] >= threshold)) && (result == 0 => exists(k, 0, n, arr[k] < threshold));
+body: {
+    let all = 1;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && all >= 0 && all <= 1 && (all == 1 => forall(k, 0, i, arr[k] >= threshold)) && (all == 0 => exists(k, 0, i, arr[k] < threshold))
+    decreases: n - i
+    {
+        if arr[i] >= threshold { all = all } else { all = 0 };
+        i = i + 1;
+    };
+    all
+};
+```
+
+Maximum (minimum is symmetric): every element is bounded by the result, and some element equals it.
+
+```mumei
+atom arr_max(arr: [i64], n: i64) -> i64
+requires: len(arr) == n && n >= 1;
+ensures: forall(k, 0, n, arr[k] <= result) && exists(j, 0, n, arr[j] == result);
+body: {
+    let m = arr[0];
+    let i = 1;
+    while i < n
+    invariant: i >= 1 && i <= n && forall(k, 0, i, arr[k] <= m) && exists(j, 0, i, arr[j] == m)
+    decreases: n - i
+    {
+        if arr[i] > m { m = arr[i] } else { m = m };
+        i = i + 1;
+    };
+    m
+};
+```
+
+First matching index (`-1` when absent):
+
+```mumei
+atom find_first(arr: [i64], n: i64, t: i64) -> i64
+requires: len(arr) == n && n >= 0;
+ensures: (result == 0 - 1 && forall(k, 0, n, arr[k] != t)) || (result >= 0 && result < n && arr[result] == t && forall(k, 0, result, arr[k] != t));
+body: {
+    let r = 0 - 1;
+    let i = 0;
+    while i < n && r < 0
+    invariant: i >= 0 && i <= n && ((r == 0 - 1 && forall(k, 0, i, arr[k] != t)) || (r >= 0 && r < n && arr[r] == t && forall(k, 0, r, arr[k] != t)))
+    decreases: n - i
+    {
+        if arr[i] == t { r = i } else { r = r };
+        i = i + 1;
+    };
+    r
+};
+```
+
+Bounds on an aggregate. The sum itself cannot be named (see below), but bounds derived from per-element bounds can be stated:
+
+```mumei
+atom total_bounded(arr: [i64], n: i64, cap: i64) -> i64
+requires: len(arr) == n && n >= 0 && cap >= 0 && forall(i, 0, n, arr[i] >= 0 && arr[i] <= cap);
+ensures: result >= 0 && result <= n * cap && forall(k, 0, n, arr[k] <= result);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc >= 0 && acc <= i * cap && forall(k, 0, i, arr[k] <= acc)
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+```
+
+Counts can be pinned at the extremes with positive `exists` witnesses, as in `result == n || exists(k, 0, n, arr[k] < threshold)` (see `fold_count_gte` in `std/list.mm`). Prefer this witness form over `forall(...) => result == n`. A quantifier in the antecedent of an implication becomes a negated `forall` that Z3 must skolemize, and that is harder to prove.
+
+Exact aggregate values: a ghost prefix array. Exact equalities such as `result == sum(i, 0, n, arr[i])` or `count(...)` are not part of the specification language. `sum` and `count` are reserved binder names without a lowering, so such a clause is reported as `Unknown function` and is unverifiable. When an exact value is required, pass a ghost prefix-sum array and relate it with a bounded `forall`. Each caller must then establish that relation itself:
+
+```mumei
+atom prefix_total(arr: [i64], s: [i64], n: i64) -> i64
+requires: len(arr) == n && len(s) == n + 1 && n >= 0 && s[0] == 0 && forall(i, 0, n, s[i + 1] == s[i] + arr[i]);
+ensures: result == s[n];
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc == s[i]
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+```
+
+Current limitations:
+
+- A caller cannot yet use a callee `ensures` that quantifies over an array argument. For example, a caller of `all_gte` cannot conclude `arr[0] >= threshold` from `result == 1`. A scalar postcondition on the same array, such as `result == 1 => arr[0] > 0`, does carry over. Until this is fixed, these templates strengthen the evidence for the atom itself, not for its callers.
+- Calls inside a quantifier body whose arguments depend on the bound variable are rejected (unverifiable).
+- Run `mumei verify --enable-vacuity-check` on such contracts. A range-only postcondition, such as `0 <= result <= n`, lets body mutants survive. That surfaces as `Specification is vacuous`.
+
+See [`ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md`](ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md) for the analysis behind these templates.
+
 ### Finite temporal effect template
 
 ```mumei
