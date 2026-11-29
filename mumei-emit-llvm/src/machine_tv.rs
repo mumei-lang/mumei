@@ -17,6 +17,20 @@ use z3::{
 
 pub const TIMEOUT_MS: u32 = 5_000;
 pub const RESOURCE_LIMIT: u32 = 1_000_000;
+/// Escalated budget for machine-TV solver work. The fast tier above
+/// exhausts its one million unit resource limit on nonlinear arithmetic
+/// folded through control-flow merging — measured as an `unknown` verdict
+/// in roughly a second, well before the wall-clock timeout. Path
+/// feasibility and guard reasoning run at this escalated budget directly,
+/// because a budget-exhausted `unknown` there corrupts which machine
+/// paths enter the comparison at all (spurious paths stay in, infeasible
+/// ones are not pruned); equivalence queries use it as a retry tier
+/// instead. The thirty second wall-clock cap bounds the cost of the
+/// genuinely undecidable residue.
+/// `docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md` has
+/// the measurements behind these values.
+pub const ESCALATED_TIMEOUT_MS: u32 = 30_000;
+pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
 
 static INITIALIZE_X86: Once = Once::new();
@@ -505,7 +519,7 @@ pub fn check_function_against_ir<'ctx>(
             mismatches.push(obligation.substitute(&substitutions).not());
         }
         let mismatches_refs = mismatches.iter().collect::<Vec<_>>();
-        let result = check_query_with_simplify_fallback(context, |solver| {
+        let result = check_query_with_escalated_fallback(context, |solver| {
             assert_path_assumptions(solver, model, &lifted.arguments, path);
             solver.assert(&Bool::or(context, &mismatches_refs));
         });
@@ -736,7 +750,7 @@ fn check_function_with_result_width<'ctx>(
                 FrameMemoryUse::default(),
             );
         }
-        let result = check_query_with_simplify_fallback(context, |solver| {
+        let result = check_query_with_escalated_fallback(context, |solver| {
             assert_path_equivalence_query(
                 solver,
                 model,
@@ -750,7 +764,7 @@ fn check_function_with_result_width<'ctx>(
         match result {
             SatResult::Unsat => {
                 if !path.exact_f64_call_argument_obligations.is_empty() {
-                    let exact_arguments = check_query_with_simplify_fallback(context, |solver| {
+                    let exact_arguments = check_query_with_escalated_fallback(context, |solver| {
                         assert_path_exact_f64_call_arguments_query(
                             solver,
                             model,
@@ -782,7 +796,7 @@ fn check_function_with_result_width<'ctx>(
     let mut preservation_violated = false;
     let mut preservation_unknown = false;
     for path in &lifted.paths {
-        let result = check_query_with_simplify_fallback(context, |solver| {
+        let result = check_query_with_escalated_fallback(context, |solver| {
             assert_path_callee_saved_preservation_query(
                 solver,
                 model,
@@ -1323,26 +1337,53 @@ fn assert_path_callee_saved_preservation_query<'ctx>(
     solver.assert(&Bool::or(context, &changed_registers));
 }
 
-fn check_query_with_simplify_fallback<'ctx>(
+fn check_query_with_escalated_fallback<'ctx>(
     context: &'ctx Context,
     assert_query: impl Fn(&Solver<'ctx>),
 ) -> SatResult {
-    let default_result = {
+    let fast_result = {
         let solver = Solver::new(context);
         set_solver_budget(&solver, context);
         assert_query(&solver);
         solver.check()
     };
-    if default_result == SatResult::Unknown {
-        let simplify = Tactic::new(context, "simplify");
-        let smt = Tactic::new(context, "smt");
-        let fallback_solver = simplify.and_then(&smt).solver();
-        set_solver_budget(&fallback_solver, context);
-        assert_query(&fallback_solver);
-        fallback_solver.check()
-    } else {
-        default_result
+    if fast_result != SatResult::Unknown {
+        return fast_result;
     }
+    // Simplify-then-smt tactic pipeline at the fast budget: for some
+    // shapes (scalar floating-point in particular) the preprocessing
+    // pipeline answers what the default solver leaves unknown, cheaply.
+    let simplify = Tactic::new(context, "simplify");
+    let smt = Tactic::new(context, "smt");
+    let simplify_solver = simplify.and_then(&smt).solver();
+    set_solver_budget(&simplify_solver, context);
+    assert_query(&simplify_solver);
+    let simplify_result = simplify_solver.check();
+    if simplify_result != SatResult::Unknown {
+        return simplify_result;
+    }
+    // Escalated-budget retry. The fast tier's resource limit — not its
+    // wall-clock timeout — is what produces `unknown` on nonlinear
+    // bitvector arithmetic folded through branch merging: Z3 spends the
+    // one million unit resource budget in about a second and reports
+    // `unknown` while the equivalent unbounded query finishes in well
+    // under ten seconds. Retrying once with a hundredfold resource limit
+    // recovers those verdicts, and the thirty second cap bounds the cost
+    // of the genuinely undecidable residue. Both tiers run the same
+    // sound decision procedure — the goals here are pure finite-domain
+    // bitvectors, so neither tier approximates unbounded
+    // integer arithmetic; the retry only widens how much search the same
+    // exact reasoning may perform. A bit-blast/sat tactic fallback was
+    // measured and dropped: with the resource limit fixed, the default
+    // pipeline already solves the merged-multiplication cases, and
+    // blasting 64-bit multipliers is strictly more explosive.
+    let escalated_solver = Solver::new(context);
+    let mut params = Params::new(context);
+    params.set_u32("timeout", ESCALATED_TIMEOUT_MS);
+    params.set_u32("rlimit", ESCALATED_RESOURCE_LIMIT);
+    escalated_solver.set_params(&params);
+    assert_query(&escalated_solver);
+    escalated_solver.check()
 }
 
 const ARGUMENT_REGISTERS: [usize; 6] = [7, 6, 2, 1, 8, 9];
@@ -5121,7 +5162,10 @@ fn path_solver<'ctx>(
     context: &'ctx Context,
 ) -> Solver<'ctx> {
     let solver = Solver::new(context);
-    set_solver_budget(&solver, context);
+    let mut params = Params::new(context);
+    params.set_u32("timeout", ESCALATED_TIMEOUT_MS);
+    params.set_u32("rlimit", ESCALATED_RESOURCE_LIMIT);
+    solver.set_params(&params);
     let substitutions = input_substitutions(model, arguments);
     for assumption in model
         .param_domain
