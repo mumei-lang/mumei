@@ -185,6 +185,137 @@ pub fn check_spec_satisfiability_with_property_based(
     )
 }
 
+/// A param/return type name is *known* when the verifier can give it a real
+/// encoding: a primitive leaf, an array/tuple of known types, a `chan`
+/// payload, a refined type, a struct/enum (including generic instantiations
+/// whose base is declared), a type parameter of the atom, or `Self`.
+/// Anything else would silently fall through to the integer sort — a
+/// misspelled type then verifies as an integer with no error, which is the
+/// same silent-corruption class as a comment-eaten clause.
+pub(crate) fn type_name_is_known(
+    type_name: &str,
+    module_env: &ModuleEnv,
+    type_params: &[String],
+) -> bool {
+    let name = type_name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if name.starts_with('[') && name.ends_with(']') {
+        return type_name_is_known(&name[1..name.len() - 1], module_env, type_params);
+    }
+    if let Some(components) = tuple_component_types(Some(name)) {
+        return components
+            .iter()
+            .all(|component| type_name_is_known(component, module_env, type_params));
+    }
+    if let Some(payload) = crate::lowering::chan_payload_type(name) {
+        return type_name_is_known(&payload, module_env, type_params);
+    }
+    if let Some(open) = name.find('<') {
+        if name.ends_with('>') {
+            let base = name[..open].trim();
+            // The full display name matches monomorphized instances
+            // (`Pair<i64>` after generic-struct specialization); the bare
+            // base matches the unspecialized generic declaration.
+            let base_known = module_env.get_struct(name).is_some()
+                || module_env.get_enum(name).is_some()
+                || module_env.types.contains_key(name)
+                || module_env.get_struct(base).is_some()
+                || module_env.get_enum(base).is_some()
+                || module_env.types.contains_key(base);
+            if !base_known {
+                return false;
+            }
+            // Generic arguments must themselves be known: `Option<string>`
+            // would otherwise pass on the strength of `Option` alone while
+            // the element type has no encoding.
+            let inner = &name[open + 1..name.len() - 1];
+            let mut depth = 0i32;
+            let mut args = Vec::new();
+            let mut current = String::new();
+            for ch in inner.chars() {
+                match ch {
+                    '<' => {
+                        depth += 1;
+                        current.push(ch);
+                    }
+                    '>' => {
+                        depth -= 1;
+                        current.push(ch);
+                    }
+                    ',' if depth == 0 => {
+                        args.push(current.trim().to_string());
+                        current.clear();
+                    }
+                    _ => current.push(ch),
+                }
+            }
+            if !current.trim().is_empty() {
+                args.push(current.trim().to_string());
+            }
+            return args
+                .iter()
+                .all(|arg| type_name_is_known(arg, module_env, type_params));
+        }
+    }
+    if !matches!(
+        crate::lowering::lower(name),
+        crate::lowering::LoweredType::Other(_)
+    ) {
+        return true;
+    }
+    if module_env.get_struct(name).is_some()
+        || module_env.get_enum(name).is_some()
+        || module_env.get_capability(name).is_some()
+    {
+        return true;
+    }
+    // Fixed-width integer types carry real range semantics in the verifier
+    // (domain constraints in the expression translator) even though `lower()`
+    // does not mint a dedicated leaf for them. `Int` is a long-standing alias
+    // for the mathematical integer sort — the integer encoding is the correct
+    // one there, unlike `Bool`/`Float` whose capitalized spellings would
+    // silently verify at the wrong sort and therefore stay errors.
+    if matches!(name, "i8" | "i16" | "i128" | "u8" | "u16" | "u128" | "Int") {
+        return true;
+    }
+    if module_env.types.contains_key(name) {
+        // A refined type is only as real as its leaf base: `type X = Bogus`
+        // resolves to `Bogus`, which must itself be a known type or the
+        // parameter mints at the integer sort.
+        let leaf = module_env.resolve_base_type(name);
+        return leaf == name || type_name_is_known(&leaf, module_env, type_params);
+    }
+    if name == "Self" || type_params.iter().any(|param| param == name) {
+        return true;
+    }
+    // Function-typed parameters (`fn(...) -> ...`, `atom_ref(...) -> ...`) and
+    // effect-row types are accepted structurally; they never reach the integer
+    // fallthrough.
+    if name.starts_with("fn") || name.starts_with('(') || name.contains("->") {
+        return true;
+    }
+    false
+}
+
+pub(crate) fn unknown_type_error(
+    atom_name: &str,
+    what: &str,
+    type_name: &str,
+    span: crate::parser::ast::Span,
+) -> SpecContradiction {
+    SpecContradiction::new(
+        atom_name,
+        "unknown_type",
+        format!(
+            "unknown type annotation '{type_name}' on {what}: the verifier has no encoding for this type (previously it silently verified as an integer); check the spelling — the string type is `Str`"
+        ),
+        Vec::new(),
+        span,
+    )
+}
+
 /// Same as [`check_spec_satisfiability_with_property_based`], but bounds every
 /// solver call by `timeout_ms` so that `--solver-timeout` also applies to the
 /// spec-health phase instead of only to the proof phase.
@@ -207,6 +338,31 @@ pub fn check_spec_satisfiability_with_timeout(
     let bitvec_i64_global = bitvec_i64;
     let bitvec_i64 = bitvec_i64
         || super::fragment::atom_requires_bitvector_semantics_in_module(atom, module_env);
+    // Fail closed on unknown type annotations: anything without a real
+    // encoding historically fell through to the integer sort, so a misspelled
+    // type silently verified as an integer.
+    for param in &atom.params {
+        if let Some(type_name) = param.type_name.as_deref() {
+            if !type_name_is_known(type_name, module_env, &atom.type_params) {
+                return Err(unknown_type_error(
+                    &atom.name,
+                    &format!("param '{}'", param.name),
+                    type_name,
+                    atom.span.clone(),
+                ));
+            }
+        }
+    }
+    if let Some(return_type) = atom.return_type.as_deref() {
+        if !type_name_is_known(return_type, module_env, &atom.type_params) {
+            return Err(unknown_type_error(
+                &atom.name,
+                "the return type",
+                return_type,
+                atom.span.clone(),
+            ));
+        }
+    }
     let mut diagnostics = Vec::new();
     let checked_refinements = check_standalone_refinements(
         atom,
@@ -1203,6 +1359,128 @@ mod tests {
     use super::*;
     use crate::parser::parse_atom;
     use z3::ast::Int;
+
+    #[test]
+    fn unknown_param_type_fails_closed() {
+        // `string` is not the mumei string type (`Str` is): before the
+        // fail-closed validation, the parameter silently minted at the
+        // integer sort and the spec verified as an integer.
+        let atom = parse_atom(
+            r#"
+atom misspelled(name: string) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+        assert!(err.message.contains("'string'"));
+        assert!(err.message.contains("param 'name'"));
+    }
+
+    #[test]
+    fn unknown_type_without_clause_use_fails_closed() {
+        // Even when no clause mentions the parameter, the integer fallthrough
+        // must not silently verify the atom.
+        let atom = parse_atom(
+            r#"
+atom misspelled_int(n: int) -> i64
+  requires: n != 0;
+  ensures: result == n;
+  body: n;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+    }
+
+    #[test]
+    fn unknown_return_type_fails_closed() {
+        let atom = parse_atom(
+            r#"
+atom bad_return(x: i64) -> boolean
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+        assert!(err.message.contains("return type"));
+    }
+
+    #[test]
+    fn known_types_pass_validation() {
+        for ty in [
+            "i64", "i32", "u64", "u32", "usize", "isize", "f64", "f32", "bool", "Str", "String",
+        ] {
+            let atom = parse_atom(&format!(
+                r#"
+atom known(x: {ty}) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+            ));
+            let module_env = ModuleEnv::new();
+            let err = check_spec_satisfiability(&atom, &module_env);
+            assert!(
+                err.as_ref()
+                    .err()
+                    .map_or(true, |e| e.kind != "unknown_type"),
+                "{ty} must be a known type, got: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn atom_ref_function_types_pass_validation() {
+        // std/iter.mm declares higher-order params as
+        // `atom_ref(i64, i64) -> i64`; these never reach the integer
+        // fallthrough and must stay valid.
+        let atom = parse_atom(
+            r#"
+atom foldy(f: atom_ref(i64, i64) -> i64) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env);
+        assert!(
+            err.as_ref()
+                .err()
+                .map_or(true, |e| e.kind != "unknown_type"),
+            "atom_ref function types must stay valid, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn type_params_pass_validation() {
+        let atom = parse_atom(
+            r#"
+atom identity<T>(x: T) -> T
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        assert!(type_name_is_known("T", &module_env, &atom.type_params));
+        assert!(!type_name_is_known("T", &module_env, &[]));
+    }
+
+    #[test]
+    fn array_of_unknown_element_fails_closed() {
+        let module_env = ModuleEnv::new();
+        assert!(type_name_is_known("[i64]", &module_env, &[]));
+        assert!(!type_name_is_known("[string]", &module_env, &[]));
+    }
 
     #[test]
     fn contradictory_requires_are_rejected() {

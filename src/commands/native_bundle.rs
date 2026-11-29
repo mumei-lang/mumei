@@ -2145,6 +2145,22 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
     let mut env = verification::ModuleEnv::default();
+    // Register the source's type-level declarations before the atom: a
+    // struct/enum/refined/capability-typed parameter must resolve through the
+    // env the same way `mumei verify`'s module environment does, or the
+    // fail-closed unknown-type validation rejects the bundle's own atoms.
+    if let Ok(items) = parser::parse_module_checked(source) {
+        for item in &items {
+            match item {
+                parser::Item::TypeDef(typedef) => env.register_type(typedef),
+                parser::Item::StructDef(def) => env.register_struct(def),
+                parser::Item::EnumDef(def) => env.register_enum(def),
+                parser::Item::EffectDef(def) => env.register_effect(def),
+                parser::Item::CapabilityDef(def) => env.register_capability(def),
+                _ => {}
+            }
+        }
+    }
     env.register_atom(&atom);
     let lowered = hir::lower_atom_to_hir(&atom);
     verification::verify_with_verification_config(

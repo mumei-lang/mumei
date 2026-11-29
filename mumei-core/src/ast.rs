@@ -681,6 +681,60 @@ impl Monomorphizer {
         })
     }
 
+    /// Substitute type parameters inside a type annotation string, recursing
+    /// into array `[T]` and generic `Name<T, ...>` structure. Used for atom
+    /// return types, which are stored as plain strings rather than `TypeRef`s:
+    /// without this, a monomorphized instance kept the bare type parameter in
+    /// its return type and the verifier silently minted it at the integer sort.
+    fn substitute_type_string(
+        type_name: &str,
+        type_map: &std::collections::HashMap<String, TypeRef>,
+    ) -> String {
+        let trimmed = type_name.trim();
+        if let Some(replacement) = type_map.get(trimmed) {
+            return replacement.display_name();
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let inner = &trimmed[1..trimmed.len() - 1];
+            return format!("[{}]", Self::substitute_type_string(inner, type_map));
+        }
+        if let Some(open) = trimmed.find('<') {
+            if trimmed.ends_with('>') {
+                let base = &trimmed[..open];
+                let inner = &trimmed[open + 1..trimmed.len() - 1];
+                let mut depth = 0i32;
+                let mut args = Vec::new();
+                let mut current = String::new();
+                for ch in inner.chars() {
+                    match ch {
+                        '<' => {
+                            depth += 1;
+                            current.push(ch);
+                        }
+                        '>' => {
+                            depth -= 1;
+                            current.push(ch);
+                        }
+                        ',' if depth == 0 => {
+                            args.push(current.trim().to_string());
+                            current.clear();
+                        }
+                        _ => current.push(ch),
+                    }
+                }
+                if !current.trim().is_empty() {
+                    args.push(current.trim().to_string());
+                }
+                let substituted: Vec<String> = args
+                    .iter()
+                    .map(|arg| Self::substitute_type_string(arg, type_map))
+                    .collect();
+                return format!("{}<{}>", base, substituted.join(", "));
+            }
+        }
+        type_name.to_string()
+    }
+
     /// ジェネリック Atom を具体型で単相化する
     /// `module_env` が提供された場合、トレイト境界を検証する。
     fn monomorphize_atom(
@@ -828,7 +882,10 @@ impl Monomorphizer {
             str_bound: generic.str_bound,
             invariant: generic.invariant.clone(),
             effects: mono_effects,
-            return_type: generic.return_type.clone(),
+            return_type: generic
+                .return_type
+                .as_deref()
+                .map(|rt| Self::substitute_type_string(rt, &type_map)),
             decreases: generic.decreases.clone(),
             span: generic.span.clone(),
             effect_pre: generic
