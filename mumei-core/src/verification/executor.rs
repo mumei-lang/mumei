@@ -408,7 +408,7 @@ pub(crate) fn configure_array_quantifier_params(ctx: &Context, solver: &Solver) 
 /// (see `fragment::bounded_low_degree_nonlinear_profile`).
 ///
 /// The smt arithmetic solver only falls back to the bounded `nlsat` check
-/// after `arith.nl.delay` (default 500) final-check rounds of incremental
+/// after `arith.nl.delay` (default 10 in Z3 4.14) final-check rounds of incremental
 /// linearization. For obligations we already know are small polynomials over
 /// bounded variables we invoke `nlsat` immediately and keep Groebner-basis
 /// lemmas enabled, so Z3 decides `sat`/`unsat` inside the normal timeout and
@@ -416,6 +416,7 @@ pub(crate) fn configure_array_quantifier_params(ctx: &Context, solver: &Solver) 
 /// recognized `smt.arith.nl.*` module parameters (unrecognized solver params
 /// would silently drop assertions in z3-rs 0.12, see
 /// `configure_array_quantifier_params`).
+/// Spec-validation solvers for bounded nonlinear atoms use these parameters too.
 pub(crate) fn configure_nlsat_first_params(ctx: &Context, solver: &Solver) {
     let mut params = z3::Params::new(ctx);
     params.set_bool("arith.nl", true);

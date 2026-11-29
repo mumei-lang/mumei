@@ -9448,6 +9448,46 @@ fn rotation_manifest(fixture: &RotationFixture, min_revocation_version: Option<u
     )
 }
 
+fn rotation_manifest_with_digest_pins(fixture: &RotationFixture) -> serde_json::Value {
+    let source = fixture.work.join("source.mm");
+    let bundle = fixture.work.join("bundle");
+    save_evidence(&fixture.work, &source, &bundle, &fixture.id);
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&rotation_manifest(fixture, Some(1))).unwrap();
+    let digest = |path: &str| {
+        let bytes = fs::read(fixture.work.join(path)).unwrap();
+        native_bundle::sha256(&bytes)
+    };
+    manifest["evidence"] = serde_json::json!("evidence.json");
+    manifest["evidence_sha256"] = serde_json::json!(digest("evidence.json"));
+    for (field, path) in [
+        ("envelope_sha256", "descriptor.sig.json"),
+        ("subject_sha256", "descriptor.json"),
+        ("key_registry_sha256", "registry.json"),
+        ("registry_signature_sha256", "registry.sig.json"),
+        ("revocation_list_sha256", "revocation.json"),
+        ("revocation_signature_sha256", "revocation.sig.json"),
+    ] {
+        manifest["signature"][field] = serde_json::json!(digest(path));
+    }
+    manifest
+}
+
+fn write_verify_manifest_value(
+    work: &Path,
+    name: &str,
+    manifest: &serde_json::Value,
+) -> std::path::PathBuf {
+    let path = work.join(name);
+    fs::write(&path, serde_json::to_vec(manifest).unwrap()).unwrap();
+    path
+}
+
+fn different_digest(digest: &str) -> String {
+    let first = if digest.starts_with('0') { '1' } else { '0' };
+    format!("{first}{}", &digest[1..])
+}
+
 fn verify_layer_statuses(output: &Output) -> (String, String) {
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let layers = descriptor["layers"].as_array().unwrap();
@@ -9505,6 +9545,149 @@ fn verify_bundle_accepts_the_full_registry_revocation_chain() {
         assert!(!not_performed.contains(&removed), "{removed} still listed");
     }
     assert!(not_performed.contains(&"clock_authenticity"));
+}
+
+#[test]
+fn verify_bundle_enforces_manifest_digest_pins() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &[], 1);
+    let manifest = rotation_manifest_with_digest_pins(&fixture);
+    let manifest_path = write_verify_manifest_value(&fixture.work, "verify-pinned.json", &manifest);
+    let output = verify_bundle_cli(&manifest_path);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    for layer in ["source", "llvm", "artifact", "evidence", "signature"] {
+        assert_eq!(verify_bundle_layer_status(&descriptor, layer), "passed");
+    }
+
+    let mut null_pins = manifest.clone();
+    null_pins["evidence_sha256"] = serde_json::Value::Null;
+    for pin in [
+        "envelope_sha256",
+        "subject_sha256",
+        "key_registry_sha256",
+        "registry_signature_sha256",
+        "revocation_list_sha256",
+        "revocation_signature_sha256",
+    ] {
+        null_pins["signature"][pin] = serde_json::Value::Null;
+    }
+    let null_path = write_verify_manifest_value(&fixture.work, "verify-null-pins.json", &null_pins);
+    let output = verify_bundle_cli(&null_path);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+
+    for (pin, owning_layer) in [
+        ("evidence_sha256", "evidence"),
+        ("envelope_sha256", "signature"),
+        ("key_registry_sha256", "signature"),
+        ("registry_signature_sha256", "signature"),
+        ("revocation_list_sha256", "signature"),
+        ("revocation_signature_sha256", "signature"),
+    ] {
+        let mut wrong_pin = manifest.clone();
+        if pin == "evidence_sha256" {
+            let digest = wrong_pin[pin].as_str().unwrap();
+            wrong_pin[pin] = serde_json::json!(different_digest(digest));
+        } else {
+            let digest = wrong_pin["signature"][pin].as_str().unwrap();
+            wrong_pin["signature"][pin] = serde_json::json!(different_digest(digest));
+        }
+        let path = write_verify_manifest_value(&fixture.work, "verify-wrong-pin.json", &wrong_pin);
+        let output = verify_bundle_cli(&path);
+        assert!(!output.status.success(), "{pin}");
+        let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(descriptor["verdict"], "rejected", "{pin}");
+        for layer in ["source", "llvm", "artifact", "evidence", "signature"] {
+            assert_eq!(
+                verify_bundle_layer_status(&descriptor, layer),
+                if layer == owning_layer {
+                    "failed"
+                } else {
+                    "passed"
+                },
+                "{pin}: {layer}"
+            );
+        }
+    }
+
+    let mut wrong_subject_pin = manifest.clone();
+    let subject_digest = wrong_subject_pin["signature"]["subject_sha256"]
+        .as_str()
+        .unwrap();
+    wrong_subject_pin["signature"]["subject_sha256"] =
+        serde_json::json!(different_digest(subject_digest));
+    let path = write_verify_manifest_value(
+        &fixture.work,
+        "verify-wrong-subject-pin.json",
+        &wrong_subject_pin,
+    );
+    let output = verify_bundle_cli(&path);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("signature subject digest pin mismatch")
+    );
+
+    let mut non_hex = manifest.clone();
+    non_hex["evidence_sha256"] = serde_json::json!("g".repeat(64));
+    let mut uppercase = manifest.clone();
+    uppercase["signature"]["envelope_sha256"] = serde_json::json!("A".repeat(64));
+    let mut missing_evidence_path = manifest.clone();
+    missing_evidence_path
+        .as_object_mut()
+        .unwrap()
+        .remove("evidence");
+    let mut missing_registry_path = manifest.clone();
+    missing_registry_path["signature"]
+        .as_object_mut()
+        .unwrap()
+        .remove("key_registry");
+    let mut missing_subject_path = manifest.clone();
+    missing_subject_path["signature"]
+        .as_object_mut()
+        .unwrap()
+        .remove("subject");
+    for (index, (invalid, expected_error)) in [
+        (non_hex, "manifest digest pin is not a SHA-256 hex digest"),
+        (uppercase, "manifest digest pin is not a SHA-256 hex digest"),
+        (
+            missing_evidence_path,
+            "manifest digest pin without its input",
+        ),
+        (
+            missing_registry_path,
+            "manifest digest pin without its input",
+        ),
+        (
+            missing_subject_path,
+            "manifest digest pin without its input",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = write_verify_manifest_value(
+            &fixture.work,
+            &format!("verify-invalid-pin-{index}.json"),
+            &invalid,
+        );
+        let output = verify_bundle_cli(&path);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected_error));
+    }
 }
 
 #[test]

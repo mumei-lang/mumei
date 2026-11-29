@@ -54,23 +54,39 @@ The verification manifest wires the whole chain in one place:
   "bundle": "bundle",
   "source": "source.mm",
   "expected_build_id": "<sha256 of native-bundle.json, obtained out-of-band>",
+  "evidence": "evidence.json",
+  "evidence_sha256": "<sha256 of evidence.json bytes>",
   "signature": {
     "envelope": "descriptor.sig.json",
+    "envelope_sha256": "<sha256 of signature envelope bytes>",
     "producer_key": "<producer public key hex>",
     "expected_producer_key": "key-b",
     "subject": "descriptor.json",
+    "subject_sha256": "<sha256 of subject bytes>",
     "reference_time": "<consumer-side RFC 3339 time>",
     "max_age_seconds": 7200,
     "key_registry": "registry.json",
+    "key_registry_sha256": "<sha256 of registry bytes>",
     "registry_signature": "registry.sig.json",
+    "registry_signature_sha256": "<sha256 of registry signature bytes>",
     "registry_key": "<root public key hex>",
     "revocation_list": "revocation.json",
+    "revocation_list_sha256": "<sha256 of revocation list bytes>",
     "revocation_signature": "revocation.sig.json",
+    "revocation_signature_sha256": "<sha256 of revocation signature bytes>",
     "revocation_key": "<root public key hex>",
     "min_revocation_version": 2
   }
 }
 ```
+
+These optional lowercase SHA-256 pins make the corresponding input bytes
+content-addressed; each pin requires its matching path, and
+`subject_sha256` requires an explicit `signature.subject`. A mismatch fails
+the input's owning layer; a signature-subject mismatch retains the existing
+hard-error behavior. Older verifiers ignore unknown manifest keys, so they do
+not enforce these pins; consumers that require pins must use a verifier
+version that supports them.
 
 `mumei native-bundle verify <manifest> --json` then reports the signature
 layer as passed only when the exact subject bytes are bound, the key is
