@@ -51,14 +51,20 @@ the registry/rotation operational work.
 
 ## Status
 
-PR #1525 threaded the once-read LLVM snapshot through the LLVM and artifact
-layers. The evidence layer now compares against that same snapshot, and the
-signature layer reuses the same evidence bytes when its subject is the
-evidence record.
+PR #1525 threaded the once-read bundle snapshot through the LLVM and artifact
+layers. The source layer now uses that same snapshot, and the evidence layer
+compares against its LLVM result. The signature layer reuses the evidence
+bytes when its subject is the evidence record. During a composed run,
+`source.mm` and multifile members are read once inside the snapshot load.
 
-Remaining residue is narrower: the `source` layer still runs its own
-`recheck` load, although the LLVM layer re-runs the source recheck on the
-threaded snapshot, so a passed LLVM layer already implies the source
-postcondition held on that snapshot. A signature subject distinct from the
-evidence record and the trust inputs (registry, revocation list and envelope)
-are read independently. `source.mm` itself is read per layer.
+`load_signature_acceptance` reads each configured signature envelope, key
+registry, registry signature, revocation list and revocation signature once.
+Registry and revocation digests are computed from the same bytes that are
+parsed. A distinct signature subject is read once and used only by the
+signature layer. There is no remaining intra-command double read among these
+bundle, evidence and trust inputs.
+
+This is not an atomic directory snapshot: bundle, evidence and trust inputs
+are read at different moments during the run. Each layer's verdict binds the
+bytes it read, and the cross-layer bindings (evidence to the LLVM result and
+signature to the evidence bytes) use shared bytes.

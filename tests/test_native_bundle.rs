@@ -9208,6 +9208,7 @@ fn verify_bundle_rejects_a_tampered_source() {
         .find(|layer| layer["layer"] == "source")
         .unwrap();
     assert_eq!(source_layer["status"], "failed");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "failed");
 }
 
 #[test]
