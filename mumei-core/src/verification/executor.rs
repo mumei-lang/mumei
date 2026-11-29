@@ -1759,6 +1759,7 @@ fn verify_inner_impl(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
         acquire_counter: std::cell::RefCell::new(0),
         loop_counter: std::cell::RefCell::new(0),
@@ -2567,6 +2568,41 @@ fn verify_inner_impl(
     vc.check_i64_overflow.set(check_i64_overflow);
     let body_lowered = stmt_to_z3(&vc, &hir_atom.body_stmt, &mut env, Some(&solver));
     vc.check_i64_overflow.set(false);
+    // P3-S2: obligation failures recorded under assert-then-assume
+    // continuation surface exactly where the first aborting error used to
+    // surface, so atom verdicts are unchanged while every later obligation
+    // was still checked for diagnostics.
+    let body_lowered = match body_lowered {
+        Ok(val) => {
+            let mut recorded = vc.body_obligation_failures.borrow_mut();
+            if recorded.is_empty() {
+                Ok(val)
+            } else {
+                let mut first = recorded.remove(0);
+                if !recorded.is_empty() {
+                    first = first.with_help(format!(
+                        "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
+                        recorded.len()
+                    ));
+                }
+                drop(recorded);
+                Err(first)
+            }
+        }
+        Err(err) => {
+            // Obligation failures recorded before a hard translation error
+            // (for example the deferred division-safety discharge) happened
+            // earlier in program order, so they keep surfacing first.
+            let mut recorded = vc.body_obligation_failures.borrow_mut();
+            if recorded.is_empty() {
+                Err(err)
+            } else {
+                let first = recorded.remove(0);
+                drop(recorded);
+                Err(first)
+            }
+        }
+    };
     let body_result = match body_lowered {
         Ok(val) => val,
         Err(e) => {
@@ -2846,6 +2882,10 @@ fn verify_inner_impl(
             )?;
             env.insert("result".to_string(), body_result.clone());
         }
+        // P3-S1: keep checking the remaining ensures conjuncts after a
+        // failure or unknown so diagnostics cover every clause. The first
+        // error is still the one returned, so atom verdicts are unchanged.
+        let mut first_ensures_error: Option<MumeiError> = None;
         for ens_clause in split_top_level_conjunctions(&body_ensures) {
             match lower_clause_with_skip(
                 &vc,
@@ -3210,19 +3250,24 @@ fn verify_inner_impl(
                         ensures_outcome_summary(context_reachability, &ensures_outcomes);
                     if ensures_check == SatResult::Sat {
                         if let Some(help) = spurious_candidate_help {
-                            return Err(MumeiError::verification_at(
-                                format!(
-                                    "Spurious counterexample detected for atom '{}'. Spurious counterexample candidate for atom '{}'",
-                                    atom.name, atom.name
-                                ),
-                                atom.span.clone(),
-                            )
-                            .with_help(help)
-                            .with_counterexample_provenance(
-                                ce_value.clone(),
-                                counterexample_provenance.clone(),
-                            )
-                            .with_verdict(VerdictKind::Inconclusive));
+                            if first_ensures_error.is_none() {
+                                first_ensures_error = Some(
+                                    MumeiError::verification_at(
+                                        format!(
+                                            "Spurious counterexample detected for atom '{}'. Spurious counterexample candidate for atom '{}'",
+                                            atom.name, atom.name
+                                        ),
+                                        atom.span.clone(),
+                                    )
+                                    .with_help(help)
+                                    .with_counterexample_provenance(
+                                        ce_value.clone(),
+                                        counterexample_provenance.clone(),
+                                    )
+                                    .with_verdict(VerdictKind::Inconclusive),
+                                );
+                            }
+                            continue;
                         }
                         let constraint_mappings =
                             build_constraint_mappings_for_atom(atom, module_env);
@@ -3358,7 +3403,10 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        return Err(err);
+                        if first_ensures_error.is_none() {
+                            first_ensures_error = Some(err);
+                        }
+                        continue;
                     }
                     if ensures_check == SatResult::Unknown {
                         let property_based_help = property_based_config
@@ -3388,10 +3436,16 @@ fn verify_inner_impl(
                         if let Some(help) = property_based_help {
                             err = err.with_help(help);
                         }
-                        return Err(err);
+                        if first_ensures_error.is_none() {
+                            first_ensures_error = Some(err);
+                        }
+                        continue;
                     }
                 }
             }
+        }
+        if let Some(err) = first_ensures_error {
+            return Err(err);
         }
         if skipped_ensures {
             metrics.record_phase(

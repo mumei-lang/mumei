@@ -52,6 +52,20 @@ pub(crate) fn check_body_obligation(
     }
 }
 
+/// P3-S2: record a body-obligation failure and assume the obligation's
+/// goal, so translation continues and later obligations still produce
+/// (conditional) diagnostics. Sound because the failure stays recorded
+/// and the executor never verifies an atom with a non-empty record.
+pub(crate) fn record_body_obligation_failure(
+    vc: &VCtx<'_>,
+    solver: &Solver<'_>,
+    goal: &Bool<'_>,
+    err: MumeiError,
+) {
+    vc.body_obligation_failures.borrow_mut().push(err);
+    solver.assert(goal);
+}
+
 /// Cached `rec_fn#` UF plus the signature it was declared with, so a
 /// re-registration with a different domain/range can be caught.
 pub(crate) type RecFnEntry<'a> = (
@@ -187,6 +201,13 @@ pub(crate) struct VCtx<'a> {
     /// implied by being in the `else` of `if n <= 1`) participate in the
     /// satisfiability query without leaking into sibling branches.
     pub(crate) path_cond_stack: std::cell::RefCell<Vec<Bool<'a>>>,
+    /// P3-S2: body-obligation failures recorded under assert-then-assume
+    /// continuation. Translation records each failure here instead of
+    /// aborting, assumes the obligation goal, and continues so later
+    /// obligations still produce diagnostics. The executor surfaces the
+    /// first recorded failure exactly where the aborting error used to
+    /// surface, so atom verdicts are unchanged.
+    pub(crate) body_obligation_failures: std::cell::RefCell<Vec<MumeiError>>,
     pub(crate) held_resources: std::cell::RefCell<std::collections::HashMap<String, usize>>,
     pub(crate) acquire_counter: std::cell::RefCell<usize>,
     /// Monotonic per-context ID used to namespace loop snapshots during

@@ -2871,9 +2871,20 @@ pub(crate) fn stmt_to_z3<'a>(
                 let check =
                     super::context::check_body_obligation(vc, solver, "Invariant fails initially");
                 solver.pop(1);
-                if check? == SatResult::Sat {
-                    return Err(MumeiError::verification("Invariant fails initially")
-                        .with_verdict(crate::verification::VerdictKind::Rejected));
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &inv,
+                            MumeiError::verification("Invariant fails initially")
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Err(err) => {
+                        super::context::record_body_obligation_failure(vc, solver, &inv, err);
+                    }
+                    _ => {}
                 }
 
                 // Inductive step — on a havoced env: the invariant must be
@@ -2915,9 +2926,17 @@ pub(crate) fn stmt_to_z3<'a>(
                         "Invariant not preserved",
                     );
                     solver.pop(1);
-                    if check? == SatResult::Sat {
-                        return Err(MumeiError::verification("Invariant not preserved")
-                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                    match check {
+                        Ok(SatResult::Sat) => {
+                            vc.body_obligation_failures.borrow_mut().push(
+                                MumeiError::verification("Invariant not preserved")
+                                    .with_verdict(crate::verification::VerdictKind::Rejected),
+                            );
+                        }
+                        Err(err) => {
+                            vc.body_obligation_failures.borrow_mut().push(err);
+                        }
+                        _ => {}
                     }
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot;
