@@ -434,6 +434,50 @@ fn accept_object_proves_guarded_division_via_escalated_feasibility_budget() {
 }
 
 #[test]
+fn recheck_source_proves_nested_division_postcondition_with_widened_resource_limit() {
+    // Regression pin for the widened recheck resource budget: the nested
+    // division shape `x / (y / c)` (mumei-demo TS02-D05) exhausted the one
+    // million unit resource limit of the independent postcondition
+    // re-proof in well under a second and rechecked inconclusive, although
+    // the same obligation completes in roughly half a second unbounded.
+    // Machine-code TV for the shape remains honestly inconclusive — the
+    // magic-multiplier equivalence of nested division is genuine nonlinear
+    // solver hardness, not a budget artifact — so this pin stops at the
+    // source and LLVM layers.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom clicksPerDay(clicks: i64, created_at: i64, now: i64) -> i64\n\
+         requires: clicks >= 0 && now >= created_at;\n\
+         ensures: result >= 0 && result <= clicks;\n\
+         body: { clicks / (if (now - created_at) / 86400 < 1 { 1 } else { (now - created_at) / 86400 }) };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let source_recheck = consume("recheck-source", &source, &bundle, &id);
+    assert_success(&source_recheck);
+    let llvm_recheck = consume("recheck-llvm", &source, &bundle, &id);
+    assert_success(&llvm_recheck);
+    // Honest residual pin: machine-code TV on the nested magic-multiplier
+    // division shape is still inconclusive — budget escalation must not
+    // silently turn into a forced verdict here.
+    let machine_tv = consume("recheck-machine-tv", &source, &bundle, &id);
+    assert_eq!(machine_tv.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&machine_tv.stderr);
+    assert!(stderr.contains("Machine-code TV inconclusive"), "{stderr}");
+}
+
+#[test]
 fn observe_toolchain_json_records_linked_solver_and_toolchain_identity() {
     let output = cli(&["native-bundle", "observe-toolchain", "--json"]);
     assert_success(&output);
