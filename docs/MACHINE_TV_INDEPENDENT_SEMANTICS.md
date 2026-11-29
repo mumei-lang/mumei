@@ -45,10 +45,18 @@ Memory roundtrip forms are proved for `movq` store→load sequences over
 red-zone frame slots: same-slot roundtrip, deeper-slot roundtrip, distinct
 slots not aliasing, and last-write-wins overwrite ordering. The independent
 reference is the architectural roundtrip axiom written without any of the
-lifter's array machinery. Excluded honestly: `movl` memory forms are outside
-the lifter profile (probe-confirmed `unsupported_instruction`); addressing
-beyond simple `(%rsp)`-relative slots, memory-source arithmetic forms and
-incoming/outgoing argument memory conventions stay unproved.
+lifter's array machinery. Memory coherence and propagation are proved as well: two loads of one
+unwritten slot agree (coherence axiom), and a store→load→store→load chain
+preserves the value end to end.
+
+Excluded honestly — probe-inventoried lifter profile boundaries: `movl`/
+`movb` memory forms, indexed or unaligned or overlapping accesses,
+positive displacements and memory-source ALU/cmp forms are all outside the
+lifter profile (fail-closed `unsupported_instruction`). The unaligned/
+overlap rejection is semantically meaningful: the lifter's aligned-qword
+memory model cannot represent byte-granular aliasing, so it rejects rather
+than mis-modeling. Width-variant and memory-source-arithmetic forms stay
+unproved for the same reason.
 
 **Known boundary exclusion**: the x86-64 encoding sign-extends imm32, but
 the lifter parses the immediate text as a full-width literal — for operands
