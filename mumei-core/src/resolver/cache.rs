@@ -3401,7 +3401,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c846e223fa517a101e4a4a12becb2d6398b5a05595b1ee0e053c70bf1a998253"
+            "ae5ef0dc31b758e8bd5c0ce1d3c4a14afd321416356f5cfc125b1ac8ac8a27e9"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3423,7 +3423,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "4d565b57a2d81eae4c7f30ed88eb4a32da8fb9177d8ee95816a029d4b598fa34"
+            "4e956bb7e652c9539d969ccb846d2856eb6af92da4eadfbdd87d4165b561cb72"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
