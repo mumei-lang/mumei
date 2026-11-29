@@ -500,6 +500,7 @@ body: n;
 atom verified_merge_sort(n: i64)
 requires: n >= 0;
 ensures: result == n;
+decreases: n;
 body: {
     if n <= 1 { n }
     else {
