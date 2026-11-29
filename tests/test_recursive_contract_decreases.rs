@@ -819,6 +819,91 @@ fn assert_termination(case: &CaseResult, param: &str) {
     );
 }
 
+const SELF_CALL_NO_DECREASES: &str = r#"
+atom constructor(same_token: bool, owner_zero: bool) -> bool
+    requires: true;
+    ensures: same_token == true => result == false;
+    body: {
+        constructor(same_token, owner_zero)
+    }
+"#;
+
+const SELF_CALL_IMPOSSIBLE_POSTCONDITION: &str = r#"
+atom helper(x: i64) -> i64
+    requires: true;
+    ensures: result > x;
+    body: {
+        helper(x)
+    }
+"#;
+
+const MUTUAL_RECURSION_NO_DECREASES: &str = r#"
+atom even(n: i64) -> bool
+    requires: n >= 0;
+    ensures: result == true;
+    body: if n == 0 { true } else { odd(n - 1) };
+
+atom odd(n: i64) -> bool
+    requires: n >= 0;
+    ensures: result == true;
+    body: if n == 0 { false } else { even(n - 1) };
+"#;
+
+/// Regression pin for issue #1522: a self-call on a cycle without a
+/// `decreases` measure must fail closed. Before the fix, the legacy
+/// unconstrained-call treatment assumed the callee's own contract at the
+/// call site, so circular reasoning verified any postcondition.
+#[test]
+fn test_self_call_without_decreases_fails_closed() {
+    let case = verify("selfcall_no_dec", SELF_CALL_NO_DECREASES, "constructor");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&case.output.stdout),
+        serde_json::to_string(&case.report).unwrap_or_default()
+    );
+    assert!(
+        text.contains("recursive call cycle"),
+        "should explain the fail-closed recursion gate; report:\n{:?}",
+        case.report
+    );
+}
+
+/// The strongest form of the gap: `result > x` is unsatisfiable for any
+/// total function, yet circular self-call reasoning accepted it.
+#[test]
+fn test_self_call_impossible_postcondition_fails_closed() {
+    let case = verify(
+        "selfcall_impossible",
+        SELF_CALL_IMPOSSIBLE_POSTCONDITION,
+        "helper",
+    );
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
+/// Mutual recursion sits on a two-member cycle; without `decreases` on
+/// every member it must fail closed as well.
+#[test]
+fn test_mutual_recursion_without_decreases_fails_closed() {
+    let case = verify("mutual_no_dec", MUTUAL_RECURSION_NO_DECREASES, "even");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
 #[test]
 fn test_tri_with_decreases_verifies() {
     let case = verify("tri_dec", TRI_DEC, "tri");

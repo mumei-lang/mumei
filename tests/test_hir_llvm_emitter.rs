@@ -206,6 +206,7 @@ fn build_binary_supports_self_recursive_main() {
 atom main() -> i64
 requires: true;
 ensures: true;
+decreases: 0;
 body: {
     if false { main() } else { 7 }
 };

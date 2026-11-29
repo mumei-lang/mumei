@@ -765,6 +765,12 @@ fn rec_result_unsupported_reason(module_env: &ModuleEnv, member: &Atom) -> Optio
 /// Check that `atom`'s `decreases` measure uses only the permitted projections
 /// of its own parameters (plus literals/arithmetic).
 fn measure_is_valid(module_env: &ModuleEnv, atom: &Atom) -> Result<(), String> {
+    // A missing `decreases` clause is the NeedsDecreases case, not an
+    // unsupported shape: there is no measure to validate. Only the content
+    // of a present clause can make the shape unsupported.
+    if atom.decreases.is_none() {
+        return Ok(());
+    }
     let measures = measure_components(atom.decreases.as_deref().unwrap_or(""));
     let params: HashSet<&str> = atom.params.iter().map(|p| p.name.as_str()).collect();
     let array_params: HashSet<&str> = atom
@@ -1018,15 +1024,23 @@ pub fn recursive_scc(module_env: &ModuleEnv, atom_name: &str) -> Option<Recursiv
         .cloned()
         .collect();
     missing.sort();
-    let eligibility = if !missing.is_empty() {
+    // Unsupported shapes dominate missing measures: an SCC member whose
+    // shape cannot participate in congruent recursion at all must not be
+    // reported as merely lacking `decreases` — adding a measure would not
+    // make it verifiable, and the fail-closed soundness gate for missing
+    // measures must not reject recursion the congruent machinery could
+    // never handle anyway.
+    let unsupported_reason = scc.iter().find_map(|m| {
+        let atom = module_env.get_atom(m)?;
+        member_unsupported_reason(module_env, atom)
+    });
+    let eligibility = if let Some(reason) = unsupported_reason {
+        RecursiveSccEligibility::Unsupported(reason)
+    } else if !missing.is_empty() {
         RecursiveSccEligibility::NeedsDecreases(missing)
     } else {
-        let reason = scc.iter().find_map(|m| {
-            let atom = module_env.get_atom(m)?;
-            member_unsupported_reason(module_env, atom)
-        });
-        match reason {
-            None => {
+        {
+            {
                 let arities: Vec<(String, usize)> = scc
                     .iter()
                     .filter_map(|member| {
@@ -1054,7 +1068,6 @@ pub fn recursive_scc(module_env: &ModuleEnv, atom_name: &str) -> Option<Recursiv
                     RecursiveSccEligibility::Eligible
                 }
             }
-            Some(reason) => RecursiveSccEligibility::Unsupported(reason),
         }
     };
     Some(RecursiveScc {
