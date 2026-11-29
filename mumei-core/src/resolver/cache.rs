@@ -98,6 +98,9 @@ use std::path::Path;
 /// the callee's `ensures` instead of havocing it.
 /// Version 47 retries Z3 `unknown` checks with a bounded `smt` tactic, which
 /// can turn inconclusive verdicts into proved results and affect spec-health diagnostics.
+/// Version 48 applies the nlsat-first solver parameters to spec validation of
+/// bounded low-degree nonlinear atoms; spec-validation contradictions fail verification,
+/// so solver tuning there can change verdicts.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -105,7 +108,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 47;
+pub const VERIFIER_POLICY_VERSION: u32 = 48;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3390,7 +3393,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "76eff8aa90347747aa164ab80bff67f2e78c299fa46cf291c3644e7df5e8da3b"
+            "be114503c38e0f86be7a787727a2bce304625737458529088f3378f832d272e2"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3403,7 +3406,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_47() {
+    fn effect_free_proof_hash_matches_policy_version_48() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3412,7 +3415,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "1e7eebc36d2ee7f20dfb09a560961ac1683e07855ceb4614f2b92c153252231a"
+            "42b2793016510a0eb59cf893abee9fc0c0515920de670f24242318e56cd18a3a"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
