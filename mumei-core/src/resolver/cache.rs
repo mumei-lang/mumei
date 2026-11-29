@@ -109,6 +109,9 @@ use std::path::Path;
 /// Version 52 adds the compile-time workspace `std/` as a final import fallback
 /// (#1552), making prelude loading cwd-independent and changing hashes/verdicts
 /// for invocations that previously did not load the prelude.
+/// Version 53 guards loop-exit facts with the active path condition and gives
+/// each task group fresh solver symbols, preventing branch facts from leaking
+/// across sibling branches.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -116,7 +119,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 52;
+pub const VERIFIER_POLICY_VERSION: u32 = 53;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3401,7 +3404,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "ae5ef0dc31b758e8bd5c0ce1d3c4a14afd321416356f5cfc125b1ac8ac8a27e9"
+            "8b63cd50fc7fa24ec44e321a41ce3104f3bfadcd9bb9eb27eab7f6ce2d71ff84"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3414,7 +3417,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_52() {
+    fn effect_free_proof_hash_matches_policy_version_53() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3423,7 +3426,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "4e956bb7e652c9539d969ccb846d2856eb6af92da4eadfbdd87d4165b561cb72"
+            "80d812b2ff06b5e3802af898dfc7b785eba8a89836b573708caaa23902258ca7"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

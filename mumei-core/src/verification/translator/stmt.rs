@@ -3045,7 +3045,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("While condition must be boolean"))?
                     .not();
                 rebind_deferred_obligations(vc, marks, &inv_post);
-                solver.assert(&Bool::and(ctx, &[&inv_post, &c_not_post]));
+                let path_cond = vc.path_cond_conj();
+                solver.assert(&path_cond.implies(&Bool::and(ctx, &[&inv_post, &c_not_post])));
                 post_env.extend(loop_shared_markers);
                 *env = post_env;
                 return Ok(Bool::and(ctx, &[&inv_post, &c_not_post]).into());
@@ -3179,12 +3180,17 @@ pub(crate) fn stmt_to_z3<'a>(
             join_semantics,
             ..
         } => {
+            static TASK_GROUP_COUNTER: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let task_group_uid =
+                TASK_GROUP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let task_group_id = format!("__task_group_{task_group_uid}");
             let mut child_results = Vec::new();
             let mut child_done_vars = Vec::new();
             let mut child_cancelled_vars = Vec::new();
             let mut child_resource_released_vars = Vec::new();
             for (i, child) in children.iter().enumerate() {
-                let child_id = format!("__task_group_child_{}", i);
+                let child_id = format!("{task_group_id}_child_{i}");
                 let child_alive = Bool::new_const(ctx, format!("{}_alive", child_id).as_str());
                 env.insert(format!("{}_alive", child_id), child_alive.clone().into());
                 let result = stmt_to_z3(vc, child, env, solver_opt)?;
@@ -3215,7 +3221,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     }
                 }
             }
-            let parent_done = Bool::new_const(ctx, "__task_group_parent_done");
+            let parent_done_name = format!("{task_group_id}_parent_done");
+            let parent_done = Bool::new_const(ctx, parent_done_name.as_str());
             if let Some(solver) = solver_opt {
                 // Structured concurrency: the group only completes once every
                 // child released the resources it acquired — whether the child
@@ -3244,7 +3251,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     }
                 }
                 JoinSemantics::Any => {
-                    let any_result = Int::new_const(ctx, "__task_group_any_result");
+                    let any_result_name = format!("{task_group_id}_any_result");
+                    let any_result = Int::new_const(ctx, any_result_name.as_str());
                     if let Some(solver) = solver_opt {
                         if child_done_vars.is_empty() {
                             solver.assert(&parent_done.not());
