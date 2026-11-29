@@ -41,7 +41,7 @@ machine-code translation validation (machine-TV) の信頼性を、リフター�
 
 1. ~~jcc/setcc消費側の意味論証明~~ — setcc側は完了(19 chain proofs、cmp 12条件+test 4条件、byte-write意味論込み)。jcc制御フロー側は同じ`condition_for_flags`を共有するが、path-sensitive証明基盤が必要で将来課題として残る
 2. immediate form・memory operand formへの拡張
-3. evidence layer narrow residue threading(Wave 3記録のまま未着手)
+3. ~~evidence layer narrow residue threading~~ — 完了（verify-bundle の evidence 層を LLVM の同一スナップショットへ接続）
 
 ## 運用教訓
 
