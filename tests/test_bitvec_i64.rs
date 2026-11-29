@@ -214,9 +214,9 @@ fn stdlib_bitwise_atoms_verify_with_real_bit_semantics() {
 }
 
 /// A bitwise operator that only appears in a loop invariant still selects the
-/// bit-vector encoding for the atom.
+/// bit-vector encoding for the atom, and an unknown preservation check fails closed.
 #[test]
-fn bitwise_in_invariant_selects_bitvector_encoding() {
+fn bitwise_in_invariant_selects_bitvector_encoding_fails_closed_on_unknown() {
     let dir = temp_dir("invariant");
     let source = "atom masked_loop(n: i64) -> i64\n\
         requires: n >= 0 && n < 8;\n\
@@ -233,9 +233,19 @@ fn bitwise_in_invariant_selects_bitvector_encoding() {
         };\n";
     let fixture = write_fixture(&dir, "invariant.mm", source);
 
-    assert_verified(
-        &run_verify(&fixture, &dir, &[]),
-        "atom whose only bitwise operation is in a loop invariant",
+    let output = run_verify(&fixture, &dir, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "expected unknown invariant preservation to fail closed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        stderr
+    );
+    assert!(
+        stderr.contains("could not be proven: solver returned unknown"),
+        "expected an inconclusive invariant diagnostic\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        stderr
     );
 
     std::fs::remove_dir_all(dir).ok();

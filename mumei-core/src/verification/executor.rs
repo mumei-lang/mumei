@@ -1745,6 +1745,8 @@ fn verify_inner_impl(
     let profiler_cell = std::cell::RefCell::new(IncrementalProfiler::new(&solver, &ctx));
     let mut vc = VCtx {
         ctx: &ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: effective_timeout,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: Some(&linearity_ctx_cell),

@@ -45,6 +45,8 @@ pub(crate) fn verify_atom_invariant(
 
     let vc = VCtx {
         ctx: &ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: 5_000,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: None,

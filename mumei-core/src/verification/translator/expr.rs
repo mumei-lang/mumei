@@ -2124,10 +2124,10 @@ fn bv_binary_op<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&rb._eq(&zero));
-                let divides_by_zero =
-                    crate::verification::phase_artifacts::check(solver) == SatResult::Sat;
+                let check =
+                    super::context::check_body_obligation(vc, solver, "Potential division by zero");
                 solver.pop(1);
-                if divides_by_zero {
+                if check? == SatResult::Sat {
                     return Err(MumeiError::verification(
                         "Potential division by zero.".to_string(),
                     )
@@ -2146,10 +2146,13 @@ fn bv_binary_op<'a>(
                         solver.assert(cond);
                     }
                     solver.assert(&Bool::and(ctx, &[&lb._eq(&min), &rb._eq(&minus_one)]));
-                    let overflows =
-                        crate::verification::phase_artifacts::check(solver) == SatResult::Sat;
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Division may overflow (i64::MIN / -1)",
+                    );
                     solver.pop(1);
-                    if overflows {
+                    if check? == SatResult::Sat {
                         return Err(MumeiError::verification(
                             "Division may overflow (i64::MIN / -1).".to_string(),
                         )
@@ -3763,16 +3766,17 @@ pub(crate) fn bind_struct_array_element<'a>(
             solver.assert(cond);
         }
         solver.assert(&safe.not());
-        if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-            solver.pop(1);
-            return Err(MumeiError::verification(format!(
-                "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
-                array_name, array_name
-            ))
-            .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
-            .with_verdict(crate::verification::VerdictKind::Rejected));
-        }
+        let message = format!(
+            "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
+            array_name, array_name
+        );
+        let check = super::context::check_body_obligation(vc, solver, &message);
         solver.pop(1);
+        if check? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
+                .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
     }
     let handle = super::fresh_struct_handle(vc.ctx, &element_type);
     let handle_name = handle.decl().name();
@@ -3833,16 +3837,17 @@ fn read_struct_array_field<'a>(
             solver.assert(cond);
         }
         solver.assert(&safe.not());
-        if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-            solver.pop(1);
-            return Err(MumeiError::verification(format!(
-                "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
-                array_name, array_name
-            ))
-            .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
-            .with_verdict(crate::verification::VerdictKind::Rejected));
-        }
+        let message = format!(
+            "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
+            array_name, array_name
+        );
+        let check = super::context::check_body_obligation(vc, solver, &message);
         solver.pop(1);
+        if check? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
+                .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
     }
     let leaf_array =
         super::z3_types::struct_array_leaf_array(vc, array_name, &path, &leaf_type, env);
@@ -5414,18 +5419,19 @@ pub(crate) fn expr_to_z3<'a>(
                                                                 solver.assert(cond);
                                                             }
                                                             solver.assert(&constraint_bool.not());
-                                                            if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
+                                                            let message = format!(
+                                                                "Call to '{}': trait method parameter constraint '{}' not satisfied for argument {}",
+                                                                name, constraint, i
+                                                            );
+                                                            let check = super::context::check_body_obligation(vc, solver, &message);
                                                             solver.pop(1);
-                                                            return Err(MumeiError::verification(
-                                                                format!(
-                                                                    "Call to '{}': trait method parameter constraint '{}' not satisfied for argument {}",
-                                                                    name, constraint, i
-                                                                )
-                                                            ).with_help(
-                                                                "トレイトメソッドのパラメータ制約が満たされていません。引数の値を確認してください"
-                                                            ).with_verdict(crate::verification::VerdictKind::Rejected));
-                                                        }
-                                                            solver.pop(1);
+                                                            if check? == SatResult::Sat {
+                                                                return Err(MumeiError::verification(message)
+                                                                    .with_help(
+                                                                        "トレイトメソッドのパラメータ制約が満たされていません。引数の値を確認してください"
+                                                                    )
+                                                                    .with_verdict(crate::verification::VerdictKind::Rejected));
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -6449,18 +6455,19 @@ pub(crate) fn expr_to_z3<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&safe.not());
-                if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                    solver.pop(1);
-                    return Err(MumeiError::verification(format!(
-                        "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
-                        name, name
-                    ))
-                    .with_help(
-                        "requires にインデックスの範囲制約 (0 <= idx < len) を追加してください",
-                    )
-                    .with_verdict(crate::verification::VerdictKind::Rejected));
-                }
+                let message = format!(
+                    "Potential Out-of-Bounds on '{}' (index may be < 0 or >= len_{})",
+                    name, name
+                );
+                let check = super::context::check_body_obligation(vc, solver, &message);
                 solver.pop(1);
+                if check? == SatResult::Sat {
+                    return Err(MumeiError::verification(message)
+                        .with_help(
+                            "requires にインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                        )
+                        .with_verdict(crate::verification::VerdictKind::Rejected));
+                }
             }
             let selected = array.select(&idx);
             if let Some(solver) = solver_opt {
@@ -6815,8 +6822,12 @@ pub(crate) fn expr_to_z3<'a>(
                                 solver.assert(cond);
                             }
                             solver.assert(&ri._eq(&Int::from_i64(ctx, 0)));
-                            if crate::verification::phase_artifacts::check(solver) == SatResult::Sat
-                            {
+                            let check = super::context::check_body_obligation(
+                                vc,
+                                solver,
+                                "Potential division by zero",
+                            );
+                            if matches!(&check, Ok(SatResult::Sat)) {
                                 let (ce_hint, div_feedback, raised_counterexample) =
                                     if let Some(model) = solver.get_model() {
                                         let dividend = model.eval(&li, true);
@@ -6887,6 +6898,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 .with_verdict(crate::verification::VerdictKind::Rejected));
                             }
                             solver.pop(1);
+                            check?;
                         } else {
                             vc.div_zero_obligations
                                 .borrow_mut()

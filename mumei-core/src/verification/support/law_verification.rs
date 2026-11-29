@@ -330,6 +330,8 @@ pub fn verify_impl_with_options(
         // シンボリック変数で law を検証
         let vc = VCtx {
             ctx: &ctx,
+            #[cfg(not(test))]
+            solver_timeout_ms: 5_000,
             module_env,
             current_atom: None,
             linearity_ctx: None,

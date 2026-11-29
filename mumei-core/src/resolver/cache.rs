@@ -105,6 +105,7 @@ use std::path::Path;
 /// Version 50 lowers bounded `sum`/`count` to Z3 recursive functions (Int
 /// encoding only); clauses that were unverifiable as `Unknown function` may
 /// now verify or fail.
+/// Version 51 fails closed when a body obligation (loop invariant, termination, bounds) check returns unknown, instead of treating it as proven.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -112,7 +113,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 50;
+pub const VERIFIER_POLICY_VERSION: u32 = 51;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3397,7 +3398,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "a189290f90523d4fe89123e93a9df20527588627f7141cd7580744c8cdb81e1f"
+            "c846e223fa517a101e4a4a12becb2d6398b5a05595b1ee0e053c70bf1a998253"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3410,7 +3411,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_50() {
+    fn effect_free_proof_hash_matches_policy_version_51() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3419,7 +3420,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "e51acf477baed9209836af96c480e85a69f7865df1813e9923acc26ba831665f"
+            "4d565b57a2d81eae4c7f30ed88eb4a32da8fb9177d8ee95816a029d4b598fa34"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

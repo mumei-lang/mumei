@@ -2633,18 +2633,29 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&safe.not());
-                if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                    solver.pop(1);
-                    return Err(MumeiError::verification(format!(
-                        "Potential Out-of-Bounds store on '{}' (index may be < 0 or >= len_{})",
-                        array, array
-                    ))
-                    .with_help(
-                        "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
-                    )
-                    .with_verdict(crate::verification::VerdictKind::Rejected));
+                let message = format!(
+                    "Potential Out-of-Bounds store on '{}' (index may be < 0 or >= len_{})",
+                    array, array
+                );
+                let check = super::context::check_body_obligation(vc, solver, &message);
+                match check {
+                    Ok(SatResult::Sat) => {
+                        solver.pop(1);
+                        return Err(MumeiError::verification(message)
+                            .with_help(
+                                "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                            )
+                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                    }
+                    Ok(SatResult::Unsat) => solver.pop(1),
+                    Ok(SatResult::Unknown) => {
+                        unreachable!("unknown body obligations return an inconclusive error")
+                    }
+                    Err(error) => {
+                        solver.pop(1);
+                        return Err(error);
+                    }
                 }
-                solver.pop(1);
             }
 
             if field_path.is_none() {
@@ -2857,12 +2868,13 @@ pub(crate) fn stmt_to_z3<'a>(
                 let path_cond = vc.path_cond_conj();
                 solver.push();
                 solver.assert(&Bool::and(ctx, &[&path_cond, &inv.not()]));
-                if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                    solver.pop(1);
+                let check =
+                    super::context::check_body_obligation(vc, solver, "Invariant fails initially");
+                solver.pop(1);
+                if check? == SatResult::Sat {
                     return Err(MumeiError::verification("Invariant fails initially")
                         .with_verdict(crate::verification::VerdictKind::Rejected));
                 }
-                solver.pop(1);
 
                 // Inductive step — on a havoced env: the invariant must be
                 // preserved from ANY state satisfying it, not just the concrete
@@ -2897,12 +2909,16 @@ pub(crate) fn stmt_to_z3<'a>(
                     .as_bool()
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     solver.assert(&inv_after.not());
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                        solver.pop(1);
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Invariant not preserved",
+                    );
+                    solver.pop(1);
+                    if check? == SatResult::Sat {
                         return Err(MumeiError::verification("Invariant not preserved")
                             .with_verdict(crate::verification::VerdictKind::Rejected));
                     }
-                    solver.pop(1);
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot;
                     *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
@@ -2943,7 +2959,12 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     solver.assert(&v_before.lt(&Int::from_i64(ctx, 0)));
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Termination check failed: decreases expression may be negative",
+                    );
+                    if matches!(&check, Ok(SatResult::Sat)) {
                         solver.pop(1);
                         *env = env_snapshot;
                         *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
@@ -2955,6 +2976,13 @@ pub(crate) fn stmt_to_z3<'a>(
                         .with_verdict(crate::verification::VerdictKind::Rejected));
                     }
                     solver.pop(1);
+                    if let Err(error) = check {
+                        *env = env_snapshot;
+                        *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
+                        *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
+                        *vc.local_lambdas.borrow_mut() = lambdas_snapshot.clone();
+                        return Err(error);
+                    }
                     solver.push();
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
@@ -2968,7 +2996,12 @@ pub(crate) fn stmt_to_z3<'a>(
                             "decreases expression must be integer",
                         ))?;
                     solver.assert(&v_after.ge(&v_before));
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Termination check failed: decreases expression does not strictly decrease",
+                    );
+                    if matches!(&check, Ok(SatResult::Sat)) {
                         solver.pop(1);
                         *env = env_snapshot;
                         *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
@@ -2980,6 +3013,13 @@ pub(crate) fn stmt_to_z3<'a>(
                         .with_verdict(crate::verification::VerdictKind::Rejected));
                     }
                     solver.pop(1);
+                    if let Err(error) = check {
+                        *env = env_snapshot;
+                        *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
+                        *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
+                        *vc.local_lambdas.borrow_mut() = lambdas_snapshot.clone();
+                        return Err(error);
+                    }
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
                     *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
