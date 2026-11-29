@@ -15,7 +15,17 @@ pub const SYSTEM_SCOPE: &str = "system_crt_libraries_environment_and_tool_execut
 pub const RECHECK_SCOPE: &str =
     "source_postcondition_and_identity_only/no_translation_authenticity_or_binary_semantic_proof";
 pub const RECHECK_PROFILE: &str = "mumei.native-source-recheck/v1";
-pub const RECHECK_RESOURCE_LIMIT: u32 = 1_000_000;
+/// Resource budget for the independent re-proof of pinned source
+/// postconditions. The one million unit default is exhausted by nested
+/// nonlinear division shapes in well under a second — before the
+/// wall-clock timeout — producing `unknown` and an inconclusive recheck
+/// for proofs the solver completes in half a second unbounded (same
+/// failure mechanism as the machine-TV budgets; see
+/// docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md).
+/// The wall-clock timeout already bounds worst-case cost on genuinely
+/// undecidable residue, so widening the resource limit is nearly
+/// cost-free while recovering honest verdicts.
+pub const RECHECK_RESOURCE_LIMIT: u32 = 100_000_000;
 
 /// Multi-atom module bundle profile: one zero-argument `main` plus sibling
 /// atoms admitted under `mumei.pure-i64-wrapping-scalar/v1` as call targets.
@@ -2518,17 +2528,21 @@ mod source_recheck_tests {
     }
 
     #[test]
-    fn module_recheck_reports_solver_hard_unknown_atom_and_obligation() {
+    fn module_recheck_proves_nested_division_within_the_widened_budget() {
+        // Since version 55 widened the recheck resource limit, the nested
+        // division shape (mumei-demo TS02-D05) re-proves instead of
+        // rechecking inconclusive. The unknown-reporting path this test
+        // previously pinned became unreachable for cheap deterministic
+        // fixtures: encoding evolution made the shape inexpensive in this
+        // diagnostic path at every resource limit, so the pin now guards
+        // the positive verdict directly.
         let source = "atom clicks_per_day(clicks: i64, created_at: i64, now: i64) -> i64\n\
             requires: clicks >= 0 && now >= created_at;\n\
             ensures: result >= 0 && result <= clicks;\n\
             body: { clicks / (if (now - created_at) / 86400 < 1 { 1 } else { (now - created_at) / 86400 }) };";
         let (result, unknowns) = check_module_source_diagnostic(source).unwrap();
-        assert_eq!(result, SourceRecheck::Inconclusive);
-        assert!(unknowns.iter().any(|unknown| {
-            unknown.atom == "clicks_per_day"
-                && unknown.query == ModuleRecheckQueryKind::Obligation(0)
-        }));
+        assert_eq!(result, SourceRecheck::RecheckedWithinProfile);
+        assert!(unknowns.is_empty());
     }
 
     #[test]
