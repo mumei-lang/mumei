@@ -404,9 +404,9 @@ fn emit_raw(e: &Expr, vars: &ContractVars, t: HostTarget) -> Option<String> {
                     "false".into()
                 }
             }
-            // A bare `forall`/`exists` identifier or a parser-internal marker
-            // variable (recovery placeholder) is never translatable.
-            "forall" | "exists" => return None,
+            // A bare binder identifier or a parser-internal marker variable
+            // (recovery placeholder) is never translatable.
+            "forall" | "exists" | "sum" | "count" => return None,
             _ if name.starts_with("__mumei_") => return None,
             _ => {
                 // `::`-qualified names are mumei module paths, not host
@@ -643,6 +643,9 @@ fn emits_bool(e: &Expr, vars: &ContractVars) -> bool {
 }
 
 fn emit_call(name: &str, args: &[Expr], vars: &ContractVars, t: HostTarget) -> Option<String> {
+    if matches!(name, "sum" | "count") {
+        return None;
+    }
     // Quantifiers that stayed inside an expression (under `||`, `!`, `=>`, an
     // `if`, a `match`, or inside an `ensures`) reach us as `forall(v, s, e, c)`
     // calls. The verifier's range is `[s, e)` which matches `range`/`..`.

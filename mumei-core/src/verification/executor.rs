@@ -1778,6 +1778,7 @@ fn verify_inner_impl(
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
         instantiation_params: std::cell::RefCell::new(Vec::new()),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global,
@@ -2607,8 +2608,11 @@ fn verify_inner_impl(
                     }
                 }
             }
+            let is_unverifiable = is_unverifiable_error_message(&err_str);
             // Determine failure type: division-by-zero and budget exceeded get their own categories
-            let body_failure_type = if err_str.contains("division by zero") {
+            let body_failure_type = if is_unverifiable {
+                "unverifiable"
+            } else if err_str.contains("division by zero") {
                 FAILURE_DIVISION_BY_ZERO
             } else if err_str.contains("Termination measure violation") {
                 FAILURE_TERMINATION_MEASURE_VIOLATED
@@ -2625,16 +2629,24 @@ fn verify_inner_impl(
                 None
             };
             let constraint_mappings = build_constraint_mappings_for_atom(atom, module_env);
-            let semantic_fb = build_semantic_feedback(
-                &constraint_mappings,
-                counterexample.as_ref(),
-                atom,
-                body_failure_type,
-                None,
-            );
+            let semantic_fb = if is_unverifiable {
+                None
+            } else {
+                build_semantic_feedback(
+                    &constraint_mappings,
+                    counterexample.as_ref(),
+                    atom,
+                    body_failure_type,
+                    None,
+                )
+            };
             save_visualizer_report(
                 output_dir,
-                "failed",
+                if is_unverifiable {
+                    "unverifiable"
+                } else {
+                    "failed"
+                },
                 &atom.name,
                 "N/A",
                 "N/A",

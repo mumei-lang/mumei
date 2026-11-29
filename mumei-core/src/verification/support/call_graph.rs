@@ -78,6 +78,7 @@ pub(crate) fn verify_atom_invariant(
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
         instantiation_params: std::cell::RefCell::new(Vec::new()),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
 
