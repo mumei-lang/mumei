@@ -58,17 +58,32 @@ design adds three pieces, all quantifier-free:
    `array_base_i + 8·k` for a compile-time-known `k` — no symbolic
    addressing ever enters the comparison.
 
-2. **Cell congruence.** For each constant index `k` the body reads, the
-   comparison asserts
+2. **Cell congruence.** For each constant index `k` the machine side
+   actually reads, the comparison asserts
    `input_memory.select(array_base_i + 8·k) == array_i.select(k)`.
-   Finite, quantifier-free, and exact: machine reads at other cells are
-   impossible (any other addressing form is outside the lifter profile
-   and fails closed), and IR reads outside the constant set make the
-   function unliftable rather than silently unbound (see fail-closed
-   analysis below). The set of indices is collected from the source
-   model's array reads; if the IR encoder produces a read whose index
-   is not a literal constant, admission rejects — that is the
-   constant-index enforcement point.
+   The index set is collected **on the lifter side**: every input-memory
+   load the lifter performs records its displacement, and every read
+   whose base is the array-parameter register (or a value copied from
+   it — copies propagate the same symbolic term, so the address is
+   syntactically `array_base_i + 8·k`) contributes its `k`. This is the
+   sound collection point in both directions:
+
+   - machine reads at non-array cells are impossible in the admitted
+     subset (any other addressing form is outside the lifter profile),
+     so every machine-read array cell is congruent-bound;
+   - IR reads at cells the machine never reads need no binding: if the
+     IR return depends on such a cell the equality query itself produces
+     a counterexample (`Different` — the safe direction), and if it does
+     not, the cell is irrelevant to the comparison;
+   - IR reads at symbolic indices degrade the same safe way rather than
+     being silently unbound. Constant-index enforcement is therefore not
+     a soundness obligation of admission; it is what makes the
+     comparison *useful*, and the pin fixtures verify it.
+
+   The congruence does not restrict the input space: both arrays are
+   free constants, the constraints only tie the shared cells together —
+   which is exactly what "both sides evaluate the same input" means for
+   memory-shaped inputs.
 
 3. **No length reasoning.** The comparison never reasons about array
    length: both sides read the same logical cell or the function is not
@@ -139,8 +154,8 @@ enforced by the exact-tuple stability pins downstream in mumei-demo.
 
 ## Implementation outline (separate PR, one concern per PR)
 
-1. Collect constant read indices per array parameter from the source
-   model; reject non-constant or write uses at admission.
+1. Record input-memory read displacements per base term in the lifter;
+   collect the congruence index set at comparison time.
 2. Extend `ir_object_signature_liftable` / `supports_signature`: admit
    exactly-one-array-parameter signatures inside the subset.
 3. Seed the array base register with a shared symbolic constant in the
