@@ -955,8 +955,8 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     };
     layers.push(("source", source_status));
 
-    // The LLVM and artifact layers share one once-read snapshot: loading
-    // twice would reopen the mid-command substitution residue this
+    // The LLVM, artifact and evidence layers share one once-read snapshot:
+    // loading twice would reopen the mid-command substitution residue this
     // composition exists to close.
     let llvm_loaded = recheck_llvm_loaded(&bundle, &source, &manifest.expected_build_id);
     let llvm_status = match &llvm_loaded {
@@ -968,6 +968,25 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
         Err(_) => LayerStatus::Failed,
     };
     layers.push(("llvm", llvm_status));
+
+    let (evidence_status, evidence_bytes) = match &manifest.evidence {
+        None => {
+            checks_not_performed.push("evidence_acceptance");
+            (LayerStatus::NotChecked, None)
+        }
+        Some(path) => match read_regular(&base.join(path), MAX_EVIDENCE_BYTES) {
+            Ok(bytes) => {
+                let status = match &llvm_loaded {
+                    Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
+                        .map(outcome_layer_status)
+                        .unwrap_or(LayerStatus::Failed),
+                    Err(_) => LayerStatus::Failed,
+                };
+                (status, Some(bytes))
+            }
+            Err(_) => (LayerStatus::Failed, None),
+        },
+    };
 
     let artifact_status = match llvm_loaded {
         Ok((result, loaded, family)) => {
@@ -984,24 +1003,6 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     };
     layers.push(("artifact", artifact_status));
 
-    let evidence_status = match &manifest.evidence {
-        None => {
-            checks_not_performed.push("evidence_acceptance");
-            LayerStatus::NotChecked
-        }
-        Some(path) => {
-            let evidence_path = base.join(path);
-            match recheck_evidence(
-                &bundle,
-                &source,
-                &evidence_path,
-                &manifest.expected_build_id,
-            ) {
-                Ok(outcome) => outcome_layer_status(outcome),
-                Err(_) => LayerStatus::Failed,
-            }
-        }
-    };
     layers.push(("evidence", evidence_status));
 
     let signature_status = match &manifest.signature {
@@ -1022,7 +1023,12 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
             let registry_sig_path = sig.registry_signature.as_ref().map(|p| base.join(p));
             let revocation_path = sig.revocation_list.as_ref().map(|p| base.join(p));
             let revocation_sig_path = sig.revocation_signature.as_ref().map(|p| base.join(p));
-            let subject_bytes = read_regular(&subject_path, MAX_EVIDENCE_BYTES)?;
+            let subject_is_evidence =
+                sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
+            let subject_bytes = match (subject_is_evidence, evidence_bytes) {
+                (true, Some(bytes)) => bytes,
+                _ => read_regular(&subject_path, MAX_EVIDENCE_BYTES)?,
+            };
             let fingerprint = sha256(&subject_bytes);
             let decoded_produced_at: Option<String> =
                 mumei_core::verification_evidence::decode(&subject_bytes)
@@ -3334,28 +3340,38 @@ fn recheck_evidence_bytes(
         return Err(BundleError("invalid expected build ID"));
     }
     let saved = evidence::decode(evidence_bytes)?;
-    compare_evidence(recheck_llvm(bundle, source, expected_id)?, &saved)
+    compare_evidence(&recheck_llvm(bundle, source, expected_id)?, &saved)
+}
+
+/// The evidence comparison over an LLVM result a caller already computed
+/// from its once-read bundle snapshot: the saved record is compared against
+/// that fresh result, never against a second load of the bundle.
+fn compare_evidence_bytes(
+    result: &LlvmRecheck,
+    evidence_bytes: &[u8],
+) -> Result<Outcome, BundleError> {
+    compare_evidence(result, &evidence::decode(evidence_bytes)?)
 }
 
 fn compare_evidence(
-    result: LlvmRecheck,
+    result: &LlvmRecheck,
     saved: &evidence::ConsumerEvidence,
 ) -> Result<Outcome, BundleError> {
     match (result, saved) {
         (LlvmRecheck::Rechecked(fresh), evidence::ConsumerEvidence::Single(saved))
-            if *fresh == **saved =>
+            if **fresh == **saved =>
         {
             Ok(Outcome::EquivalentWithinProfile)
         }
         (LlvmRecheck::ModuleRechecked(_, fresh), evidence::ConsumerEvidence::Module(saved))
-            if *fresh == *saved =>
+            if **fresh == *saved =>
         {
             Ok(Outcome::EquivalentWithinProfile)
         }
         (
             LlvmRecheck::MultifileRechecked(_, fresh),
             evidence::ConsumerEvidence::Multifile(saved),
-        ) if *fresh == *saved => Ok(Outcome::EquivalentWithinProfile),
+        ) if **fresh == *saved => Ok(Outcome::EquivalentWithinProfile),
         (LlvmRecheck::Rechecked(_), evidence::ConsumerEvidence::Single(_))
         | (LlvmRecheck::ModuleRechecked(..), evidence::ConsumerEvidence::Module(_))
         | (LlvmRecheck::MultifileRechecked(..), evidence::ConsumerEvidence::Multifile(_)) => Err(
@@ -9782,8 +9798,71 @@ entry:
             (LlvmRecheck::Different, Outcome::Different),
             (LlvmRecheck::Inconclusive, Outcome::Inconclusive),
         ] {
-            assert_eq!(compare_evidence(fresh, &saved).unwrap(), expected);
+            assert_eq!(compare_evidence(&fresh, &saved).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn evidence_comparison_uses_the_loaded_bundle_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        fs::write(
+            &source,
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
+        )
+        .unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+
+        let mut saved = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut saved,
+        )
+        .unwrap();
+        let (result, _loaded, _family) =
+            recheck_llvm_loaded(&bundle, &source, &expected_id).unwrap();
+
+        let foreign_source = dir.path().join("foreign.mm");
+        let foreign_bundle = dir.path().join("foreign-bundle");
+        fs::write(
+            &foreign_source,
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };",
+        )
+        .unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
+        fs::write(
+            bundle.join(BundleFile::LlvmIr.file_name()),
+            fs::read(foreign_bundle.join(BundleFile::LlvmIr.file_name())).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            compare_evidence_bytes(&result, &saved).unwrap(),
+            Outcome::EquivalentWithinProfile
+        );
+        assert!(!matches!(
+            recheck_evidence_bytes(&bundle, &source, &saved, &expected_id),
+            Ok(Outcome::EquivalentWithinProfile)
+        ));
+
+        let mut tampered: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        tampered["acceptance"] = serde_json::json!("tampered");
+        let tampered = serde_json::to_vec(&tampered).unwrap();
+        assert!(compare_evidence_bytes(&result, &tampered).is_err());
+
+        let mut other_family: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        other_family["schema_version"] =
+            serde_json::json!("mumei.native-module-consumer-evidence/v1");
+        let other_family = serde_json::to_vec(&other_family).unwrap();
+        assert_eq!(
+            compare_evidence_bytes(&result, &other_family)
+                .unwrap_err()
+                .0,
+            "saved native evidence belongs to the other bundle family"
+        );
     }
 
     #[test]

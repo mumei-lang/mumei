@@ -8764,6 +8764,29 @@ fn verify_bundle_cli(manifest: &Path) -> Output {
     ])
 }
 
+fn verify_bundle_layer_status<'a>(descriptor: &'a serde_json::Value, name: &str) -> &'a str {
+    descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == name)
+        .unwrap()["status"]
+        .as_str()
+        .unwrap()
+}
+
+fn write_verify_bundle_manifest(work: &Path, id: &str, fields: &str) -> std::path::PathBuf {
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"{fields}}}"#
+        ),
+    )
+    .unwrap();
+    manifest
+}
+
 #[test]
 fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
     let root = tempfile::tempdir().unwrap();
@@ -8806,6 +8829,236 @@ fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
     assert!(not_performed.contains(&"clock_authenticity"));
     assert!(not_performed.contains(&"evidence_acceptance"));
     assert!(not_performed.contains(&"producer_authenticity"));
+}
+
+#[test]
+fn verify_bundle_evidence_tracks_the_llvm_snapshot() {
+    const FOREIGN: &str = "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
+    let root = tempfile::tempdir().unwrap();
+    let foreign_work = subdir(root.path(), "foreign");
+    let (foreign_source, foreign_bundle, foreign_id) = build_source(&foreign_work, FOREIGN);
+    let foreign_evidence =
+        save_evidence(&foreign_work, &foreign_source, &foreign_bundle, &foreign_id);
+
+    let work = subdir(root.path(), "matching");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "passed"
+    );
+    assert!(!descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("evidence_acceptance")));
+    let replay = replay_command(&source, &bundle, &id, &evidence)
+        .output()
+        .unwrap();
+    assert_success(&replay);
+
+    let work = subdir(root.path(), "substituted-llvm");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    assert_success(
+        &replay_command(&source, &bundle, &id, &evidence)
+            .output()
+            .unwrap(),
+    );
+    fs::copy(
+        foreign_bundle.join(BundleFile::LlvmIr.file_name()),
+        bundle.join(BundleFile::LlvmIr.file_name()),
+    )
+    .unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "failed");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+    let replay = replay_command(&source, &bundle, &id, &evidence)
+        .output()
+        .unwrap();
+    assert!(!replay.status.success());
+
+    let work = subdir(root.path(), "substituted-object");
+    let (source, bundle, id) = build(&work);
+    let _evidence = save_evidence(&work, &source, &bundle, &id);
+    let object = bundle.join(BundleFile::Object.file_name());
+    let mut bytes = fs::read(&object).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(object, bytes).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "artifact"),
+        "failed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "substituted-record");
+    let (source, bundle, id) = build(&work);
+    let _evidence = save_evidence(&work, &source, &bundle, &id);
+    fs::copy(foreign_bundle.join(RECORD_FILE), bundle.join(RECORD_FILE)).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "foreign-evidence");
+    let (_source, _bundle, id) = build(&work);
+    fs::copy(foreign_evidence, work.join("evidence.json")).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "passed");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "artifact"),
+        "passed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "tampered-evidence");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&evidence).unwrap()).unwrap();
+    saved["acceptance"] = serde_json::json!("tampered");
+    fs::write(&evidence, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+}
+
+#[test]
+fn verify_bundle_reports_invalid_and_missing_evidence_in_its_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, contents) in [("invalid", Some(b"not json".as_slice())), ("missing", None)] {
+        let work = subdir(root.path(), name);
+        let (_source, _bundle, id) = build(&work);
+        if let Some(contents) = contents {
+            fs::write(work.join("evidence.json"), contents).unwrap();
+        }
+        let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+        let output = verify_bundle_cli(&manifest);
+        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(1));
+        let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(descriptor["verdict"], "rejected");
+        assert_eq!(
+            verify_bundle_layer_status(&descriptor, "evidence"),
+            "failed"
+        );
+    }
+}
+
+#[test]
+fn verify_bundle_signature_binds_the_default_evidence_subject() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let envelope = work.join("evidence.sig.json");
+    sign_record(&evidence, &key, "bundle-producer", &envelope);
+    let public_key = public_key_of(FAKE_KEY);
+    let default_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "evidence.sig.json", "producer_key": "{public_key}"}}"#
+    );
+    let default_manifest = write_verify_bundle_manifest(&work, &id, &default_fields);
+    let output = verify_bundle_cli(&default_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "passed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+
+    let explicit_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "evidence.sig.json", "producer_key": "{public_key}", "subject": "evidence.json"}}"#
+    );
+    let explicit_manifest = write_verify_bundle_manifest(&work, &id, &explicit_fields);
+    let output = verify_bundle_cli(&explicit_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+
+    let subject = work.join("subject.json");
+    fs::copy(&evidence, &subject).unwrap();
+    let subject_envelope = work.join("subject.sig.json");
+    sign_record(&subject, &key, "bundle-producer", &subject_envelope);
+    let independent_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "subject.sig.json", "producer_key": "{public_key}", "subject": "subject.json"}}"#
+    );
+    let independent_manifest = write_verify_bundle_manifest(&work, &id, &independent_fields);
+    let output = verify_bundle_cli(&independent_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+
+    write_verify_bundle_manifest(&work, &id, &default_fields);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&evidence).unwrap()).unwrap();
+    saved["acceptance"] = serde_json::json!("tampered");
+    fs::write(&evidence, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let output = verify_bundle_cli(&default_manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "failed"
+    );
 }
 
 #[test]

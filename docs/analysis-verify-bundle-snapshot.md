@@ -48,3 +48,17 @@ with the existing object-acceptance tests as regression pins.
 Worth doing as a hardening slice, not urgent: the exploitable residue is
 narrow (see above) and the composition already fails closed. Priority below
 the registry/rotation operational work.
+
+## Status
+
+PR #1525 threaded the once-read LLVM snapshot through the LLVM and artifact
+layers. The evidence layer now compares against that same snapshot, and the
+signature layer reuses the same evidence bytes when its subject is the
+evidence record.
+
+Remaining residue is narrower: the `source` layer still runs its own
+`recheck` load, although the LLVM layer re-runs the source recheck on the
+threaded snapshot, so a passed LLVM layer already implies the source
+postcondition held on that snapshot. A signature subject distinct from the
+evidence record and the trust inputs (registry, revocation list and envelope)
+are read independently. `source.mm` itself is read per layer.
