@@ -37,6 +37,18 @@ proved reference. jcc conditional branches share the same
 `condition_for_flags` formulation and stay excluded — path-sensitive proof
 infrastructure is future work.
 
+Immediate forms are proved for the ALU family with small-magnitude
+constants: `addq/addl/subq/subl` (positive, negative and large-positive
+immediates), `andq/orq/xorl`, `cmpq/cmpl`, `testq/testl`. The independent
+reference writes the immediate as a constant of the arithmetic value.
+**Known boundary exclusion**: the x86-64 encoding sign-extends imm32, but
+the lifter parses the immediate text as a full-width literal — for operands
+like `$0x80000000` the two disagree (positive vs. sign-extended negative).
+Compiler output in practice never emits such operands (negative values are
+written as negative decimals), so the proofs cover only immediates whose
+textual and encoded meaning agree; the boundary itself is excluded and
+recorded as a candidate narrow lifter divergence.
+
 For the logical forms the proved items are the destination result and the
 result-valued flag state; x86 clears CF/OF for logical forms but the lifter
 does not model flag clearing, so those bits are excluded rather than proved.
