@@ -1,0 +1,126 @@
+# Structural recursion over recursive ADTs: design for sound termination evidence
+
+Status: design proposal (docs-only PR). Context: issue #1522 follow-up, stage (3)
+of the fail-closed recursion plan. Related: PR #1543 (the `NeedsDecreases`
+soundness gate), PR #1545 (`verified_merge_sort` measure), issue #1544
+(cache invalidation).
+
+## Problem
+
+Recursive functions over algebraic data types — the canonical example is
+`list_len` recursing on the tail of a `Cons` cell — cannot participate in
+congruent recursive contracts today:
+
+1. Enum-typed parameters are an *unsupported shape* for the congruent
+   machinery (`member_unsupported_reason` covers the shapes it cannot
+   encode), so adding `decreases` does not make them eligible.
+2. Even if it did, there is no measure syntax over ADT structure a user
+   could write: the natural measure (the depth/size of the data) is not an
+   integer expression of the parameters.
+3. The #1543 gate deliberately does not fire for unsupported shapes, so
+   these atoms keep the legacy treatment. But review of that PR established
+   that the legacy path is not demonstrably circularity-free: the encoding
+   skips the callee-ensures assumption only while the callee's contract is
+   already being instantiated, which is not the case for a self-call inside
+   the atom's own body. Unsupported-shape recursion may therefore depend on
+   circular reasoning in exactly the same way; today's fixtures simply do
+   not exploit it.
+
+So the current state is a soundness debt with the worst of both worlds:
+recursion that is *actually* terminating by construction cannot be verified
+soundly, while its unsound verification continues to produce evidence.
+
+## Key observation
+
+Structural recursion on ADTs terminates by construction. Algebraic data
+type values are finite trees; a recursive call whose recursive argument is
+a strict substructure of the input value (e.g. `tail` obtained by matching
+`L::Cons(_, tail)`) cannot recurse infinitely, because each call descends
+to a strictly smaller finite tree. No numeric measure is needed: the
+well-foundedness comes from the data structure itself, as in Coq/Agda/Lean
+structural recursion.
+
+## Design options
+
+### Option A: substructure-based termination admission (recommended)
+
+Extend the recursion analysis to admit a cycle-internal call as terminating
+when **every** recursive call in the cycle passes, for at least one
+recursive-ADT parameter, an argument that is a *strict substructure* of the
+caller's corresponding parameter — where substructure is established
+syntactically through `match` bindings:
+
+- `tail` bound by matching `L::Cons(_, tail)` on parameter `l` is a strict
+  substructure of `l`.
+- Nested matches chain: a substructure of a substructure is still one.
+- Any other argument shape (the parameter itself, a reconstructed value, a
+  different variable) fails the check.
+
+Atoms admitted this way get congruent-style treatment: the callee contract
+may be assumed at the recursive call because termination no longer depends
+on a numeric measure — the induction hypothesis is justified by
+well-founded descent on the finite tree. The termination obligation per
+recursive call collapses to the syntactic substructure check, performed
+statically rather than in Z3.
+
+Soundness argument: the logic is exactly the justification structural
+recursion has in type theory; the only implementation risk is the
+substructure analysis being too loose, so the check must err on the side of
+rejection.
+
+Blast radius: recursive ADT atoms that do not fit the pattern (recursion on
+reconstructed values, multiple recursive calls combining results, any
+non-structural recursion) remain on the legacy path — which should then be
+re-evaluated honestly (see open question below).
+
+### Option B: user-written size measures
+
+Add a builtin `size(x)` measure function over ADT values so users can write
+`decreases: size(l)`. This keeps the existing numeric-measure machinery but
+requires encoding ADT sizes in Z3 — significant new encoding work, since
+the verifier currently has no depth/size model for enum values. It is more
+general (covers recursion that skips levels) but much costlier, and the
+common case is structural anyway.
+
+### Option C: fail closed on all non-congruent cycles
+
+The maximally honest near-term option: admit that unsupported-shape legacy
+recursion is unproven circular reasoning and reject it, accepting the
+feature regression for recursive ADTs (test fixtures like
+`test_recursive_adt_positive.mm` would fail) until Option A lands. Not
+recommended as the end state, but it is the correct posture if the legacy
+path cannot be bounded — see the open question.
+
+## Recommendation
+
+Adopt Option A as the design direction, implemented in stages:
+
+1. Substructure analysis pass over the atom body collecting, per recursive
+   call, whether a strict-substructure argument exists for some recursive
+   ADT parameter. Pure source analysis, no solver — mirrors how
+   `recursive_scc` already works.
+2. SCC eligibility gains a new variant (or the `Unsupported` reason is
+   refined) so that all-structural cycles become eligible for congruent
+   contracts without a numeric measure.
+3. Regression pins: `list_len`-style structural recursion verifies soundly;
+   recursion on reconstructed values (`L::Cons(x, tail)` passed instead of
+   `tail`) fails closed; the issue-#1522-style circular self-call over ADTs
+   (same-argument self-call) fails closed because the argument is not a
+   strict substructure.
+
+## Open question the implementation must settle
+
+Whether the legacy treatment for *remaining* non-structural recursive ADT
+cycles is circular in practice, and if so whether it must fail closed even
+before Option A lands. The review evidence on #1543 (the
+`recursive_instance` mechanism) strongly suggests circularity is possible
+for any non-congruent cycle regardless of shape. If confirmed, the correct
+sequencing is: land the gate extension first (fail closed on unsupported
+shapes too), then re-admit structural recursion through Option A — never
+leaving a window where circular reasoning produces verification evidence.
+
+## Provenance
+
+Written under the standing instruction to proceed with recommended
+decisions (「途中判断対応は全て推奨対応で進めてください」), as stage (3) of
+the parent-approved staged plan for issue #1522.
