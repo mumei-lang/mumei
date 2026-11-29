@@ -42,6 +42,14 @@ fn default_is_satisfiable() -> bool {
     true
 }
 
+fn new_spec_solver<'ctx>(ctx: &'ctx Context, nlsat_first: bool) -> Solver<'ctx> {
+    let solver = Solver::new(ctx);
+    if nlsat_first {
+        super::executor::configure_nlsat_first_params(ctx, &solver);
+    }
+    solver
+}
+
 impl SpecValidationResult {
     pub fn from_contradiction(atom: &Atom, contradiction: &SpecContradiction) -> Self {
         let trace_id = effective_trace_id(atom);
@@ -404,10 +412,13 @@ pub fn check_spec_satisfiability_with_timeout(
         bitvec_i64_global,
     )?;
 
+    let logic_fragment_tags = super::detect_logic_fragment_tags(atom, module_env);
+    let nlsat_first = super::fragment::is_nlsat_first_candidate(&logic_fragment_tags);
+
     let mut cfg = Config::new();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = super::Context::new(&cfg);
-    let solver = Solver::new(&ctx);
+    let solver = new_spec_solver(&ctx, nlsat_first);
     let vc = validation_ctx(
         &ctx,
         module_env,
@@ -442,10 +453,7 @@ pub fn check_spec_satisfiability_with_timeout(
         ));
     }
 
-    if super::detect_logic_fragment_tags(atom, module_env)
-        .iter()
-        .any(|tag| tag == "finite_field")
-    {
+    if logic_fragment_tags.iter().any(|tag| tag == "finite_field") {
         let trace_id = effective_trace_id(atom);
         let spec_metadata = effective_spec_metadata(atom);
         return Ok(SpecValidationResult {
@@ -476,7 +484,7 @@ pub fn check_spec_satisfiability_with_timeout(
     let ensure_clauses = split_top_level_conjunctions(&atom.ensures);
     let mut checked_ensures = 0usize;
     for (index, clause) in ensure_clauses.iter().enumerate() {
-        let local_solver = Solver::new(&ctx);
+        let local_solver = new_spec_solver(&ctx, nlsat_first);
         let mut local_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -522,7 +530,7 @@ pub fn check_spec_satisfiability_with_timeout(
     }
 
     if !ensure_clauses.is_empty() {
-        let combined_solver = Solver::new(&ctx);
+        let combined_solver = new_spec_solver(&ctx, nlsat_first);
         let mut combined_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &combined_solver, atom, module_env, &mut combined_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -584,7 +592,7 @@ pub fn check_spec_satisfiability_with_timeout(
             if left_index == right_index {
                 continue;
             }
-            let local_solver = Solver::new(&ctx);
+            let local_solver = new_spec_solver(&ctx, nlsat_first);
             let mut local_env = seed_env(&vc, atom);
             super::support::datatype::assert_enum_value_domains(&vc, &local_solver, &local_env);
             assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
@@ -1774,6 +1782,61 @@ atom passthrough_clean(x: i64) -> i64
             "expected the product non-negativity implication to be proved: {:?}",
             result.diagnostics
         );
+    }
+
+    #[test]
+    fn bounded_product_spec_validation_remains_satisfiable() {
+        let atom = parse_atom(
+            r#"
+atom bounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 100 && b >= 0 && b <= 100;
+  ensures: result >= 0;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let result = check_spec_satisfiability(&atom, &module_env).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.status, "satisfiable");
+    }
+
+    #[test]
+    fn bounded_nonlinear_contradictory_requires_are_rejected() {
+        let atom = parse_atom(
+            r#"
+atom impossible_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 10 && b >= 0 && b <= 10 && a * b > 100;
+  ensures: true;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "requires_unsat");
+    }
+
+    #[test]
+    fn unbounded_nonlinear_atom_does_not_select_nlsat_first_params() {
+        let atom = parse_atom(
+            r#"
+atom unbounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && b >= 0;
+  ensures: result == a * b;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+
+        assert!(tags.iter().any(|tag| tag == "nonlinear_arithmetic"));
+        assert!(!super::super::fragment::is_nlsat_first_candidate(&tags));
     }
 
     #[test]
