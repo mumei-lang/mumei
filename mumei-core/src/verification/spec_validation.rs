@@ -42,6 +42,14 @@ fn default_is_satisfiable() -> bool {
     true
 }
 
+fn new_spec_solver<'ctx>(ctx: &'ctx Context, nlsat_first: bool) -> Solver<'ctx> {
+    let solver = Solver::new(ctx);
+    if nlsat_first {
+        super::executor::configure_nlsat_first_params(ctx, &solver);
+    }
+    solver
+}
+
 impl SpecValidationResult {
     pub fn from_contradiction(atom: &Atom, contradiction: &SpecContradiction) -> Self {
         let trace_id = effective_trace_id(atom);
@@ -127,11 +135,42 @@ pub fn check_spec_satisfiability(
     check_spec_satisfiability_with_property_based(atom, module_env, None, false, false)
 }
 
-pub(crate) fn check_with_deadline(
-    solver: &Solver<'_>,
+/// Runs the original timed check and retries `unknown` only to prove `Unsat`.
+///
+/// A `Sat` result must come from the original solver so callers can read its
+/// model; a `Sat` retry has no model available on that solver.
+pub(crate) fn check_with_deadline<'ctx>(
+    solver: &Solver<'ctx>,
     ctx: &Context,
+    tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> SatResult {
+    let assertions = solver.get_assertions();
+    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    if result != SatResult::Unknown {
+        return result;
+    }
+
+    let retry_budget_ms =
+        crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
+    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+        ctx,
+        &assertions,
+        tracked,
+        retry_budget_ms,
+    );
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    accept_retry_result(result, retry_result)
+}
+
+fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
+    match (original, retry) {
+        (SatResult::Unknown, SatResult::Unsat) => SatResult::Unsat,
+        (original, _) => original,
+    }
+}
+
+fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -373,10 +412,13 @@ pub fn check_spec_satisfiability_with_timeout(
         bitvec_i64_global,
     )?;
 
+    let logic_fragment_tags = super::detect_logic_fragment_tags(atom, module_env);
+    let nlsat_first = super::fragment::is_nlsat_first_candidate(&logic_fragment_tags);
+
     let mut cfg = Config::new();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = super::Context::new(&cfg);
-    let solver = Solver::new(&ctx);
+    let solver = new_spec_solver(&ctx, nlsat_first);
     let vc = validation_ctx(
         &ctx,
         module_env,
@@ -399,7 +441,9 @@ pub fn check_spec_satisfiability_with_timeout(
             }
         };
 
-    if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+    if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+        == SatResult::Unsat
+    {
         return Err(SpecContradiction::new(
             &atom.name,
             "requires_unsat",
@@ -409,10 +453,7 @@ pub fn check_spec_satisfiability_with_timeout(
         ));
     }
 
-    if super::detect_logic_fragment_tags(atom, module_env)
-        .iter()
-        .any(|tag| tag == "finite_field")
-    {
+    if logic_fragment_tags.iter().any(|tag| tag == "finite_field") {
         let trace_id = effective_trace_id(atom);
         let spec_metadata = effective_spec_metadata(atom);
         return Ok(SpecValidationResult {
@@ -443,7 +484,7 @@ pub fn check_spec_satisfiability_with_timeout(
     let ensure_clauses = split_top_level_conjunctions(&atom.ensures);
     let mut checked_ensures = 0usize;
     for (index, clause) in ensure_clauses.iter().enumerate() {
-        let local_solver = Solver::new(&ctx);
+        let local_solver = new_spec_solver(&ctx, nlsat_first);
         let mut local_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -471,7 +512,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &local_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "ensures_unsat",
@@ -483,7 +530,7 @@ pub fn check_spec_satisfiability_with_timeout(
     }
 
     if !ensure_clauses.is_empty() {
-        let combined_solver = Solver::new(&ctx);
+        let combined_solver = new_spec_solver(&ctx, nlsat_first);
         let mut combined_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &combined_solver, atom, module_env, &mut combined_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -519,7 +566,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&combined_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &combined_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             let mut constraints = Vec::with_capacity(ensure_clauses.len() + 1);
             constraints.push(atom.requires.clone());
             constraints.extend(ensure_clauses.clone());
@@ -539,7 +592,7 @@ pub fn check_spec_satisfiability_with_timeout(
             if left_index == right_index {
                 continue;
             }
-            let local_solver = Solver::new(&ctx);
+            let local_solver = new_spec_solver(&ctx, nlsat_first);
             let mut local_env = seed_env(&vc, atom);
             super::support::datatype::assert_enum_value_domains(&vc, &local_solver, &local_env);
             assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
@@ -570,7 +623,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 continue;
             }
             implication_checks += 1;
-            if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+            if check_with_deadline(
+                &local_solver,
+                &ctx,
+                &vc.tracked_literals.borrow(),
+                timeout_ms,
+            ) == SatResult::Unsat
+            {
                 diagnostics.push(format!(
                     "ensures clause {} implies clause {} under requires",
                     left_index + 1,
@@ -694,6 +753,7 @@ pub(crate) fn validation_ctx<'a>(
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -1227,7 +1287,9 @@ fn check_standalone_refinements(
                 refined.span.clone(),
             )
         })?;
-        if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+            == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "refinement_unsat",
@@ -1699,6 +1761,107 @@ atom passthrough_clean(x: i64) -> i64
     }
 
     #[test]
+    fn bounded_nonnegative_product_proves_ensures_implication() {
+        let source = include_str!("../../../benchmarks/arithmetic/nonlinear_polynomial.mm");
+        let atom = crate::parser::parse_module(source)
+            .into_iter()
+            .find_map(|item| match item {
+                crate::parser::Item::Atom(atom) if atom.name == "product_of_nonnegatives" => {
+                    Some(atom)
+                }
+                _ => None,
+            })
+            .expect("benchmark should contain product_of_nonnegatives");
+
+        let result = check_spec_satisfiability(&atom, &ModuleEnv::new()).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.ensures_implication_checks, 2);
+        assert!(
+            result
+                .diagnostics
+                .contains(&"ensures clause 1 implies clause 2 under requires".to_string()),
+            "expected the product non-negativity implication to be proved: {:?}",
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn bounded_product_spec_validation_remains_satisfiable() {
+        let atom = parse_atom(
+            r#"
+atom bounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 100 && b >= 0 && b <= 100;
+  ensures: result >= 0;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let result = check_spec_satisfiability(&atom, &module_env).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.status, "satisfiable");
+    }
+
+    #[test]
+    fn bounded_nonlinear_contradictory_requires_are_rejected() {
+        let atom = parse_atom(
+            r#"
+atom impossible_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 10 && b >= 0 && b <= 10 && a * b > 100;
+  ensures: true;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "requires_unsat");
+    }
+
+    #[test]
+    fn unbounded_nonlinear_atom_does_not_select_nlsat_first_params() {
+        let atom = parse_atom(
+            r#"
+atom unbounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && b >= 0;
+  ensures: result == a * b;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+
+        assert!(tags.iter().any(|tag| tag == "nonlinear_arithmetic"));
+        assert!(!super::super::fragment::is_nlsat_first_candidate(&tags));
+    }
+
+    #[test]
+    fn retry_result_is_accepted_only_when_unknown_becomes_unsat() {
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unsat),
+            SatResult::Unsat
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Sat),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unknown),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Sat, SatResult::Unsat),
+            SatResult::Sat
+        );
+    }
+
+    #[test]
     fn interrupted_solver_context_remains_usable() {
         use z3::ast::Ast;
 
@@ -1724,7 +1887,7 @@ atom passthrough_clean(x: i64) -> i64
         solver.assert(&(&a * &b)._eq(&Int::from_i64(&ctx, 2_305_843_009_213_693_951)));
 
         assert_eq!(
-            check_with_deadline(&solver, &ctx, 1),
+            check_with_deadline(&solver, &ctx, &[], 1),
             SatResult::Unknown,
             "hard nonlinear check should be interrupted"
         );
@@ -1732,7 +1895,7 @@ atom passthrough_clean(x: i64) -> i64
         let recovery_solver = Solver::new(&ctx);
         recovery_solver.assert(&Int::from_i64(&ctx, 0)._eq(&Int::from_i64(&ctx, 1)));
         assert_eq!(
-            check_with_deadline(&recovery_solver, &ctx, 1000),
+            check_with_deadline(&recovery_solver, &ctx, &[], 1000),
             SatResult::Unsat,
             "the context should remain usable after an interrupt"
         );

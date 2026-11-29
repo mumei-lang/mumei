@@ -53,11 +53,13 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
 | `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
-| `mumei verify` | 38 | Z3 formal verification only (no codegen) |
+| `mumei verify` | 40 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
 | `mumei proof-store prune` | 3 | Remove old and/or invalid proof-store entries |
+| `mumei execution-log` | 0 | Inspect the append-only execution log (hash-chained verify history) |
+| `mumei execution-log verify-chain` | 2 | Recompute the hash chain and detect removal, rollback, or insertion |
 | `mumei check` | 0 | Parse + resolve + monomorphize only (no Z3, fast syntax check) |
 | `mumei erosion` | 2 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
@@ -1181,6 +1183,13 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | `--cross-spec-verify` | false | — | Enable cross-specification consistency verification across atoms and emit cross_spec.json with agent_artifact_mapping |
 | `--cross-spec-files <CROSS_SPEC_FILES>` | — | — | Additional .mm files to include in cross-specification verification; contract_consistency/global_invariant_conflicts/circular_dependencies map to mumei-agent missing_constraints/divergences/drift_issues |
 
+#### Output
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--enable-execution-log` | false | — | Enable the append-only execution log (default: enabled) |
+| `--disable-execution-log` | false | — | Disable the append-only execution log (default: enabled) |
+
 #### Property-based testing
 
 | Option | Default | Possible values | Description |
@@ -1270,6 +1279,32 @@ Usage: mumei proof-store prune [OPTIONS]
 | `--dir <DIR>` | — | — | — |
 | `--older-than-days <OLDER_THAN_DAYS>` | — | — | — |
 | `--invalid` | false | — | — |
+
+## `mumei execution-log`
+
+Inspect the append-only execution log (hash-chained verify history)
+
+Usage:
+
+```text
+Usage: mumei execution-log <COMMAND>
+```
+
+## `mumei execution-log verify-chain`
+
+Recompute the hash chain and detect removal, rollback, or insertion
+
+Usage:
+
+```text
+Usage: mumei execution-log verify-chain [OPTIONS]
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--log <LOG>` | — | — | Log file path (default: .mumei/execution-log.jsonl in the current directory) |
+| `--json` | false | — | — |
 
 ## `mumei check`
 

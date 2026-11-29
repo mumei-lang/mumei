@@ -356,6 +356,8 @@ pub(crate) fn cmd_verify_command(command: Command) {
         strict_imports,
         allow_lean_verified,
         proof_store,
+        enable_execution_log: _,
+        disable_execution_log,
         cross_spec_verify,
         cross_spec_files,
         enable_spurious_detection,
@@ -555,6 +557,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                     input: &file_str,
                     manifest_config: manifest_config.clone(),
                     proof_store,
+                    disable_execution_log,
                     task_id: task_id.as_deref(),
                     solver_timeout,
                     cache_scope: &cache_scope,
@@ -638,6 +641,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                 input: &input,
                 manifest_config: manifest_config.clone(),
                 proof_store,
+                disable_execution_log,
                 task_id: task_id.as_deref(),
                 solver_timeout,
                 cache_scope: &cache_scope,
@@ -779,6 +783,7 @@ pub(crate) struct VerifyOptions<'a> {
     pub(crate) input: &'a str,
     pub(crate) manifest_config: Option<(PathBuf, manifest::Manifest)>,
     pub(crate) proof_store: bool,
+    pub(crate) disable_execution_log: bool,
     pub(crate) task_id: Option<&'a str>,
     pub(crate) solver_timeout: Option<u64>,
     pub(crate) cache_scope: &'a str,
@@ -1773,6 +1778,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         input,
         manifest_config,
         proof_store: proof_store_flag,
+        disable_execution_log,
         task_id,
         solver_timeout,
         cache_scope,
@@ -1870,6 +1876,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             );
         }
     }
+    // Capture the input digest before verification starts: hashing the file
+    // after the pass would bind the verdict to whatever content an editor
+    // saved mid-run instead of the content that was actually verified.
+    let execution_log_input_digest = std::fs::read(input)
+        .ok()
+        .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
         match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
@@ -2659,6 +2671,25 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
         }
     }
+    // Phase A execution log (issue #1556): append one chain entry per
+    // completed verification pass, before the output branches diverge into
+    // early returns. Best-effort substrate — a log write failure must never
+    // fail or alter verification, so errors surface as a stderr note only.
+    // Input-error early exits do not reach this point (documented v1
+    // limitation).
+    if !disable_execution_log {
+        record_execution_log(
+            execution_log_input_digest.as_deref(),
+            outcome,
+            OutcomeCounts {
+                verified,
+                failed,
+                unverifiable,
+                skipped,
+                escalated,
+            },
+        );
+    }
     if json_output {
         let report_path = atom_report_dir.join("report.json");
         // When the module contains a mix of passing and failing/unverifiable atoms,
@@ -2803,6 +2834,41 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
     outcome
+}
+
+/// Append one entry to the local append-only execution log. See
+/// `mumei_core::execution_log` for the chain semantics and the witnessless
+/// limit. Never fails the caller.
+struct OutcomeCounts {
+    verified: usize,
+    failed: usize,
+    unverifiable: usize,
+    skipped: usize,
+    escalated: usize,
+}
+
+fn record_execution_log(input_digest: Option<&str>, outcome: VerifyOutcome, counts: OutcomeCounts) {
+    use mumei_core::execution_log as xlog;
+    let Some(input_digest) = input_digest else {
+        return;
+    };
+    let verdict_digest = xlog::verdict_digest_of(
+        outcome.exit_code(),
+        counts.verified,
+        counts.failed,
+        counts.unverifiable,
+        counts.skipped,
+        counts.escalated,
+    );
+    let declared_at = xlog::rfc3339_now();
+    // The log lives in the working directory's `.mumei/` regardless of where
+    // the source file sits: executions are ordered per project, and the
+    // `execution-log verify-chain` default must see them.
+    if let Err(error) =
+        xlog::append_execution(Path::new("."), input_digest, &verdict_digest, &declared_at)
+    {
+        eprintln!("  note: execution log append failed (verification unaffected): {error}");
+    }
 }
 
 pub(crate) fn proof_certificate_path(input: &str, output: Option<&str>) -> std::path::PathBuf {

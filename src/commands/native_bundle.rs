@@ -790,6 +790,28 @@ struct LoadedBundle {
     record_profile: Option<String>,
 }
 
+struct SnapshotRecheck {
+    source: SourceRecheck,
+    llvm: Result<LlvmRecheck, BundleError>,
+    loaded: LoadedBundle,
+    family: RecordFamily,
+}
+
+enum SnapshotSource {
+    Text(String),
+    Multifile {
+        members: BTreeMap<String, String>,
+        root: String,
+    },
+}
+
+struct SnapshotInputs {
+    record: Vec<u8>,
+    files: BTreeMap<BundleFile, Vec<u8>>,
+    family: RecordFamily,
+    source: SnapshotSource,
+}
+
 pub(crate) const BUNDLE_VERIFICATION_MANIFEST_SCHEMA: &str = "mumei.bundle-verification/v1";
 pub(crate) const BUNDLE_VERIFICATION_RESULT_SCHEMA: &str = "mumei.bundle-verification-result/v1";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -829,6 +851,12 @@ struct ManifestSignature {
     revocation_key: Option<String>,
     min_revocation_version: Option<u64>,
     subject: Option<String>,
+    envelope_sha256: Option<String>,
+    subject_sha256: Option<String>,
+    key_registry_sha256: Option<String>,
+    registry_signature_sha256: Option<String>,
+    revocation_list_sha256: Option<String>,
+    revocation_signature_sha256: Option<String>,
 }
 
 struct VerifyManifest {
@@ -836,8 +864,23 @@ struct VerifyManifest {
     source: String,
     expected_build_id: String,
     evidence: Option<String>,
+    evidence_sha256: Option<String>,
     signature: Option<ManifestSignature>,
 }
+
+struct SignatureInputs {
+    subject: Option<Result<Vec<u8>, BundleError>>,
+    trust: crate::commands::evidence::SignatureInputBytes,
+}
+
+struct VerifyInputs {
+    snapshot: Result<SnapshotInputs, BundleError>,
+    evidence: Option<Result<Vec<u8>, BundleError>>,
+    signature: Option<SignatureInputs>,
+}
+
+type VerifyLayers = Vec<(&'static str, LayerStatus)>;
+type UnperformedChecks = Vec<&'static str>;
 
 fn manifest_opt_string(
     object: &serde_json::Map<String, serde_json::Value>,
@@ -847,6 +890,19 @@ fn manifest_opt_string(
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(serde_json::Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
         _ => Err(BundleError("manifest optional string field invalid")),
+    }
+}
+
+fn manifest_opt_digest(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if is_digest(value) => Ok(Some(value.clone())),
+        _ => Err(BundleError(
+            "manifest digest pin is not a SHA-256 hex digest",
+        )),
     }
 }
 
@@ -887,28 +943,60 @@ fn parse_verify_manifest(bytes: &[u8]) -> Result<VerifyManifest, BundleError> {
     }
     let signature = match object.get("signature") {
         None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Object(sig)) => Some(ManifestSignature {
-            envelope: manifest_req_string(sig, "envelope")?,
-            producer_key: manifest_req_string(sig, "producer_key")?,
-            expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
-            reference_time: manifest_opt_string(sig, "reference_time")?,
-            max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
-            key_registry: manifest_opt_string(sig, "key_registry")?,
-            registry_signature: manifest_opt_string(sig, "registry_signature")?,
-            registry_key: manifest_opt_string(sig, "registry_key")?,
-            revocation_list: manifest_opt_string(sig, "revocation_list")?,
-            revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
-            revocation_key: manifest_opt_string(sig, "revocation_key")?,
-            min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
-            subject: manifest_opt_string(sig, "subject")?,
-        }),
+        Some(serde_json::Value::Object(sig)) => {
+            let signature = ManifestSignature {
+                envelope: manifest_req_string(sig, "envelope")?,
+                producer_key: manifest_req_string(sig, "producer_key")?,
+                expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
+                reference_time: manifest_opt_string(sig, "reference_time")?,
+                max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
+                key_registry: manifest_opt_string(sig, "key_registry")?,
+                registry_signature: manifest_opt_string(sig, "registry_signature")?,
+                registry_key: manifest_opt_string(sig, "registry_key")?,
+                revocation_list: manifest_opt_string(sig, "revocation_list")?,
+                revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
+                revocation_key: manifest_opt_string(sig, "revocation_key")?,
+                min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
+                subject: manifest_opt_string(sig, "subject")?,
+                envelope_sha256: manifest_opt_digest(sig, "envelope_sha256")?,
+                subject_sha256: manifest_opt_digest(sig, "subject_sha256")?,
+                key_registry_sha256: manifest_opt_digest(sig, "key_registry_sha256")?,
+                registry_signature_sha256: manifest_opt_digest(sig, "registry_signature_sha256")?,
+                revocation_list_sha256: manifest_opt_digest(sig, "revocation_list_sha256")?,
+                revocation_signature_sha256: manifest_opt_digest(
+                    sig,
+                    "revocation_signature_sha256",
+                )?,
+            };
+            if (signature.subject_sha256.is_some() && signature.subject.is_none())
+                || (signature.key_registry_sha256.is_some() && signature.key_registry.is_none())
+                || (signature.registry_signature_sha256.is_some()
+                    && signature.registry_signature.is_none())
+                || (signature.revocation_list_sha256.is_some()
+                    && signature.revocation_list.is_none())
+                || (signature.revocation_signature_sha256.is_some()
+                    && signature.revocation_signature.is_none())
+            {
+                return Err(BundleError("manifest digest pin without its input"));
+            }
+            Some(signature)
+        }
         _ => return Err(BundleError("manifest signature field is not an object")),
     };
+    let bundle = manifest_req_string(object, "bundle")?;
+    let source = manifest_req_string(object, "source")?;
+    let expected_build_id = manifest_req_string(object, "expected_build_id")?;
+    let evidence = manifest_opt_string(object, "evidence")?;
+    let evidence_sha256 = manifest_opt_digest(object, "evidence_sha256")?;
+    if evidence_sha256.is_some() && evidence.is_none() {
+        return Err(BundleError("manifest digest pin without its input"));
+    }
     Ok(VerifyManifest {
-        bundle: manifest_req_string(object, "bundle")?,
-        source: manifest_req_string(object, "source")?,
-        expected_build_id: manifest_req_string(object, "expected_build_id")?,
-        evidence: manifest_opt_string(object, "evidence")?,
+        bundle,
+        source,
+        expected_build_id,
+        evidence,
+        evidence_sha256,
         signature,
     })
 }
@@ -921,39 +1009,155 @@ fn outcome_layer_status(outcome: Outcome) -> LayerStatus {
     }
 }
 
-/// Compose every layer recheck declared by one verification manifest into a
-/// single bounded acceptance verdict. The layer checks are the existing
-/// recheck implementations unchanged — the only new logic here is
-/// orchestration, verdict aggregation and honest accounting of the checks no
-/// input can establish. Paths in the manifest resolve against the manifest
-/// file's own directory so a distribution stays relocatable.
-pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
-    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
-    let manifest = parse_verify_manifest(&bytes)?;
-    if !is_digest(&manifest.expected_build_id) {
-        return Err(BundleError(
-            "manifest expected_build_id is not a SHA-256 hex digest",
-        ));
+fn manifest_digest_matches(bytes: &[u8], pin: Option<&str>) -> bool {
+    pin.is_none_or(|pin| sha256(bytes) == pin)
+}
+
+fn pin_manifest_bytes(
+    bytes: Vec<u8>,
+    pin: Option<&str>,
+    mismatch: &'static str,
+) -> Result<Vec<u8>, BundleError> {
+    if manifest_digest_matches(&bytes, pin) {
+        Ok(bytes)
+    } else {
+        Err(BundleError(mismatch))
     }
-    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+}
+
+fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
     let bundle = base.join(&manifest.bundle);
     let source = base.join(&manifest.source);
+    let snapshot = read_snapshot_inputs(&bundle, &source, &manifest.expected_build_id);
+    let evidence = manifest.evidence.as_ref().map(|path| {
+        read_regular(&base.join(path), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+            pin_manifest_bytes(
+                bytes,
+                manifest.evidence_sha256.as_deref(),
+                "evidence digest pin mismatch",
+            )
+        })
+    });
+    let signature = manifest.signature.as_ref().map(|sig| {
+        let subject_rel = sig.subject.as_ref().or(manifest.evidence.as_ref());
+        let subject_is_evidence =
+            sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
+        let subject = match subject_rel {
+            None => Some(Err(BundleError(
+                "signature declared without a subject or evidence record to bind",
+            ))),
+            Some(_)
+                if subject_is_evidence
+                    && evidence.as_ref().is_some_and(|result| result.is_ok()) =>
+            {
+                let evidence_bytes = evidence
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .expect("successful evidence read");
+                if manifest_digest_matches(evidence_bytes, sig.subject_sha256.as_deref()) {
+                    None
+                } else {
+                    Some(Err(BundleError("signature subject digest pin mismatch")))
+                }
+            }
+            Some(subject_rel) => Some(
+                read_regular(&base.join(subject_rel), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+                    let bytes = if subject_is_evidence {
+                        pin_manifest_bytes(
+                            bytes,
+                            manifest.evidence_sha256.as_deref(),
+                            "evidence digest pin mismatch",
+                        )?
+                    } else {
+                        bytes
+                    };
+                    pin_manifest_bytes(
+                        bytes,
+                        sig.subject_sha256.as_deref(),
+                        "signature subject digest pin mismatch",
+                    )
+                }),
+            ),
+        };
+        let envelope_path = base.join(&sig.envelope);
+        let registry_path = sig.key_registry.as_ref().map(|path| base.join(path));
+        let registry_sig_path = sig.registry_signature.as_ref().map(|path| base.join(path));
+        let revocation_path = sig.revocation_list.as_ref().map(|path| base.join(path));
+        let revocation_sig_path = sig
+            .revocation_signature
+            .as_ref()
+            .map(|path| base.join(path));
+        let options = crate::commands::evidence::SignatureOptions {
+            signature: Some(envelope_path.as_path()),
+            producer_key: Some(sig.producer_key.as_str()),
+            expected_producer_key: sig.expected_producer_key.as_deref(),
+            reference_time: sig.reference_time.as_deref(),
+            max_age_seconds: sig.max_age_seconds,
+            key_registry: registry_path.as_deref(),
+            registry_signature: registry_sig_path.as_deref(),
+            registry_key: sig.registry_key.as_deref(),
+            revocation_list: revocation_path.as_deref(),
+            revocation_signature: revocation_sig_path.as_deref(),
+            revocation_key: sig.revocation_key.as_deref(),
+            min_revocation_version: sig.min_revocation_version,
+        };
+        SignatureInputs {
+            subject,
+            trust: crate::commands::evidence::read_signature_inputs(
+                options,
+                crate::commands::evidence::SignatureInputPins {
+                    envelope: sig.envelope_sha256.as_deref(),
+                    key_registry: sig.key_registry_sha256.as_deref(),
+                    registry_signature: sig.registry_signature_sha256.as_deref(),
+                    revocation_list: sig.revocation_list_sha256.as_deref(),
+                    revocation_signature: sig.revocation_signature_sha256.as_deref(),
+                },
+            ),
+        }
+    });
+    VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    }
+}
 
+fn evaluate_verify(
+    manifest: &VerifyManifest,
+    bundle: &Path,
+    inputs: VerifyInputs,
+) -> Result<(VerifyLayers, UnperformedChecks), BundleError> {
+    let VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    } = inputs;
+    let snapshot = snapshot
+        .and_then(|snapshot| recheck_snapshot_inputs(snapshot, &manifest.expected_build_id));
     let mut layers: Vec<(&'static str, LayerStatus)> = Vec::new();
     let mut checks_not_performed: Vec<&'static str> = Vec::new();
 
-    let source_status = match recheck(&bundle, &source, &manifest.expected_build_id) {
-        Ok((SourceRecheck::RecheckedWithinProfile, _)) => LayerStatus::Passed,
-        Ok((SourceRecheck::Refuted, _)) => LayerStatus::Failed,
-        Ok((SourceRecheck::Inconclusive, _)) => LayerStatus::Inconclusive,
+    let source_status = match &snapshot {
+        Ok(snapshot) => match snapshot.source {
+            SourceRecheck::RecheckedWithinProfile => LayerStatus::Passed,
+            SourceRecheck::Refuted => LayerStatus::Failed,
+            SourceRecheck::Inconclusive => LayerStatus::Inconclusive,
+        },
         Err(_) => LayerStatus::Failed,
     };
     layers.push(("source", source_status));
 
-    // The LLVM, artifact and evidence layers share one once-read snapshot:
-    // loading twice would reopen the mid-command substitution residue this
-    // composition exists to close.
-    let llvm_loaded = recheck_llvm_loaded(&bundle, &source, &manifest.expected_build_id);
+    // The source, LLVM, artifact and evidence layers share one once-read
+    // snapshot; loading twice would reopen the mid-command substitution
+    // residue this composition exists to close.
+    let llvm_loaded = snapshot.and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    );
     let llvm_status = match &llvm_loaded {
         Ok((LlvmRecheck::Rechecked(_), _, _))
         | Ok((LlvmRecheck::ModuleRechecked(..), _, _))
@@ -964,28 +1168,27 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     };
     layers.push(("llvm", llvm_status));
 
-    let (evidence_status, evidence_bytes) = match &manifest.evidence {
-        None => {
+    let (evidence_status, evidence_bytes) = match (&manifest.evidence, evidence) {
+        (None, _) => {
             checks_not_performed.push("evidence_acceptance");
             (LayerStatus::NotChecked, None)
         }
-        Some(path) => match read_regular(&base.join(path), MAX_EVIDENCE_BYTES) {
-            Ok(bytes) => {
-                let status = match &llvm_loaded {
-                    Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
-                        .map(outcome_layer_status)
-                        .unwrap_or(LayerStatus::Failed),
-                    Err(_) => LayerStatus::Failed,
-                };
-                (status, Some(bytes))
-            }
-            Err(_) => (LayerStatus::Failed, None),
-        },
+        (Some(_), Some(Ok(bytes))) => {
+            let status = match &llvm_loaded {
+                Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
+                    .map(outcome_layer_status)
+                    .unwrap_or(LayerStatus::Failed),
+                Err(_) => LayerStatus::Failed,
+            };
+            (status, Some(bytes))
+        }
+        (Some(_), Some(Err(_)) | None) => (LayerStatus::Failed, None),
     };
 
     let artifact_status = match llvm_loaded {
         Ok((result, loaded, family)) => {
-            match recheck_artifact_loaded(&bundle, result, loaded, family) {
+            // Artifact rechecking reads and writes only freshly staged outputs, not original inputs.
+            match recheck_artifact_loaded(bundle, result, loaded, family) {
                 Ok(recheck) => match recheck.result {
                     ArtifactRecheck::Rechecked => LayerStatus::Passed,
                     ArtifactRecheck::Different => LayerStatus::Failed,
@@ -1000,29 +1203,18 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
     layers.push(("evidence", evidence_status));
 
-    let signature_status = match &manifest.signature {
-        None => {
+    let signature_status = match (&manifest.signature, signature) {
+        (None, _) => {
             checks_not_performed.push("producer_authenticity");
             LayerStatus::NotChecked
         }
-        Some(sig) => {
-            let subject_rel = sig.subject.clone().or_else(|| manifest.evidence.clone());
-            let Some(subject_rel) = subject_rel else {
-                return Err(BundleError(
+        (Some(sig), Some(signature_inputs)) => {
+            let subject_bytes = match signature_inputs.subject {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(error)) => return Err(error),
+                None => evidence_bytes.ok_or(BundleError(
                     "signature declared without a subject or evidence record to bind",
-                ));
-            };
-            let subject_path = base.join(&subject_rel);
-            let envelope_path = base.join(&sig.envelope);
-            let registry_path = sig.key_registry.as_ref().map(|p| base.join(p));
-            let registry_sig_path = sig.registry_signature.as_ref().map(|p| base.join(p));
-            let revocation_path = sig.revocation_list.as_ref().map(|p| base.join(p));
-            let revocation_sig_path = sig.revocation_signature.as_ref().map(|p| base.join(p));
-            let subject_is_evidence =
-                sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
-            let subject_bytes = match (subject_is_evidence, evidence_bytes) {
-                (true, Some(bytes)) => bytes,
-                _ => read_regular(&subject_path, MAX_EVIDENCE_BYTES)?,
+                ))?,
             };
             let fingerprint = sha256(&subject_bytes);
             let decoded_produced_at: Option<String> =
@@ -1031,21 +1223,22 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
                     .and_then(|record| record.produced_at);
             let signed_produced_at = Some(decoded_produced_at.as_deref());
             let options = crate::commands::evidence::SignatureOptions {
-                signature: Some(envelope_path.as_path()),
+                signature: Some(Path::new(&sig.envelope)),
                 producer_key: Some(sig.producer_key.as_str()),
                 expected_producer_key: sig.expected_producer_key.as_deref(),
                 reference_time: sig.reference_time.as_deref(),
                 max_age_seconds: sig.max_age_seconds,
-                key_registry: registry_path.as_deref(),
-                registry_signature: registry_sig_path.as_deref(),
+                key_registry: sig.key_registry.as_deref().map(Path::new),
+                registry_signature: sig.registry_signature.as_deref().map(Path::new),
                 registry_key: sig.registry_key.as_deref(),
-                revocation_list: revocation_path.as_deref(),
-                revocation_signature: revocation_sig_path.as_deref(),
+                revocation_list: sig.revocation_list.as_deref().map(Path::new),
+                revocation_signature: sig.revocation_signature.as_deref().map(Path::new),
                 revocation_key: sig.revocation_key.as_deref(),
                 min_revocation_version: sig.min_revocation_version,
             };
-            match crate::commands::evidence::load_signature_acceptance(
+            match crate::commands::evidence::evaluate_signature_acceptance(
                 options,
+                crate::commands::evidence::SignatureInputSource::Preloaded(&signature_inputs.trust),
                 &fingerprint,
                 signed_produced_at,
             ) {
@@ -1065,6 +1258,7 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
                 Err(_) => LayerStatus::Failed,
             }
         }
+        (Some(_), None) => unreachable!("declared signature inputs were read"),
     };
     layers.push(("signature", signature_status));
 
@@ -1073,6 +1267,28 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     if !checks_not_performed.contains(&"clock_authenticity") {
         checks_not_performed.push("clock_authenticity");
     }
+
+    Ok((layers, checks_not_performed))
+}
+
+/// Compose every layer recheck declared by one verification manifest into a
+/// single bounded acceptance verdict. The layer checks are the existing
+/// recheck implementations unchanged — the only new logic here is
+/// orchestration, verdict aggregation and honest accounting of the checks no
+/// input can establish. Paths in the manifest resolve against the manifest
+/// file's own directory so a distribution stays relocatable.
+pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
+    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest = parse_verify_manifest(&bytes)?;
+    if !is_digest(&manifest.expected_build_id) {
+        return Err(BundleError(
+            "manifest expected_build_id is not a SHA-256 hex digest",
+        ));
+    }
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let bundle = base.join(&manifest.bundle);
+    let inputs = read_verify_inputs(base, &manifest);
+    let (layers, checks_not_performed) = evaluate_verify(&manifest, &bundle, inputs)?;
 
     let verdict = if layers
         .iter()
@@ -3157,155 +3373,230 @@ fn recheck_llvm_loaded(
     source: &Path,
     expected_id: &str,
 ) -> Result<(LlvmRecheck, LoadedBundle, RecordFamily), BundleError> {
-    let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
+    recheck_snapshot(bundle, source, expected_id).and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    )
+}
+
+fn recheck_snapshot(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
+    read_snapshot_inputs(bundle, source, expected_id)
+        .and_then(|inputs| recheck_snapshot_inputs(inputs, expected_id))
+}
+
+fn read_snapshot_inputs(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotInputs, BundleError> {
+    let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
-    if record_family(&bytes)? == RecordFamily::Multifile {
-        let record = load_pinned_multifile_record(&bytes, expected_id)?;
-        let mut loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: None,
-            record_profile: Some(record.profile.clone()),
-        };
-        let (members, root) = multifile_inputs(bundle, source)?;
-        match recheck_multifile_source(&bytes, expected_id, &root, &members, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Multifile));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
+    let family = record_family(&record)?;
+    let source = match family {
+        RecordFamily::Multifile => {
+            load_pinned_multifile_record(&record, expected_id)?;
+            let (members, root) = multifile_inputs(bundle, source)?;
+            SnapshotSource::Multifile { members, root }
         }
-        let merged = merge_import_closure(
-            &root,
-            &members,
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("import closure merge failed"))?
-        .0;
-        loaded.source_text = Some(merged.clone());
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &merged,
-            llvm_ir,
-            Options::default(),
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
+        RecordFamily::Module | RecordFamily::Single => {
+            SnapshotSource::Text(bounded_source_text(source)?)
         }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
-                    MULTIFILE_RECHECK_PROFILE,
-                    Box::new(evidence::from_multifile_recheck(
-                        expected_id,
-                        &record,
-                        &report,
-                        &merged,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Multifile,
-        ));
-    }
-    let source = bounded_source_text(source)?;
-    if record_family(&bytes)? == RecordFamily::Module {
-        let record = load_pinned_module_record(&bytes, expected_id)?;
-        let loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: Some(source.clone()),
-            record_profile: Some(record.profile.clone()),
-        };
-        match recheck_module_source(&bytes, expected_id, &source, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Module));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
-        }
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &source,
-            llvm_ir,
-            Options::default(),
-            module_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
-        }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
-                    report.profile,
-                    Box::new(evidence::from_module_recheck(
-                        expected_id,
-                        &record,
-                        &report,
-                        &source,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Module,
-        ));
-    }
-    let record = load_pinned_record(&bytes, expected_id)?;
-    let loaded = LoadedBundle {
-        object_build: record.object_build.clone(),
-        link_build: record.link_build.clone(),
-        files,
-        source_text: Some(source.clone()),
-        record_profile: None,
     };
-    match recheck_source(&bytes, expected_id, &source, &loaded.files)? {
-        SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-        SourceRecheck::Inconclusive => {
-            return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Single));
+    Ok(SnapshotInputs {
+        record,
+        files,
+        family,
+        source,
+    })
+}
+
+fn recheck_snapshot_inputs(
+    inputs: SnapshotInputs,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
+    let SnapshotInputs {
+        record: record_bytes,
+        files,
+        family,
+        source,
+    } = inputs;
+    match (family, source) {
+        (RecordFamily::Multifile, SnapshotSource::Multifile { members, root }) => {
+            let record = load_pinned_multifile_record(&record_bytes, expected_id)?;
+            let mut loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: None,
+                record_profile: Some(record.profile.clone()),
+            };
+            let source_result = recheck_multifile_source(
+                &record_bytes,
+                expected_id,
+                &root,
+                &members,
+                &loaded.files,
+            )?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let merged = merge_import_closure(
+                        &root,
+                        &members,
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| BundleError("import closure merge failed"))?
+                    .0;
+                    loaded.source_text = Some(merged.clone());
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
+                        &merged,
+                        llvm_ir,
+                        Options::default(),
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
+                            MULTIFILE_RECHECK_PROFILE,
+                            Box::new(evidence::from_multifile_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &merged,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
         }
-        SourceRecheck::RecheckedWithinProfile => (),
+        (RecordFamily::Module, SnapshotSource::Text(source)) => {
+            let record = load_pinned_module_record(&record_bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: Some(record.profile.clone()),
+            };
+            let source_result =
+                recheck_module_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
+                        &source,
+                        llvm_ir,
+                        Options::default(),
+                        module_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
+                            report.profile,
+                            Box::new(evidence::from_module_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &source,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
+        }
+        (RecordFamily::Single, SnapshotSource::Text(source)) => {
+            let record = load_pinned_record(&record_bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: None,
+            };
+            let source_result = recheck_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
+                        .map_err(|_| {
+                            BundleError("native LLVM snapshot outside bounded translation profile")
+                        })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
+                            evidence::from_recheck(expected_id, &record, &report)?,
+                        )),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
+        }
+        _ => unreachable!("snapshot source representation matches its record family"),
     }
-    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded translation profile"))?;
-    if loaded.object_build.target_triple != report.target
-        || loaded.object_build.data_layout != report.data_layout
-    {
-        return Err(BundleError(
-            "native LLVM snapshot/toolchain observation mismatch",
-        ));
-    }
-    Ok((
-        match report.outcome {
-            Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
-                evidence::from_recheck(expected_id, &record, &report)?,
-            )),
-            Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-            Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-        },
-        loaded,
-        RecordFamily::Single,
-    ))
 }
 
 fn recheck_evidence(
@@ -9853,6 +10144,351 @@ entry:
                 .0,
             "saved native evidence belongs to the other bundle family"
         );
+    }
+
+    #[test]
+    fn verify_evaluation_reads_no_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let signature_path = dir.path().join("evidence.sig.json");
+        let manifest_path = dir.path().join("verify.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        fs::write(&evidence_path, &evidence_bytes).unwrap();
+
+        let (secret_key_hex, producer_key) = producer_signature::generate_keypair();
+        let secret_key =
+            producer_signature::decode_secret_key_bytes(secret_key_hex.into_bytes()).unwrap();
+        let envelope = producer_signature::sign(
+            &evidence_bytes,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
+        let envelope_bytes = serde_json::to_vec(&envelope).unwrap();
+        fs::write(&signature_path, &envelope_bytes).unwrap();
+
+        let (root_secret_hex, root_public_key) = producer_signature::generate_keypair();
+        let root_secret =
+            producer_signature::decode_secret_key_bytes(root_secret_hex.into_bytes()).unwrap();
+        let registry_path = dir.path().join("registry.json");
+        let registry_signature_path = dir.path().join("registry.sig.json");
+        let registry_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::PRODUCER_KEY_REGISTRY_SCHEMA,
+            "registry": {
+                "read-evaluate-test": {
+                    "principal": "read-evaluate-test",
+                    "not_before": "2026-01-01T00:00:00Z",
+                    "not_after": "2026-12-31T23:59:59Z",
+                }
+            },
+        }))
+        .unwrap();
+        fs::write(&registry_path, &registry_bytes).unwrap();
+        let registry_envelope =
+            producer_signature::sign(&registry_bytes, &root_secret, "root-key", None).unwrap();
+        fs::write(
+            &registry_signature_path,
+            serde_json::to_vec(&registry_envelope).unwrap(),
+        )
+        .unwrap();
+
+        let revocation_list_path = dir.path().join("revocation.json");
+        let revocation_signature_path = dir.path().join("revocation.sig.json");
+        let revocation_list_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::KEY_REVOCATION_LIST_V2_SCHEMA,
+            "list_version": 1,
+            "issued_at": "2026-01-02T00:00:00Z",
+            "revoked_keys": [],
+        }))
+        .unwrap();
+        fs::write(&revocation_list_path, &revocation_list_bytes).unwrap();
+        let revocation_envelope =
+            producer_signature::sign(&revocation_list_bytes, &root_secret, "root-key", None)
+                .unwrap();
+        fs::write(
+            &revocation_signature_path,
+            serde_json::to_vec(&revocation_envelope).unwrap(),
+        )
+        .unwrap();
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "signature": {
+                "envelope": "evidence.sig.json",
+                "producer_key": producer_key,
+                "expected_producer_key": "read-evaluate-test",
+                "reference_time": "2026-01-02T04:00:00Z",
+                "max_age_seconds": 7200,
+                "key_registry": "registry.json",
+                "registry_signature": "registry.sig.json",
+                "registry_key": root_public_key,
+                "revocation_list": "revocation.json",
+                "revocation_signature": "revocation.sig.json",
+                "revocation_key": root_public_key,
+                "min_revocation_version": 1,
+            },
+        }))
+        .unwrap();
+        fs::write(&manifest_path, &manifest_bytes).unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+
+        let foreign_source = dir.path().join("foreign.mm");
+        let foreign_bundle = dir.path().join("foreign-bundle");
+        let foreign_source_text =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
+        fs::write(&foreign_source, foreign_source_text).unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
+        let foreign_id = sha256(&fs::read(foreign_bundle.join(RECORD_FILE)).unwrap());
+        let mut foreign_evidence = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&foreign_bundle, &foreign_source, &foreign_id).unwrap(),
+            true,
+            &mut foreign_evidence,
+        )
+        .unwrap();
+        let foreign_envelope = producer_signature::sign(
+            &foreign_evidence,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
+        for role in BundleFile::ALL {
+            fs::write(
+                bundle.join(role.file_name()),
+                fs::read(foreign_bundle.join(role.file_name())).unwrap(),
+            )
+            .unwrap();
+        }
+        fs::write(
+            bundle.join(RECORD_FILE),
+            fs::read(foreign_bundle.join(RECORD_FILE)).unwrap(),
+        )
+        .unwrap();
+        fs::write(&source, foreign_source_text).unwrap();
+        fs::write(&evidence_path, &foreign_evidence).unwrap();
+        fs::write(
+            &signature_path,
+            serde_json::to_vec(&foreign_envelope).unwrap(),
+        )
+        .unwrap();
+        for path in [
+            &registry_path,
+            &registry_signature_path,
+            &revocation_list_path,
+            &revocation_signature_path,
+        ] {
+            fs::write(path, b"invalid trust input").unwrap();
+        }
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert_eq!(
+            layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["source", "llvm", "artifact", "evidence", "signature"]
+        );
+        assert!(layers
+            .iter()
+            .all(|(_, status)| *status == LayerStatus::Passed));
+
+        let fresh_inputs = read_verify_inputs(dir.path(), &manifest);
+        let (fresh_layers, _) = evaluate_verify(&manifest, &bundle, fresh_inputs).unwrap();
+        assert!(fresh_layers
+            .iter()
+            .any(|(_, status)| *status == LayerStatus::Failed));
+        assert!(fresh_layers
+            .iter()
+            .any(|(name, status)| { *name == "signature" && *status == LayerStatus::Failed }));
+    }
+
+    #[test]
+    fn verify_evidence_digest_pin_binds_bytes_not_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        let evidence_sha256 = sha256(&evidence_bytes);
+        let evidence_value: serde_json::Value = serde_json::from_slice(&evidence_bytes).unwrap();
+        let replacement = serde_json::to_vec(&evidence_value).unwrap();
+        assert_ne!(replacement, evidence_bytes);
+        assert!(evidence::decode(&replacement).is_ok());
+        fs::write(&evidence_path, replacement).unwrap();
+
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "evidence_sha256": evidence_sha256,
+        }))
+        .unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+        assert!(matches!(
+            &inputs.evidence,
+            Some(Err(BundleError("evidence digest pin mismatch")))
+        ));
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert!(layers
+            .iter()
+            .any(|(name, status)| { *name == "evidence" && *status == LayerStatus::Failed }));
+        for layer in ["source", "llvm", "artifact"] {
+            assert!(layers
+                .iter()
+                .any(|(name, status)| *name == layer && *status == LayerStatus::Passed));
+        }
+        assert!(layers
+            .iter()
+            .any(|(name, status)| *name == "signature" && *status == LayerStatus::NotChecked));
+    }
+
+    #[test]
+    fn recheck_snapshot_uses_one_source_snapshot_for_composed_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let original = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::RecheckedWithinProfile);
+        assert!(matches!(&snapshot.llvm, Ok(LlvmRecheck::Rechecked(_))));
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+
+        let changed = "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        fs::write(&source, changed).unwrap();
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+        assert!(!matches!(
+            recheck(&bundle, &source, &expected_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+
+        let module_source =
+            "atom helper() -> i64 requires: true; ensures: result == 7; body: { 7 };\n\
+            atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        let module_path = dir.path().join("module.mm");
+        let module_bundle = dir.path().join("module-bundle");
+        fs::write(&module_path, module_source).unwrap();
+        let _ = build(&module_path, &module_bundle).unwrap();
+        let module_id = sha256(&fs::read(module_bundle.join(RECORD_FILE)).unwrap());
+        let module_snapshot = recheck_snapshot(&module_bundle, &module_path, &module_id).unwrap();
+        assert_eq!(
+            module_snapshot.source,
+            SourceRecheck::RecheckedWithinProfile
+        );
+        assert!(matches!(
+            &module_snapshot.llvm,
+            Ok(LlvmRecheck::ModuleRechecked(..))
+        ));
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        let changed_module = module_source.replace("ensures: result == 7", "ensures: result == 8");
+        fs::write(&module_path, changed_module).unwrap();
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        assert!(!matches!(
+            recheck(&module_bundle, &module_path, &module_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+    }
+
+    #[test]
+    fn recheck_snapshot_keeps_a_refuted_source_result_out_of_the_outer_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        fs::write(
+            &source,
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
+        )
+        .unwrap();
+        let _ = build(&source, &bundle).unwrap();
+
+        let refuted_source =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        let (binding, atom) = prepare_source(refuted_source).unwrap();
+        let mut env = verification::ModuleEnv::default();
+        env.register_atom(&atom);
+        let results = HashMap::from([(
+            "main".into(),
+            (
+                proof_cert::status::Z3_UNSAT.into(),
+                proof_cert::status::VERIFIED.into(),
+            ),
+        )]);
+        let certificate = proof_cert::generate_certificate(
+            SOURCE_LABEL,
+            &[&atom],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        fs::write(
+            bundle.join(BundleFile::Certificate.file_name()),
+            serde_json::to_vec(&certificate).unwrap(),
+        )
+        .unwrap();
+        let mut record: NativeBundleRecord =
+            serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+        record.source = binding;
+        for role in BundleFile::ALL {
+            record.files.insert(
+                role,
+                ContentIdentity::of(&fs::read(bundle.join(role.file_name())).unwrap()),
+            );
+        }
+        let record_bytes = serde_json::to_vec(&record).unwrap();
+        fs::write(bundle.join(RECORD_FILE), &record_bytes).unwrap();
+        let expected_id = sha256(&record_bytes);
+        fs::write(&source, refuted_source).unwrap();
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::Refuted);
+        assert!(matches!(
+            snapshot.llvm,
+            Err(BundleError("source postcondition refuted"))
+        ));
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub(crate) mod controls;
 pub(crate) mod doc;
 pub(crate) mod erosion;
 pub(crate) mod evidence;
+pub(crate) mod execution_log;
 pub(crate) mod infer;
 pub(crate) mod init;
 mod input;

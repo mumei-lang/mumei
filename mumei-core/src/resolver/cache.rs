@@ -96,7 +96,12 @@ use std::path::Path;
 /// Version 46 stops treating `forall`/`exists` in a callee body (e.g. loop
 /// invariants) as possible array writes, so callers keep the caller's array in
 /// the callee's `ensures` instead of havocing it.
-/// Version 47 lowers bounded `sum`/`count` to Z3 recursive functions (Int
+/// Version 47 retries Z3 `unknown` checks with a bounded `smt` tactic, which
+/// can turn inconclusive verdicts into proved results and affect spec-health diagnostics.
+/// Version 48 applies the nlsat-first solver parameters to spec validation of
+/// bounded low-degree nonlinear atoms; spec-validation contradictions fail verification,
+/// so solver tuning there can change verdicts.
+/// Version 49 lowers bounded `sum`/`count` to Z3 recursive functions (Int
 /// encoding only); clauses that were unverifiable as `Unknown function` may
 /// now verify or fail.
 ///
@@ -106,7 +111,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 47;
+pub const VERIFIER_POLICY_VERSION: u32 = 49;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3391,7 +3396,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "76eff8aa90347747aa164ab80bff67f2e78c299fa46cf291c3644e7df5e8da3b"
+            "844c1d0c422fe0151ce4fdda18435157b0553c786d3734805305904312093d95"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3404,7 +3409,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_47() {
+    fn effect_free_proof_hash_matches_policy_version_49() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3413,7 +3418,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "1e7eebc36d2ee7f20dfb09a560961ac1683e07855ceb4614f2b92c153252231a"
+            "6457a7bb92c6faee26a21e28926f5b2d9a2000dce0e56ef2b1fc0d46e133a15e"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
