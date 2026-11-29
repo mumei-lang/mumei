@@ -135,3 +135,36 @@ same structure as the existing 71 proofs:
 - Keep every other memory form exactly as today.
 - No stores, no indexed addressing, no width variants in the first
   implementation slice.
+
+## Implementation status (landed)
+
+The first implementation slice landed as specified above:
+
+- `MachineState` carries `input_memory` as a separate read-only
+  constant array; nothing ever stores into it, so read-only holds by
+  construction.
+- `movq C(%rreg), %rdest` loads with `rreg != %rsp`, C non-negative and
+  a multiple of 8 read `input_memory[base + C]` with 64-bit wrapping
+  address addition. Every other memory form keeps its existing
+  fail-closed rejection.
+- When any accepted function uses input memory, the acceptance
+  descriptor surfaces the carried assumptions explicitly rather than
+  silently: the register-convention string gains the
+  `_input_memory_readonly_separated_base_aligned` suffix, and
+  `checks_not_performed` gains `input_memory_frame_separation_validation`
+  and `input_memory_base_alignment_validation` — the separation and
+  alignment obligations are visible to consumers instead of being
+  assumed without record.
+- Independent-semantics proofs cover repeated-load coherence,
+  distinct-offset independence (non-interference), and zero/explicit-zero
+  displacement agreement, each with non-vacuity mutation controls (the
+  independence proof was itself caught vacuous in review — it compared
+  against an unwritten register — and now fails correctly under the
+  aliasing mutation).
+- Regression: all pre-existing machine-TV tests pass unchanged; input
+  memory forms are signature-gated by operand shape, so no previously
+  accepted object function changes admission.
+
+Out of scope as designed: input-memory stores, indexed/scaled
+addressing, width variants, memory-source ALU — all remain
+`unsupported_instruction`.

@@ -2293,6 +2293,106 @@ jcc_chain_tests!(
     ),
 );
 
+/// Prove one input-memory coherence form: two loads of the same pointer
+/// address agree — the memory coherence axiom over read-only input memory.
+fn prove_input_memory_coherence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "two loads of one input-memory address must agree",
+    );
+}
+
+/// Prove distinct-offset non-interference: loading `8(%rdi)` does not
+/// constrain what `(%rdi)` reads — the two cells are independent free
+/// memory contents. The proof obligation is the negative one: asserting
+/// the two loads are FORCED equal must be satisfiable-false, i.e. there
+/// exist inputs where they differ (memory independence), formalized as the
+/// equality of the loads NOT being a theorem. Plus each load is coherent
+/// with itself through a repeated load.
+fn prove_input_memory_independence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    // Positive: repeated load of the same address agrees (coherence).
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[3],
+        "repeated load of one input-memory address must agree",
+    );
+    // Independence: the equality of the two distinct cells must NOT be a
+    // theorem — if it were, the cells would be aliased.
+    let solver = Solver::new(context);
+    solver.assert(&state.registers[0]._eq(&state.registers[2]).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "distinct input-memory cells must be independent, but they are aliased"
+    );
+}
+
+/// Prove the address wraparound semantics: `(%rdi)` and `8(%rdi)` coincide
+/// exactly when base + 8 wraps to base, which never happens for
+/// displacement 8 — instead prove the positive direction: a load at
+/// `(%rdi)` and at `-8+8` arithmetic agree when the same effective address
+/// is formed. Simpler honest form: loading `(%rdi)` after forming the same
+/// address as `0(%rdi)` — identity of displacement zero.
+fn prove_input_memory_zero_displacement(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "zero-displacement and explicit-zero loads must agree",
+    );
+}
+
+macro_rules! input_memory_tests {
+    ($(($name:ident, $assembly:expr, $kind:tt)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the input-memory form; scope
+            /// and exclusion discipline match the frame-memory proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                input_memory_tests!(@prove $kind, $assembly, &context);
+            }
+        )*
+    };
+    (@prove coherence, $assembly:expr, $context:expr) => {
+        prove_input_memory_coherence(&$assembly, $context)
+    };
+    (@prove independence, $assembly:expr, $context:expr) => {
+        prove_input_memory_independence(&$assembly, $context)
+    };
+    (@prove zerodisp, $assembly:expr, $context:expr) => {
+        prove_input_memory_zero_displacement(&$assembly, $context)
+    };
+}
+
+input_memory_tests!(
+    (
+        input_memory_load_coherence_matches_independent_reference_semantics,
+        ["movq 8(%rdi), %rax", "movq 8(%rdi), %rdx"],
+        coherence
+    ),
+    (
+        input_memory_distinct_offsets_independent_matches_independent_reference_semantics,
+        [
+            "movq (%rdi), %rax",
+            "movq 8(%rdi), %rdx",
+            "movq (%rdi), %rbx"
+        ],
+        independence
+    ),
+    (
+        input_memory_zero_displacement_matches_independent_reference_semantics,
+        ["movq (%rdi), %rax", "movq 0(%rdi), %rdx"],
+        zerodisp
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

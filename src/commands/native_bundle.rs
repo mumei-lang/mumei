@@ -143,28 +143,23 @@ fn machine_tv_register_convention_assumed_with_wide_scalars(
     }
 }
 
-fn machine_tv_register_convention_assumed_with_frame_memory(
-    equivalent_f64_leaf_count: usize,
-    equivalent_composite_aggregate_count: usize,
-    equivalent_f64_composite_aggregate_count: usize,
-    equivalent_wide_composite_aggregate_count: usize,
-    equivalent_wide_scalar_count: usize,
-    equivalent_red_zone_frame_memory_count: usize,
-    equivalent_allocated_frame_memory_count: usize,
-) -> String {
+fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCounts) -> String {
     let mut convention = machine_tv_register_convention_assumed_with_wide_scalars(
-        equivalent_f64_leaf_count,
-        equivalent_composite_aggregate_count,
-        equivalent_f64_composite_aggregate_count,
-        equivalent_wide_composite_aggregate_count,
-        equivalent_wide_scalar_count,
+        counts.equivalent_f64_leaf_count,
+        counts.equivalent_composite_aggregate_count,
+        counts.equivalent_f64_composite_aggregate_count,
+        counts.equivalent_wide_composite_aggregate_convention_count,
+        counts.equivalent_wide_scalar_count,
     )
     .to_owned();
-    if equivalent_red_zone_frame_memory_count > 0 {
+    if counts.equivalent_red_zone_frame_memory_count > 0 {
         convention.push_str("_leaf_red_zone_frame_memory_assumed_unclobbered");
     }
-    if equivalent_allocated_frame_memory_count > 0 {
+    if counts.equivalent_allocated_frame_memory_count > 0 {
         convention.push_str("_allocated_frame_memory_assumed_callee_isolated");
+    }
+    if counts.equivalent_input_memory_count > 0 {
+        convention.push_str("_input_memory_readonly_separated_base_aligned");
     }
     convention
 }
@@ -4733,6 +4728,7 @@ struct MachineTvCounts {
     equivalent_wide_scalar_count: usize,
     equivalent_red_zone_frame_memory_count: usize,
     equivalent_allocated_frame_memory_count: usize,
+    equivalent_input_memory_count: usize,
     object_function_count: usize,
 }
 
@@ -4970,6 +4966,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
     let mut equivalent_wide_scalar_count = 0usize;
     let mut equivalent_red_zone_frame_memory_count = 0usize;
     let mut equivalent_allocated_frame_memory_count = 0usize;
+    let mut equivalent_input_memory_count = 0usize;
     let mut has_cyclic_or_loop_bound_outcome = false;
     for function_name in &data.object_surface.defined {
         let is_entry_wrapper = function_name == "main";
@@ -5174,6 +5171,9 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                     if frame_memory_use.allocated {
                         equivalent_allocated_frame_memory_count += 1;
                     }
+                    if frame_memory_use.input {
+                        equivalent_input_memory_count += 1;
+                    }
                     if has_source_loop {
                         equivalent_source_loop_count += 1;
                     }
@@ -5243,6 +5243,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         equivalent_wide_scalar_count,
         equivalent_red_zone_frame_memory_count,
         equivalent_allocated_frame_memory_count,
+        equivalent_input_memory_count,
         object_function_count: data.object_surface.defined.len(),
     };
     let mut coverage = machine_tv_coverage_checks(
@@ -5357,6 +5358,10 @@ fn write_machine_tv(
         }
         checks_performed.extend(evaluation.coverage.0.iter().copied());
         checks_not_performed.extend(evaluation.coverage.1.iter().copied());
+        if evaluation.counts.equivalent_input_memory_count > 0 {
+            checks_not_performed.push("input_memory_frame_separation_validation");
+            checks_not_performed.push("input_memory_base_alignment_validation");
+        }
         let record = data.object_translation.clone().unwrap_or_else(|| {
             object_translation_parse(&data.object_bytes, &data.executable_bytes)
         });
@@ -5365,17 +5370,7 @@ fn write_machine_tv(
             "schema_version": "mumei.machine-code-tv/v1",
             "scope": evaluation.scope,
             "build_id": expected_build_id,
-            "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(
-                evaluation.counts.equivalent_f64_leaf_count,
-                evaluation.counts.equivalent_composite_aggregate_count,
-                evaluation.counts.equivalent_f64_composite_aggregate_count,
-                evaluation
-                    .counts
-                    .equivalent_wide_composite_aggregate_convention_count,
-                evaluation.counts.equivalent_wide_scalar_count,
-                evaluation.counts.equivalent_red_zone_frame_memory_count,
-                evaluation.counts.equivalent_allocated_frame_memory_count,
-            ),
+            "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
             "input_domain": evaluation.input_domain,
             "functions": evaluation.functions,
             "object_translation": object_translation_json(
@@ -7473,6 +7468,11 @@ fn object_machine_tv_acceptance_descriptor(
             && evaluation.outcomes.get("main") == Some(&FunctionOutcome::Equivalent),
         &evaluation.coverage,
     );
+    let mut checks_not_performed = checks_not_performed;
+    if evaluation.counts.equivalent_input_memory_count > 0 {
+        checks_not_performed.push("input_memory_frame_separation_validation");
+        checks_not_performed.push("input_memory_base_alignment_validation");
+    }
     let descriptor = serde_json::json!({
         "schema_version": "mumei.native-evidence-acceptance/v1",
         "acceptance": "evaluated",
@@ -7484,17 +7484,7 @@ fn object_machine_tv_acceptance_descriptor(
         "llvm_sha256": llvm_sha256,
         "object_sha256": object_sha256,
         "evidence_fingerprint": evidence_fingerprint,
-        "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(
-            evaluation.counts.equivalent_f64_leaf_count,
-            evaluation.counts.equivalent_composite_aggregate_count,
-            evaluation.counts.equivalent_f64_composite_aggregate_count,
-            evaluation
-                .counts
-                .equivalent_wide_composite_aggregate_convention_count,
-            evaluation.counts.equivalent_wide_scalar_count,
-            evaluation.counts.equivalent_red_zone_frame_memory_count,
-            evaluation.counts.equivalent_allocated_frame_memory_count,
-        ),
+        "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
         "input_domain": &evaluation.input_domain,
         "functions": &evaluation.functions,
         "object_translation": object_translation_json(
@@ -10689,6 +10679,7 @@ entry:
                 equivalent_wide_scalar_count: 0,
                 equivalent_red_zone_frame_memory_count: 0,
                 equivalent_allocated_frame_memory_count: 0,
+                equivalent_input_memory_count: 0,
                 object_function_count: 1,
             },
             coverage: (vec![], vec!["object_link_correspondence"]),

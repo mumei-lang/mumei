@@ -246,6 +246,10 @@ pub fn check_function_with_preservation<'ctx>(
 pub struct FrameMemoryUse {
     pub red_zone: bool,
     pub allocated: bool,
+    /// Read-only input memory (`C(%rreg)` loads through pointer registers)
+    /// was used — the acceptance layer must surface the separation and
+    /// alignment assumptions this model carries.
+    pub input: bool,
 }
 
 /// Borrowed LLVM-IR encoding used as the expected value in the
@@ -1326,6 +1330,7 @@ struct LiftedPath<'ctx> {
     used_call_targets: BTreeSet<u64>,
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
+    used_input_memory: bool,
 }
 
 #[derive(Clone)]
@@ -1378,8 +1383,10 @@ struct MachineState<'ctx> {
     known_upper_32_zero: [bool; 16],
     stack: Vec<(i64, BV<'ctx>)>,
     frame_memory: Array<'ctx>,
+    input_memory: Array<'ctx>,
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
+    used_input_memory: bool,
     frame_region: Option<(i64, i64)>,
     frame_region_closed: bool,
     outgoing_cleanup_slots: BTreeSet<i64>,
@@ -1473,6 +1480,8 @@ fn lift_inner<'ctx>(
         &memory_sort,
         &memory_sort,
     );
+    let input_memory =
+        Array::fresh_const(context, "machine_input_memory", &memory_sort, &memory_sort);
     let registers = (0..16)
         .map(|_| BV::fresh_const(context, "machine_initial_register", 64))
         .collect::<Vec<_>>();
@@ -1545,8 +1554,10 @@ fn lift_inner<'ctx>(
         known_upper_32_zero: [false; 16],
         stack: Vec::new(),
         frame_memory,
+        input_memory,
         used_frame_memory: false,
         used_allocated_frame_memory: false,
+        used_input_memory: false,
         frame_region: None,
         frame_region_closed: false,
         outgoing_cleanup_slots: BTreeSet::new(),
@@ -1872,7 +1883,9 @@ fn lift_inner<'ctx>(
                 let source = operands
                     .first()
                     .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-                if sret_memory_offset(source, &state).is_some_and(|offset| {
+                if parse_input_memory_operand(source).is_some() {
+                    lift_input_memory_load(instruction, &mut state, context)?;
+                } else if sret_memory_offset(source, &state).is_some_and(|offset| {
                     sret_leaf_count.is_some_and(|leaf_count| offset < 8 * leaf_count as i64)
                 }) {
                     lift_sret_load(instruction, &mut state, context)?;
@@ -2253,6 +2266,7 @@ fn lift_inner<'ctx>(
     let frame_memory_use = FrameMemoryUse {
         red_zone: paths.iter().any(|path| path.used_frame_memory),
         allocated: paths.iter().any(|path| path.used_allocated_frame_memory),
+        input: paths.iter().any(|path| path.used_input_memory),
     };
     Ok(LiftedFunction {
         arguments,
@@ -2736,6 +2750,7 @@ fn finish_path<'ctx>(
         used_call_targets: state.call_state.used_call_targets,
         used_frame_memory: state.used_frame_memory,
         used_allocated_frame_memory: state.used_allocated_frame_memory,
+        used_input_memory: state.used_input_memory,
     })
 }
 
@@ -3878,6 +3893,76 @@ fn allocated_frame_memory_offset<'ctx>(
         return Err(FunctionOutcome::OutsideProfile("frame_memory_bounds"));
     }
     Ok(offset)
+}
+
+/// Parse a `C(%rreg)` input-memory operand: non-negative aligned constant
+/// displacement off any 64-bit base register except `%rsp` (which the frame
+/// memory model owns). Indexed, scaled, negative-displacement and
+/// `%rsp`-based forms return `None` so they keep their existing rejections.
+fn parse_input_memory_operand(operand: &str) -> Option<(i64, usize)> {
+    let open = operand.find('(')?;
+    let close = operand.rfind(')')?;
+    if close + 1 != operand.len() {
+        return None;
+    }
+    let displacement_text = operand[..open].trim();
+    let displacement = if displacement_text.is_empty() {
+        0
+    } else {
+        if displacement_text.starts_with('-') {
+            return None;
+        }
+        i64::try_from(parse_integer(displacement_text)?).ok()?
+    };
+    if displacement % 8 != 0 {
+        return None;
+    }
+    let address_parts = operand[open + 1..close]
+        .split(',')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    let [base] = address_parts.as_slice() else {
+        return None;
+    };
+    let (register, width) = parse_register(base)?;
+    if width != 64 || register == 4 {
+        return None;
+    }
+    Some((displacement, register))
+}
+
+/// Load through a pointer base register from read-only input memory: the
+/// effective address is the wrapping sum of base and constant displacement,
+/// the value comes from the constant `input_memory` array — read-only by
+/// construction, disjoint from frame memory by the documented separation
+/// assumption, base alignment delegated to the caller contract.
+fn lift_input_memory_load<'ctx>(
+    instruction: &Instruction,
+    state: &mut MachineState<'ctx>,
+    context: &'ctx Context,
+) -> Result<(), FunctionOutcome> {
+    let operands = split_operands(&instruction.operands);
+    let [source, destination] = operands.as_slice() else {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    };
+    let (displacement, base) = parse_input_memory_operand(source)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    let (register, width) = parse_register(destination)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    if width != 64 || register == 4 {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    }
+    let address = state.registers[base].bvadd(&BV::from_i64(context, displacement, 64));
+    let value = state
+        .input_memory
+        .select(&address)
+        .as_bv()
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    if !write_register(&mut state.registers, register, value, 64) {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    }
+    state.used_input_memory = true;
+    Ok(())
 }
 
 fn lift_frame_memory_store<'ctx>(
@@ -8330,7 +8415,8 @@ merge:
             frame_memory_use,
             FrameMemoryUse {
                 red_zone: false,
-                allocated: true
+                allocated: true,
+                input: false,
             }
         );
 
