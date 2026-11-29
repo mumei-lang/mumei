@@ -1403,7 +1403,11 @@ pub unsafe fn encode_parsed_function_for_comparison<'ctx>(
             f64_arithmetic: false,
             optimized,
             array_param_mask: Some(&array_param_mask),
-            array_params_admitted: false,
+            // Machine-TV admission is decided model-side in
+            // `ir_object_signature_liftable`; encodes that reach here
+            // already passed it, so array parameters inside the admitted
+            // subset must encode rather than fail the shared gate.
+            array_params_admitted: true,
         },
     )?;
     // The shared gate admits a 128-bit scalar return and a checked

@@ -269,6 +269,34 @@ pub enum IrObjectEquivalence {
     NotLiftable(&'static str),
 }
 
+/// Whether a model carries at most one read-only array parameter and, when
+/// it does, the parameter's `{i64 len, ptr}` register pair fits in the SysV
+/// integer argument registers alongside the preceding integer leaves.
+/// Admission is read-only by construction: the machine side has no store
+/// path into input memory at all, and element writes or symbolic indexing
+/// fail closed in the lifter or the comparison rather than being silently
+/// dropped.
+fn array_param_register_layout_fits(model: &PureI64Body<'_>) -> bool {
+    let array_positions = model
+        .array_params
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.as_ref().map(|_| index))
+        .collect::<Vec<_>>();
+    let [position] = array_positions.as_slice() else {
+        return array_positions.is_empty();
+    };
+    let sret_shift = usize::from(sret_result_leaf_count(model).is_some());
+    let preceding_integer_leaves = model.param_leaf_doubles[..*position]
+        .iter()
+        .flatten()
+        .filter(|is_double| !**is_double)
+        .count();
+    // The length occupies one integer register and the data pointer the
+    // next; both must be registers rather than stack spills.
+    sret_shift + preceding_integer_leaves + 2 <= ARGUMENT_REGISTERS.len()
+}
+
 /// Whether a source model's signature is inside the direct
 /// IR ↔ object comparison's subset (design memo §7 Step 3
 /// slices): scalar parameters (one 64-bit leaf, integer or f64
@@ -339,7 +367,8 @@ pub fn ir_object_signature_liftable(model: &PureI64Body) -> bool {
                 || (model.has_wide_scalar_features && leaves.as_slice() == [false, false])
         })
         && model.param_shapes.iter().all(Option::is_none)
-        && model.array_params.iter().all(Option::is_none)
+        && array_param_register_layout_fits(model)
+        && model.array_result.is_none()
         && model.call_sites.iter().all(scalar_i64_call_site)
         && model.loop_bound_exits.is_none()
     // Bounded memory (local `let a = [...]` cells) stays inside:
@@ -798,15 +827,24 @@ pub fn function_has_reachable_cycle(
 }
 
 pub fn supports_signature(model: &PureI64Body<'_>) -> bool {
-    if model.array_params.iter().any(Option::is_some) || model.array_result.is_some() {
+    if !array_param_register_layout_fits(model) || model.array_result.is_some() {
         return false;
     }
+    // Array parameters consume no input slots — the length is shared
+    // through the array parameter entry and the pointer is the machine
+    // ABI's base register — so their leaves do not count toward the
+    // input leaf total the substitution zip depends on.
     let parameter_leaf_count = model
         .param_shapes
         .iter()
         .zip(&model.param_leaf_doubles)
-        .fold(0usize, |count, (shape, leaves)| {
-            count.saturating_add(shape.unwrap_or(leaves.len()))
+        .enumerate()
+        .fold(0usize, |count, (index, (shape, leaves))| {
+            if model.array_params.get(index).is_some_and(Option::is_some) {
+                count
+            } else {
+                count.saturating_add(shape.unwrap_or(leaves.len()))
+            }
         });
     let parameter_shapes_supported = model.param_shapes.len() == model.param_leaf_doubles.len()
         && model
@@ -1248,6 +1286,7 @@ fn assert_path_assumptions<'ctx>(
     for assumption in model
         .param_domain
         .iter()
+        .chain(&model.array_len_domain)
         .chain(&model.definedness)
         .chain(&model.call_result_bounds)
         .chain(model.loop_bound_exits.iter())
@@ -1384,6 +1423,8 @@ struct MachineState<'ctx> {
     stack: Vec<(i64, BV<'ctx>)>,
     frame_memory: Array<'ctx>,
     input_memory: Array<'ctx>,
+    array_base: Option<BV<'ctx>>,
+    array_store: Option<Array<'ctx>>,
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
     used_input_memory: bool,
@@ -1516,7 +1557,34 @@ fn lift_inner<'ctx>(
     let mut float_argument_index = 0usize;
     let mut arguments = Vec::with_capacity(model.inputs.len());
     let mut input_index = 0usize;
-    for leaves in model.param_leaf_doubles.iter() {
+    // Read-only array parameters bind two consecutive SysV integer
+    // registers — the length leaf in the first, the data pointer in the
+    // second (the `{i64, ptr}` literal struct layout) — and consume no
+    // input slot, since the length is shared through the model's array
+    // parameter entry rather than `model.inputs`.
+    let array_param_position = model.array_params.iter().position(Option::is_some);
+    let mut array_base_register: Option<BV<'ctx>> = None;
+    // The array length register is seeded with the model's shared length
+    // constant itself — the ABI truth is that the caller passes the length
+    // in that register, so the machine and IR sides read the same term
+    // with no substitution wiring at all. Argument registers are never
+    // callee-saved, so no preservation obligation is affected.
+    let mut registers = registers;
+    for (param_index, leaves) in model.param_leaf_doubles.iter().enumerate() {
+        if Some(param_index) == array_param_position {
+            let len_slot = integer_argument_index;
+            let ptr_slot = integer_argument_index + 1;
+            if ptr_slot >= ARGUMENT_REGISTERS.len() {
+                return Err(FunctionOutcome::OutsideProfile("unsupported_signature"));
+            }
+            let Some((len, _)) = model.array_params[param_index].as_ref() else {
+                return Err(FunctionOutcome::OutsideProfile("unsupported_signature"));
+            };
+            array_base_register = Some(registers[ARGUMENT_REGISTERS[ptr_slot]].clone());
+            registers[ARGUMENT_REGISTERS[len_slot]] = len.clone();
+            integer_argument_index += 2;
+            continue;
+        }
         for is_double in leaves {
             if *is_double {
                 // xmm0-xmm7 carry `f64` arguments; the ninth and later
@@ -1555,6 +1623,10 @@ fn lift_inner<'ctx>(
         stack: Vec::new(),
         frame_memory,
         input_memory,
+        array_base: array_base_register.clone(),
+        array_store: array_param_position
+            .and_then(|position| model.array_params[position].as_ref())
+            .map(|(_, store)| store.clone()),
         used_frame_memory: false,
         used_allocated_frame_memory: false,
         used_input_memory: false,
@@ -3953,11 +4025,35 @@ fn lift_input_memory_load<'ctx>(
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     }
     let address = state.registers[base].bvadd(&BV::from_i64(context, displacement, 64));
-    let value = state
-        .input_memory
-        .select(&address)
-        .as_bv()
-        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    // A load whose base is exactly the array-parameter pointer register's
+    // initial value reads the array store directly — element-indexed, the
+    // same term the IR encoding selects — so machine and IR reads of one
+    // logical cell are literally the same Z3 term and need no congruence
+    // constraints. Any other base falls back to the free input-memory
+    // array, which is disconnected from the array store: a divergence in
+    // the safe (`Different`) direction.
+    let value = if let (Some(array_base), Some(array_store)) =
+        (state.array_base.as_ref(), state.array_store.as_ref())
+    {
+        if state.registers[base].get_z3_ast() == array_base.get_z3_ast() {
+            array_store
+                .select(&BV::from_i64(context, displacement / 8, 64))
+                .as_bv()
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+        } else {
+            state
+                .input_memory
+                .select(&address)
+                .as_bv()
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+        }
+    } else {
+        state
+            .input_memory
+            .select(&address)
+            .as_bv()
+            .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+    };
     if !write_register(&mut state.registers, register, value, 64) {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     }
@@ -6159,7 +6255,7 @@ mod tests {
     }
 
     #[test]
-    fn array_parameter_signatures_are_outside_machine_tv() {
+    fn single_array_parameter_signatures_are_inside_and_multi_array_outside_machine_tv() {
         let config = Config::new();
         let context = Context::new(&config);
         let model = source_model_with_admission(
@@ -6168,7 +6264,25 @@ mod tests {
             RefinedAdmission::CompositeV26,
         );
         assert!(model.array_params[0].is_some());
-        assert!(!supports_signature(&model));
+        // The read-only constant-index subset admits exactly one array
+        // parameter whose `{len, ptr}` register pair fits.
+        assert!(supports_signature(&model));
+        assert!(ir_object_signature_liftable(&model));
+        let multi = source_model_with_admission(
+            "atom both(a: [i64], b: [i64]) -> i64 requires: true; ensures: result >= 0; body: len(a);",
+            &context,
+            RefinedAdmission::CompositeV26,
+        );
+        assert!(
+            multi
+                .array_params
+                .iter()
+                .filter(|entry| entry.is_some())
+                .count()
+                == 2
+        );
+        assert!(!supports_signature(&multi));
+        assert!(!ir_object_signature_liftable(&multi));
     }
 
     fn helper_call_targets(offsets: &[u64]) -> BTreeMap<u64, CallTarget> {

@@ -176,3 +176,40 @@ enforced by the exact-tuple stability pins downstream in mumei-demo.
    control on a write/symbolic-index fixture, evidence-record pin for
    the assumption surfacing, and the congruence independent-semantics
    proof.
+
+## Implementation status (landed in the implementation PR)
+
+The slice landed with one deliberate simplification of the binding
+mechanism, recorded here honestly:
+
+- **Direct store reads instead of congruence constraints.** The design's
+  piece 2 planned finite congruence equalities
+  (`input_memory.select(base + 8·k) == array.select(k)`). The
+  implementation instead has the lifter read `array.select(k)` *directly*
+  whenever the load's base register value is exactly the array-pointer
+  initial term — the machine and IR sides then read literally the same
+  Z3 term, which is strictly stronger than the congruence binding and
+  needs no extra solver constraints. Reads through any other base fall
+  back to the disconnected `input_memory` array; a dependency on such a
+  read can only degrade the comparison to `Different` (the safe
+  direction), pinned by an independent-semantics test.
+- **Length binding by register seeding, not substitution.** The length
+  register is seeded with the model's shared length constant at lift
+  time — the ABI truth is that the caller passes the length there — so
+  no substitution wiring was needed at all.
+- **Admission**: exactly one array parameter whose `{len, ptr}` SysV
+  register pair fits; multi-array signatures, array results, symbolic
+  indexing and element writes all stay fail-closed (`unsupported_signature`
+  or `unsupported_instruction` as before, pinned by tests).
+- **Proof evidence**: the byte-scaling obligation (byte displacement
+  `8·k` reads element `k`) is proved against an independent
+  element-indexed reference with non-vacuity mutation control — removing
+  the division by 8 fails the proof as required.
+- **Surfacing**: the #1540 mechanism triggers as designed — accepted
+  array-parameter functions carry the convention suffix and the two
+  `input_memory_*_validation` entries in `checks_not_performed`, pinned
+  by integration test.
+- **End-to-end acceptance**: `PY01-D08`/`PY02-D04`-shaped fixtures
+  (constant-index reads under length guards) and the `GO01-D04`-shaped
+  dead array parameter all evaluate `equivalent_within_profile` with
+  real compiled objects in integration tests.
