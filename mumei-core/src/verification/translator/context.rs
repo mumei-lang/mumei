@@ -63,7 +63,12 @@ pub(crate) fn record_body_obligation_failure(
     err: MumeiError,
 ) {
     vc.body_obligation_failures.borrow_mut().push(err);
-    solver.assert(goal);
+    // The obligation was checked under the current branch path
+    // conditions, which are not asserted on the persistent solver.
+    // Assume it only where it was checked — `path_cond -> goal` — so the
+    // assumption never leaks into sibling branches.
+    let path_cond = vc.path_cond_conj();
+    solver.assert(&Bool::or(vc.ctx, &[&path_cond.not(), goal]));
 }
 
 /// Cached `rec_fn#` UF plus the signature it was declared with, so a

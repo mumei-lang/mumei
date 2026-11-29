@@ -3447,6 +3447,13 @@ fn verify_inner_impl(
         if let Some(err) = first_ensures_error {
             return Err(err);
         }
+        let mut recorded_after_ensures = vc.body_obligation_failures.borrow_mut();
+        if !recorded_after_ensures.is_empty() {
+            let first = recorded_after_ensures.remove(0);
+            drop(recorded_after_ensures);
+            return Err(first);
+        }
+        drop(recorded_after_ensures);
         if skipped_ensures {
             metrics.record_phase(
                 "Phase 5: ensures verification (unverifiable)",
@@ -3926,6 +3933,15 @@ fn verify_inner_impl(
         return Err(MumeiError::verification_at(reason, atom.span.clone()));
     }
 
+    // Obligation failures recorded while lowering ensures or cover
+    // expressions must still surface; a recorded failure can never verify.
+    let mut recorded = vc.body_obligation_failures.borrow_mut();
+    if !recorded.is_empty() {
+        let first = recorded.remove(0);
+        drop(recorded);
+        return Err(first);
+    }
+    drop(recorded);
     // Print metrics summary (always for now; future: gate behind --verbose)
     metrics.print_summary();
 

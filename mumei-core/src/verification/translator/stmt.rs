@@ -442,6 +442,7 @@ fn check_while_invariant<'a>(
     let string_constraints_snapshot = vc.has_string_constraints.map(|cell| cell.get());
     let path_cond_snapshot = vc.path_cond_stack.borrow().clone();
     let inferred_len_snapshot = vc.inferred_invariants.map(|cell| cell.borrow().len());
+    let body_failures_len_snapshot = vc.body_obligation_failures.borrow().len();
     let bv_shift_snapshot = vc.bv_shift_obligations.borrow().clone();
     let bv_div_snapshot = vc.bv_div_obligations.borrow().clone();
     let clause_context_snapshot = vc.clause_context.borrow().clone();
@@ -468,6 +469,9 @@ fn check_while_invariant<'a>(
         if let (Some(cell), Some(length)) = (vc.inferred_invariants, inferred_len_snapshot) {
             cell.borrow_mut().truncate(length);
         }
+        vc.body_obligation_failures
+            .borrow_mut()
+            .truncate(body_failures_len_snapshot);
         *vc.bv_shift_obligations.borrow_mut() = bv_shift_snapshot.clone();
         *vc.bv_div_obligations.borrow_mut() = bv_div_snapshot.clone();
         *vc.clause_context.borrow_mut() = clause_context_snapshot.clone();
