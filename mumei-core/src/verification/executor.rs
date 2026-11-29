@@ -2040,8 +2040,7 @@ fn verify_inner_impl(
         };
         let track_label = format!("track_quantifier_{}", q_index);
         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-        vc.tracked_literals.borrow_mut().push(track_bool.clone());
-        solver.assert_and_track(&quantifier_expr, &track_bool);
+        vc.assert_and_track(&solver, &quantifier_expr, &track_bool);
         profile_solver_assertion(
             &vc,
             &track_label,
@@ -2090,8 +2089,7 @@ fn verify_inner_impl(
                             q_index, arr_name, access_index
                         );
                         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-                        vc.tracked_literals.borrow_mut().push(track_bool.clone());
-                        solver.assert_and_track(&len_forall, &track_bool);
+                        vc.assert_and_track(&solver, &len_forall, &track_bool);
                         profile_solver_assertion(
                             &vc,
                             &track_label,
@@ -2462,10 +2460,7 @@ fn verify_inner_impl(
                 ClauseLoweringOutcome::Lowered(req_bool) => {
                     let track_requires_name = format!("track_requires_{req_idx}");
                     let track_requires = Bool::new_const(&ctx, track_requires_name.as_str());
-                    vc.tracked_literals
-                        .borrow_mut()
-                        .push(track_requires.clone());
-                    solver.assert_and_track(&req_bool, &track_requires);
+                    vc.assert_and_track(&solver, &req_bool, &track_requires);
                     profile_solver_assertion(&vc, "requires", Some(atom.span.to_string()));
                 }
             }

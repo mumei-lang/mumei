@@ -296,6 +296,18 @@ pub(crate) struct VCtx<'a> {
 }
 
 impl<'a> VCtx<'a> {
+    /// Every tracked assertion must go through this method so unknown-fallback
+    /// retries can re-assume its label.
+    pub(crate) fn assert_and_track(
+        &self,
+        solver: &Solver<'a>,
+        formula: &Bool<'a>,
+        label: &Bool<'a>,
+    ) {
+        solver.assert_and_track(formula, label);
+        self.tracked_literals.borrow_mut().push(label.clone());
+    }
+
     pub(crate) fn begin_spec_domain_clause(&self) {
         self.spec_domain_obligations.borrow_mut().push(Vec::new());
     }
