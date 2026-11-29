@@ -2574,20 +2574,12 @@ fn verify_inner_impl(
     // was still checked for diagnostics.
     let body_lowered = match body_lowered {
         Ok(val) => {
-            let mut recorded = vc.body_obligation_failures.borrow_mut();
-            if recorded.is_empty() {
-                Ok(val)
-            } else {
-                let mut first = recorded.remove(0);
-                if !recorded.is_empty() {
-                    first = first.with_help(format!(
-                        "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
-                        recorded.len()
-                    ));
-                }
-                drop(recorded);
-                Err(first)
-            }
+            // Cross-phase aggregation: when translation completed, recorded
+            // obligation failures stay in the recorder instead of aborting,
+            // so the ensures phase still runs and its outcomes complete the
+            // diagnostics. The first recorded failure surfaces at the
+            // ensures-exit drain — the atom verdict is unchanged.
+            Ok(val)
         }
         Err(err) => {
             // Obligation failures recorded before a hard translation error
@@ -3449,7 +3441,13 @@ fn verify_inner_impl(
         }
         let mut recorded_after_ensures = vc.body_obligation_failures.borrow_mut();
         if !recorded_after_ensures.is_empty() {
-            let first = recorded_after_ensures.remove(0);
+            let mut first = recorded_after_ensures.remove(0);
+            if !recorded_after_ensures.is_empty() {
+                first = first.with_help(format!(
+                    "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
+                    recorded_after_ensures.len()
+                ));
+            }
             drop(recorded_after_ensures);
             return Err(first);
         }
