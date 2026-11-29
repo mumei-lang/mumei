@@ -1131,6 +1131,8 @@ fn validation_ctx<'a>(
 ) -> VCtx<'a> {
     VCtx {
         ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: 1_000,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: None,

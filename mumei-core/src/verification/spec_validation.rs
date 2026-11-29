@@ -747,6 +747,8 @@ pub(crate) fn validation_ctx<'a>(
 ) -> VCtx<'a> {
     VCtx {
         ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: crate::verification::unknown_fallback::UNKNOWN_FALLBACK_MAX_TIMEOUT_MS,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: None,

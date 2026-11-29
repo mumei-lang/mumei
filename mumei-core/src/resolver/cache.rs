@@ -102,6 +102,7 @@ use std::path::Path;
 /// bounded low-degree nonlinear atoms; spec-validation contradictions fail verification,
 /// so solver tuning there can change verdicts.
 /// Version 49 filters inadmissible triggers from requires-side forall quantifiers, preventing null-AST panics so the verifier returns a proof/refutation instead of crashing.
+/// Version 50 fails closed when a body obligation (loop invariant, termination, bounds) check returns unknown, instead of treating it as proven.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -109,7 +110,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 49;
+pub const VERIFIER_POLICY_VERSION: u32 = 50;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3394,7 +3395,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "844c1d0c422fe0151ce4fdda18435157b0553c786d3734805305904312093d95"
+            "a189290f90523d4fe89123e93a9df20527588627f7141cd7580744c8cdb81e1f"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3407,7 +3408,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_49() {
+    fn effect_free_proof_hash_matches_policy_version_50() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3416,7 +3417,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "6457a7bb92c6faee26a21e28926f5b2d9a2000dce0e56ef2b1fc0d46e133a15e"
+            "e51acf477baed9209836af96c480e85a69f7865df1813e9923acc26ba831665f"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

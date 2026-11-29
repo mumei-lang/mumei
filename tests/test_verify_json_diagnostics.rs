@@ -120,6 +120,7 @@ fn if_in_requires_forall_proves_without_panicking() {
         "requires-side forall with if must not panic\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(output.status.code(), Some(0));
 }
 
 #[test]
@@ -151,6 +152,79 @@ fn if_in_requires_forall_refutes_buggy_loop_without_panicking() {
         !String::from_utf8_lossy(&output.stderr).contains("panicked"),
         "buggy requires-side forall must be refuted, not panic\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_solver_unknown_fails_closed(name: &str, source: &str) {
+    let fixture = write_fixture(name, source);
+    let (output, payload) = verify_json(&fixture, &["--solver-timeout", "1"]);
+    std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture dir");
+
+    assert_ne!(
+        payload["status"], "success",
+        "{name} must not verify when an obligation check is unknown: {payload:#}"
+    );
+    assert_ne!(output.status.code(), Some(0));
+    assert!(
+        payload["diagnostics"]
+            .as_array()
+            .is_some_and(|diagnostics| {
+                diagnostics.iter().any(|diagnostic| {
+                    diagnostic["message"].as_str().is_some_and(|message| {
+                        message.contains("could not be proven: solver returned unknown")
+                            || message.contains("Invariant not preserved")
+                    })
+                })
+            }),
+        "{name} should report an inconclusive or rejected obligation\n{payload:#}"
+    );
+}
+
+#[test]
+fn m186_solver_unknown_does_not_fail_open() {
+    assert_solver_unknown_fails_closed(
+        "m186",
+        r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64, acc: [i64]) -> i64
+    requires: len(daily) == n && n >= 1 && len(acc) == n + 1 && acc[0] == 0 && forall(k, 0, n, (daily[k] > threshold => acc[k + 1] == acc[k] + daily[k] - threshold) && (daily[k] <= threshold => acc[k + 1] == acc[k]));
+    ensures: result == acc[n];
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra == acc[i]
+        decreases: n - i
+        {
+            extra = extra - (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+"#,
+    );
+}
+
+#[test]
+fn m245_solver_unknown_does_not_fail_open() {
+    assert_solver_unknown_fails_closed(
+        "m245",
+        r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64, acc: [i64]) -> i64
+    requires: len(daily) == n && n >= 1 && len(acc) == n + 1 && acc[0] == 0 && forall(k, 0, n, (daily[k] > threshold => acc[k + 1] == acc[k] + daily[k] - threshold) && (daily[k] <= threshold => acc[k + 1] == acc[k]));
+    ensures: result == acc[n];
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra == acc[i]
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 1 });
+            i = i + 1;
+        };
+        extra
+    }
+"#,
     );
 }
 

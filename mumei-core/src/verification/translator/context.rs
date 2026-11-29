@@ -21,6 +21,37 @@ pub(crate) struct CallResultArray<'a> {
     pub(crate) struct_element_type: Option<String>,
 }
 
+pub(crate) fn check_body_obligation(
+    vc: &VCtx<'_>,
+    solver: &Solver<'_>,
+    label: &str,
+) -> Result<SatResult, MumeiError> {
+    let result = crate::verification::phase_artifacts::check(solver);
+    let result = if result == SatResult::Unknown {
+        let assertions = solver.get_assertions();
+        let tracked_literals = vc.tracked_literals.borrow();
+        #[cfg(not(test))]
+        let timeout_ms = vc.solver_timeout_ms;
+        #[cfg(test)]
+        let timeout_ms = crate::verification::unknown_fallback::UNKNOWN_FALLBACK_MAX_TIMEOUT_MS;
+        crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+            vc.ctx,
+            &assertions,
+            &tracked_literals,
+            timeout_ms,
+        )
+    } else {
+        result
+    };
+    match result {
+        SatResult::Unknown => Err(MumeiError::verification(format!(
+            "{label} could not be proven: solver returned unknown (timeout or incompleteness)"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)),
+        result => Ok(result),
+    }
+}
+
 /// Cached `rec_fn#` UF plus the signature it was declared with, so a
 /// re-registration with a different domain/range can be caught.
 pub(crate) type RecFnEntry<'a> = (
@@ -119,6 +150,8 @@ impl<'a> Default for RecursionCtx<'a> {
 /// 検証時に共有するコンテキスト（ctx, module_env を束ねて引数を削減）
 pub(crate) struct VCtx<'a> {
     pub(crate) ctx: &'a Context,
+    #[cfg(not(test))]
+    pub(crate) solver_timeout_ms: u64,
     pub(crate) module_env: &'a ModuleEnv,
     /// Phase B call_with_contract: 現在検証中の atom への参照。
     /// CallRef の動的ケース（パラメトリック関数型）で、呼び出し先の関数パラメータに
