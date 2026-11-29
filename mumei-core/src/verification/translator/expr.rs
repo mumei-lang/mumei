@@ -2127,12 +2127,27 @@ fn bv_binary_op<'a>(
                 let check =
                     super::context::check_body_obligation(vc, solver, "Potential division by zero");
                 solver.pop(1);
-                if check? == SatResult::Sat {
-                    return Err(MumeiError::verification(
-                        "Potential division by zero.".to_string(),
-                    )
-                    .with_help("Add a condition divisor != 0 to requires")
-                    .with_verdict(crate::verification::VerdictKind::Rejected));
+                let div_zero_goal = rb._eq(&zero).not();
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &div_zero_goal,
+                            MumeiError::verification("Potential division by zero.".to_string())
+                                .with_help("Add a condition divisor != 0 to requires")
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Err(err) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &div_zero_goal,
+                            err,
+                        );
+                    }
+                    _ => {}
                 }
                 // `bvsdiv` gives `i64::MIN / -1` the value `i64::MIN`, while
                 // the emitted `sdiv` is undefined there, so a proof about that
@@ -2152,15 +2167,32 @@ fn bv_binary_op<'a>(
                         "Division may overflow (i64::MIN / -1)",
                     );
                     solver.pop(1);
-                    if check? == SatResult::Sat {
-                        return Err(MumeiError::verification(
-                            "Division may overflow (i64::MIN / -1).".to_string(),
-                        )
-                        .with_help(
-                            "Add a condition ruling out the pair, e.g. `divisor != 0 - 1` \
-                             or `dividend != 0 - 9223372036854775807 - 1`, to requires",
-                        )
-                        .with_verdict(crate::verification::VerdictKind::Rejected));
+                    let overflow_goal = Bool::and(ctx, &[&lb._eq(&min), &rb._eq(&minus_one)]).not();
+                    match check {
+                        Ok(SatResult::Sat) => {
+                            super::context::record_body_obligation_failure(
+                                vc,
+                                solver,
+                                &overflow_goal,
+                                MumeiError::verification(
+                                    "Division may overflow (i64::MIN / -1).".to_string(),
+                                )
+                                .with_help(
+                                    "Add a condition ruling out the pair, e.g. `divisor != 0 - 1` \
+                                     or `dividend != 0 - 9223372036854775807 - 1`, to requires",
+                                )
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                            );
+                        }
+                        Err(err) => {
+                            super::context::record_body_obligation_failure(
+                                vc,
+                                solver,
+                                &overflow_goal,
+                                err,
+                            );
+                        }
+                        _ => {}
                     }
                 }
             } else {
@@ -3772,10 +3804,23 @@ pub(crate) fn bind_struct_array_element<'a>(
         );
         let check = super::context::check_body_obligation(vc, solver, &message);
         solver.pop(1);
-        if check? == SatResult::Sat {
-            return Err(MumeiError::verification(message)
-                .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
-                .with_verdict(crate::verification::VerdictKind::Rejected));
+        match check {
+            Ok(SatResult::Sat) => {
+                super::context::record_body_obligation_failure(
+                    vc,
+                    solver,
+                    &safe,
+                    MumeiError::verification(message)
+                        .with_help(
+                            "requires にインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                        )
+                        .with_verdict(crate::verification::VerdictKind::Rejected),
+                );
+            }
+            Err(err) => {
+                super::context::record_body_obligation_failure(vc, solver, &safe, err);
+            }
+            _ => {}
         }
     }
     let handle = super::fresh_struct_handle(vc.ctx, &element_type);
@@ -3843,10 +3888,23 @@ fn read_struct_array_field<'a>(
         );
         let check = super::context::check_body_obligation(vc, solver, &message);
         solver.pop(1);
-        if check? == SatResult::Sat {
-            return Err(MumeiError::verification(message)
-                .with_help("requires にインデックスの範囲制約 (0 <= idx < len) を追加してください")
-                .with_verdict(crate::verification::VerdictKind::Rejected));
+        match check {
+            Ok(SatResult::Sat) => {
+                super::context::record_body_obligation_failure(
+                    vc,
+                    solver,
+                    &safe,
+                    MumeiError::verification(message)
+                        .with_help(
+                            "requires にインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                        )
+                        .with_verdict(crate::verification::VerdictKind::Rejected),
+                );
+            }
+            Err(err) => {
+                super::context::record_body_obligation_failure(vc, solver, &safe, err);
+            }
+            _ => {}
         }
     }
     let leaf_array =
@@ -5425,12 +5483,20 @@ pub(crate) fn expr_to_z3<'a>(
                                                             );
                                                             let check = super::context::check_body_obligation(vc, solver, &message);
                                                             solver.pop(1);
-                                                            if check? == SatResult::Sat {
-                                                                return Err(MumeiError::verification(message)
+                                                            match check {
+                                                                Ok(SatResult::Sat) => {
+                                                                    super::context::record_body_obligation_failure(
+                                                                        vc, solver, &constraint_bool, MumeiError::verification(message)
                                                                     .with_help(
                                                                         "トレイトメソッドのパラメータ制約が満たされていません。引数の値を確認してください"
                                                                     )
-                                                                    .with_verdict(crate::verification::VerdictKind::Rejected));
+                                                                    .with_verdict(crate::verification::VerdictKind::Rejected),
+                                                                    );
+                                                                }
+                                                                Err(err) => {
+                                                                    super::context::record_body_obligation_failure(vc, solver, &constraint_bool, err);
+                                                                }
+                                                                _ => {}
                                                             }
                                                         }
                                                     }
@@ -6461,12 +6527,20 @@ pub(crate) fn expr_to_z3<'a>(
                 );
                 let check = super::context::check_body_obligation(vc, solver, &message);
                 solver.pop(1);
-                if check? == SatResult::Sat {
-                    return Err(MumeiError::verification(message)
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc, solver, &safe, MumeiError::verification(message)
                         .with_help(
                             "requires にインデックスの範囲制約 (0 <= idx < len) を追加してください",
                         )
-                        .with_verdict(crate::verification::VerdictKind::Rejected));
+                        .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Err(err) => {
+                        super::context::record_body_obligation_failure(vc, solver, &safe, err);
+                    }
+                    _ => {}
                 }
             }
             let selected = array.select(&idx);

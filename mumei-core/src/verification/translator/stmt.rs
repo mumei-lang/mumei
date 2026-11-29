@@ -442,6 +442,7 @@ fn check_while_invariant<'a>(
     let string_constraints_snapshot = vc.has_string_constraints.map(|cell| cell.get());
     let path_cond_snapshot = vc.path_cond_stack.borrow().clone();
     let inferred_len_snapshot = vc.inferred_invariants.map(|cell| cell.borrow().len());
+    let body_failures_len_snapshot = vc.body_obligation_failures.borrow().len();
     let bv_shift_snapshot = vc.bv_shift_obligations.borrow().clone();
     let bv_div_snapshot = vc.bv_div_obligations.borrow().clone();
     let clause_context_snapshot = vc.clause_context.borrow().clone();
@@ -468,6 +469,9 @@ fn check_while_invariant<'a>(
         if let (Some(cell), Some(length)) = (vc.inferred_invariants, inferred_len_snapshot) {
             cell.borrow_mut().truncate(length);
         }
+        vc.body_obligation_failures
+            .borrow_mut()
+            .truncate(body_failures_len_snapshot);
         *vc.bv_shift_obligations.borrow_mut() = bv_shift_snapshot.clone();
         *vc.bv_div_obligations.borrow_mut() = bv_div_snapshot.clone();
         *vc.clause_context.borrow_mut() = clause_context_snapshot.clone();
@@ -2871,9 +2875,20 @@ pub(crate) fn stmt_to_z3<'a>(
                 let check =
                     super::context::check_body_obligation(vc, solver, "Invariant fails initially");
                 solver.pop(1);
-                if check? == SatResult::Sat {
-                    return Err(MumeiError::verification("Invariant fails initially")
-                        .with_verdict(crate::verification::VerdictKind::Rejected));
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &inv,
+                            MumeiError::verification("Invariant fails initially")
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Err(err) => {
+                        super::context::record_body_obligation_failure(vc, solver, &inv, err);
+                    }
+                    _ => {}
                 }
 
                 // Inductive step — on a havoced env: the invariant must be
@@ -2915,9 +2930,17 @@ pub(crate) fn stmt_to_z3<'a>(
                         "Invariant not preserved",
                     );
                     solver.pop(1);
-                    if check? == SatResult::Sat {
-                        return Err(MumeiError::verification("Invariant not preserved")
-                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                    match check {
+                        Ok(SatResult::Sat) => {
+                            vc.body_obligation_failures.borrow_mut().push(
+                                MumeiError::verification("Invariant not preserved")
+                                    .with_verdict(crate::verification::VerdictKind::Rejected),
+                            );
+                        }
+                        Err(err) => {
+                            vc.body_obligation_failures.borrow_mut().push(err);
+                        }
+                        _ => {}
                     }
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot;
