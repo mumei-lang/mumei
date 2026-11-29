@@ -902,6 +902,199 @@ fn division() {
     suite.finish();
 }
 
+/// Lift one symbolic single-instruction binary form and return its final
+/// machine state plus the symbolic initial registers, shared by the
+/// independent-semantics proofs below. Panics when the form leaves the
+/// lifter profile — an unsupported form must be excluded, never proved.
+fn lift_symbolic_binary_form<'ctx>(
+    assembly: &str,
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Vec<BV<'ctx>>) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(&[assembly]);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("independent-semantics forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("binary form reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, initial)
+}
+
+/// Z3 proof that two bit-vectors are equal over every input: asserting the
+/// negation of equality must be unsatisfiable.
+fn assert_proved_equal(context: &Context, left: &BV, right: &BV, what: &str) {
+    let solver = Solver::new(context);
+    solver.assert(&left._eq(right).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "{what} differs from the independent reference"
+    );
+}
+
+/// Z3 proof that two booleans are equal over every input.
+fn assert_proved_bool_equal(context: &Context, left: &Bool, right: &Bool, what: &str) {
+    let solver = Solver::new(context);
+    solver.assert(&left._eq(right).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "{what} differs from the independent reference"
+    );
+}
+
+/// Arithmetic flags of a lifted form, or panic — the independent proofs only
+/// run on forms whose flag modeling is arithmetic.
+fn arithmetic_flags<'ctx>(
+    state: &MachineState<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let FlagState::Arithmetic {
+        value,
+        carry,
+        overflow,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("form did not produce arithmetic flags");
+    };
+    assert_eq!(*actual, width, "unexpected arithmetic flag width");
+    (value.clone(), carry.clone(), overflow.clone())
+}
+
+/// Independent reference for the addition family over `width` bits:
+/// wrapped result, carry-out above the modulus, and signed overflow when
+/// same-signed operands produce a differently signed result.
+fn addition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let result = left.bvadd(right);
+    let wide_left = left.zero_ext(width);
+    let wide_right = right.zero_ext(width);
+    let wide_sum = wide_left.bvadd(&wide_right);
+    let carry = wide_sum
+        .extract(width, width)
+        ._eq(&BV::from_u64(context, 1, 1));
+    let one = BV::from_u64(context, 1, 1);
+    let left_sign = left.extract(width - 1, width - 1)._eq(&one);
+    let right_sign = right.extract(width - 1, width - 1)._eq(&one);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&one);
+    let same_sign = left_sign._eq(&right_sign);
+    let result_sign_changed = result_sign._eq(&left_sign).not();
+    let overflow = Bool::and(context, &[&same_sign, &result_sign_changed]);
+    (result, carry, overflow)
+}
+
+/// Independent reference for the subtraction family over `width` bits:
+/// wrapped difference, borrow when the unsigned minuend is below the
+/// subtrahend, and signed overflow when differently signed operands produce
+/// a result whose sign differs from the minuend's.
+fn subtraction_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let result = left.bvsub(right);
+    let carry = left.bvult(right);
+    let one = BV::from_u64(context, 1, 1);
+    let left_sign = left.extract(width - 1, width - 1)._eq(&one);
+    let right_sign = right.extract(width - 1, width - 1)._eq(&one);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&one);
+    let signs_differ = left_sign._eq(&right_sign).not();
+    let result_sign_changed = result_sign._eq(&left_sign).not();
+    let overflow = Bool::and(context, &[&signs_differ, &result_sign_changed]);
+    (result, carry, overflow)
+}
+
+/// Independent-semantics proof for `subq %rsi, %rdi` (AT&T order).
+/// Proved scope: the 64-bit destination result, the arithmetic flag value,
+/// CF and OF. Every other state item — AF, PF, memory, control flow,
+/// instruction bytes, other registers and flags, other forms — is excluded.
+#[test]
+fn subq_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("subq %rsi, %rdi", &context);
+    let left = &initial[7]; // rdi
+    let right = &initial[6]; // rsi
+    let (expected, expected_carry, expected_overflow) =
+        subtraction_reference(&context, left, right, 64);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 64);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
+/// Independent-semantics proof for the 32-bit `addl %esi, %edi` form.
+/// Proved scope: the destination result zero-extended into `%rdi`, the
+/// arithmetic flag value over 32 bits, CF and OF. The exclusion discipline
+/// matches the 64-bit forms; 32-bit operand and result bits above bit 31 of
+/// the sources are outside the reference.
+#[test]
+fn addl_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("addl %esi, %edi", &context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let (expected, expected_carry, expected_overflow) =
+        addition_reference(&context, &left, &right, 32);
+    // Writing a 32-bit result zero-extends into the 64-bit destination.
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
+/// Independent-semantics proof for the 32-bit `subl %esi, %edi` form, same
+/// scope and exclusion discipline as `addl`.
+#[test]
+fn subl_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("subl %esi, %edi", &context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let (expected, expected_carry, expected_overflow) =
+        subtraction_reference(&context, &left, &right, 32);
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
