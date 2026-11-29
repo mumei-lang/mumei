@@ -1921,6 +1921,108 @@ immediate_form_tests!(
     ),
 );
 
+/// Lift a multi-instruction symbolic sequence and return the final state
+/// plus symbolic initial registers — shared by the memory-form proofs.
+fn lift_symbolic_sequence<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Vec<BV<'ctx>>) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("memory forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("sequence reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, initial)
+}
+
+/// Prove one store→load roundtrip: the independent reference is the
+/// architectural roundtrip axiom — a load of the address just stored yields
+/// the stored value — written without any of the lifter's array machinery.
+/// `expected` selects which initial register the loaded value must equal
+/// (7 = rdi, 6 = rsi); for 32-bit forms the reference is the zero-extended
+/// low half, matching the `movl` write semantics.
+fn prove_memory_roundtrip(
+    assembly: &[&str],
+    expected_source: usize,
+    width: u32,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_sequence(assembly, context);
+    let reference = if width == 64 {
+        initial[expected_source].clone()
+    } else {
+        initial[expected_source].extract(31, 0).zero_ext(32)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &reference,
+        "store→load roundtrip value",
+    );
+}
+
+macro_rules! memory_roundtrip_tests {
+    ($(($name:ident, $assembly:expr, $src:expr, $width:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the memory roundtrip form;
+            /// scope and exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_memory_roundtrip(&$assembly, $src, $width, &context);
+            }
+        )*
+    };
+}
+
+memory_roundtrip_tests!(
+    (
+        movq_store_load_roundtrip_matches_independent_reference_semantics,
+        ["movq %rdi, -8(%rsp)", "movq -8(%rsp), %rax"],
+        7,
+        64
+    ),
+    (
+        movq_store_load_deeper_slot_matches_independent_reference_semantics,
+        ["movq %rsi, -16(%rsp)", "movq -16(%rsp), %rax"],
+        6,
+        64
+    ),
+    (
+        movq_distinct_slots_do_not_alias_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq %rsi, -16(%rsp)",
+            "movq -8(%rsp), %rax"
+        ],
+        7,
+        64
+    ),
+    (
+        movq_last_write_wins_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq %rsi, -8(%rsp)",
+            "movq -8(%rsp), %rax"
+        ],
+        6,
+        64
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

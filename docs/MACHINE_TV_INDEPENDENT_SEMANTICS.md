@@ -41,6 +41,15 @@ Immediate forms are proved for the ALU family with small-magnitude
 constants: `addq/addl/subq/subl` (positive, negative and large-positive
 immediates), `andq/orq/xorl`, `cmpq/cmpl`, `testq/testl`. The independent
 reference writes the immediate as a constant of the arithmetic value.
+Memory roundtrip forms are proved for `movq` store→load sequences over
+red-zone frame slots: same-slot roundtrip, deeper-slot roundtrip, distinct
+slots not aliasing, and last-write-wins overwrite ordering. The independent
+reference is the architectural roundtrip axiom written without any of the
+lifter's array machinery. Excluded honestly: `movl` memory forms are outside
+the lifter profile (probe-confirmed `unsupported_instruction`); addressing
+beyond simple `(%rsp)`-relative slots, memory-source arithmetic forms and
+incoming/outgoing argument memory conventions stay unproved.
+
 **Known boundary exclusion**: the x86-64 encoding sign-extends imm32, but
 the lifter parses the immediate text as a full-width literal — for operands
 like `$0x80000000` the two disagree (positive vs. sign-extended negative).
