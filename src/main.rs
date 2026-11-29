@@ -131,6 +131,9 @@ fn run(cli: Cli) {
             strict,
         }) => commands::verify_cert::cmd_verify_cert(&cert, &input, allow_lean_verified, strict),
         Some(Command::ProofStore { command }) => commands::proof_store::cmd_proof_store(command),
+        Some(Command::ExecutionLog { command }) => {
+            commands::execution_log::cmd_execution_log(command)
+        }
         Some(Command::Claims {
             input,
             cert,

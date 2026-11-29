@@ -144,6 +144,16 @@ pub(crate) enum Command {
         /// Disable P8-A spurious counterexample detection
         #[arg(long, help_heading = "Diagnostics")]
         disable_spurious_detection: bool,
+        /// Enable the append-only execution log (default: enabled)
+        #[arg(
+            long,
+            conflicts_with = "disable_execution_log",
+            help_heading = "Output"
+        )]
+        enable_execution_log: bool,
+        /// Disable the append-only execution log (default: enabled)
+        #[arg(long, help_heading = "Output")]
+        disable_execution_log: bool,
         /// Enable spec vacuity checking via mutation testing
         #[arg(long, help_heading = "Diagnostics")]
         enable_vacuity_check: bool,
@@ -228,6 +238,11 @@ pub(crate) enum Command {
     ProofStore {
         #[command(subcommand)]
         command: ProofStoreCommand,
+    },
+    /// Inspect the append-only execution log (hash-chained verify history)
+    ExecutionLog {
+        #[command(subcommand)]
+        command: ExecutionLogCommand,
     },
     /// Parse + resolve + monomorphize only (no Z3, fast syntax check)
     Check {
@@ -1002,6 +1017,18 @@ pub(crate) enum NativeBundleCommand {
         /// mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory
         manifest: String,
         /// Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ExecutionLogCommand {
+    /// Recompute the hash chain and detect removal, rollback, or insertion
+    VerifyChain {
+        /// Log file path (default: .mumei/execution-log.jsonl in the current directory)
+        #[arg(long)]
+        log: Option<String>,
         #[arg(long)]
         json: bool,
     },
