@@ -391,6 +391,49 @@ fn accept_object_proves_branch_merged_multiplication_via_escalated_budget() {
 }
 
 #[test]
+fn accept_object_proves_guarded_division_via_escalated_feasibility_budget() {
+    // Regression pin for the escalated path-feasibility/guard budget in
+    // machine TV: this division-guard-on-a-nonlinear-determinant shape
+    // (mumei-demo RS03-D03) stayed inconclusive when only the equivalence
+    // retry was escalated — the branch feasibility and division-guard
+    // solver work needs the hundredfold resource limit because an
+    // `unknown` there corrupts which machine paths enter the comparison.
+    // Reverting `path_solver` to the fast budget while keeping the
+    // equivalence retry must fail this test.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "struct Parsed { ok: bool, value: i64 }\n\
+         atom invert2x2(a: i64, b: i64, c: i64, d: i64) -> Parsed\n\
+         requires: true;\n\
+         ensures: result.ok => a * d - b * c != 0;\n\
+         body: { if a * d - b * c == 0 { Parsed { ok: false, value: 0 } } else { Parsed { ok: true, value: d / (a * d - b * c) } } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let started = std::time::Instant::now();
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(120),
+        "escalated machine-TV acceptance cost regression: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn observe_toolchain_json_records_linked_solver_and_toolchain_identity() {
     let output = cli(&["native-bundle", "observe-toolchain", "--json"]);
     assert_success(&output);
