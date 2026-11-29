@@ -24,8 +24,17 @@ use cli::{Cli, Command};
 /// modest nesting depth (measured: branch nesting ~12-20, pure arithmetic
 /// ~50 — see docs/analysis/2026-11-30-nested-branch-composition.md), so the
 /// whole command dispatch runs on a worker thread with a large stack, the
-/// same approach rustc takes. 1 GiB is virtual and committed lazily on Linux.
-const WORKER_STACK_SIZE: usize = 1024 * 1024 * 1024;
+/// same approach rustc takes.
+///
+/// Size choice — 256 MiB, deliberately not larger: the reservation is
+/// virtual and committed lazily, but it counts against address-space limits
+/// (RLIMIT_AS), and the MCP orchestration caps child-process virtual memory
+/// at 1 GiB — a 1 GiB reservation made even trivial verifications fail to
+/// spawn there. 256 MiB covers every depth the constraint budget still
+/// allows to a verdict (measured: depth-500 arithmetic completes; deeper
+/// input degrades to the clean `constraint_budget_exceeded` diagnostic
+/// rather than needing more stack).
+const WORKER_STACK_SIZE: usize = 256 * 1024 * 1024;
 
 fn main() {
     miette::set_hook(Box::new(|_| {
