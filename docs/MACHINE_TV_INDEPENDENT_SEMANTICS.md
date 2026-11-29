@@ -7,7 +7,12 @@ This pilot is separate evidence from the Machine-TV CPU differential tests.
 
 ## Current proved slice
 
-Instruction form: `addq %rsi, %rdi` (AT&T source, destination order).
+Instruction forms (AT&T source, destination order):
+
+- `addq %rsi, %rdi`
+- `subq %rsi, %rdi`
+- `addl %esi, %edi`
+- `subl %esi, %edi`
 
 Proved state items:
 
@@ -24,8 +29,10 @@ Explicitly excluded state items:
 - x86-64 forms other than the single register/register form;
 - correctness of the CPU, assembler, disassembler, LLVM or Z3 itself.
 
-The pilot lives in `mumei-emit-llvm/src/machine_tv_cpu_differential.rs` as
-`addq_register_form_matches_independent_reference_semantics`. Although the proof
+The proofs live in `mumei-emit-llvm/src/machine_tv_cpu_differential.rs` as the
+`*_register_form_matches_independent_reference_semantics` tests. For the 32-bit
+forms the proved destination item is the result zero-extended into the 64-bit
+register, matching the x86-64 write semantics. Although the proof
 itself is symbolic Z3 reasoning, the test currently shares the CPU-differential
 probe harness and therefore compiles only on x86-64 hosts. On another host it is
 not executed and must not be reported as proved. An unsupported instruction or
