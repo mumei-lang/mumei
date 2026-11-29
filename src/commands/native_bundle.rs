@@ -790,6 +790,13 @@ struct LoadedBundle {
     record_profile: Option<String>,
 }
 
+struct SnapshotRecheck {
+    source: SourceRecheck,
+    llvm: Result<LlvmRecheck, BundleError>,
+    loaded: LoadedBundle,
+    family: RecordFamily,
+}
+
 pub(crate) const BUNDLE_VERIFICATION_MANIFEST_SCHEMA: &str = "mumei.bundle-verification/v1";
 pub(crate) const BUNDLE_VERIFICATION_RESULT_SCHEMA: &str = "mumei.bundle-verification-result/v1";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -942,18 +949,28 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     let mut layers: Vec<(&'static str, LayerStatus)> = Vec::new();
     let mut checks_not_performed: Vec<&'static str> = Vec::new();
 
-    let source_status = match recheck(&bundle, &source, &manifest.expected_build_id) {
-        Ok((SourceRecheck::RecheckedWithinProfile, _)) => LayerStatus::Passed,
-        Ok((SourceRecheck::Refuted, _)) => LayerStatus::Failed,
-        Ok((SourceRecheck::Inconclusive, _)) => LayerStatus::Inconclusive,
+    let snapshot = recheck_snapshot(&bundle, &source, &manifest.expected_build_id);
+    let source_status = match &snapshot {
+        Ok(snapshot) => match snapshot.source {
+            SourceRecheck::RecheckedWithinProfile => LayerStatus::Passed,
+            SourceRecheck::Refuted => LayerStatus::Failed,
+            SourceRecheck::Inconclusive => LayerStatus::Inconclusive,
+        },
         Err(_) => LayerStatus::Failed,
     };
     layers.push(("source", source_status));
 
-    // The LLVM, artifact and evidence layers share one once-read snapshot:
-    // loading twice would reopen the mid-command substitution residue this
-    // composition exists to close.
-    let llvm_loaded = recheck_llvm_loaded(&bundle, &source, &manifest.expected_build_id);
+    // The source, LLVM, artifact and evidence layers share one once-read
+    // snapshot; loading twice would reopen the mid-command substitution
+    // residue this composition exists to close.
+    let llvm_loaded = snapshot.and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    );
     let llvm_status = match &llvm_loaded {
         Ok((LlvmRecheck::Rechecked(_), _, _))
         | Ok((LlvmRecheck::ModuleRechecked(..), _, _))
@@ -3157,155 +3174,189 @@ fn recheck_llvm_loaded(
     source: &Path,
     expected_id: &str,
 ) -> Result<(LlvmRecheck, LoadedBundle, RecordFamily), BundleError> {
+    recheck_snapshot(bundle, source, expected_id).and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    )
+}
+
+fn recheck_snapshot(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
     let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
-    if record_family(&bytes)? == RecordFamily::Multifile {
-        let record = load_pinned_multifile_record(&bytes, expected_id)?;
-        let mut loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: None,
-            record_profile: Some(record.profile.clone()),
-        };
-        let (members, root) = multifile_inputs(bundle, source)?;
-        match recheck_multifile_source(&bytes, expected_id, &root, &members, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Multifile));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
-        }
-        let merged = merge_import_closure(
-            &root,
-            &members,
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("import closure merge failed"))?
-        .0;
-        loaded.source_text = Some(merged.clone());
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &merged,
-            llvm_ir,
-            Options::default(),
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
-        }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
-                    MULTIFILE_RECHECK_PROFILE,
-                    Box::new(evidence::from_multifile_recheck(
-                        expected_id,
-                        &record,
-                        &report,
+    let family = record_family(&bytes)?;
+    match family {
+        RecordFamily::Multifile => {
+            let record = load_pinned_multifile_record(&bytes, expected_id)?;
+            let mut loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: None,
+                record_profile: Some(record.profile.clone()),
+            };
+            let (members, root) = multifile_inputs(bundle, source)?;
+            let source_result =
+                recheck_multifile_source(&bytes, expected_id, &root, &members, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let merged = merge_import_closure(
+                        &root,
+                        &members,
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| BundleError("import closure merge failed"))?
+                    .0;
+                    loaded.source_text = Some(merged.clone());
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
                         &merged,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Multifile,
-        ));
-    }
-    let source = bounded_source_text(source)?;
-    if record_family(&bytes)? == RecordFamily::Module {
-        let record = load_pinned_module_record(&bytes, expected_id)?;
-        let loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: Some(source.clone()),
-            record_profile: Some(record.profile.clone()),
-        };
-        match recheck_module_source(&bytes, expected_id, &source, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Module));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
+                        llvm_ir,
+                        Options::default(),
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
+                            MULTIFILE_RECHECK_PROFILE,
+                            Box::new(evidence::from_multifile_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &merged,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
         }
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &source,
-            llvm_ir,
-            Options::default(),
-            module_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
-        }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
-                    report.profile,
-                    Box::new(evidence::from_module_recheck(
-                        expected_id,
-                        &record,
-                        &report,
+        RecordFamily::Module => {
+            let source = bounded_source_text(source)?;
+            let record = load_pinned_module_record(&bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: Some(record.profile.clone()),
+            };
+            let source_result = recheck_module_source(&bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
                         &source,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Module,
-        ));
-    }
-    let record = load_pinned_record(&bytes, expected_id)?;
-    let loaded = LoadedBundle {
-        object_build: record.object_build.clone(),
-        link_build: record.link_build.clone(),
-        files,
-        source_text: Some(source.clone()),
-        record_profile: None,
-    };
-    match recheck_source(&bytes, expected_id, &source, &loaded.files)? {
-        SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-        SourceRecheck::Inconclusive => {
-            return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Single));
+                        llvm_ir,
+                        Options::default(),
+                        module_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
+                            report.profile,
+                            Box::new(evidence::from_module_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &source,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
         }
-        SourceRecheck::RecheckedWithinProfile => (),
+        RecordFamily::Single => {
+            let source = bounded_source_text(source)?;
+            let record = load_pinned_record(&bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: None,
+            };
+            let source_result = recheck_source(&bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
+                        .map_err(|_| {
+                            BundleError("native LLVM snapshot outside bounded translation profile")
+                        })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
+                            evidence::from_recheck(expected_id, &record, &report)?,
+                        )),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
+        }
     }
-    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded translation profile"))?;
-    if loaded.object_build.target_triple != report.target
-        || loaded.object_build.data_layout != report.data_layout
-    {
-        return Err(BundleError(
-            "native LLVM snapshot/toolchain observation mismatch",
-        ));
-    }
-    Ok((
-        match report.outcome {
-            Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
-                evidence::from_recheck(expected_id, &record, &report)?,
-            )),
-            Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-            Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-        },
-        loaded,
-        RecordFamily::Single,
-    ))
 }
 
 fn recheck_evidence(
@@ -9853,6 +9904,122 @@ entry:
                 .0,
             "saved native evidence belongs to the other bundle family"
         );
+    }
+
+    #[test]
+    fn recheck_snapshot_uses_one_source_snapshot_for_composed_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let original = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::RecheckedWithinProfile);
+        assert!(matches!(&snapshot.llvm, Ok(LlvmRecheck::Rechecked(_))));
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+
+        let changed = "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        fs::write(&source, changed).unwrap();
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+        assert!(!matches!(
+            recheck(&bundle, &source, &expected_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+
+        let module_source =
+            "atom helper() -> i64 requires: true; ensures: result == 7; body: { 7 };\n\
+            atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        let module_path = dir.path().join("module.mm");
+        let module_bundle = dir.path().join("module-bundle");
+        fs::write(&module_path, module_source).unwrap();
+        let _ = build(&module_path, &module_bundle).unwrap();
+        let module_id = sha256(&fs::read(module_bundle.join(RECORD_FILE)).unwrap());
+        let module_snapshot = recheck_snapshot(&module_bundle, &module_path, &module_id).unwrap();
+        assert_eq!(
+            module_snapshot.source,
+            SourceRecheck::RecheckedWithinProfile
+        );
+        assert!(matches!(
+            &module_snapshot.llvm,
+            Ok(LlvmRecheck::ModuleRechecked(..))
+        ));
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        let changed_module = module_source.replace("ensures: result == 7", "ensures: result == 8");
+        fs::write(&module_path, changed_module).unwrap();
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        assert!(!matches!(
+            recheck(&module_bundle, &module_path, &module_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+    }
+
+    #[test]
+    fn recheck_snapshot_keeps_a_refuted_source_result_out_of_the_outer_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        fs::write(
+            &source,
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
+        )
+        .unwrap();
+        let _ = build(&source, &bundle).unwrap();
+
+        let refuted_source =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        let (binding, atom) = prepare_source(refuted_source).unwrap();
+        let mut env = verification::ModuleEnv::default();
+        env.register_atom(&atom);
+        let results = HashMap::from([(
+            "main".into(),
+            (
+                proof_cert::status::Z3_UNSAT.into(),
+                proof_cert::status::VERIFIED.into(),
+            ),
+        )]);
+        let certificate = proof_cert::generate_certificate(
+            SOURCE_LABEL,
+            &[&atom],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        fs::write(
+            bundle.join(BundleFile::Certificate.file_name()),
+            serde_json::to_vec(&certificate).unwrap(),
+        )
+        .unwrap();
+        let mut record: NativeBundleRecord =
+            serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+        record.source = binding;
+        for role in BundleFile::ALL {
+            record.files.insert(
+                role,
+                ContentIdentity::of(&fs::read(bundle.join(role.file_name())).unwrap()),
+            );
+        }
+        let record_bytes = serde_json::to_vec(&record).unwrap();
+        fs::write(bundle.join(RECORD_FILE), &record_bytes).unwrap();
+        let expected_id = sha256(&record_bytes);
+        fs::write(&source, refuted_source).unwrap();
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::Refuted);
+        assert!(matches!(
+            snapshot.llvm,
+            Err(BundleError("source postcondition refuted"))
+        ));
     }
 
     #[test]
