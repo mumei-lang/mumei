@@ -132,6 +132,19 @@ pub(crate) fn check_with_deadline(
     ctx: &Context,
     timeout_ms: u64,
 ) -> SatResult {
+    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    if result != SatResult::Unknown {
+        return result;
+    }
+
+    let retry_budget_ms =
+        crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
+    let retry_solver =
+        crate::verification::unknown_fallback::smt_tactic_solver(solver, ctx, &[], retry_budget_ms);
+    check_with_deadline_once(&retry_solver, ctx, retry_budget_ms)
+}
+
+fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -694,6 +707,7 @@ pub(crate) fn validation_ctx<'a>(
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,

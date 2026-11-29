@@ -133,6 +133,7 @@ pub(crate) struct VCtx<'a> {
     >,
     pub(crate) cover_obligations: Option<std::cell::RefCell<Vec<Bool<'a>>>>,
     pub(crate) spec_domain_obligations: std::cell::RefCell<Vec<Vec<Bool<'a>>>>,
+    pub(crate) tracked_literals: std::cell::RefCell<Vec<Bool<'a>>>,
     /// EffectCtx for tracking allowed vs used effects during body evaluation.
     pub(crate) effect_ctx: Option<&'a std::cell::RefCell<EffectCtx>>,
     /// Per-atom constraint budget: tracks the number of solver.assert() calls.

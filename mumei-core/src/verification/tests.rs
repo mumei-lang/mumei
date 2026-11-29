@@ -79,6 +79,7 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -1855,6 +1856,7 @@ fn test_constraint_budget_exceeded() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: Some(&count_cell),
         constraint_budget: 5, // Very low budget
@@ -1918,6 +1920,7 @@ fn test_constraint_budget_no_limit() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -2759,6 +2762,7 @@ fn test_subsumption_check_holds_with_requires() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3018,6 +3022,7 @@ fn test_subsumption_check_bool_param_and_result() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3118,6 +3123,7 @@ fn test_subsumption_check_call_ref_alias_x() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3218,6 +3224,7 @@ fn test_subsumption_check_call_ref_aliases_do_not_follow_concrete_names() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3291,6 +3298,7 @@ fn test_subsumption_check_array_length_does_not_alias_caller_symbol() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3362,6 +3370,7 @@ fn test_subsumption_check_array_length_aliases_follow_callback_position() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3436,6 +3445,7 @@ fn test_subsumption_check_fails_without_requires() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3542,6 +3552,7 @@ fn test_subsumption_check_crossed_param_names() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3656,6 +3667,7 @@ fn test_subsumption_check_trivial_contract_ensures_skipped() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -3751,6 +3763,7 @@ fn test_subsumption_check_concrete_true_ensures_fails() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -4395,6 +4408,7 @@ fn test_expr_to_z3_true_false_are_bool() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -4481,6 +4495,7 @@ fn test_expr_to_z3_pow_constant_folds_full_precision() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -4560,6 +4575,7 @@ fn test_tuple_result_indexing_uses_typed_components() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -4731,6 +4747,7 @@ fn test_chained_comparison_normalizes_before_lowering() {
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -4909,9 +4926,24 @@ fn nlsat_first_unknown_message_maps_to_existing_z3_result_classes() {
     assert_eq!(z3_result_from_error_message(&message), Some("unknown"));
     assert!(message.contains("demoted to Lean escalation"));
 
+    let retried_message =
+        super::executor::append_unknown_fallback_note(message, Some(SatResult::Unknown));
+    assert!(retried_message.contains("; bounded smt tactic retry also returned unknown"));
+    assert_eq!(
+        z3_result_from_error_message(&retried_message),
+        Some("unknown")
+    );
+
     let timeout_message = "Z3 nlsat timeout during the final consistency check (bounded low-degree nonlinear arithmetic tried with nlsat first; demoted to Lean escalation, reason: timeout).";
     assert_eq!(
         z3_result_from_error_message(timeout_message),
+        Some("timeout")
+    );
+    assert_eq!(
+        z3_result_from_error_message(&super::executor::append_unknown_fallback_note(
+            timeout_message.to_string(),
+            Some(SatResult::Unknown),
+        )),
         Some("timeout")
     );
 }

@@ -75,6 +75,7 @@ pub(crate) fn apply_refinement_constraint<'a>(
     if leaf_base == "u64" {
         if let Some(v) = var_z3.as_int() {
             let track_u64 = Bool::new_const(ctx, format!("track_u64_nonneg_{}", var_name).as_str());
+            vc.tracked_literals.borrow_mut().push(track_u64.clone());
             solver.assert_and_track(&v.ge(&Int::from_i64(ctx, 0)), &track_u64);
             profile_solver_assertion(vc, &format!("u64_nonneg_{}", var_name), None);
         }
@@ -104,6 +105,7 @@ pub(crate) fn apply_refinement_constraint<'a>(
 
         let track_label = format!("track_refined_type_{}::{}", var_name, decl.name);
         let track_bool = Bool::new_const(ctx, track_label.as_str());
+        vc.tracked_literals.borrow_mut().push(track_bool.clone());
         solver.assert_and_track(&predicate_z3, &track_bool);
         profile_solver_assertion(
             vc,

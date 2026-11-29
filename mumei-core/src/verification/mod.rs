@@ -35,6 +35,7 @@ pub mod spurious_detection;
 pub(crate) mod support;
 pub mod translator;
 pub mod types;
+pub(crate) mod unknown_fallback;
 pub mod vacuity;
 pub mod vc_outcome;
 
