@@ -7877,22 +7877,11 @@ body: 0;
 }
 
 #[test]
-fn array_parameter_element_write_stays_outside_machine_tv_profile() {
-    const ELEMENT_WRITE: &str = r#"
-atom poke(parts: [i64], n: i64) -> i64
-requires: len(parts) == n && n >= 1;
-ensures: result == 0;
-body: 0;
-
-atom main() -> i64
-requires: true;
-ensures: result == 0;
-body: 0;
-"#;
+fn multi_array_parameter_signatures_stay_outside_machine_tv_profile() {
     // `[i64]` parameters are read-only in the source language itself, so
-    // the negative control available here is the symbolic indexing the
-    // existing v29 test already pins; this control instead pins that a
-    // multi-array signature stays outside the admitted subset.
+    // no element-write fixture can even be written; the negative controls
+    // available are symbolic indexing (the existing v29 test) and the
+    // multi-array signature pinned here.
     const MULTI_ARRAY: &str = r#"
 atom both(a: [i64], b: [i64], n: i64) -> i64
 requires: len(a) == n && len(b) == n && n >= 1;
@@ -7913,7 +7902,6 @@ body: 0;
         machine_tv["functions"]["both"]["outcome"], "outside_profile",
         "{machine_tv}"
     );
-    let _ = ELEMENT_WRITE;
 }
 
 const ARRAY_RESULT_MODULE: &str = r#"
