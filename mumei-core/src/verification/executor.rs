@@ -2021,8 +2021,11 @@ fn verify_inner_impl(
                         )
                     {
                         if let Some(idx_int) = as_int_like(&idx_z3) {
-                            pattern_asts
-                                .push(z3_dynamic_array(&vc, arr_name, &env).select(&idx_int));
+                            let pattern_ast =
+                                z3_dynamic_array(&vc, arr_name, &env).select(&idx_int);
+                            if is_admissible_trigger(&pattern_ast) {
+                                pattern_asts.push(pattern_ast);
+                            }
                         }
                     }
                 }
@@ -2078,10 +2081,14 @@ fn verify_inner_impl(
                     ) {
                         let body = range_cond.implies(&in_bounds);
                         let pattern_ast = z3_dynamic_array(&vc, arr_name, &env).select(&idx_int);
-                        let pattern_refs: Vec<&dyn z3::ast::Ast> =
-                            vec![&pattern_ast as &dyn z3::ast::Ast];
-                        let pattern = z3::Pattern::new(&ctx, &pattern_refs);
-                        let len_forall = z3::ast::forall_const(&ctx, &[&i], &[&pattern], &body);
+                        let len_forall = if is_admissible_trigger(&pattern_ast) {
+                            let pattern_refs: Vec<&dyn z3::ast::Ast> =
+                                vec![&pattern_ast as &dyn z3::ast::Ast];
+                            let pattern = z3::Pattern::new(&ctx, &pattern_refs);
+                            z3::ast::forall_const(&ctx, &[&i], &[&pattern], &body)
+                        } else {
+                            z3::ast::forall_const(&ctx, &[&i], &[], &body)
+                        };
                         // Include `access_index` so that each arr[..] access
                         // in a multi-access forall (e.g. `arr[i] <= arr[i + 1]`)
                         // gets a distinct unsat-core tracking label.
