@@ -113,6 +113,11 @@ use std::path::Path;
 /// each task group fresh solver symbols, preventing branch facts from leaking
 /// across sibling branches.
 ///
+/// Version 53 retries machine-TV equivalence queries that return `unknown`
+/// with a hundredfold solver resource limit and escalates path-feasibility
+/// budgets; branch-merged nonlinear cases that were inconclusive may now be
+/// proved or refuted.
+///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
 /// document the reason here, or cached successes keep being replayed by the

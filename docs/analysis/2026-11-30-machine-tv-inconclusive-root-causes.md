@@ -82,3 +82,20 @@ LLVM recheck側（TS02系）:
 
 - probeは削減形状での再現であり、実caseの全構文（struct返却・implication含むensure）を完全には再構成していない。ただし各caseで1つの構文的トリガーが必要十分に再現することを確認済み。
 - Z3の内部でどのtacticがunknownを返したかの詳細（verbosity/debug traceによる特定）は未実施。tactic fallback実験を行う場合はその診断が前提となる。
+
+
+## 訂正（2026-11-30、rlimit escalation実験による確定）
+
+本ドキュメントの「tactic coverage 限界」という結論は**誤りであった**ことが、続く escalated-budget 実験で確定した。
+
+実際の根本原因は **`rlimit`（resource limit）の枯渇**であった：
+
+- machine-TV の solver budget は timeout 5s / rlimit 1,000,000 units であった
+- Z3 の rlimit は内部抽象単位でカウントされ、非線形 BV 前処理で急速に消費される。マージ乗算クエリでは **約1秒で rlimit 枯渇 → `unknown` 返却**していた。wall-clock timeout（5s）には到達すらしていない
+- 「fast unknown」を tactic 限界と解釈したのは誤診断で、実際には resource cap による打ち切りであった
+- 決定的証拠: dump した実クエリ（PY02-D08 形状）を rlimit なしで z3 に投入すると **default solver で 0.53s で unsat**。rlimit 1M を付けると unknown に退行する
+- escalated budget（rlimit 100M / timeout 30s）で **PY02-D08 ・ RS03-D03 は ACCEPTED に転じた**（それぞれ約12s・約3s）
+- bit-blast/sat tactic fallback は実測で load-bearing でないことが確定（default pipeline で budget さえ足りれば解ける。64-bit 乗算器の blast はむしろ爆発的）ため実装には採用しなかった
+- なお path feasibility solver（`path_solver`）も同じ rlimit 壁に依存しており、こちらは比較 shape の構造的前提となるため escalated budget を直接適用した
+
+TS02-D05 の inconclusive は solver budget とは無関係で、LLVM recheck の symbol correspondence 確立前の fail-closed（入れ子除算の admission 境界）であり、本修正の対象外である。

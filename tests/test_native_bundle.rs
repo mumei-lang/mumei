@@ -353,6 +353,44 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
 }
 
 #[test]
+fn accept_object_proves_branch_merged_multiplication_via_escalated_budget() {
+    // Regression pin for the machine-TV resource-limit escalation: the
+    // branch-merged `hours * 60 + minutes` shape spent the fast tier's one
+    // million unit resource limit in about a second and came back
+    // `unknown` long before its wall-clock timeout (see
+    // docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md).
+    // The escalated retry tier proves it; the wall-clock assertion is a
+    // loose tripwire against cost blowup — measured at roughly ten to
+    // fifteen seconds end to end on the development fleet.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom f(hours: i64, minutes: i64) -> i64 requires: true; ensures: result >= 0; body: { if hours * 60 + minutes <= 0 { 0 } else { hours * 60 + minutes } };\natom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let started = std::time::Instant::now();
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(120),
+        "escalated machine-TV acceptance cost regression: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn observe_toolchain_json_records_linked_solver_and_toolchain_identity() {
     let output = cli(&["native-bundle", "observe-toolchain", "--json"]);
     assert_success(&output);
