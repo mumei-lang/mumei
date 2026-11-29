@@ -300,6 +300,18 @@ atom psum_ok(a: [i64], s: [i64], n: i64) -> i64
 - **呼び出し側での利用**: 原因は ensures の量化ではなく、callee の loop invariant 内の `forall` / `exists` を stores-to-array 分析が配列書き込みの可能性として誤認し、呼び出し側の配列を havoc していたことにある。本 PR で修正し、callee の量化された ensures を呼び出し側の証明に利用できる。`VERIFIER_POLICY_VERSION` は 46。
 - **合計値・個数そのもの**: §5 の時点では表現できなかった（§3 案 B の対象）。後続の実装結果は §6 を参照。
 
+### 5.3 `fold_min_index` / `fold_max_index` の残差解消（#1514）
+
+`std/list.mm` の両 atom に `arr: [i64]` を追加し、空の場合は `-1`、非空の場合は最小値・最大値の最初の添字を返す契約に強化した。厳密な `<` / `>` による更新と前置区間の条件で、同値要素がある場合も最初の添字を保証する。
+
+`origin/develop` の `3bded1ecc`（#1570 適用後）での測定結果:
+
+- 組込み vacuity check: `fold_min_index` / `fold_max_index` とも **10/10 kill、survivor 0、unanalyzable 0**。
+- 手書き body 変異: min は 5/5、max は 3/3 を検出。両方の空ケース `0 - 1` → `0` 変異も検出した。
+- 手書き ensures 変異: 各 atom の誤った順序・first-occurrence・空ケースの 3 変異をすべて検出（計 6/6）。各 atom の論理同値な比較の交換と `n > 0` → `n >= 1` は、期待どおり検証を通過した（計 4 件）。
+
+以前の #1570 適用前の測定では、両 atom にそれぞれ 3 件の vacuity 変異が残った。これは `while` の exit 事実が path condition なしで sibling branch に漏れ、`n == 0` の枝を到達不能にする soundness bug によるものだった。#1570 で exit 事実を path condition で guard した後の再測定では、上記のとおり全変異が kill された。
+
 ## 6. 提案 (B) の実施結果
 
 有界 `sum` / `count` を仕様式の built-in として実装した。`VERIFIER_POLICY_VERSION` は 47。

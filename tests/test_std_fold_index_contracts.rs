@@ -190,6 +190,12 @@ fn hand_body_mutants_of_both_index_folds_are_rejected() {
             "fold_min_index",
         ),
         (
+            "min_empty_case_zero",
+            "if n == 0 { 0 - 1 }\n    else {\n        let min_idx = 0;",
+            "if n == 0 { 0 }\n    else {\n        let min_idx = 0;",
+            "fold_min_index",
+        ),
+        (
             "max_non_strict",
             "arr[i] > arr[max_idx]",
             "arr[i] >= arr[max_idx]",
@@ -199,6 +205,12 @@ fn hand_body_mutants_of_both_index_folds_are_rejected() {
             "max_reversed",
             "arr[i] > arr[max_idx]",
             "arr[i] < arr[max_idx]",
+            "fold_max_index",
+        ),
+        (
+            "max_empty_case_zero",
+            "if n == 0 { 0 - 1 }\n    else {\n        let max_idx = 0;",
+            "if n == 0 { 0 }\n    else {\n        let max_idx = 0;",
             "fold_max_index",
         ),
     ];
