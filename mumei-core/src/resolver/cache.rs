@@ -117,6 +117,9 @@ use std::path::Path;
 /// with a hundredfold solver resource limit and escalates path-feasibility
 /// budgets; branch-merged nonlinear cases that were inconclusive may now be
 /// proved or refuted.
+/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
+/// checks, and retries struct field-constraint body obligations before
+/// propagating persistent unknown results.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
@@ -128,7 +131,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 55;
+pub const VERIFIER_POLICY_VERSION: u32 = 56;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3413,7 +3416,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "7ff34a3e33df9cb5ac26675e9a9211c5b4ddab038259b7bfac01745e506c8df6"
+            "0a10b9b3c1f891135e098503befdad9266b1b1a23491242eafd12bfbf685c0d2"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3426,7 +3429,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_55() {
+    fn effect_free_proof_hash_matches_policy_version_56() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3435,7 +3438,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "27a451537699a0a800c38b42d9f659904a0ce3d3f7e4732cd2dc9905506b9c9b"
+            "31e541e64b50cac0e99af0e0f97b6203710964f3af365199ca9db91c5339678a"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

@@ -1670,9 +1670,15 @@ fn struct_field_assign<'a>(
                 solver.push();
                 solver.assert(&vc.path_cond_conj());
                 solver.assert(&constraint_bool.not());
-                let verdict = crate::verification::phase_artifacts::check(solver);
+                let verdict = super::context::check_body_obligation(
+                    vc,
+                    solver,
+                    &format!(
+                        "Struct '{type_name}' field '{field}' constraint violated: {constraint_raw}"
+                    ),
+                );
                 solver.pop(1);
-                if verdict == SatResult::Sat {
+                if verdict? == SatResult::Sat {
                     return Err(MumeiError::verification(format!(
                         "Struct '{type_name}' field '{field}' constraint violated: {constraint_raw}",
                     ))
