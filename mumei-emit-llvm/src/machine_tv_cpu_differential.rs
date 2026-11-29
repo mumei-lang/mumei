@@ -1095,6 +1095,232 @@ fn subl_register_form_matches_independent_reference_semantics() {
     assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
 }
 
+/// Bitwise operation selector for the independent references — mirror of the
+/// lifter's operand combination, written separately.
+#[derive(Clone, Copy)]
+enum BitwiseReference {
+    And,
+    Or,
+    Xor,
+}
+
+/// Independent reference for the logical family: the bitwise combination of
+/// the operands. x86 clears CF/OF for these forms; the lifter does not model
+/// flag clearing, so those bits stay excluded rather than proved.
+fn bitwise_reference<'ctx>(
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    operation: BitwiseReference,
+) -> BV<'ctx> {
+    match operation {
+        BitwiseReference::And => left.bvand(right),
+        BitwiseReference::Or => left.bvor(right),
+        BitwiseReference::Xor => left.bvxor(right),
+    }
+}
+
+/// Prove one 64-bit logical register/register form: destination result and
+/// the result-valued flag state. CF/OF clearing is unmodeled in the lifter
+/// and therefore excluded, matching the pilot's exclusion discipline.
+fn prove_logical_form64(assembly: &str, operation: BitwiseReference, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = &initial[7]; // rdi
+    let right = &initial[6]; // rsi
+    let expected = bitwise_reference(left, right, operation);
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected,
+        "destination result",
+    );
+    let FlagState::Result { value, width } = &state.flags else {
+        panic!("logical form did not produce result flags");
+    };
+    assert_eq!(*width, 64, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Prove one 32-bit logical register/register form: the destination is the
+/// zero-extended 32-bit result, the flag value is the 32-bit result.
+fn prove_logical_form32(assembly: &str, operation: BitwiseReference, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let expected = bitwise_reference(&left, &right, operation);
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::Result { value, width } = &state.flags else {
+        panic!("logical form did not produce result flags");
+    };
+    assert_eq!(*width, 32, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Independent reference for the inc/dec family over `width` bits: the
+/// wrapped step-by-one, plus overflow exactly when the input sits at the
+/// signed boundary the step crosses — sign bit clear and result sign bit
+/// set for inc, sign bit set and result sign bit clear for dec.
+fn inc_dec_reference<'ctx>(
+    context: &'ctx Context,
+    input: &BV<'ctx>,
+    width: u32,
+    decrement: bool,
+) -> (BV<'ctx>, Bool<'ctx>) {
+    let one = BV::from_u64(context, 1, width);
+    let result = if decrement {
+        input.bvsub(&one)
+    } else {
+        input.bvadd(&one)
+    };
+    let sign_bit = BV::from_u64(context, 1, 1);
+    let input_sign = input.extract(width - 1, width - 1)._eq(&sign_bit);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&sign_bit);
+    let overflow = if decrement {
+        Bool::and(context, &[&input_sign, &result_sign.not()])
+    } else {
+        Bool::and(context, &[&input_sign.not(), &result_sign])
+    };
+    (result, overflow)
+}
+
+/// Prove one inc/dec form: destination result, result-valued flag state and
+/// OF. CF is unaffected by inc/dec in hardware and stays unmodeled — and
+/// therefore excluded — matching the lifter's honest scope comment.
+fn prove_inc_dec_form(assembly: &str, width: u32, decrement: bool, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let input = if width == 64 {
+        initial[7].clone()
+    } else {
+        initial[7].extract(width - 1, 0)
+    };
+    let (expected, expected_overflow) = inc_dec_reference(context, &input, width, decrement);
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::IncDecResult {
+        value,
+        overflow,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("inc/dec form did not produce inc/dec flags");
+    };
+    assert_eq!(*actual, width, "unexpected inc/dec flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+    assert_proved_bool_equal(context, overflow, &expected_overflow, "OF");
+}
+
+macro_rules! logical_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $op:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the logical register form;
+            /// scope and exclusion discipline match the add/sub proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                if $width == 64 {
+                    prove_logical_form64($assembly, $op, &context);
+                } else {
+                    prove_logical_form32($assembly, $op, &context);
+                }
+            }
+        )*
+    };
+}
+
+logical_form_tests!(
+    (
+        andq_register_form_matches_independent_reference_semantics,
+        "andq %rsi, %rdi",
+        64,
+        BitwiseReference::And
+    ),
+    (
+        orq_register_form_matches_independent_reference_semantics,
+        "orq %rsi, %rdi",
+        64,
+        BitwiseReference::Or
+    ),
+    (
+        xorq_register_form_matches_independent_reference_semantics,
+        "xorq %rsi, %rdi",
+        64,
+        BitwiseReference::Xor
+    ),
+    (
+        andl_register_form_matches_independent_reference_semantics,
+        "andl %esi, %edi",
+        32,
+        BitwiseReference::And
+    ),
+    (
+        orl_register_form_matches_independent_reference_semantics,
+        "orl %esi, %edi",
+        32,
+        BitwiseReference::Or
+    ),
+    (
+        xorl_register_form_matches_independent_reference_semantics,
+        "xorl %esi, %edi",
+        32,
+        BitwiseReference::Xor
+    ),
+);
+
+macro_rules! inc_dec_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $dec:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the inc/dec form; scope and
+            /// exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_inc_dec_form($assembly, $width, $dec, &context);
+            }
+        )*
+    };
+}
+
+inc_dec_form_tests!(
+    (
+        incq_register_form_matches_independent_reference_semantics,
+        "incq %rdi",
+        64,
+        false
+    ),
+    (
+        decq_register_form_matches_independent_reference_semantics,
+        "decq %rdi",
+        64,
+        true
+    ),
+    (
+        incl_register_form_matches_independent_reference_semantics,
+        "incl %edi",
+        32,
+        false
+    ),
+    (
+        decl_register_form_matches_independent_reference_semantics,
+        "decl %edi",
+        32,
+        true
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

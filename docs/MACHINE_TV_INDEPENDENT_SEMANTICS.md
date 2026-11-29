@@ -13,6 +13,15 @@ Instruction forms (AT&T source, destination order):
 - `subq %rsi, %rdi`
 - `addl %esi, %edi`
 - `subl %esi, %edi`
+- `andq %rsi, %rdi`, `orq %rsi, %rdi`, `xorq %rsi, %rdi`
+- `andl %esi, %edi`, `orl %esi, %edi`, `xorl %esi, %edi`
+- `incq %rdi`, `decq %rdi`, `incl %edi`, `decl %edi`
+
+For the logical forms the proved items are the destination result and the
+result-valued flag state; x86 clears CF/OF for logical forms but the lifter
+does not model flag clearing, so those bits are excluded rather than proved.
+For the inc/dec forms the proved items add OF; CF is unaffected by inc/dec
+in hardware and stays unmodeled, so it is excluded as well.
 
 Proved state items:
 
