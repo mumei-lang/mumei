@@ -297,5 +297,5 @@ atom psum_ok(a: [i64], s: [i64], n: i64) -> i64
 
 ### 5.2 残る制限
 
-- **呼び出し側での利用**: 配列引数を量化する callee の ensures は、現状では呼び出し側の証明に使えない。probe では、`allpos` の `result == 1 => forall(k, 0, n, arr[k] > 0)` から、呼び出し側で `result == 1 => arr[0] > 0` を示せない（failed）。同じ配列に対するスカラーの事後条件 `result == 1 => arr[0] > 0` は伝播する（verified）。したがって本スライスの強化は atom 自身の証拠の強化であり、呼び出し側の検証力は変わらない。fail-closed（証明できないだけ）で健全性の問題はない。原因の特定と修正は別スライスとする。
+- **呼び出し側での利用**: 原因は ensures の量化ではなく、callee の loop invariant 内の `forall` / `exists` を stores-to-array 分析が配列書き込みの可能性として誤認し、呼び出し側の配列を havoc していたことにある。本 PR で修正し、callee の量化された ensures を呼び出し側の証明に利用できる。`VERIFIER_POLICY_VERSION` は 46。
 - **合計値・個数そのもの**: 依然として表現できない（§3 案 B の対象）。`fold_sum` の新 ensures は下界と `n <= 1` の厳密値までである。

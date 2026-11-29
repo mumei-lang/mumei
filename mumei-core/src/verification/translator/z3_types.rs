@@ -917,9 +917,12 @@ pub(crate) fn array_shared_key(name: &str) -> String {
 }
 
 pub(crate) fn is_read_only_array_builtin(name: &str) -> bool {
+    // Spec binders are pure; expr_stores_to_array still recurses into their arguments.
     matches!(
         name,
-        "len"
+        "forall"
+            | "exists"
+            | "len"
             | "matches"
             | "match_regex"
             | "re_match"

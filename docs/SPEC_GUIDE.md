@@ -671,7 +671,7 @@ body: {
 
 Current limitations:
 
-- A caller cannot yet use a callee `ensures` that quantifies over an array argument. For example, a caller of `all_gte` cannot conclude `arr[0] >= threshold` from `result == 1`. A scalar postcondition on the same array, such as `result == 1 => arr[0] > 0`, does carry over. Until this is fixed, these templates strengthen the evidence for the atom itself, not for its callers.
+- Callers can use a callee `ensures` that quantifies over an array argument. For example, once `n >= 1`, a caller of `all_gte` can conclude `arr[0] >= threshold` from `result == 1`.
 - Calls inside a quantifier body whose arguments depend on the bound variable are rejected (unverifiable).
 - Run `mumei verify --enable-vacuity-check` on such contracts. A range-only postcondition, such as `0 <= result <= n`, lets body mutants survive. That surfaces as `Specification is vacuous`.
 
