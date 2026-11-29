@@ -5398,10 +5398,17 @@ fn lift_instruction<'ctx>(
     }
     let operands = split_operands(&instruction.operands);
     match instruction.mnemonic.as_str() {
-        "movb" => lift_move(&operands, registers, context, 8, false),
-        "movl" => lift_move(&operands, registers, context, 32, source_upper_32_zero),
-        "movq" => lift_move(&operands, registers, context, 64, false),
-        "movabsq" => lift_move(&operands, registers, context, 64, false),
+        "movb" => lift_move(&operands, registers, context, 8, false, false),
+        "movl" => lift_move(
+            &operands,
+            registers,
+            context,
+            32,
+            source_upper_32_zero,
+            false,
+        ),
+        "movq" => lift_move(&operands, registers, context, 64, false, false),
+        "movabsq" => lift_move(&operands, registers, context, 64, false, true),
         "movzbl" => lift_move_extend(&operands, registers, false, 32),
         "movzbq" => lift_move_extend(&operands, registers, false, 64),
         "movsbl" => lift_move_extend(&operands, registers, true, 32),
@@ -5581,6 +5588,7 @@ fn lift_move<'ctx>(
     context: &'ctx Context,
     width: u32,
     source_upper_32_zero: bool,
+    imm64: bool,
 ) -> bool {
     let [source, destination] = operands else {
         return false;
@@ -5597,7 +5605,8 @@ fn lift_move<'ctx>(
             return true;
         }
     }
-    let Some(source) = operand_value(source, registers, context, width) else {
+    let Some(source) = operand_value_with_immediate_width(source, registers, context, width, imm64)
+    else {
         return false;
     };
     write_register(registers, index, source, width)
@@ -5803,8 +5812,35 @@ fn operand_value<'ctx>(
     context: &'ctx Context,
     width: u32,
 ) -> Option<BV<'ctx>> {
+    operand_value_with_immediate_width(operand, registers, context, width, false)
+}
+
+/// Read one operand — register or immediate. Immediates on 64-bit operands
+/// are interpreted the way the x86-64 encoding does: every immediate form
+/// the lifter supports is imm32 sign-extended (`movq`, arithmetic, logical,
+/// cmp/test, memory stores), so the parsed text is truncated to 32 bits and
+/// sign-extended. Values no imm32 encoding can represent — beyond the
+/// unsigned 32-bit range yet not already in canonical sign-extended form —
+/// are rejected fail-closed rather than silently truncated. `imm64` is for
+/// `movabsq` alone, the one encoding carrying a full 64-bit immediate.
+fn operand_value_with_immediate_width<'ctx>(
+    operand: &str,
+    registers: &[BV<'ctx>],
+    context: &'ctx Context,
+    width: u32,
+    imm64: bool,
+) -> Option<BV<'ctx>> {
     if let Some(immediate) = operand.strip_prefix('$') {
-        Some(BV::from_u64(context, parse_integer(immediate)?, width))
+        let parsed = parse_integer(immediate)?;
+        if width == 64 && !imm64 {
+            let low32 = parsed as u32;
+            let sign_extended = (low32 as i32) as i64 as u64;
+            if parsed <= u64::from(u32::MAX) || parsed == sign_extended {
+                return Some(BV::from_u64(context, sign_extended, 64));
+            }
+            return None;
+        }
+        Some(BV::from_u64(context, parsed, width))
     } else {
         register_value(operand, registers, width)
     }
