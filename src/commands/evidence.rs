@@ -1084,6 +1084,15 @@ pub(super) struct SignatureInputBytes {
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct SignatureInputPins<'a> {
+    pub(super) envelope: Option<&'a str>,
+    pub(super) key_registry: Option<&'a str>,
+    pub(super) registry_signature: Option<&'a str>,
+    pub(super) revocation_list: Option<&'a str>,
+    pub(super) revocation_signature: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum SignatureInputSource<'a> {
     Disk,
     Preloaded(&'a SignatureInputBytes),
@@ -1237,23 +1246,52 @@ fn parse_signature_envelope(bytes: &[u8]) -> Result<serde_json::Value, &'static 
     Ok(envelope)
 }
 
-pub(super) fn read_signature_inputs(options: SignatureOptions<'_>) -> SignatureInputBytes {
+fn read_signature_input(
+    path: Option<&Path>,
+    pin: Option<&str>,
+    mismatch: &'static str,
+) -> Option<Result<Vec<u8>, &'static str>> {
+    path.map(|path| {
+        super::input::read_regular(path, MAX_INPUT_BYTES as u64).and_then(|bytes| {
+            if pin.is_some_and(|pin| producer_signature::subject_digest(&bytes) != pin) {
+                Err(mismatch)
+            } else {
+                Ok(bytes)
+            }
+        })
+    })
+}
+
+pub(super) fn read_signature_inputs(
+    options: SignatureOptions<'_>,
+    pins: SignatureInputPins<'_>,
+) -> SignatureInputBytes {
     SignatureInputBytes {
-        envelope: options
-            .signature
-            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
-        key_registry: options
-            .key_registry
-            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
-        registry_signature: options
-            .registry_signature
-            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
-        revocation_list: options
-            .revocation_list
-            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
-        revocation_signature: options
-            .revocation_signature
-            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+        envelope: read_signature_input(
+            options.signature,
+            pins.envelope,
+            "producer signature envelope digest pin mismatch",
+        ),
+        key_registry: read_signature_input(
+            options.key_registry,
+            pins.key_registry,
+            "producer key registry digest pin mismatch",
+        ),
+        registry_signature: read_signature_input(
+            options.registry_signature,
+            pins.registry_signature,
+            "registry signature digest pin mismatch",
+        ),
+        revocation_list: read_signature_input(
+            options.revocation_list,
+            pins.revocation_list,
+            "key-revocation list digest pin mismatch",
+        ),
+        revocation_signature: read_signature_input(
+            options.revocation_signature,
+            pins.revocation_signature,
+            "revocation signature digest pin mismatch",
+        ),
     }
 }
 

@@ -851,6 +851,12 @@ struct ManifestSignature {
     revocation_key: Option<String>,
     min_revocation_version: Option<u64>,
     subject: Option<String>,
+    envelope_sha256: Option<String>,
+    subject_sha256: Option<String>,
+    key_registry_sha256: Option<String>,
+    registry_signature_sha256: Option<String>,
+    revocation_list_sha256: Option<String>,
+    revocation_signature_sha256: Option<String>,
 }
 
 struct VerifyManifest {
@@ -858,6 +864,7 @@ struct VerifyManifest {
     source: String,
     expected_build_id: String,
     evidence: Option<String>,
+    evidence_sha256: Option<String>,
     signature: Option<ManifestSignature>,
 }
 
@@ -883,6 +890,19 @@ fn manifest_opt_string(
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(serde_json::Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
         _ => Err(BundleError("manifest optional string field invalid")),
+    }
+}
+
+fn manifest_opt_digest(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if is_digest(value) => Ok(Some(value.clone())),
+        _ => Err(BundleError(
+            "manifest digest pin is not a SHA-256 hex digest",
+        )),
     }
 }
 
@@ -923,28 +943,60 @@ fn parse_verify_manifest(bytes: &[u8]) -> Result<VerifyManifest, BundleError> {
     }
     let signature = match object.get("signature") {
         None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Object(sig)) => Some(ManifestSignature {
-            envelope: manifest_req_string(sig, "envelope")?,
-            producer_key: manifest_req_string(sig, "producer_key")?,
-            expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
-            reference_time: manifest_opt_string(sig, "reference_time")?,
-            max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
-            key_registry: manifest_opt_string(sig, "key_registry")?,
-            registry_signature: manifest_opt_string(sig, "registry_signature")?,
-            registry_key: manifest_opt_string(sig, "registry_key")?,
-            revocation_list: manifest_opt_string(sig, "revocation_list")?,
-            revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
-            revocation_key: manifest_opt_string(sig, "revocation_key")?,
-            min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
-            subject: manifest_opt_string(sig, "subject")?,
-        }),
+        Some(serde_json::Value::Object(sig)) => {
+            let signature = ManifestSignature {
+                envelope: manifest_req_string(sig, "envelope")?,
+                producer_key: manifest_req_string(sig, "producer_key")?,
+                expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
+                reference_time: manifest_opt_string(sig, "reference_time")?,
+                max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
+                key_registry: manifest_opt_string(sig, "key_registry")?,
+                registry_signature: manifest_opt_string(sig, "registry_signature")?,
+                registry_key: manifest_opt_string(sig, "registry_key")?,
+                revocation_list: manifest_opt_string(sig, "revocation_list")?,
+                revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
+                revocation_key: manifest_opt_string(sig, "revocation_key")?,
+                min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
+                subject: manifest_opt_string(sig, "subject")?,
+                envelope_sha256: manifest_opt_digest(sig, "envelope_sha256")?,
+                subject_sha256: manifest_opt_digest(sig, "subject_sha256")?,
+                key_registry_sha256: manifest_opt_digest(sig, "key_registry_sha256")?,
+                registry_signature_sha256: manifest_opt_digest(sig, "registry_signature_sha256")?,
+                revocation_list_sha256: manifest_opt_digest(sig, "revocation_list_sha256")?,
+                revocation_signature_sha256: manifest_opt_digest(
+                    sig,
+                    "revocation_signature_sha256",
+                )?,
+            };
+            if (signature.subject_sha256.is_some() && signature.subject.is_none())
+                || (signature.key_registry_sha256.is_some() && signature.key_registry.is_none())
+                || (signature.registry_signature_sha256.is_some()
+                    && signature.registry_signature.is_none())
+                || (signature.revocation_list_sha256.is_some()
+                    && signature.revocation_list.is_none())
+                || (signature.revocation_signature_sha256.is_some()
+                    && signature.revocation_signature.is_none())
+            {
+                return Err(BundleError("manifest digest pin without its input"));
+            }
+            Some(signature)
+        }
         _ => return Err(BundleError("manifest signature field is not an object")),
     };
+    let bundle = manifest_req_string(object, "bundle")?;
+    let source = manifest_req_string(object, "source")?;
+    let expected_build_id = manifest_req_string(object, "expected_build_id")?;
+    let evidence = manifest_opt_string(object, "evidence")?;
+    let evidence_sha256 = manifest_opt_digest(object, "evidence_sha256")?;
+    if evidence_sha256.is_some() && evidence.is_none() {
+        return Err(BundleError("manifest digest pin without its input"));
+    }
     Ok(VerifyManifest {
-        bundle: manifest_req_string(object, "bundle")?,
-        source: manifest_req_string(object, "source")?,
-        expected_build_id: manifest_req_string(object, "expected_build_id")?,
-        evidence: manifest_opt_string(object, "evidence")?,
+        bundle,
+        source,
+        expected_build_id,
+        evidence,
+        evidence_sha256,
         signature,
     })
 }
@@ -957,14 +1009,35 @@ fn outcome_layer_status(outcome: Outcome) -> LayerStatus {
     }
 }
 
+fn manifest_digest_matches(bytes: &[u8], pin: Option<&str>) -> bool {
+    pin.is_none_or(|pin| sha256(bytes) == pin)
+}
+
+fn pin_manifest_bytes(
+    bytes: Vec<u8>,
+    pin: Option<&str>,
+    mismatch: &'static str,
+) -> Result<Vec<u8>, BundleError> {
+    if manifest_digest_matches(&bytes, pin) {
+        Ok(bytes)
+    } else {
+        Err(BundleError(mismatch))
+    }
+}
+
 fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
     let bundle = base.join(&manifest.bundle);
     let source = base.join(&manifest.source);
     let snapshot = read_snapshot_inputs(&bundle, &source, &manifest.expected_build_id);
-    let evidence = manifest
-        .evidence
-        .as_ref()
-        .map(|path| read_regular(&base.join(path), MAX_EVIDENCE_BYTES));
+    let evidence = manifest.evidence.as_ref().map(|path| {
+        read_regular(&base.join(path), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+            pin_manifest_bytes(
+                bytes,
+                manifest.evidence_sha256.as_deref(),
+                "evidence digest pin mismatch",
+            )
+        })
+    });
     let signature = manifest.signature.as_ref().map(|sig| {
         let subject_rel = sig.subject.as_ref().or(manifest.evidence.as_ref());
         let subject_is_evidence =
@@ -977,9 +1050,34 @@ fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
                 if subject_is_evidence
                     && evidence.as_ref().is_some_and(|result| result.is_ok()) =>
             {
-                None
+                let evidence_bytes = evidence
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .expect("successful evidence read");
+                if manifest_digest_matches(evidence_bytes, sig.subject_sha256.as_deref()) {
+                    None
+                } else {
+                    Some(Err(BundleError("signature subject digest pin mismatch")))
+                }
             }
-            Some(subject_rel) => Some(read_regular(&base.join(subject_rel), MAX_EVIDENCE_BYTES)),
+            Some(subject_rel) => Some(
+                read_regular(&base.join(subject_rel), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+                    let bytes = if subject_is_evidence {
+                        pin_manifest_bytes(
+                            bytes,
+                            manifest.evidence_sha256.as_deref(),
+                            "evidence digest pin mismatch",
+                        )?
+                    } else {
+                        bytes
+                    };
+                    pin_manifest_bytes(
+                        bytes,
+                        sig.subject_sha256.as_deref(),
+                        "signature subject digest pin mismatch",
+                    )
+                }),
+            ),
         };
         let envelope_path = base.join(&sig.envelope);
         let registry_path = sig.key_registry.as_ref().map(|path| base.join(path));
@@ -1005,7 +1103,16 @@ fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
         };
         SignatureInputs {
             subject,
-            trust: crate::commands::evidence::read_signature_inputs(options),
+            trust: crate::commands::evidence::read_signature_inputs(
+                options,
+                crate::commands::evidence::SignatureInputPins {
+                    envelope: sig.envelope_sha256.as_deref(),
+                    key_registry: sig.key_registry_sha256.as_deref(),
+                    registry_signature: sig.registry_signature_sha256.as_deref(),
+                    revocation_list: sig.revocation_list_sha256.as_deref(),
+                    revocation_signature: sig.revocation_signature_sha256.as_deref(),
+                },
+            ),
         }
     });
     VerifyInputs {
@@ -10210,6 +10317,62 @@ entry:
         assert!(fresh_layers
             .iter()
             .any(|(name, status)| { *name == "signature" && *status == LayerStatus::Failed }));
+    }
+
+    #[test]
+    fn verify_evidence_digest_pin_binds_bytes_not_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        let evidence_sha256 = sha256(&evidence_bytes);
+        let evidence_value: serde_json::Value = serde_json::from_slice(&evidence_bytes).unwrap();
+        let replacement = serde_json::to_vec(&evidence_value).unwrap();
+        assert_ne!(replacement, evidence_bytes);
+        assert!(evidence::decode(&replacement).is_ok());
+        fs::write(&evidence_path, replacement).unwrap();
+
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "evidence_sha256": evidence_sha256,
+        }))
+        .unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+        assert!(matches!(
+            &inputs.evidence,
+            Some(Err(BundleError("evidence digest pin mismatch")))
+        ));
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert!(layers
+            .iter()
+            .any(|(name, status)| { *name == "evidence" && *status == LayerStatus::Failed }));
+        for layer in ["source", "llvm", "artifact"] {
+            assert!(layers
+                .iter()
+                .any(|(name, status)| *name == layer && *status == LayerStatus::Passed));
+        }
+        assert!(layers
+            .iter()
+            .any(|(name, status)| *name == "signature" && *status == LayerStatus::NotChecked));
     }
 
     #[test]
