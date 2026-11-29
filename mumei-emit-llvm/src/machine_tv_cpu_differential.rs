@@ -1321,6 +1321,110 @@ inc_dec_form_tests!(
     ),
 );
 
+/// Prove one cmp form: cmp subtracts and discards, so the lifter keeps the
+/// operands lazily in `FlagState::Compare`. The independent reference proves
+/// (a) the captured operands are exactly the destination/source register
+/// values at the instruction width — operand order matters — and (b) no
+/// register is written. CF/OF/SF/ZF are not materialized in this flag model
+/// and stay excluded.
+fn prove_cmp_form(assembly: &str, width: u32, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let FlagState::Compare {
+        left,
+        right,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("cmp form did not produce compare flags");
+    };
+    assert_eq!(*actual, width, "unexpected cmp flag width");
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = initial[6].extract(width - 1, 0);
+    assert_proved_equal(context, left, &reference_left, "cmp left operand");
+    assert_proved_equal(context, right, &reference_right, "cmp right operand");
+    for index in [7usize, 6usize] {
+        assert_proved_equal(
+            context,
+            &state.registers[index],
+            &initial[index],
+            "cmp must not write registers",
+        );
+    }
+}
+
+/// Prove one test form: the flag value is the bitwise AND of the operands —
+/// proved against an independently written conjunction — and no register is
+/// written. As with the logical forms, CF/OF clearing is unmodeled and
+/// excluded.
+fn prove_test_form(assembly: &str, width: u32, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = initial[6].extract(width - 1, 0);
+    let expected = reference_left.bvand(&reference_right);
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("test form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected test flag width");
+    assert_proved_equal(context, value, &expected, "test flag value");
+    for index in [7usize, 6usize] {
+        assert_proved_equal(
+            context,
+            &state.registers[index],
+            &initial[index],
+            "test must not write registers",
+        );
+    }
+}
+
+macro_rules! flag_only_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the flag-only form; scope and
+            /// exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                if $cmp {
+                    prove_cmp_form($assembly, $width, &context);
+                } else {
+                    prove_test_form($assembly, $width, &context);
+                }
+            }
+        )*
+    };
+}
+
+flag_only_form_tests!(
+    (
+        cmpq_register_form_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        64,
+        true
+    ),
+    (
+        cmpl_register_form_matches_independent_reference_semantics,
+        "cmpl %esi, %edi",
+        32,
+        true
+    ),
+    (
+        testq_register_form_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        64,
+        false
+    ),
+    (
+        testl_register_form_matches_independent_reference_semantics,
+        "testl %esi, %edi",
+        32,
+        false
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

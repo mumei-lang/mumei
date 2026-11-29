@@ -16,6 +16,14 @@ Instruction forms (AT&T source, destination order):
 - `andq %rsi, %rdi`, `orq %rsi, %rdi`, `xorq %rsi, %rdi`
 - `andl %esi, %edi`, `orl %esi, %edi`, `xorl %esi, %edi`
 - `incq %rdi`, `decq %rdi`, `incl %edi`, `decl %edi`
+- `cmpq %rsi, %rdi`, `cmpl %esi, %edi`
+- `testq %rsi, %rdi`, `testl %esi, %edi`
+
+For the flag-only forms the proved items are the operand capture (cmp keeps
+left/right lazily in the flag state — operand order matters) or the
+independently written bitwise AND (test), plus the property that no register
+is written. cmp does not materialize CF/OF/SF/ZF in this flag model, so those
+bits are excluded rather than proved.
 
 For the logical forms the proved items are the destination result and the
 result-valued flag state; x86 clears CF/OF for logical forms but the lifter
