@@ -63,24 +63,41 @@ well-founded descent on the finite tree. The termination obligation per
 recursive call collapses to the syntactic substructure check, performed
 statically rather than in Z3.
 
+A per-call check alone is not sufficient: if each call may shrink a
+*different* parameter, a cycle can ping-pong — `(2, 1) → (1, 2) → (2, 1)`
+satisfies "some argument shrinks at every call" without ever terminating.
+The analysis must therefore fix, per SCC, a single tracked parameter
+position (or a fixed lexicographic order over positions) and require the
+strict-substructure descent on that position at **every** recursive call
+inside the cycle.
+
 Soundness argument: the logic is exactly the justification structural
 recursion has in type theory; the only implementation risk is the
 substructure analysis being too loose, so the check must err on the side of
 rejection.
 
 Blast radius: recursive ADT atoms that do not fit the pattern (recursion on
-reconstructed values, multiple recursive calls combining results, any
-non-structural recursion) remain on the legacy path — which should then be
-re-evaluated honestly (see open question below).
+reconstructed values, or any non-structural recursion) remain on the legacy
+path — which should then be re-evaluated honestly (see open question
+below). Note that multiple recursive calls combining results — e.g.
+recursing into both children of a binary tree and adding the outcomes — do
+satisfy the substructure rule, since every call descends; if the initial
+implementation excludes them anyway, that exclusion is a conservative
+implementation-scope constraint, not a termination requirement, and must be
+documented as such.
 
 ### Option B: user-written size measures
 
 Add a builtin `size(x)` measure function over ADT values so users can write
 `decreases: size(l)`. This keeps the existing numeric-measure machinery but
 requires encoding ADT sizes in Z3 — significant new encoding work, since
-the verifier currently has no depth/size model for enum values. It is more
-general (covers recursion that skips levels) but much costlier, and the
-common case is structural anyway.
+the verifier currently has no depth/size model for enum values. Level-
+skipping recursion (e.g. descending to a grandchild) is already covered by
+Option A's nested-match chaining, so it is not a differentiator. Option B's
+real advantage is recursion whose descent is semantically valid but not
+syntactically visible — for example recursing on a reconstructed value that
+is provably smaller but not a match-bound substructure — at the price of a
+solver-checked size model. The common case is structural anyway.
 
 ### Option C: fail closed on all non-congruent cycles
 
@@ -102,11 +119,16 @@ Adopt Option A as the design direction, implemented in stages:
 2. SCC eligibility gains a new variant (or the `Unsupported` reason is
    refined) so that all-structural cycles become eligible for congruent
    contracts without a numeric measure.
-3. Regression pins: `list_len`-style structural recursion verifies soundly;
-   recursion on reconstructed values (`L::Cons(x, tail)` passed instead of
-   `tail`) fails closed; the issue-#1522-style circular self-call over ADTs
-   (same-argument self-call) fails closed because the argument is not a
-   strict substructure.
+3. Regression pins, aligned with the staging above: `list_len`-style
+   structural recursion verifies soundly. What happens to non-structural
+   recursion depends on how the open question below is settled, and the
+   pins must match that decision: failing the substructure check is not the
+   same as rejecting verification. If the legacy path is confirmed circular
+   and gated first, recursion on reconstructed values (`L::Cons(x, tail)`
+   passed instead of `tail`) and same-argument ADT self-calls fail closed;
+   if the legacy path is kept temporarily, those cases merely stay
+   ineligible for congruent treatment and the pins assert the absence of
+   circular contract assumption instead of a hard failure.
 
 ## Open question the implementation must settle
 
