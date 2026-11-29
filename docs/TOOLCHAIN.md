@@ -88,7 +88,10 @@ mumei verify --task-id ci-shard-17 --solver-timeout 30000 --cache-scope module s
 - `--solver-timeout` overrides `[proof].timeout_ms` for the current verification run. It is a hard
   bound on spec-health checks only when the linked libz3 is 4.14 or newer, because older versions
   ignore the solver interrupt used to enforce it; `mumei verify` warns once on stderr when the
-  linked library is older. See `docs/SPEC_HEALTH_TIMEOUT_STUDY.md`.
+  linked library is older. See `docs/SPEC_HEALTH_TIMEOUT_STUDY.md`. An `unknown` result triggers
+  a separate bounded `smt` tactic retry with its own `min(timeout, 5000 ms)` budget and the same
+  interrupt grace, so a spec-health query can take up to the original timeout plus that retry
+  budget (roughly twice the timeout when the configured timeout is at most 5 seconds).
 - `--cache-scope module` keeps `.mumei/cache/verification_cache.json` beside the input module directory; `global` shares the cache from the current workspace root.
 
 ### Native toolchain observation
