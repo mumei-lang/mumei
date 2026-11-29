@@ -1820,27 +1820,59 @@ fn verify_inner_impl(
         }
     }
 
-    // Soundness gate (issue #1522): an atom on a recursive call cycle whose
-    // SCC is missing `decreases` measures must not verify at all. For that
-    // shape the legacy treatment encodes cycle-internal calls with the
+    // Soundness gate (issue #1522): an atom on a recursive call cycle that
+    // the congruent recursive-contract setup did not engage must not verify
+    // at all. The legacy treatment encodes cycle-internal calls with the
     // callee's own contract assumed — circular reasoning that accepts any
     // postcondition, including impossible ones, since a same-argument
-    // self-call never produces a value. Unsupported-shape recursion is not
-    // gated here: its encoding keeps the call results fresh (no contract
-    // assumption), which is conservative but sound.
+    // self-call never produces a value. Probe evidence: circularity reaches
+    // every non-congruent shape — scalar self-calls, recursive-ADT
+    // self-calls (`result > 1000000` over an enum parameter verified), and
+    // even async atoms bounded by `max_unroll` — so the gate covers
+    // unsupported shapes as well; sound recursive-ADT recursion is
+    // re-admitted separately through structural termination (see
+    // docs/ADT_STRUCTURAL_RECURSION_DESIGN.md).
     if vc.recursion.current_scc.borrow().is_none() {
         if let Some(scc) = vc.recursive_scc_of(&atom.name) {
-            if let RecursiveSccEligibility::NeedsDecreases(missing) = &scc.eligibility {
+            // Structural termination admission: recursion over ADTs that
+            // descends to a strict substructure at a fixed parameter
+            // position in every cycle-internal call terminates by
+            // construction (finite trees), so the legacy contract
+            // assumption is sound inductive reasoning and the gate does
+            // not fire.
+            if crate::verification::support::recursion::structural_descent_position(
+                vc.module_env,
+                &scc,
+            )
+            .is_some()
+            {
+                // falls through to legacy encoding, which is sound here
+            } else {
+                let detail = match &scc.eligibility {
+                    RecursiveSccEligibility::NeedsDecreases(missing) => format!(
+                        "members are missing `decreases`: {}. Add a `decreases` clause \
+                     to every member of the cycle",
+                        missing.join(", ")
+                    ),
+                    RecursiveSccEligibility::Unsupported(reason) => format!(
+                        "the shape is unsupported for congruent recursive contracts: {reason}. \
+                     Restructure the recursion or see docs/ADT_STRUCTURAL_RECURSION_DESIGN.md \
+                     for the structural-recursion direction"
+                    ),
+                    RecursiveSccEligibility::Eligible => {
+                        "no `decreases` measure is declared. Add one to every member of the \
+                     cycle"
+                            .to_string()
+                    }
+                };
                 return Err(MumeiError::verification_at(
                     format!(
-                        "atom '{}' is on a recursive call cycle ({}) whose members are \
-                         missing `decreases`: {}. Recursion without termination evidence \
-                         cannot be verified: a cycle-internal call never produces a value, \
-                         so it cannot evidence any postcondition. Add a `decreases` clause \
-                         to every member of the cycle or restructure the recursion.",
+                        "atom '{}' is on a recursive call cycle ({}) but {detail}. \
+                     Recursion without termination evidence cannot be verified: a \
+                     cycle-internal call never produces a value, so it cannot evidence \
+                     any postcondition.",
                         atom.name,
-                        scc.members.join(", "),
-                        missing.join(", ")
+                        scc.members.join(", ")
                     ),
                     atom.span.clone(),
                 ));

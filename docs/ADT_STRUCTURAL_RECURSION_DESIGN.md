@@ -141,6 +141,28 @@ sequencing is: land the gate extension first (fail closed on unsupported
 shapes too), then re-admit structural recursion through Option A — never
 leaving a window where circular reasoning produces verification evidence.
 
+## Implementation outcome (2026-11-30)
+
+Implemented in the accompanying PR in simplified form, after probe evidence
+established a fact the original design missed: **the legacy encoding is
+already sound for terminating recursion**. Structural descent means the
+recursion terminates, and assuming the callee contract at the recursive call
+is then exactly ordinary induction — no congruent `rec_fn` machinery is
+needed for these atoms. The implementation therefore consists of:
+
+1. Extending the fail-closed gate to every non-congruent cycle (scalar,
+   unsupported-shape, async — circularity probe-verified across all three
+   with impossible-postcondition self-calls), and
+2. Admitting cycles where every recursive call passes a strict substructure
+   at one fixed parameter position — the syntactic check described in
+   Option A — purely as a gate-side admission, with the legacy encoding
+   unchanged.
+
+Re-probe results: structural `list_len` verifies, same-argument ADT
+self-calls and async `max_unroll` circular self-calls fail closed, and the
+pre-existing positive ADT fixtures pass unchanged. Non-structural recursive
+ADT cycles fail closed until further design work.
+
 ## Provenance
 
 Written under the standing instruction to proceed with recommended

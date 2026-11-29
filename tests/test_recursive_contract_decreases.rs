@@ -904,6 +904,122 @@ fn test_mutual_recursion_without_decreases_fails_closed() {
     assert_verdict(&case, "failed");
 }
 
+const ADT_STRUCTURAL_LEN: &str = r#"
+enum L {
+    Nil,
+    Cons(head: i64, tail: L),
+}
+
+atom list_len(l: L) -> i64
+    requires: true;
+    ensures: result >= 0;
+    body: {
+        match l {
+            L::Nil => 0,
+            L::Cons(_, tail) => {
+                let n = list_len(tail);
+                if n < 9223372036854775807 { n + 1 } else { 0 }
+            }
+        }
+    }
+"#;
+
+const ADT_CIRCULAR_SELF_CALL: &str = r#"
+enum L {
+    Nil,
+    Cons(head: i64, tail: L),
+}
+
+atom circular_len(l: L) -> i64
+    requires: true;
+    ensures: result > 1000000;
+    body: {
+        circular_len(l)
+    }
+"#;
+
+const ASYNC_CIRCULAR_SELF_CALL: &str = r#"
+async atom acirc(n: i64)
+    requires: n >= 0;
+    ensures: result > 1000000;
+    max_unroll: 3;
+    body: {
+        acirc(n)
+    }
+"#;
+
+/// Structural termination admission (docs/ADT_STRUCTURAL_RECURSION_DESIGN.md):
+/// recursion descending to a strict substructure terminates by construction,
+/// so the legacy contract assumption is sound induction and must verify.
+#[test]
+fn test_structural_adt_recursion_is_admitted() {
+    let case = verify("adt_structural_len", ADT_STRUCTURAL_LEN, "list_len");
+    assert_case_ref(&case, "verified");
+}
+
+/// Non-vacuity: a same-argument self-call over the same ADT type fails
+/// closed — the argument is not a strict substructure, so circular reasoning
+/// is not excused by structural descent.
+#[test]
+fn test_circular_adt_self_call_fails_closed() {
+    let case = verify("adt_circular", ADT_CIRCULAR_SELF_CALL, "circular_len");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
+/// Circularity reaches async atoms bounded by max_unroll too (probe-verified
+/// on origin/develop): bounded unrolling does not excuse the circular
+/// contract assumption, so the gate covers async shapes as well.
+#[test]
+fn test_async_circular_self_call_fails_closed() {
+    let case = verify("async_circular", ASYNC_CIRCULAR_SELF_CALL, "acirc");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
+const ADT_SHADOWED_TAIL: &str = r#"
+enum L {
+    Nil,
+    Cons(head: i64, tail: L),
+}
+
+atom shadowed(l: L) -> i64
+    requires: true;
+    ensures: result >= 0;
+    body: {
+        match l {
+            L::Nil => 0,
+            L::Cons(_, tail) => {
+                let tail = l;
+                shadowed(tail)
+            }
+        }
+    }
+"#;
+
+/// Soundness pin for the shadowing analysis: rebinding `tail` to the
+/// original list invalidates the descent fact, so the recursive call passes
+/// the unshrunk input and must fail closed rather than be admitted as
+/// structural.
+#[test]
+fn test_shadowed_tail_recursion_fails_closed() {
+    let case = verify("adt_shadowed", ADT_SHADOWED_TAIL, "shadowed");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
 #[test]
 fn test_tri_with_decreases_verifies() {
     let case = verify("tri_dec", TRI_DEC, "tri");
@@ -1687,7 +1803,7 @@ fn test_struct_return_direct_field_reads_use_projections() {
 }
 
 #[test]
-fn test_unsupported_array_and_struct_recursive_parameters_keep_fresh_results() {
+fn test_unsupported_array_and_struct_recursive_parameters_fail_closed() {
     let cases = [
         (
             "unsupported_ref_mut_array",
@@ -1785,10 +1901,19 @@ fn test_unsupported_array_and_struct_recursive_parameters_keep_fresh_results() {
             "{name} should retain a fresh recursive-call result rather than prove the contract; report:\n{:?}",
             case.report
         );
-        assert_eq!(
-            case.failure_type().as_deref(),
-            Some("postcondition_violated"),
-            "{name} should fail through the postcondition, not termination or contradiction; report:\n{:?}\nstdout:\n{}\nstderr:\n{}",
+        // Since the soundness gate for non-congruent recursion (issue #1522,
+        // circularity probed across every unsupported shape), these atoms
+        // fail closed at the gate before any postcondition check — the
+        // legacy fresh-result encoding was never guaranteed, so there is no
+        // postcondition-refutation behavior left to pin.
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&case.output.stdout),
+            serde_json::to_string(&case.report).unwrap_or_default()
+        );
+        assert!(
+            text.contains("recursive call cycle"),
+            "{name} should fail through the recursion soundness gate; report:\n{:?}\nstdout:\n{}\nstderr:\n{}",
             case.report,
             String::from_utf8_lossy(&case.output.stdout),
             String::from_utf8_lossy(&case.output.stderr)

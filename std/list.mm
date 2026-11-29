@@ -375,15 +375,21 @@ body: {
 };
 
 // --- マージソート ---
-// 再帰的 async atom + invariant による帰納的証明
+// 再帰 atom + invariant による帰納的証明
 // 証明する性質:
 //   1. 出力の長さ == 入力の長さ（要素数保存: result == n）
 //   2. 再帰の安全性（invariant + Compositional Verification）
-async atom merge_sort(n: i64)
+//
+// もともと async + max_unroll の再帰だったが、bounded unrolling であっても
+// cycle-internal call の契約仮定は循環し任意の事後条件を検証できてしまう
+// （issue #1522 の probe で実証: 同引数 self-call が `result > 1000000` を
+// pass）。停止性証拠のない再帰は検証できないため、congruent recursive
+// contracts が適用できる非 async 形に直し `decreases: n` を宣言する。
+atom merge_sort(n: i64)
 invariant: n >= 0;
 requires: n >= 0;
 ensures: result == n;
-max_unroll: 3;
+decreases: n;
 body: {
     if n <= 1 { n }
     else {

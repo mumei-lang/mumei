@@ -1076,6 +1076,236 @@ pub fn recursive_scc(module_env: &ModuleEnv, atom_name: &str) -> Option<Recursiv
     })
 }
 
+/// A recursive call site: callee name, argument expressions, and the
+/// substructure environment in scope at the call (variable → root parameter
+/// it descends from, through chains of `match` variant bindings).
+type RecursiveCallSite = (String, Vec<Expr>, std::collections::HashMap<String, String>);
+
+/// Extend the substructure map with the variable bindings a match arm
+/// introduces. `target_root` is the root parameter the match target descends
+/// from (or the target variable itself when it is a parameter). Only flat
+/// `Pattern::Variable` fields of a variant pattern bind substructures;
+/// nested patterns are conservatively ignored.
+fn extend_substructure_env(
+    sub: &std::collections::HashMap<String, String>,
+    target_root: &str,
+    pattern: &crate::parser::Pattern,
+) -> std::collections::HashMap<String, String> {
+    let mut out = sub.clone();
+    if let crate::parser::Pattern::Variant { fields, .. } = pattern {
+        for field in fields {
+            if let crate::parser::Pattern::Variable(name) = field {
+                out.insert(name.clone(), target_root.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn collect_recursive_calls_stmt(
+    stmt: &Stmt,
+    scc_members: &std::collections::HashSet<String>,
+    sub: &std::collections::HashMap<String, String>,
+    out: &mut Vec<RecursiveCallSite>,
+) {
+    match stmt {
+        Stmt::Block(stmts, _) => {
+            // Thread the substructure environment through the block in
+            // order: a `let`/`assign` of a tracked name shadows or
+            // overwrites it, so the stale descent fact must not admit
+            // recursive calls in later statements.
+            let mut scoped = sub.clone();
+            for s in stmts {
+                collect_recursive_calls_stmt(s, scc_members, &scoped, out);
+                match s {
+                    Stmt::Let { var, .. } | Stmt::Assign { var, .. } => {
+                        scoped.remove(var);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Stmt::Let { value, .. } => {
+            collect_recursive_calls_expr(value, scc_members, sub, out);
+        }
+        Stmt::Assign { value, .. } => {
+            collect_recursive_calls_expr(value, scc_members, sub, out);
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            collect_recursive_calls_expr(index, scc_members, sub, out);
+            collect_recursive_calls_expr(value, scc_members, sub, out);
+        }
+        // Loops re-enter their body: a match binding valid in one iteration
+        // says nothing about the next, so recursive calls under a loop are
+        // checked with an empty substructure environment and can never be
+        // admitted — conservative fail-closed.
+        Stmt::While { cond, body, .. } => {
+            collect_recursive_calls_expr(cond, scc_members, sub, out);
+            collect_recursive_calls_stmt(body, scc_members, &std::collections::HashMap::new(), out);
+        }
+        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => {
+            collect_recursive_calls_stmt(body, scc_members, sub, out);
+        }
+        Stmt::TaskGroup { children, .. } => {
+            for child in children {
+                collect_recursive_calls_stmt(child, scc_members, sub, out);
+            }
+        }
+        Stmt::Expr(e, _) => collect_recursive_calls_expr(e, scc_members, sub, out),
+        Stmt::Cancel { .. } => {}
+    }
+}
+
+fn collect_recursive_calls_expr(
+    expr: &Expr,
+    scc_members: &std::collections::HashSet<String>,
+    sub: &std::collections::HashMap<String, String>,
+    out: &mut Vec<RecursiveCallSite>,
+) {
+    match expr {
+        Expr::Call(name, args) => {
+            if scc_members.contains(name) {
+                out.push((name.clone(), args.clone(), sub.clone()));
+            }
+            for arg in args {
+                collect_recursive_calls_expr(arg, scc_members, sub, out);
+            }
+        }
+        Expr::BinaryOp(l, _, r) => {
+            collect_recursive_calls_expr(l, scc_members, sub, out);
+            collect_recursive_calls_expr(r, scc_members, sub, out);
+        }
+        Expr::Paren(inner) => collect_recursive_calls_expr(inner, scc_members, sub, out),
+        Expr::Block(stmt) | Expr::Async { body: stmt } => {
+            collect_recursive_calls_stmt(stmt, scc_members, sub, out)
+        }
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_recursive_calls_expr(cond, scc_members, sub, out);
+            collect_recursive_calls_stmt(then_branch, scc_members, sub, out);
+            collect_recursive_calls_stmt(else_branch, scc_members, sub, out);
+        }
+        Expr::StructInit { fields, .. } => {
+            for (_, value) in fields {
+                collect_recursive_calls_expr(value, scc_members, sub, out);
+            }
+        }
+        Expr::FieldAccess(inner, _) | Expr::ArrayAccess(_, inner) => {
+            collect_recursive_calls_expr(inner, scc_members, sub, out)
+        }
+        Expr::ArrayLit(items) => {
+            for item in items {
+                collect_recursive_calls_expr(item, scc_members, sub, out);
+            }
+        }
+        Expr::Match { target, arms } => {
+            collect_recursive_calls_expr(target, scc_members, sub, out);
+            // The substructure chain extends only when matching a variable:
+            // `match l { Cons(_, tail) => … }` makes `tail` descend from the
+            // root `l` descends from (or `l` itself).
+            let target_root = match target.as_ref() {
+                Expr::Variable(v) => Some(sub.get(v).cloned().unwrap_or_else(|| v.clone())),
+                _ => None,
+            };
+            for arm in arms {
+                let arm_sub = match (&target_root, &arm.guard) {
+                    (Some(root), _) => extend_substructure_env(sub, root, &arm.pattern),
+                    _ => sub.clone(),
+                };
+                if let Some(guard) = &arm.guard {
+                    collect_recursive_calls_expr(guard, scc_members, &arm_sub, out);
+                }
+                collect_recursive_calls_stmt(&arm.body, scc_members, &arm_sub, out);
+            }
+        }
+        Expr::Await { expr } => collect_recursive_calls_expr(expr, scc_members, sub, out),
+        Expr::CallRef { callee, args } => {
+            collect_recursive_calls_expr(callee, scc_members, sub, out);
+            for arg in args {
+                collect_recursive_calls_expr(arg, scc_members, sub, out);
+            }
+        }
+        Expr::Perform { args, .. } => {
+            for arg in args {
+                collect_recursive_calls_expr(arg, scc_members, sub, out);
+            }
+        }
+        Expr::Lambda { body, .. } => {
+            collect_recursive_calls_stmt(body, scc_members, &std::collections::HashMap::new(), out)
+        }
+        Expr::Number(_)
+        | Expr::Float(_)
+        | Expr::StringLit(_)
+        | Expr::Variable(_)
+        | Expr::AtomRef { .. }
+        | Expr::ChanSend { .. }
+        | Expr::ChanRecv { .. } => {}
+    }
+}
+
+/// Structural termination admission (docs/ADT_STRUCTURAL_RECURSION_DESIGN.md):
+/// recursion over algebraic data types terminates by construction when every
+/// recursive call descends to a strict substructure, because ADT values are
+/// finite trees. In that case the legacy treatment — assuming the callee
+/// contract at the recursive call — is exactly sound inductive reasoning, so
+/// the fail-closed gate must not fire.
+///
+/// Returns `Some(position)` when a single parameter position exists such that
+/// every recursive call inside the SCC passes, at that position, a variable
+/// bound through `match` destructuring as a strict substructure of the
+/// caller's parameter at the same position. The position is fixed across the
+/// cycle so the descending chain is well-founded even when other arguments
+/// grow. Anything unclear — calls under loops or lambdas, non-variable
+/// arguments, missing positions — fails closed.
+pub fn structural_descent_position(module_env: &ModuleEnv, scc: &RecursiveScc) -> Option<usize> {
+    let members: std::collections::HashSet<String> = scc.members.iter().cloned().collect();
+    let mut min_arity = usize::MAX;
+    let mut calls: Vec<(String, Vec<RecursiveCallSite>)> = Vec::new();
+    for member in &scc.members {
+        let atom = module_env.get_atom(member)?;
+        min_arity = min_arity.min(atom.params.len());
+        let body = parse_body_expr(&atom.body_expr);
+        let mut sites = Vec::new();
+        collect_recursive_calls_stmt(
+            &body,
+            &members,
+            &std::collections::HashMap::new(),
+            &mut sites,
+        );
+        calls.push((member.clone(), sites));
+    }
+    if min_arity == 0 {
+        return None;
+    }
+    for position in 0..min_arity {
+        let mut all_descend = true;
+        'members: for (member, sites) in &calls {
+            let atom = module_env.get_atom(member)?;
+            let Some(param) = atom.params.get(position) else {
+                all_descend = false;
+                break;
+            };
+            for (_, args, sub) in sites {
+                let Some(Expr::Variable(arg_var)) = args.get(position) else {
+                    all_descend = false;
+                    break 'members;
+                };
+                if sub.get(arg_var) != Some(&param.name) {
+                    all_descend = false;
+                    break 'members;
+                }
+            }
+        }
+        if all_descend && calls.iter().any(|(_, sites)| !sites.is_empty()) {
+            return Some(position);
+        }
+    }
+    None
+}
+
 /// Advisory hint for atoms whose contract clauses call into their own cyclic
 /// SCC without the SCC being eligible for congruent recursive contracts. Pure
 /// source analysis — no solver. Never affects the verdict.
