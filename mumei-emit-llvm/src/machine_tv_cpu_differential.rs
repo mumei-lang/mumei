@@ -2097,6 +2097,185 @@ memory_semantics_tests!(
     ),
 );
 
+/// Prove one cmp/test → jcc two-path chain end to end: the branch splits
+/// into a taken and a not-taken path with distinguishable return values, and
+/// each path's condition must be logically equivalent to the independent
+/// architectural reference condition (taken) or its negation (not-taken).
+/// This closes the chain through control flow — `condition_for_flags` is
+/// the same formulation the setcc proofs validated, here exercised via the
+/// branch-splitting machinery itself.
+fn prove_jcc_two_path_form(
+    producer: &str,
+    suffix: &str,
+    width: u32,
+    is_cmp: bool,
+    context: &Context,
+) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let branch = format!("j{suffix} 2");
+    let owned: Vec<&str> = vec![
+        producer,
+        branch.as_str(),
+        "movq $0, %rax",
+        "jmp 1",
+        "movq $1, %rax",
+    ];
+    let instructions = instructions(&owned);
+    // The reference must range over the SAME symbolic constants the lifter
+    // seeds, so the probe is constructed manually with our own inputs. `end`
+    // is set beyond the sequence so the probe never records a final state —
+    // with two paths both reaching retq, the probe's single-final-state
+    // assertion would otherwise fire. Index-1 observation happens before the
+    // split, exactly once.
+    let inputs: Vec<BV> = (0..16)
+        .map(|index| BV::fresh_const(context, &format!("jcc_chain_input_{index}"), 64))
+        .collect();
+    let mut probe = Probe {
+        input: Snapshot::default(),
+        symbolic_registers: Some(inputs.clone()),
+        end: usize::MAX,
+        local_at: None,
+        flags_before: None,
+        final_state: None,
+        local: None,
+    };
+    let lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("jcc chain forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 2, "jcc chain must split into two paths");
+    let left = inputs[7].extract(width - 1, 0);
+    let right = inputs[6].extract(width - 1, 0);
+    let reference = if is_cmp {
+        cmp_condition_reference(context, &left, &right, width, suffix)
+    } else {
+        test_condition_reference(context, &left, &right, width, suffix)
+    };
+    for path in &lifted.paths {
+        assert_eq!(
+            path.path_conditions.len(),
+            1,
+            "one branch condition per path"
+        );
+        let condition = &path.path_conditions[0];
+        let return_value = &path.return_values[0];
+        match return_value.as_u64() {
+            Some(1) => assert_proved_bool_equal(
+                context,
+                condition,
+                &reference,
+                "taken path condition must be the reference condition",
+            ),
+            Some(0) => assert_proved_bool_equal(
+                context,
+                condition,
+                &reference.not(),
+                "not-taken path condition must be the negated reference",
+            ),
+            other => panic!("unexpected chain return value: {other:?}"),
+        }
+    }
+}
+
+macro_rules! jcc_chain_tests {
+    ($(($name:ident, $producer:expr, $suffix:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the jcc two-path chain; scope
+            /// and exclusion discipline match the setcc chain proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_jcc_two_path_form($producer, $suffix, $width, $cmp, &context);
+            }
+        )*
+    };
+}
+
+jcc_chain_tests!(
+    (
+        cmpq_jl_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "l",
+        64,
+        true
+    ),
+    (
+        cmpq_jle_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "le",
+        64,
+        true
+    ),
+    (
+        cmpq_jg_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "g",
+        64,
+        true
+    ),
+    (
+        cmpq_jge_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "ge",
+        64,
+        true
+    ),
+    (
+        cmpq_je_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "e",
+        64,
+        true
+    ),
+    (
+        cmpq_jne_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "ne",
+        64,
+        true
+    ),
+    (
+        cmpq_jb_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "b",
+        64,
+        true
+    ),
+    (
+        cmpq_ja_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "a",
+        64,
+        true
+    ),
+    (
+        cmpl_jl_chain_matches_independent_reference_semantics,
+        "cmpl %esi, %edi",
+        "l",
+        32,
+        true
+    ),
+    (
+        testq_je_chain_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        "e",
+        64,
+        false
+    ),
+    (
+        testq_jne_chain_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        "ne",
+        64,
+        false
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
