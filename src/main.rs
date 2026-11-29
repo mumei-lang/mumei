@@ -19,6 +19,14 @@ mod telemetry;
 use clap::Parser;
 use cli::{Cli, Command};
 
+/// Verification and compilation recurse deeply over nested expressions on
+/// the caller's stack. The default 8 MiB main-thread stack overflows at
+/// modest nesting depth (measured: branch nesting ~12-20, pure arithmetic
+/// ~50 — see docs/analysis/2026-11-30-nested-branch-composition.md), so the
+/// whole command dispatch runs on a worker thread with a large stack, the
+/// same approach rustc takes. 1 GiB is virtual and committed lazily on Linux.
+const WORKER_STACK_SIZE: usize = 1024 * 1024 * 1024;
+
 fn main() {
     miette::set_hook(Box::new(|_| {
         Box::new(
@@ -31,6 +39,17 @@ fn main() {
 
     let cli = Cli::parse();
 
+    let worker = std::thread::Builder::new()
+        .name("mumei-worker".into())
+        .stack_size(WORKER_STACK_SIZE)
+        .spawn(move || run(cli))
+        .expect("spawn the mumei worker thread");
+    if let Err(payload) = worker.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run(cli: Cli) {
     match cli.command {
         Some(Command::Evidence { command }) => commands::evidence::run(command),
         Some(Command::NativeBundle { command }) => commands::native_bundle::run(command),
