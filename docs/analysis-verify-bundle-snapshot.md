@@ -41,10 +41,10 @@ read-and-evaluate wrappers.
 
 ## Recommendation
 
-The remaining hardening step is to pin evidence and trust-input digests in
-the manifest. The read/evaluate split makes the bytes consumed by the
-composition explicit, but does not freeze the directory while those bytes
-are being collected.
+Optional manifest digest pins now bind selected evidence, subject and trust
+inputs to expected content. The read phase still does not freeze the directory
+while unpinned bytes are being collected; the next step is to record consumed
+input digests in the verification result.
 
 ## Status
 
@@ -63,5 +63,8 @@ This is not an atomic directory snapshot: bundle, evidence and trust inputs
 are read at different moments during the read phase. Evaluation performs no
 further reads of those original inputs. Each layer's verdict binds the bytes
 it was given, and the cross-layer bindings (evidence to the LLVM result and
-signature to the evidence bytes) use shared bytes. The next step is pinning
-evidence and trust-input digests in the manifest.
+signature to the evidence bytes) use shared bytes. Optional manifest SHA-256
+pins close the read-timing gap for pinned inputs: each pin is checked against
+the captured bytes before evaluation. Unpinned inputs retain the previous
+non-atomic read-phase limit. The next step is recording consumed input digests
+in the verification result descriptor.
