@@ -48,13 +48,23 @@ Array parameters are not in `model.inputs`, so the machine register
 holding the array base pointer is today unshared between the sides. The
 design adds three pieces, all quantifier-free:
 
-1. **Base binding.** Array parameter at signature position `i` occupies
-   exactly one SysV integer argument register (the position-`i` slot,
-   accounting for the hidden `sret` pointer shift exactly as scalar
-   arguments do today). The lifter seeds that register with a fresh
-   symbolic 64-bit constant `array_base_i` instead of the generic
-   independent input constant. Because the lifter's input-memory reads
-   are `base + C` with `C` a constant, every machine-side read cell is
+1. **Base binding.** On the machine side an array parameter is the
+   LLVM `{i64 len, ptr}` literal struct (confirmed in
+   `array_param_formal_type`): under SysV it occupies **two consecutive
+   integer argument registers** — the length in the first, the data
+   pointer in the second, shifted by the hidden `sret` pointer exactly
+   as scalar arguments are. The lifter's argument seeding currently
+   consumes one integer leaf per array parameter
+   (`param_leaf_doubles` is `vec![false]` there) and does not bind the
+   pointer register at all, so the implementation must change the
+   array-parameter leaf shape to two integer leaves: the first binds
+   the length leaf into `inputs` substitution exactly like a scalar
+   (the body can read `len(parts)` and both sides must agree on it),
+   the second is seeded with a fresh symbolic 64-bit constant
+   `array_base_i` **instead of** a generic independent input — it is
+   not a source-visible input, it is the shared base constant of the
+   congruence binding. Because the lifter's input-memory reads are
+   `base + C` with `C` a constant, every machine-side read cell is
    `array_base_i + 8·k` for a compile-time-known `k` — no symbolic
    addressing ever enters the comparison.
 
