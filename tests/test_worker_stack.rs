@@ -75,6 +75,58 @@ fn reduced_reservation_still_verifies_shallow_atoms() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The mumei-demo sandbox regression shape: under a 256 MiB address-space
+/// cap the default reservation cannot even spawn, while a reduced
+/// reservation verifies to a verdict. This is the exact consumer failure
+/// the env var exists for.
+#[cfg(unix)]
+#[test]
+fn reduced_reservation_verifies_under_a_real_memory_cap() {
+    use std::os::unix::process::CommandExt;
+
+    fn run_capped(dir: &std::path::Path, stack_env: Option<&str>) -> std::process::Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mumei"));
+        cmd.args(["verify", "input.mm", "--json"]).current_dir(dir);
+        if let Some(size) = stack_env {
+            cmd.env("MUMEI_WORKER_STACK_SIZE", size);
+        }
+        unsafe {
+            cmd.pre_exec(|| {
+                let cap: libc::rlim_t = 256 * 1024 * 1024;
+                let limit = libc::rlimit {
+                    rlim_cur: cap,
+                    rlim_max: libc::RLIM_INFINITY,
+                };
+                if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        cmd.output().expect("run mumei")
+    }
+
+    let dir = fixture_dir("capped");
+    let default_output = run_capped(&dir, None);
+    assert!(
+        !default_output.status.success(),
+        "the default reservation must fail to spawn under a 256 MiB cap"
+    );
+    let stderr = String::from_utf8_lossy(&default_output.stderr);
+    assert!(
+        stderr.contains("cannot start the verification worker thread"),
+        "the failure must be diagnosed: {stderr}"
+    );
+
+    let reduced_output = run_capped(&dir, Some("16777216"));
+    let stdout = String::from_utf8_lossy(&reduced_output.stdout);
+    assert!(
+        stdout.contains("\"status\""),
+        "a reduced reservation must verify under the same cap: {stdout}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A malformed override is ignored with a warning rather than crashing or
 /// silently misconfiguring.
 #[test]
