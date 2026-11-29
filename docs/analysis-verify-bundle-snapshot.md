@@ -62,7 +62,10 @@ registry, registry signature, revocation list and revocation signature once.
 Registry and revocation digests are computed from the same bytes that are
 parsed. A distinct signature subject is read once and used only by the
 signature layer. There is no remaining intra-command double read among these
-bundle, evidence and trust inputs.
+bundle, evidence and trust inputs, with one exception: if reading the evidence
+record fails and the signature subject is that record, the signature layer
+reads the path again. The evidence layer has already failed in that case, so
+the run cannot be accepted.
 
 This is not an atomic directory snapshot: bundle, evidence and trust inputs
 are read at different moments during the run. Each layer's verdict binds the
