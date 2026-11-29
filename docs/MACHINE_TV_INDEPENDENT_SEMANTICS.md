@@ -70,13 +70,13 @@ profile deliberately covers only aligned negative-displacement frame slots,
 so array modeling work is blocked on that expansion decision, not on
 independent-semantics coverage.
 
-**Known boundary exclusion**: the x86-64 encoding sign-extends imm32, but
-the lifter parses the immediate text as a full-width literal — for operands
-like `$0x80000000` the two disagree (positive vs. sign-extended negative).
-Compiler output in practice never emits such operands (negative values are
-written as negative decimals), so the proofs cover only immediates whose
-textual and encoded meaning agree; the boundary itself is excluded and
-recorded as a candidate narrow lifter divergence.
+**Resolved boundary divergence**: the lifter originally parsed immediate
+text as a full-width literal where the x86-64 encoding sign-extends imm32
+(mumei#1532). The lifter now interprets 64-bit-operand immediates as imm32
+sign-extended — with fail-closed rejection of values no imm32 encoding can
+represent — matching hardware. `movabsq` keeps its full imm64 semantics.
+The boundary cases (`addq`/`cmpq` with `$0x80000000`) are regression-pinned
+proofs: the reference constant is the sign-extended value.
 
 For the logical forms the proved items are the destination result and the
 result-valued flag state; x86 clears CF/OF for logical forms but the lifter

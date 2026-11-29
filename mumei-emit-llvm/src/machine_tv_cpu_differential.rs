@@ -1919,6 +1919,23 @@ immediate_form_tests!(
         test,
         0xffffffff
     ),
+    // Regression pin for the imm32 sign-extension fix (mumei#1532): the
+    // textual operand `$0x80000000` encodes as imm32 0x80000000, which the
+    // CPU sign-extends — the reference constant is the sign-extended value.
+    (
+        addq_imm32_sign_extension_boundary_matches_independent_reference_semantics,
+        "addq $0x80000000, %rdi",
+        64,
+        add,
+        0xffffffff80000000
+    ),
+    (
+        cmpq_imm32_sign_extension_boundary_matches_independent_reference_semantics,
+        "cmpq $0x80000000, %rdi",
+        64,
+        cmp,
+        0xffffffff80000000
+    ),
 );
 
 /// Lift a multi-instruction symbolic sequence and return the final state
