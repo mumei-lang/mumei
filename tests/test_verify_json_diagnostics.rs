@@ -87,6 +87,73 @@ body: n;
     );
 }
 
+fn if_forall_program() -> String {
+    r#"
+atom total(daily: [i64], n: i64, threshold: i64, acc: [i64]) -> i64
+requires: len(daily) == n && n >= 1 && len(acc) == n + 1 && acc[0] == 0 && forall(k, 0, n, acc[k + 1] == acc[k] + (if daily[k] > threshold { daily[k] - threshold } else { 0 }));
+ensures: result == acc[n];
+body: {
+    let extra = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && extra == acc[i]
+    decreases: n - i
+    {
+        extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+        i = i + 1;
+    };
+    extra
+}
+"#
+    .to_string()
+}
+
+#[test]
+fn if_in_requires_forall_proves_without_panicking() {
+    let fixture = write_fixture("if_forall_correct", &if_forall_program());
+    let (output, payload) = verify_json(&fixture, &[]);
+    std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture dir");
+
+    assert_eq!(payload["status"], "success", "{payload:#}");
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("panicked"),
+        "requires-side forall with if must not panic\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn if_in_requires_forall_refutes_buggy_loop_without_panicking() {
+    let buggy = if_forall_program()
+        .replace("let i = 0;", "let i = 1;")
+        .replace(
+            "invariant: i >= 0 && i <= n && extra == acc[i]",
+            "invariant: i >= 1 && i <= n && extra == acc[i] - acc[1]",
+        );
+    let fixture = write_fixture("if_forall_buggy", &buggy);
+    let (output, payload) = verify_json(&fixture, &[]);
+    std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture dir");
+
+    assert_eq!(payload["status"], "failed", "{payload:#}");
+    assert!(
+        payload["diagnostics"]
+            .as_array()
+            .is_some_and(|diagnostics| {
+                diagnostics.iter().any(|diagnostic| {
+                    diagnostic["message"].as_str().is_some_and(|message| {
+                        message.contains("Postcondition (ensures) is not satisfied")
+                    })
+                })
+            }),
+        "buggy loop should be refuted by the postcondition\n{payload:#}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("panicked"),
+        "buggy requires-side forall must be refuted, not panic\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn escalation_candidate_diagnostic_carries_reason() {
     let fixture = write_fixture(
