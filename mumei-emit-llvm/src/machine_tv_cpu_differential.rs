@@ -2393,6 +2393,115 @@ input_memory_tests!(
     ),
 );
 
+/// Build the array-parameter fixture model: `parts` is the first parameter,
+/// so SysV places the length in `rdi` and the data pointer in `rsi`; `n`
+/// follows in `rdx`.
+fn array_fixture_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
+    encode_pure_i64_module(
+        "atom fixture(parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: { 0 };",
+        context,
+        true,
+        RefinedAdmission::CompositeV26,
+    )
+    .unwrap()
+    .pop()
+    .unwrap()
+}
+
+fn lift_symbolic_array_sequence<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Array<'ctx>) {
+    let model = array_fixture_model(context);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("constant-index array forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("sequence reaches retq");
+    let (_, store) = model.array_params[0].as_ref().expect("array fixture");
+    (state, store.clone())
+}
+
+/// The byte-scaling proof the array-parameter binding depends on: a machine
+/// load at byte displacement `8k` off the array pointer register reads
+/// element `k` of the array store — the same term the IR encoding selects —
+/// written here against an independent element-indexed reference with no
+/// lifter machinery. If the scaling were wrong (a missing or doubled
+/// division by 8) these equalities would not be theorems.
+#[test]
+fn array_parameter_load_scaling_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store) = lift_symbolic_array_sequence(
+        [
+            "movq (%rsi), %rax",
+            "movq 8(%rsi), %rdx",
+            "movq 16(%rsi), %rbx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    for (register, index) in [(0usize, 0i64), (2, 1), (3, 2)] {
+        let cell = store
+            .select(&BV::from_i64(&context, index, 64))
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        assert_proved_equal(
+            &context,
+            &state.registers[register],
+            &cell,
+            "byte displacement 8k off the array pointer must read element k",
+        );
+    }
+    let solver = Solver::new(&context);
+    let one = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .unwrap();
+    let two = store
+        .select(&BV::from_i64(&context, 2, 64))
+        .as_bv()
+        .unwrap();
+    solver.assert(&one._eq(&two).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "array elements must be independent cells"
+    );
+}
+
+/// Reads through a register that does not hold the array pointer must not
+/// observe array contents: they fall back to the disconnected input-memory
+/// array, so a dependency can only degrade the comparison to `Different` —
+/// the safe direction. Prove the disconnect by showing the fallback value
+/// is independent of the array cell at the same byte displacement.
+#[test]
+fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store) = lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
+    let cell = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "reads through non-pointer bases must be independent of array contents"
+    );
+}
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

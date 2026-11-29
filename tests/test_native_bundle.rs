@@ -7754,7 +7754,11 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
         machine_tv["functions"]["read_at"]["outcome"],
         "outside_profile"
     );
-    assert!(machine_tv.to_string().contains("unsupported_signature"));
+    // The array-parameter signature itself is admitted since the
+    // read-only constant-index subset landed; the symbolically indexed
+    // body stays fail-closed as an unsupported instruction form instead.
+    assert!(machine_tv.to_string().contains("unsupported_instruction"));
+    assert!(!machine_tv.to_string().contains("unsupported_signature"));
     // Design memo §7 Step 2 gate: an out-of-profile atom keeps the
     // status honest and enumerates the function it could not evaluate.
     let source_machine_tv = &machine_tv["source_machine_tv"];
@@ -7784,6 +7788,120 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
     assert!(!recheck(&source, &bundle, &native_bundle::sha256(&bytes))
         .status
         .success());
+}
+
+const ARRAY_CONST_INDEX_MODULE: &str = r#"
+atom second(parts: [i64], n: i64) -> i64
+requires: len(parts) == n && n >= 2;
+ensures: result == parts[1];
+body: parts[1];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
+#[test]
+fn array_parameter_constant_index_read_is_machine_tv_accepted() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), ARRAY_CONST_INDEX_MODULE);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["second"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+    assert_eq!(
+        machine_tv["source_machine_tv"]["status"],
+        "checked_source_machine_tv_within_profile"
+    );
+    // The separation and alignment assumptions the input-memory model
+    // carries must surface in the evidence record rather than being
+    // silently assumed.
+    let checks_not_performed = machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        checks_not_performed.contains(&"input_memory_frame_separation_validation"),
+        "{checks_not_performed:?}"
+    );
+    assert!(
+        checks_not_performed.contains(&"input_memory_base_alignment_validation"),
+        "{checks_not_performed:?}"
+    );
+    assert!(machine_tv["register_convention_assumed"]
+        .as_str()
+        .unwrap()
+        .contains("_input_memory_readonly_separated_base_aligned"));
+}
+
+#[test]
+fn array_parameter_dead_and_guarded_reads_are_machine_tv_accepted() {
+    const DEAD_AND_GUARDED: &str = r#"
+atom choose(parts: [i64], n: i64, sku: i64, has_sku: bool) -> i64
+requires: len(parts) == n && n >= 3;
+ensures: true;
+body: { if has_sku { sku } else { 0 } };
+
+atom fourth(row: [i64], n: i64) -> i64
+requires: len(row) == n && n >= 4;
+ensures: result == row[3];
+body: row[3];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), DEAD_AND_GUARDED);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    // GO01-D04 shape: the dead array parameter needs no memory modeling
+    // at all — zero reads means nothing to bind.
+    assert_eq!(
+        machine_tv["functions"]["choose"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+    // PY02-D04 shape: a deeper constant index under its length guard.
+    assert_eq!(
+        machine_tv["functions"]["fourth"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+}
+
+#[test]
+fn multi_array_parameter_signatures_stay_outside_machine_tv_profile() {
+    // `[i64]` parameters are read-only in the source language itself, so
+    // no element-write fixture can even be written; the negative controls
+    // available are symbolic indexing (the existing v29 test) and the
+    // multi-array signature pinned here.
+    const MULTI_ARRAY: &str = r#"
+atom both(a: [i64], b: [i64], n: i64) -> i64
+requires: len(a) == n && len(b) == n && n >= 1;
+ensures: result == a[0] + b[0];
+body: a[0] + b[0];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), MULTI_ARRAY);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["both"]["outcome"], "outside_profile",
+        "{machine_tv}"
+    );
 }
 
 const ARRAY_RESULT_MODULE: &str = r#"
