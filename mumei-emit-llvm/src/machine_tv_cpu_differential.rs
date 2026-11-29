@@ -2023,6 +2023,80 @@ memory_roundtrip_tests!(
     ),
 );
 
+/// Prove load-load coherence for one unwritten slot: two loads of the same
+/// address yield the same value — the independent reference is the memory
+/// coherence axiom (a memory cell has one value at a time), not any lifter
+/// array detail. The loaded value itself is unconstrained (fresh frame
+/// contents) and correctly remains so.
+fn prove_load_load_coherence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "two loads of one address must agree",
+    );
+}
+
+/// Prove a store→load chain: rdi stored to one slot, reloaded, stored to a
+/// second slot and loaded again — the final value is rdi. The independent
+/// reference is value preservation through memory copies.
+fn prove_store_load_chain(assembly: &[&str], context: &Context) {
+    let (state, initial) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[2],
+        &initial[7],
+        "store→load chain preserves the value",
+    );
+}
+
+macro_rules! memory_semantics_tests {
+    ($(($name:ident, $assembly:expr, $kind:tt)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the memory form; scope and
+            /// exclusion discipline match the roundtrip proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                memory_semantics_tests!(@prove $kind, $assembly, &context);
+            }
+        )*
+    };
+    (@prove coherence, $assembly:expr, $context:expr) => {
+        prove_load_load_coherence(&$assembly, $context)
+    };
+    (@prove chain, $assembly:expr, $context:expr) => {
+        prove_store_load_chain(&$assembly, $context)
+    };
+    (@prove roundtrip64, $assembly:expr, $context:expr) => {
+        prove_memory_roundtrip(&$assembly, 7, 64, $context)
+    };
+}
+
+memory_semantics_tests!(
+    (
+        movq_offset24_roundtrip_matches_independent_reference_semantics,
+        ["movq %rdi, -24(%rsp)", "movq -24(%rsp), %rax"],
+        roundtrip64
+    ),
+    (
+        movq_load_load_coherence_matches_independent_reference_semantics,
+        ["movq -16(%rsp), %rax", "movq -16(%rsp), %rdx"],
+        coherence
+    ),
+    (
+        movq_store_load_chain_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq -8(%rsp), %rax",
+            "movq %rax, -16(%rsp)",
+            "movq -16(%rsp), %rdx"
+        ],
+        chain
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
