@@ -285,11 +285,11 @@ pub(crate) struct VCtx<'a> {
     /// Congruent recursive-contract state (see `RecursionCtx`). Disabled
     /// everywhere except `verify_inner`'s main VCtx.
     pub(crate) recursion: RecursionCtx<'a>,
-    /// Variables bound by the `forall` / `exists` quantifiers currently being
-    /// lowered (innermost last), with their Z3 bound constants. A call lowers
-    /// to one result constant per call site, which a quantifier would share
-    /// across every instance of its binder, so a call whose arguments mention
-    /// one of these is rejected (see `reject_quantifier_dependent_call`).
+    pub(crate) fold_functions: std::cell::RefCell<Vec<(Dynamic<'a>, z3::RecFuncDecl<'a>)>>,
+    /// Variables bound by `forall` / `exists` quantifiers and `sum` / `count`
+    /// folds currently being lowered (innermost last), with their Z3 constants.
+    /// A call lowers to one result constant per call site, which would be shared
+    /// across every instance of its binder, so dependent calls are rejected.
     pub(crate) quantifier_binders: std::cell::RefCell<Vec<(String, Dynamic<'a>)>>,
     pub(crate) call_result_symbols: std::cell::RefCell<std::collections::HashSet<String>>,
 }
@@ -339,9 +339,8 @@ impl<'a> VCtx<'a> {
         None
     }
 
-    /// Fail closed on a call whose arguments depend on a quantifier-bound
-    /// variable: the error is classified as an unsupported clause, so the
-    /// enclosing clause (or atom) is reported as unverifiable.
+    /// Fail closed on a call whose arguments depend on a quantifier- or
+    /// fold-bound variable: the error is classified as an unsupported clause.
     pub(crate) fn reject_quantifier_dependent_call(
         &self,
         callee: &str,
@@ -352,7 +351,7 @@ impl<'a> VCtx<'a> {
             Some(binder) => Err(MumeiError::verification(format!(
                 "{QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED}: the call to '{callee}' has an \
                  argument that depends on '{binder}', which is bound by an enclosing \
-                 forall/exists. Sound per-instance encoding of such calls is planned with \
+                 forall/exists/sum/count. Sound per-instance encoding of such calls is planned with \
                  the lemma-export work; until then the enclosing clause is unverifiable."
             ))),
         }

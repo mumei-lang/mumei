@@ -1,15 +1,15 @@
 # 配列 fold 仕様言語の表現力ギャップ調査
 
-日付: 2026-11-30。状態: 分析・設計提案のみ（実装変更なし）。
+日付: 2026-11-30。状態: 提案 (A)・(B) の実施結果を §5・§6 に記録。
 対象: issue #1514 ロードマップ長期項目「array fold spec language expressiveness」。
 基準リビジョン: `develop` `335d9e40`（#1542 machine-TV 配列パラメータ受理、#1547 まで取り込み済み）。
 
 ## 0. 結論（要約）
 
 - `.mm` 仕様言語は **有界量化 `forall` / `exists` を既に持つ**。全要素条件、max / min（`forall` + `exists`）、最初の一致位置のような「述語型」の配列全体性質は、ループ不変量と組み合わせて現行 verifier で検証できる（§1.4 の probe で確認、変異で非空虚性も確認）。
-- 表現できないのは **値を返す集約（sum / count / prod）を結果と等式で結ぶこと**である。`sum` / `count` などの名前は束縛子として予約だけされており、翻訳器に lowering がないため `Unknown function` で fail-closed（unverifiable, exit 3）になる。
+- 有界 `sum` / `count` は提案 (B) として実装され、Int encoding で結果を exact aggregate と結べる（§6）。`prod` と有限範囲の展開最適化は未対応。
 - mumei-demo specimen の棚卸しでは、#1542 の 3 件（`GO01-D04` / `PY01-D08` / `PY02-D04`）は **fold を必要としない**（定数添字読み出し・未使用パラメータ）。fold が本当に効くのは、集約をスカラー引数に事前抽象化した port 群と、mutation 分析で唯一の「仕様言語起因の生存変異」とされた `PY02-D05` である。
-- 推奨は (1) 現行機能で書ける性質のガイド化と std `fold_*` 契約の強化、(2) 次の実装スライスとして **Int ソート限定の組込み有界 fold `sum` / `count` を Z3 再帰関数定義で導入**、(3) 小さな定数範囲の有限展開は (2) の最適化として後回し、(4) 高階 fold と Lean 委譲は需要待ち、の順。
+- 提案 (A) のガイド化・std `fold_*` 契約強化と、提案 (B) の有界 `sum` / `count` を実施した。小さな定数範囲の有限展開は最適化として後回し、高階 fold と Lean 委譲は需要待ちとする。
 
 ## 1. 現状調査
 
@@ -298,4 +298,33 @@ atom psum_ok(a: [i64], s: [i64], n: i64) -> i64
 ### 5.2 残る制限
 
 - **呼び出し側での利用**: 原因は ensures の量化ではなく、callee の loop invariant 内の `forall` / `exists` を stores-to-array 分析が配列書き込みの可能性として誤認し、呼び出し側の配列を havoc していたことにある。本 PR で修正し、callee の量化された ensures を呼び出し側の証明に利用できる。`VERIFIER_POLICY_VERSION` は 46。
-- **合計値・個数そのもの**: 依然として表現できない（§3 案 B の対象）。`fold_sum` の新 ensures は下界と `n <= 1` の厳密値までである。
+- **合計値・個数そのもの**: §5 の時点では表現できなかった（§3 案 B の対象）。後続の実装結果は §6 を参照。
+
+## 6. 提案 (B) の実施結果
+
+有界 `sum` / `count` を仕様式の built-in として実装した。`VERIFIER_POLICY_VERSION` は 47。
+
+### 6.1 エンコーディングと制限
+
+- `sum(i, lo, hi, e)` は半開区間 `[lo, hi)` の整数和で、`hi <= lo` なら 0。`count(i, lo, hi, p)` は `if p { 1 } else { 0 }` の和として定義する。
+- body AST を正規化して Z3 の再帰関数を memoize し、上端から `F(lo, hi) = ite(hi <= lo, 0, F(lo, hi - 1) + e[i := hi - 1])` と展開する。再帰関数の共有により、同じ fold body を持つ loop invariant の初期・保存・終了検証で定義の同一性を保つ。
+- `sum` body は Int、`count` predicate は Bool が必要で、両方とも Int encoding 専用。`--bitvec-i64` では unverifiable となる。fold body は enclosing binder に依存できず、body 内の atom call の引数も fold binder に依存できない。
+- 再帰関数の定義は unfolding するが、範囲に関する帰納法は行わない。合計の非負性・単調性などが必要な場合は loop invariant に明記する。
+
+### 6.2 PY02-D05
+
+canonical strengthened contract は `result >= 0 && result == sum(...)` を ensures に置き、invariant に `extra >= 0` と prefix `sum` の等式を含む。すべて fresh directory で測定した。
+
+| fixture | 判定 | 根拠 |
+| --- | --- | --- |
+| fixed original | verified | `result >= 0` と exact aggregate の両 ensures を証明 |
+| (a) `let extra = 1` | failed | loop invariant が初期状態で成立しない |
+| (b) body の `>` を `>=` に変更 | verified | equality では寄与が 0 のため等価な変異 |
+| (c) body の else `0` を `1` に変更 | failed | loop invariant が保存されない |
+| buggy loop (`i = 1` で開始) | failed | loop invariant が初期状態で成立しない |
+
+### 6.3 回帰・コーパス差分
+
+- PY02-shaped conditional summand と scalar conditional summand の回帰は、`body_env` clone と canonical key の `.simplify()` を外すとどちらも Z3 unknown となり、両修正を保持した状態では verified。`extra = 1` の回帰変異は failed。
+- `origin/develop` (`c90a3dbf`) と現ブランチで、`std/**/*.mm`（既知の stack overflow `std/math/pow_nat.mm` を除外）および mumei-demo の `proofs/`・`specimens/` 以下の `.mm` を各 fresh directory で比較した。対象は std 58 件、demo proof 142 件、specimen 0 件、計 200 ファイル・400 実行。
+- 両方の合計は **443 verified / 71 failed / 0 unverifiable / 3 Lean candidates**。per-file count の差分は 0 件で、失敗・candidate の診断理由にも差分はなかった。`std/list.mm` は両方 26 verified。
