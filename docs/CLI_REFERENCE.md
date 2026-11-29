@@ -58,6 +58,8 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
 | `mumei proof-store prune` | 3 | Remove old and/or invalid proof-store entries |
+| `mumei execution-log` | 0 | Inspect the append-only execution log (hash-chained verify history) |
+| `mumei execution-log verify-chain` | 2 | Recompute the hash chain and detect removal, rollback, or insertion |
 | `mumei check` | 0 | Parse + resolve + monomorphize only (no Z3, fast syntax check) |
 | `mumei erosion` | 2 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
@@ -1270,6 +1272,32 @@ Usage: mumei proof-store prune [OPTIONS]
 | `--dir <DIR>` | — | — | — |
 | `--older-than-days <OLDER_THAN_DAYS>` | — | — | — |
 | `--invalid` | false | — | — |
+
+## `mumei execution-log`
+
+Inspect the append-only execution log (hash-chained verify history)
+
+Usage:
+
+```text
+Usage: mumei execution-log <COMMAND>
+```
+
+## `mumei execution-log verify-chain`
+
+Recompute the hash chain and detect removal, rollback, or insertion
+
+Usage:
+
+```text
+Usage: mumei execution-log verify-chain [OPTIONS]
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--log <LOG>` | — | — | Log file path (default: .mumei/execution-log.jsonl in the current directory) |
+| `--json` | false | — | — |
 
 ## `mumei check`
 

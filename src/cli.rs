@@ -229,6 +229,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProofStoreCommand,
     },
+    /// Inspect the append-only execution log (hash-chained verify history)
+    ExecutionLog {
+        #[command(subcommand)]
+        command: ExecutionLogCommand,
+    },
     /// Parse + resolve + monomorphize only (no Z3, fast syntax check)
     Check {
         /// Input .mm file or directory
@@ -1002,6 +1007,18 @@ pub(crate) enum NativeBundleCommand {
         /// mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory
         manifest: String,
         /// Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ExecutionLogCommand {
+    /// Recompute the hash chain and detect removal, rollback, or insertion
+    VerifyChain {
+        /// Log file path (default: .mumei/execution-log.jsonl in the current directory)
+        #[arg(long)]
+        log: Option<String>,
         #[arg(long)]
         json: bool,
     },

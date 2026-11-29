@@ -2659,6 +2659,24 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
         }
     }
+    // Phase A execution log (issue #1556): append one chain entry per
+    // completed verification pass, before the output branches diverge into
+    // early returns. Best-effort substrate — a log write failure must never
+    // fail or alter verification, so errors surface as a stderr note only.
+    // Input-error early exits do not reach this point (documented v1
+    // limitation).
+    record_execution_log(
+        input,
+        cache_base_dir,
+        outcome,
+        OutcomeCounts {
+            verified,
+            failed,
+            unverifiable,
+            skipped,
+            escalated,
+        },
+    );
     if json_output {
         let report_path = atom_report_dir.join("report.json");
         // When the module contains a mix of passing and failing/unverifiable atoms,
@@ -2803,6 +2821,45 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
     outcome
+}
+
+/// Append one entry to the local append-only execution log. See
+/// `mumei_core::execution_log` for the chain semantics and the witnessless
+/// limit. Never fails the caller.
+struct OutcomeCounts {
+    verified: usize,
+    failed: usize,
+    unverifiable: usize,
+    skipped: usize,
+    escalated: usize,
+}
+
+fn record_execution_log(
+    input: &str,
+    cache_base_dir: &Path,
+    outcome: VerifyOutcome,
+    counts: OutcomeCounts,
+) {
+    use mumei_core::execution_log as xlog;
+    let input_bytes = match std::fs::read(input) {
+        Ok(bytes) => bytes,
+        Err(_) => return,
+    };
+    let input_digest = xlog::input_digest_of(&input_bytes);
+    let verdict_digest = xlog::verdict_digest_of(
+        outcome.exit_code(),
+        counts.verified,
+        counts.failed,
+        counts.unverifiable,
+        counts.skipped,
+        counts.escalated,
+    );
+    let declared_at = xlog::rfc3339_now();
+    if let Err(error) =
+        xlog::append_execution(cache_base_dir, &input_digest, &verdict_digest, &declared_at)
+    {
+        eprintln!("  note: execution log append failed (verification unaffected): {error}");
+    }
 }
 
 pub(crate) fn proof_certificate_path(input: &str, output: Option<&str>) -> std::path::PathBuf {
