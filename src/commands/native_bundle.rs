@@ -797,6 +797,21 @@ struct SnapshotRecheck {
     family: RecordFamily,
 }
 
+enum SnapshotSource {
+    Text(String),
+    Multifile {
+        members: BTreeMap<String, String>,
+        root: String,
+    },
+}
+
+struct SnapshotInputs {
+    record: Vec<u8>,
+    files: BTreeMap<BundleFile, Vec<u8>>,
+    family: RecordFamily,
+    source: SnapshotSource,
+}
+
 pub(crate) const BUNDLE_VERIFICATION_MANIFEST_SCHEMA: &str = "mumei.bundle-verification/v1";
 pub(crate) const BUNDLE_VERIFICATION_RESULT_SCHEMA: &str = "mumei.bundle-verification-result/v1";
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -845,6 +860,20 @@ struct VerifyManifest {
     evidence: Option<String>,
     signature: Option<ManifestSignature>,
 }
+
+struct SignatureInputs {
+    subject: Option<Result<Vec<u8>, BundleError>>,
+    trust: crate::commands::evidence::SignatureInputBytes,
+}
+
+struct VerifyInputs {
+    snapshot: Result<SnapshotInputs, BundleError>,
+    evidence: Option<Result<Vec<u8>, BundleError>>,
+    signature: Option<SignatureInputs>,
+}
+
+type VerifyLayers = Vec<(&'static str, LayerStatus)>;
+type UnperformedChecks = Vec<&'static str>;
 
 fn manifest_opt_string(
     object: &serde_json::Map<String, serde_json::Value>,
@@ -928,28 +957,79 @@ fn outcome_layer_status(outcome: Outcome) -> LayerStatus {
     }
 }
 
-/// Compose every layer recheck declared by one verification manifest into a
-/// single bounded acceptance verdict. The layer checks are the existing
-/// recheck implementations unchanged — the only new logic here is
-/// orchestration, verdict aggregation and honest accounting of the checks no
-/// input can establish. Paths in the manifest resolve against the manifest
-/// file's own directory so a distribution stays relocatable.
-pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
-    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
-    let manifest = parse_verify_manifest(&bytes)?;
-    if !is_digest(&manifest.expected_build_id) {
-        return Err(BundleError(
-            "manifest expected_build_id is not a SHA-256 hex digest",
-        ));
-    }
-    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
     let bundle = base.join(&manifest.bundle);
     let source = base.join(&manifest.source);
+    let snapshot = read_snapshot_inputs(&bundle, &source, &manifest.expected_build_id);
+    let evidence = manifest
+        .evidence
+        .as_ref()
+        .map(|path| read_regular(&base.join(path), MAX_EVIDENCE_BYTES));
+    let signature = manifest.signature.as_ref().map(|sig| {
+        let subject_rel = sig.subject.as_ref().or(manifest.evidence.as_ref());
+        let subject_is_evidence =
+            sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
+        let subject = match subject_rel {
+            None => Some(Err(BundleError(
+                "signature declared without a subject or evidence record to bind",
+            ))),
+            Some(_)
+                if subject_is_evidence
+                    && evidence.as_ref().is_some_and(|result| result.is_ok()) =>
+            {
+                None
+            }
+            Some(subject_rel) => Some(read_regular(&base.join(subject_rel), MAX_EVIDENCE_BYTES)),
+        };
+        let envelope_path = base.join(&sig.envelope);
+        let registry_path = sig.key_registry.as_ref().map(|path| base.join(path));
+        let registry_sig_path = sig.registry_signature.as_ref().map(|path| base.join(path));
+        let revocation_path = sig.revocation_list.as_ref().map(|path| base.join(path));
+        let revocation_sig_path = sig
+            .revocation_signature
+            .as_ref()
+            .map(|path| base.join(path));
+        let options = crate::commands::evidence::SignatureOptions {
+            signature: Some(envelope_path.as_path()),
+            producer_key: Some(sig.producer_key.as_str()),
+            expected_producer_key: sig.expected_producer_key.as_deref(),
+            reference_time: sig.reference_time.as_deref(),
+            max_age_seconds: sig.max_age_seconds,
+            key_registry: registry_path.as_deref(),
+            registry_signature: registry_sig_path.as_deref(),
+            registry_key: sig.registry_key.as_deref(),
+            revocation_list: revocation_path.as_deref(),
+            revocation_signature: revocation_sig_path.as_deref(),
+            revocation_key: sig.revocation_key.as_deref(),
+            min_revocation_version: sig.min_revocation_version,
+        };
+        SignatureInputs {
+            subject,
+            trust: crate::commands::evidence::read_signature_inputs(options),
+        }
+    });
+    VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    }
+}
 
+fn evaluate_verify(
+    manifest: &VerifyManifest,
+    bundle: &Path,
+    inputs: VerifyInputs,
+) -> Result<(VerifyLayers, UnperformedChecks), BundleError> {
+    let VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    } = inputs;
+    let snapshot = snapshot
+        .and_then(|snapshot| recheck_snapshot_inputs(snapshot, &manifest.expected_build_id));
     let mut layers: Vec<(&'static str, LayerStatus)> = Vec::new();
     let mut checks_not_performed: Vec<&'static str> = Vec::new();
 
-    let snapshot = recheck_snapshot(&bundle, &source, &manifest.expected_build_id);
     let source_status = match &snapshot {
         Ok(snapshot) => match snapshot.source {
             SourceRecheck::RecheckedWithinProfile => LayerStatus::Passed,
@@ -981,28 +1061,27 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     };
     layers.push(("llvm", llvm_status));
 
-    let (evidence_status, evidence_bytes) = match &manifest.evidence {
-        None => {
+    let (evidence_status, evidence_bytes) = match (&manifest.evidence, evidence) {
+        (None, _) => {
             checks_not_performed.push("evidence_acceptance");
             (LayerStatus::NotChecked, None)
         }
-        Some(path) => match read_regular(&base.join(path), MAX_EVIDENCE_BYTES) {
-            Ok(bytes) => {
-                let status = match &llvm_loaded {
-                    Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
-                        .map(outcome_layer_status)
-                        .unwrap_or(LayerStatus::Failed),
-                    Err(_) => LayerStatus::Failed,
-                };
-                (status, Some(bytes))
-            }
-            Err(_) => (LayerStatus::Failed, None),
-        },
+        (Some(_), Some(Ok(bytes))) => {
+            let status = match &llvm_loaded {
+                Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
+                    .map(outcome_layer_status)
+                    .unwrap_or(LayerStatus::Failed),
+                Err(_) => LayerStatus::Failed,
+            };
+            (status, Some(bytes))
+        }
+        (Some(_), Some(Err(_)) | None) => (LayerStatus::Failed, None),
     };
 
     let artifact_status = match llvm_loaded {
         Ok((result, loaded, family)) => {
-            match recheck_artifact_loaded(&bundle, result, loaded, family) {
+            // Artifact rechecking reads and writes only freshly staged outputs, not original inputs.
+            match recheck_artifact_loaded(bundle, result, loaded, family) {
                 Ok(recheck) => match recheck.result {
                     ArtifactRecheck::Rechecked => LayerStatus::Passed,
                     ArtifactRecheck::Different => LayerStatus::Failed,
@@ -1017,29 +1096,18 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
     layers.push(("evidence", evidence_status));
 
-    let signature_status = match &manifest.signature {
-        None => {
+    let signature_status = match (&manifest.signature, signature) {
+        (None, _) => {
             checks_not_performed.push("producer_authenticity");
             LayerStatus::NotChecked
         }
-        Some(sig) => {
-            let subject_rel = sig.subject.clone().or_else(|| manifest.evidence.clone());
-            let Some(subject_rel) = subject_rel else {
-                return Err(BundleError(
+        (Some(sig), Some(signature_inputs)) => {
+            let subject_bytes = match signature_inputs.subject {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(error)) => return Err(error),
+                None => evidence_bytes.ok_or(BundleError(
                     "signature declared without a subject or evidence record to bind",
-                ));
-            };
-            let subject_path = base.join(&subject_rel);
-            let envelope_path = base.join(&sig.envelope);
-            let registry_path = sig.key_registry.as_ref().map(|p| base.join(p));
-            let registry_sig_path = sig.registry_signature.as_ref().map(|p| base.join(p));
-            let revocation_path = sig.revocation_list.as_ref().map(|p| base.join(p));
-            let revocation_sig_path = sig.revocation_signature.as_ref().map(|p| base.join(p));
-            let subject_is_evidence =
-                sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
-            let subject_bytes = match (subject_is_evidence, evidence_bytes) {
-                (true, Some(bytes)) => bytes,
-                _ => read_regular(&subject_path, MAX_EVIDENCE_BYTES)?,
+                ))?,
             };
             let fingerprint = sha256(&subject_bytes);
             let decoded_produced_at: Option<String> =
@@ -1048,21 +1116,22 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
                     .and_then(|record| record.produced_at);
             let signed_produced_at = Some(decoded_produced_at.as_deref());
             let options = crate::commands::evidence::SignatureOptions {
-                signature: Some(envelope_path.as_path()),
+                signature: Some(Path::new(&sig.envelope)),
                 producer_key: Some(sig.producer_key.as_str()),
                 expected_producer_key: sig.expected_producer_key.as_deref(),
                 reference_time: sig.reference_time.as_deref(),
                 max_age_seconds: sig.max_age_seconds,
-                key_registry: registry_path.as_deref(),
-                registry_signature: registry_sig_path.as_deref(),
+                key_registry: sig.key_registry.as_deref().map(Path::new),
+                registry_signature: sig.registry_signature.as_deref().map(Path::new),
                 registry_key: sig.registry_key.as_deref(),
-                revocation_list: revocation_path.as_deref(),
-                revocation_signature: revocation_sig_path.as_deref(),
+                revocation_list: sig.revocation_list.as_deref().map(Path::new),
+                revocation_signature: sig.revocation_signature.as_deref().map(Path::new),
                 revocation_key: sig.revocation_key.as_deref(),
                 min_revocation_version: sig.min_revocation_version,
             };
-            match crate::commands::evidence::load_signature_acceptance(
+            match crate::commands::evidence::evaluate_signature_acceptance(
                 options,
+                &signature_inputs.trust,
                 &fingerprint,
                 signed_produced_at,
             ) {
@@ -1082,6 +1151,7 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
                 Err(_) => LayerStatus::Failed,
             }
         }
+        (Some(_), None) => unreachable!("declared signature inputs were read"),
     };
     layers.push(("signature", signature_status));
 
@@ -1090,6 +1160,28 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     if !checks_not_performed.contains(&"clock_authenticity") {
         checks_not_performed.push("clock_authenticity");
     }
+
+    Ok((layers, checks_not_performed))
+}
+
+/// Compose every layer recheck declared by one verification manifest into a
+/// single bounded acceptance verdict. The layer checks are the existing
+/// recheck implementations unchanged — the only new logic here is
+/// orchestration, verdict aggregation and honest accounting of the checks no
+/// input can establish. Paths in the manifest resolve against the manifest
+/// file's own directory so a distribution stays relocatable.
+pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
+    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest = parse_verify_manifest(&bytes)?;
+    if !is_digest(&manifest.expected_build_id) {
+        return Err(BundleError(
+            "manifest expected_build_id is not a SHA-256 hex digest",
+        ));
+    }
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let bundle = base.join(&manifest.bundle);
+    let inputs = read_verify_inputs(base, &manifest);
+    let (layers, checks_not_performed) = evaluate_verify(&manifest, &bundle, inputs)?;
 
     let verdict = if layers
         .iter()
@@ -3189,12 +3281,49 @@ fn recheck_snapshot(
     source: &Path,
     expected_id: &str,
 ) -> Result<SnapshotRecheck, BundleError> {
-    let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
+    read_snapshot_inputs(bundle, source, expected_id)
+        .and_then(|inputs| recheck_snapshot_inputs(inputs, expected_id))
+}
+
+fn read_snapshot_inputs(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotInputs, BundleError> {
+    let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
-    let family = record_family(&bytes)?;
-    match family {
+    let family = record_family(&record)?;
+    let source = match family {
         RecordFamily::Multifile => {
-            let record = load_pinned_multifile_record(&bytes, expected_id)?;
+            load_pinned_multifile_record(&record, expected_id)?;
+            let (members, root) = multifile_inputs(bundle, source)?;
+            SnapshotSource::Multifile { members, root }
+        }
+        RecordFamily::Module | RecordFamily::Single => {
+            SnapshotSource::Text(bounded_source_text(source)?)
+        }
+    };
+    Ok(SnapshotInputs {
+        record,
+        files,
+        family,
+        source,
+    })
+}
+
+fn recheck_snapshot_inputs(
+    inputs: SnapshotInputs,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
+    let SnapshotInputs {
+        record: record_bytes,
+        files,
+        family,
+        source,
+    } = inputs;
+    match (family, source) {
+        (RecordFamily::Multifile, SnapshotSource::Multifile { members, root }) => {
+            let record = load_pinned_multifile_record(&record_bytes, expected_id)?;
             let mut loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -3202,9 +3331,13 @@ fn recheck_snapshot(
                 source_text: None,
                 record_profile: Some(record.profile.clone()),
             };
-            let (members, root) = multifile_inputs(bundle, source)?;
-            let source_result =
-                recheck_multifile_source(&bytes, expected_id, &root, &members, &loaded.files)?;
+            let source_result = recheck_multifile_source(
+                &record_bytes,
+                expected_id,
+                &root,
+                &members,
+                &loaded.files,
+            )?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
@@ -3257,9 +3390,8 @@ fn recheck_snapshot(
                 family,
             })
         }
-        RecordFamily::Module => {
-            let source = bounded_source_text(source)?;
-            let record = load_pinned_module_record(&bytes, expected_id)?;
+        (RecordFamily::Module, SnapshotSource::Text(source)) => {
+            let record = load_pinned_module_record(&record_bytes, expected_id)?;
             let loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -3267,7 +3399,8 @@ fn recheck_snapshot(
                 source_text: Some(source.clone()),
                 record_profile: Some(record.profile.clone()),
             };
-            let source_result = recheck_module_source(&bytes, expected_id, &source, &loaded.files)?;
+            let source_result =
+                recheck_module_source(&record_bytes, expected_id, &source, &loaded.files)?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
@@ -3312,9 +3445,8 @@ fn recheck_snapshot(
                 family,
             })
         }
-        RecordFamily::Single => {
-            let source = bounded_source_text(source)?;
-            let record = load_pinned_record(&bytes, expected_id)?;
+        (RecordFamily::Single, SnapshotSource::Text(source)) => {
+            let record = load_pinned_record(&record_bytes, expected_id)?;
             let loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -3322,7 +3454,7 @@ fn recheck_snapshot(
                 source_text: Some(source.clone()),
                 record_profile: None,
             };
-            let source_result = recheck_source(&bytes, expected_id, &source, &loaded.files)?;
+            let source_result = recheck_source(&record_bytes, expected_id, &source, &loaded.files)?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
@@ -3356,6 +3488,7 @@ fn recheck_snapshot(
                 family,
             })
         }
+        _ => unreachable!("snapshot source representation matches its record family"),
     }
 }
 
@@ -9904,6 +10037,106 @@ entry:
                 .0,
             "saved native evidence belongs to the other bundle family"
         );
+    }
+
+    #[test]
+    fn verify_evaluation_reads_no_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let signature_path = dir.path().join("evidence.sig.json");
+        let manifest_path = dir.path().join("verify.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        fs::write(&evidence_path, &evidence_bytes).unwrap();
+
+        let (secret_key_hex, producer_key) = producer_signature::generate_keypair();
+        let secret_key =
+            producer_signature::decode_secret_key_bytes(secret_key_hex.into_bytes()).unwrap();
+        let envelope =
+            producer_signature::sign(&evidence_bytes, &secret_key, "read-evaluate-test", None)
+                .unwrap();
+        let envelope_bytes = serde_json::to_vec(&envelope).unwrap();
+        fs::write(&signature_path, &envelope_bytes).unwrap();
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "signature": {
+                "envelope": "evidence.sig.json",
+                "producer_key": producer_key,
+            },
+        }))
+        .unwrap();
+        fs::write(&manifest_path, &manifest_bytes).unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+
+        let foreign_source = dir.path().join("foreign.mm");
+        let foreign_bundle = dir.path().join("foreign-bundle");
+        let foreign_source_text =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
+        fs::write(&foreign_source, foreign_source_text).unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
+        let foreign_id = sha256(&fs::read(foreign_bundle.join(RECORD_FILE)).unwrap());
+        let mut foreign_evidence = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&foreign_bundle, &foreign_source, &foreign_id).unwrap(),
+            true,
+            &mut foreign_evidence,
+        )
+        .unwrap();
+        let foreign_envelope =
+            producer_signature::sign(&foreign_evidence, &secret_key, "read-evaluate-test", None)
+                .unwrap();
+        for role in BundleFile::ALL {
+            fs::write(
+                bundle.join(role.file_name()),
+                fs::read(foreign_bundle.join(role.file_name())).unwrap(),
+            )
+            .unwrap();
+        }
+        fs::write(
+            bundle.join(RECORD_FILE),
+            fs::read(foreign_bundle.join(RECORD_FILE)).unwrap(),
+        )
+        .unwrap();
+        fs::write(&source, foreign_source_text).unwrap();
+        fs::write(&evidence_path, &foreign_evidence).unwrap();
+        fs::write(
+            &signature_path,
+            serde_json::to_vec(&foreign_envelope).unwrap(),
+        )
+        .unwrap();
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert_eq!(
+            layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["source", "llvm", "artifact", "evidence", "signature"]
+        );
+        assert!(layers
+            .iter()
+            .all(|(_, status)| *status == LayerStatus::Passed));
+
+        let fresh_inputs = read_verify_inputs(dir.path(), &manifest);
+        let (fresh_layers, _) = evaluate_verify(&manifest, &bundle, fresh_inputs).unwrap();
+        assert!(fresh_layers
+            .iter()
+            .any(|(_, status)| *status == LayerStatus::Failed));
     }
 
     #[test]

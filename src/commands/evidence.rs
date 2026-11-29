@@ -1075,6 +1075,14 @@ pub(super) struct SignatureOptions<'a> {
     pub(super) min_revocation_version: Option<u64>,
 }
 
+pub(super) struct SignatureInputBytes {
+    envelope: Option<Result<Vec<u8>, &'static str>>,
+    key_registry: Option<Result<Vec<u8>, &'static str>>,
+    registry_signature: Option<Result<Vec<u8>, &'static str>>,
+    revocation_list: Option<Result<Vec<u8>, &'static str>>,
+    revocation_signature: Option<Result<Vec<u8>, &'static str>>,
+}
+
 pub(super) fn signature_options(args: &SignatureArgs) -> SignatureOptions<'_> {
     SignatureOptions {
         signature: args.signature.as_deref().map(Path::new),
@@ -1214,14 +1222,44 @@ fn validate_signature_options(options: SignatureOptions<'_>) -> Result<(), &'sta
     Ok(())
 }
 
-fn read_signature_envelope(path: &Path) -> Result<serde_json::Value, &'static str> {
-    let bytes = super::input::read_regular(path, MAX_INPUT_BYTES as u64)?;
+fn parse_signature_envelope(bytes: &[u8]) -> Result<serde_json::Value, &'static str> {
     let envelope: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid producer signature envelope")?;
+        serde_json::from_slice(bytes).map_err(|_| "invalid producer signature envelope")?;
     if !envelope.is_object() {
         return Err("producer signature envelope must be a JSON object");
     }
     Ok(envelope)
+}
+
+pub(super) fn read_signature_inputs(options: SignatureOptions<'_>) -> SignatureInputBytes {
+    SignatureInputBytes {
+        envelope: options
+            .signature
+            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+        key_registry: options
+            .key_registry
+            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+        registry_signature: options
+            .registry_signature
+            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+        revocation_list: options
+            .revocation_list
+            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+        revocation_signature: options
+            .revocation_signature
+            .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64)),
+    }
+}
+
+fn signature_input_bytes<'a>(
+    input: &'a Option<Result<Vec<u8>, &'static str>>,
+) -> Result<&'a [u8], &'static str> {
+    input
+        .as_ref()
+        .expect("configured signature input was not read")
+        .as_ref()
+        .map(Vec::as_slice)
+        .map_err(|error| *error)
 }
 
 pub(super) fn load_signature_acceptance(
@@ -1229,10 +1267,24 @@ pub(super) fn load_signature_acceptance(
     evidence_fingerprint: &str,
     signed_produced_at: Option<Option<&str>>,
 ) -> Result<Option<SignatureAcceptance>, &'static str> {
+    evaluate_signature_acceptance(
+        options,
+        &read_signature_inputs(options),
+        evidence_fingerprint,
+        signed_produced_at,
+    )
+}
+
+pub(super) fn evaluate_signature_acceptance(
+    options: SignatureOptions<'_>,
+    inputs: &SignatureInputBytes,
+    evidence_fingerprint: &str,
+    signed_produced_at: Option<Option<&str>>,
+) -> Result<Option<SignatureAcceptance>, &'static str> {
     validate_signature_options(options)?;
-    let Some(signature_path) = options.signature else {
+    if options.signature.is_none() {
         return Ok(None);
-    };
+    }
     let producer_key = options
         .producer_key
         .ok_or("--signature requires --producer-key")?;
@@ -1250,24 +1302,21 @@ pub(super) fn load_signature_acceptance(
         })
         .transpose()?;
 
-    let envelope = read_signature_envelope(signature_path)?;
+    let envelope = parse_signature_envelope(signature_input_bytes(&inputs.envelope)?)?;
 
     let registry_bytes = options
         .key_registry
-        .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64))
+        .map(|_| signature_input_bytes(&inputs.key_registry))
         .transpose()?;
     let registry = registry_bytes
-        .as_deref()
         .map(producer_signature::parse_key_registry)
         .transpose()
         .map_err(|_| "invalid producer key registry")?;
-    let registry_digest = registry_bytes
-        .as_deref()
-        .map(producer_signature::subject_digest);
+    let registry_digest = registry_bytes.map(producer_signature::subject_digest);
 
     let registry_signature = options
         .registry_signature
-        .map(read_signature_envelope)
+        .map(|_| parse_signature_envelope(signature_input_bytes(&inputs.registry_signature)?))
         .transpose()?;
     if options
         .registry_key
@@ -1278,10 +1327,9 @@ pub(super) fn load_signature_acceptance(
 
     let revocation_bytes = options
         .revocation_list
-        .map(|path| super::input::read_regular(path, MAX_INPUT_BYTES as u64))
+        .map(|_| signature_input_bytes(&inputs.revocation_list))
         .transpose()?;
     let revocation_list = revocation_bytes
-        .as_deref()
         .map(producer_signature::parse_revocation_list)
         .transpose()
         .map_err(|_| "invalid key-revocation list")?;
@@ -1292,13 +1340,11 @@ pub(super) fn load_signature_acceptance(
     {
         return Err("--min-revocation-version requires a mumei.key-revocation-list/v2 document");
     }
-    let revocation_digest = revocation_bytes
-        .as_deref()
-        .map(producer_signature::subject_digest);
+    let revocation_digest = revocation_bytes.map(producer_signature::subject_digest);
 
     let revocation_signature = options
         .revocation_signature
-        .map(read_signature_envelope)
+        .map(|_| parse_signature_envelope(signature_input_bytes(&inputs.revocation_signature)?))
         .transpose()?;
     if options
         .revocation_key
@@ -2305,6 +2351,35 @@ mod tests {
     use super::*;
 
     struct BrokenOutput;
+
+    #[test]
+    fn load_signature_acceptance_preserves_envelope_error_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing_envelope = directory.path().join("missing-envelope.json");
+        let missing_registry = directory.path().join("missing-registry.json");
+        let missing_registry_signature = directory.path().join("missing-registry-signature.json");
+        let (_, producer_key) = producer_signature::generate_keypair();
+        let fingerprint = "0".repeat(64);
+        let options = SignatureOptions {
+            signature: Some(&missing_envelope),
+            producer_key: Some(&producer_key),
+            expected_producer_key: Some(&producer_key),
+            reference_time: Some("2025-01-01T00:00:00Z"),
+            max_age_seconds: None,
+            key_registry: Some(&missing_registry),
+            registry_signature: Some(&missing_registry_signature),
+            registry_key: Some("invalid"),
+            revocation_list: None,
+            revocation_signature: None,
+            revocation_key: None,
+            min_revocation_version: None,
+        };
+
+        assert!(matches!(
+            load_signature_acceptance(options, &fingerprint, None),
+            Err("missing component")
+        ));
+    }
 
     #[test]
     fn invalid_input_selection_cannot_read_or_write() {
