@@ -1086,16 +1086,40 @@ type RecursiveCallSite = (String, Vec<Expr>, std::collections::HashMap<String, S
 /// from (or the target variable itself when it is a parameter). Only flat
 /// `Pattern::Variable` fields of a variant pattern bind substructures;
 /// nested patterns are conservatively ignored.
+/// Every name a pattern binds, including nested positions — conservative
+/// superset used to invalidate stale descent facts.
+fn pattern_bound_names(pattern: &crate::parser::Pattern, out: &mut Vec<String>) {
+    match pattern {
+        crate::parser::Pattern::Variable(name) => out.push(name.clone()),
+        crate::parser::Pattern::Variant { fields, .. } => {
+            for field in fields {
+                pattern_bound_names(field, out);
+            }
+        }
+        crate::parser::Pattern::Wildcard | crate::parser::Pattern::Literal(_) => {}
+    }
+}
+
 fn extend_substructure_env(
     sub: &std::collections::HashMap<String, String>,
-    target_root: &str,
+    target_root: Option<&str>,
     pattern: &crate::parser::Pattern,
 ) -> std::collections::HashMap<String, String> {
+    // Any name the arm's pattern binds is a *new* binding inside the arm:
+    // an inherited descent fact under the same name is stale and must not
+    // survive, whether or not the match target is a tracked variable.
     let mut out = sub.clone();
-    if let crate::parser::Pattern::Variant { fields, .. } = pattern {
-        for field in fields {
-            if let crate::parser::Pattern::Variable(name) = field {
-                out.insert(name.clone(), target_root.to_string());
+    let mut bound = Vec::new();
+    pattern_bound_names(pattern, &mut bound);
+    for name in &bound {
+        out.remove(name);
+    }
+    if let Some(root) = target_root {
+        if let crate::parser::Pattern::Variant { fields, .. } = pattern {
+            for field in fields {
+                if let crate::parser::Pattern::Variable(name) = field {
+                    out.insert(name.clone(), root.to_string());
+                }
             }
         }
     }
@@ -1113,13 +1137,16 @@ fn collect_recursive_calls_stmt(
             // Thread the substructure environment through the block in
             // order: a `let`/`assign` of a tracked name shadows or
             // overwrites it, so the stale descent fact must not admit
-            // recursive calls in later statements.
+            // recursive calls in later statements. The name is additionally
+            // poisoned: a `match` on a rewritten variable must not seed new
+            // descent facts as if it were still the original parameter.
             let mut scoped = sub.clone();
             for s in stmts {
                 collect_recursive_calls_stmt(s, scc_members, &scoped, out);
                 match s {
                     Stmt::Let { var, .. } | Stmt::Assign { var, .. } => {
                         scoped.remove(var);
+                        scoped.insert(format!("\0poisoned:{var}"), String::new());
                     }
                     _ => {}
                 }
@@ -1207,14 +1234,15 @@ fn collect_recursive_calls_expr(
             // `match l { Cons(_, tail) => … }` makes `tail` descend from the
             // root `l` descends from (or `l` itself).
             let target_root = match target.as_ref() {
-                Expr::Variable(v) => Some(sub.get(v).cloned().unwrap_or_else(|| v.clone())),
+                // A rewritten variable is poisoned: matching it must not
+                // seed descent facts as if it were the original parameter.
+                Expr::Variable(v) if !sub.contains_key(&format!("\0poisoned:{v}")) => {
+                    Some(sub.get(v).cloned().unwrap_or_else(|| v.clone()))
+                }
                 _ => None,
             };
             for arm in arms {
-                let arm_sub = match (&target_root, &arm.guard) {
-                    (Some(root), _) => extend_substructure_env(sub, root, &arm.pattern),
-                    _ => sub.clone(),
-                };
+                let arm_sub = extend_substructure_env(sub, target_root.as_deref(), &arm.pattern);
                 if let Some(guard) = &arm.guard {
                     collect_recursive_calls_expr(guard, scc_members, &arm_sub, out);
                 }

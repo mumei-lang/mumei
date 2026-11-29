@@ -1020,6 +1020,77 @@ fn test_shadowed_tail_recursion_fails_closed() {
     assert_verdict(&case, "failed");
 }
 
+const ADT_PARAM_SHADOW_ATTACK: &str = r#"
+enum L {
+    Nil,
+    Cons(head: i64, tail: L),
+}
+
+atom attack2(l: L) -> i64
+    requires: true;
+    ensures: result >= 0;
+    body: {
+        match l {
+            L::Nil => 0,
+            L::Cons(h, tail) => {
+                let l = L::Cons(h, tail);
+                match l {
+                    L::Nil => 0,
+                    L::Cons(_, t2) => attack2(t2)
+                }
+            }
+        }
+    }
+"#;
+
+const ADT_INNER_REBIND_ATTACK: &str = r#"
+enum L {
+    Nil,
+    Cons(head: i64, tail: L),
+}
+
+atom attack3(l: L) -> i64
+    requires: true;
+    ensures: result >= 0;
+    body: {
+        match l {
+            L::Nil => 0,
+            L::Cons(h, tail) => {
+                match L::Cons(h, tail) {
+                    L::Nil => 0,
+                    L::Cons(_, tail) => attack3(tail)
+                }
+            }
+        }
+    }
+"#;
+
+/// Attack pin: shadowing the parameter name with a rewrap of the same size
+/// must not seed descent facts — the recursion does not shrink.
+#[test]
+fn test_param_shadow_rewrap_attack_fails_closed() {
+    let case = verify("adt_attack2", ADT_PARAM_SHADOW_ATTACK, "attack2");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
+/// Attack pin: an inner match on a constructed (non-variable) expression
+/// re-binding the tracked name must invalidate the outer descent fact.
+#[test]
+fn test_inner_rebind_attack_fails_closed() {
+    let case = verify("adt_attack3", ADT_INNER_REBIND_ATTACK, "attack3");
+    assert!(
+        case.did_not_crash(),
+        "crashed; stderr:\n{}",
+        String::from_utf8_lossy(&case.output.stderr)
+    );
+    assert_verdict(&case, "failed");
+}
+
 #[test]
 fn test_tri_with_decreases_verifies() {
     let case = verify("tri_dec", TRI_DEC, "tri");
