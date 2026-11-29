@@ -19,6 +19,23 @@ mod telemetry;
 use clap::Parser;
 use cli::{Cli, Command};
 
+/// Verification and compilation recurse deeply over nested expressions on
+/// the caller's stack. The default 8 MiB main-thread stack overflows at
+/// modest nesting depth (measured: branch nesting ~12-20, pure arithmetic
+/// ~50 — see docs/analysis/2026-11-30-nested-branch-composition.md), so the
+/// whole command dispatch runs on a worker thread with a large stack, the
+/// same approach rustc takes.
+///
+/// Size choice — 256 MiB, deliberately not larger: the reservation is
+/// virtual and committed lazily, but it counts against address-space limits
+/// (RLIMIT_AS), and the MCP orchestration caps child-process virtual memory
+/// at 1 GiB — a 1 GiB reservation made even trivial verifications fail to
+/// spawn there. 256 MiB covers every depth the constraint budget still
+/// allows to a verdict (measured: depth-500 arithmetic completes; deeper
+/// input degrades to the clean `constraint_budget_exceeded` diagnostic
+/// rather than needing more stack).
+const WORKER_STACK_SIZE: usize = 256 * 1024 * 1024;
+
 fn main() {
     miette::set_hook(Box::new(|_| {
         Box::new(
@@ -31,6 +48,17 @@ fn main() {
 
     let cli = Cli::parse();
 
+    let worker = std::thread::Builder::new()
+        .name("mumei-worker".into())
+        .stack_size(WORKER_STACK_SIZE)
+        .spawn(move || run(cli))
+        .expect("spawn the mumei worker thread");
+    if let Err(payload) = worker.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run(cli: Cli) {
     match cli.command {
         Some(Command::Evidence { command }) => commands::evidence::run(command),
         Some(Command::NativeBundle { command }) => commands::native_bundle::run(command),
