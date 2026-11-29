@@ -3446,6 +3446,27 @@ fn verify_inner_impl(
                 ));
             }
             drop(recorded_after_ensures);
+            let reason = format!("{}", first);
+            save_visualizer_report(
+                output_dir,
+                "failed",
+                &atom.name,
+                "N/A",
+                "N/A",
+                &reason,
+                None,
+                "body_obligation",
+                None,
+                Some(&atom.span),
+                None,
+                None,
+                None,
+                Some(&diagnostics),
+                Some(&ensures_outcome_summary(
+                    context_reachability,
+                    &ensures_outcomes,
+                )),
+            );
             return Err(first);
         }
         drop(recorded_after_ensures);
@@ -3546,6 +3567,17 @@ fn verify_inner_impl(
     }
 
     metrics.record_phase("Phase 5: ensures verification", phase_start.elapsed());
+
+    // Recorded obligation failures must surface before the deferred
+    // discharges and the final consistency check: an unconditional-looking
+    // contradiction there would hide the real (earlier) obligation failure.
+    let mut recorded_before_consistency = vc.body_obligation_failures.borrow_mut();
+    if !recorded_before_consistency.is_empty() {
+        let first = recorded_before_consistency.remove(0);
+        drop(recorded_before_consistency);
+        return Err(first);
+    }
+    drop(recorded_before_consistency);
 
     // Shift amounts that appeared in clauses lowered without a solver
     // (`requires`, `ensures`, invariants) are range-checked here, against the
