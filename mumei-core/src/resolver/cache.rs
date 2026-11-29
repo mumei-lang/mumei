@@ -93,6 +93,9 @@ use std::path::Path;
 /// measures or structural-descent evidence (issues #1522/#1544): atoms that
 /// "verified" under version 44 through circular contract assumptions must be
 /// re-derived.
+/// Version 46 filters inadmissible triggers from requires-side forall
+/// quantifiers, preventing null-AST panics and allowing the intended
+/// proof/refutation result.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -100,7 +103,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 45;
+pub const VERIFIER_POLICY_VERSION: u32 = 46;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3385,7 +3388,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "5ec668a24501e3b00c1d6af5494bc8d0a13c30d303653578a67975a8294e072d"
+            "de16109061710b50afd82c0270c98b1541ff364922aeac8f6bcf1411c37328d1"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3398,7 +3401,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_45() {
+    fn effect_free_proof_hash_matches_policy_version_46() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3407,7 +3410,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "193bde97e9967447b184b7424e012ccbbefc98bb9aa039986584b1a2e382350f"
+            "0ca26acb1ee7f1faf507108780f5e0eae9db0dfb103275e6bd216211e6fa4477"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
