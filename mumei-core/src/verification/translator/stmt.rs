@@ -2642,22 +2642,26 @@ pub(crate) fn stmt_to_z3<'a>(
                     array, array
                 );
                 let check = super::context::check_body_obligation(vc, solver, &message);
+                solver.pop(1);
                 match check {
                     Ok(SatResult::Sat) => {
-                        solver.pop(1);
-                        return Err(MumeiError::verification(message)
-                            .with_help(
-                                "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
-                            )
-                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &safe,
+                            MumeiError::verification(message)
+                                .with_help(
+                                    "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                                )
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
                     }
-                    Ok(SatResult::Unsat) => solver.pop(1),
+                    Ok(SatResult::Unsat) => {}
                     Ok(SatResult::Unknown) => {
                         unreachable!("unknown body obligations return an inconclusive error")
                     }
                     Err(error) => {
-                        solver.pop(1);
-                        return Err(error);
+                        super::context::record_body_obligation_failure(vc, solver, &safe, error);
                     }
                 }
             }

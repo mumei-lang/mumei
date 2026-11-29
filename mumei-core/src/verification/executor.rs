@@ -3436,9 +3436,6 @@ fn verify_inner_impl(
                 }
             }
         }
-        if let Some(err) = first_ensures_error {
-            return Err(err);
-        }
         let mut recorded_after_ensures = vc.body_obligation_failures.borrow_mut();
         if !recorded_after_ensures.is_empty() {
             let mut first = recorded_after_ensures.remove(0);
@@ -3452,6 +3449,9 @@ fn verify_inner_impl(
             return Err(first);
         }
         drop(recorded_after_ensures);
+        if let Some(err) = first_ensures_error {
+            return Err(err);
+        }
         if skipped_ensures {
             metrics.record_phase(
                 "Phase 5: ensures verification (unverifiable)",
