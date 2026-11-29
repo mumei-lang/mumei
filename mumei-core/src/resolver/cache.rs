@@ -96,6 +96,8 @@ use std::path::Path;
 /// Version 46 stops treating `forall`/`exists` in a callee body (e.g. loop
 /// invariants) as possible array writes, so callers keep the caller's array in
 /// the callee's `ensures` instead of havocing it.
+/// Version 47 retries Z3 `unknown` checks with a bounded `smt` tactic, which
+/// can turn inconclusive verdicts into proved results and affect spec-health diagnostics.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -103,7 +105,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 46;
+pub const VERIFIER_POLICY_VERSION: u32 = 47;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3388,7 +3390,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "de16109061710b50afd82c0270c98b1541ff364922aeac8f6bcf1411c37328d1"
+            "76eff8aa90347747aa164ab80bff67f2e78c299fa46cf291c3644e7df5e8da3b"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3401,7 +3403,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_46() {
+    fn effect_free_proof_hash_matches_policy_version_47() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3410,7 +3412,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "0ca26acb1ee7f1faf507108780f5e0eae9db0dfb103275e6bd216211e6fa4477"
+            "1e7eebc36d2ee7f20dfb09a560961ac1683e07855ceb4614f2b92c153252231a"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

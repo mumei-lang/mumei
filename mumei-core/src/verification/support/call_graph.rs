@@ -51,6 +51,7 @@ pub(crate) fn verify_atom_invariant(
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,

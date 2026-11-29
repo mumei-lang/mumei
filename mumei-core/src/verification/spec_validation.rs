@@ -127,11 +127,42 @@ pub fn check_spec_satisfiability(
     check_spec_satisfiability_with_property_based(atom, module_env, None, false, false)
 }
 
-pub(crate) fn check_with_deadline(
-    solver: &Solver<'_>,
+/// Runs the original timed check and retries `unknown` only to prove `Unsat`.
+///
+/// A `Sat` result must come from the original solver so callers can read its
+/// model; a `Sat` retry has no model available on that solver.
+pub(crate) fn check_with_deadline<'ctx>(
+    solver: &Solver<'ctx>,
     ctx: &Context,
+    tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> SatResult {
+    let assertions = solver.get_assertions();
+    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    if result != SatResult::Unknown {
+        return result;
+    }
+
+    let retry_budget_ms =
+        crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
+    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+        ctx,
+        &assertions,
+        tracked,
+        retry_budget_ms,
+    );
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    accept_retry_result(result, retry_result)
+}
+
+fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
+    match (original, retry) {
+        (SatResult::Unknown, SatResult::Unsat) => SatResult::Unsat,
+        (original, _) => original,
+    }
+}
+
+fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -399,7 +430,9 @@ pub fn check_spec_satisfiability_with_timeout(
             }
         };
 
-    if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+    if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+        == SatResult::Unsat
+    {
         return Err(SpecContradiction::new(
             &atom.name,
             "requires_unsat",
@@ -471,7 +504,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &local_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "ensures_unsat",
@@ -519,7 +558,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&combined_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &combined_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             let mut constraints = Vec::with_capacity(ensure_clauses.len() + 1);
             constraints.push(atom.requires.clone());
             constraints.extend(ensure_clauses.clone());
@@ -570,7 +615,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 continue;
             }
             implication_checks += 1;
-            if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+            if check_with_deadline(
+                &local_solver,
+                &ctx,
+                &vc.tracked_literals.borrow(),
+                timeout_ms,
+            ) == SatResult::Unsat
+            {
                 diagnostics.push(format!(
                     "ensures clause {} implies clause {} under requires",
                     left_index + 1,
@@ -694,6 +745,7 @@ pub(crate) fn validation_ctx<'a>(
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -1225,7 +1277,9 @@ fn check_standalone_refinements(
                 refined.span.clone(),
             )
         })?;
-        if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+            == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "refinement_unsat",
@@ -1697,6 +1751,52 @@ atom passthrough_clean(x: i64) -> i64
     }
 
     #[test]
+    fn bounded_nonnegative_product_proves_ensures_implication() {
+        let source = include_str!("../../../benchmarks/arithmetic/nonlinear_polynomial.mm");
+        let atom = crate::parser::parse_module(source)
+            .into_iter()
+            .find_map(|item| match item {
+                crate::parser::Item::Atom(atom) if atom.name == "product_of_nonnegatives" => {
+                    Some(atom)
+                }
+                _ => None,
+            })
+            .expect("benchmark should contain product_of_nonnegatives");
+
+        let result = check_spec_satisfiability(&atom, &ModuleEnv::new()).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.ensures_implication_checks, 2);
+        assert!(
+            result
+                .diagnostics
+                .contains(&"ensures clause 1 implies clause 2 under requires".to_string()),
+            "expected the product non-negativity implication to be proved: {:?}",
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn retry_result_is_accepted_only_when_unknown_becomes_unsat() {
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unsat),
+            SatResult::Unsat
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Sat),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unknown),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Sat, SatResult::Unsat),
+            SatResult::Sat
+        );
+    }
+
+    #[test]
     fn interrupted_solver_context_remains_usable() {
         use z3::ast::Ast;
 
@@ -1722,7 +1822,7 @@ atom passthrough_clean(x: i64) -> i64
         solver.assert(&(&a * &b)._eq(&Int::from_i64(&ctx, 2_305_843_009_213_693_951)));
 
         assert_eq!(
-            check_with_deadline(&solver, &ctx, 1),
+            check_with_deadline(&solver, &ctx, &[], 1),
             SatResult::Unknown,
             "hard nonlinear check should be interrupted"
         );
@@ -1730,7 +1830,7 @@ atom passthrough_clean(x: i64) -> i64
         let recovery_solver = Solver::new(&ctx);
         recovery_solver.assert(&Int::from_i64(&ctx, 0)._eq(&Int::from_i64(&ctx, 1)));
         assert_eq!(
-            check_with_deadline(&recovery_solver, &ctx, 1000),
+            check_with_deadline(&recovery_solver, &ctx, &[], 1000),
             SatResult::Unsat,
             "the context should remain usable after an interrupt"
         );
