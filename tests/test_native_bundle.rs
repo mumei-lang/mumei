@@ -8754,3 +8754,201 @@ fn recheck_object_acceptance_json_marks_unsigned_authenticity_inputs_not_supplie
         assert!(not_performed.contains(&serde_json::json!(check)), "{check}");
     }
 }
+
+fn verify_bundle_cli(manifest: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "verify",
+        manifest.to_str().unwrap(),
+        "--json",
+    ])
+}
+
+#[test]
+fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (_source, _bundle, id) = build(&work);
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        descriptor["schema_version"],
+        "mumei.bundle-verification-result/v1"
+    );
+    assert_eq!(descriptor["verdict"], "accepted");
+    let layers = descriptor["layers"].as_array().unwrap();
+    let status = |name: &str| {
+        layers.iter().find(|layer| layer["layer"] == name).unwrap()["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(status("source"), "passed");
+    assert_eq!(status("llvm"), "passed");
+    assert_eq!(status("artifact"), "passed");
+    assert_eq!(status("evidence"), "not_checked");
+    assert_eq!(status("signature"), "not_checked");
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    assert!(not_performed.contains(&"clock_authenticity"));
+    assert!(not_performed.contains(&"evidence_acceptance"));
+    assert!(not_performed.contains(&"producer_authenticity"));
+}
+
+#[test]
+fn verify_bundle_rejects_a_tampered_source() {
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (_source, _bundle, id) = build(&work);
+    fs::write(
+        work.join("source.mm"),
+        "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };",
+    )
+    .unwrap();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    let source_layer = descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == "source")
+        .unwrap();
+    assert_eq!(source_layer["status"], "failed");
+}
+
+#[test]
+fn verify_bundle_binds_a_signed_acceptance_descriptor() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (linked_source, linked_bundle, id) = build(&work);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let signature_path = work.join("descriptor.sig.json");
+    let descriptor_path = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&linked_bundle)
+        .arg(&linked_source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key)
+        .args(["--producer-key-id", "bundle-producer", "--signature-output"])
+        .arg(&signature_path)
+        .args(["--produced-at", "2026-01-02T03:04:05Z"])
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    assert!(!String::from_utf8_lossy(&accepted.stdout).contains(FAKE_KEY));
+    fs::write(&descriptor_path, &accepted.stdout).unwrap();
+    let public_key = producer_signature::decode_secret_key_bytes(FAKE_KEY.as_bytes().to_vec())
+        .unwrap()
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{public_key}", "expected_producer_key": "bundle-producer", "subject": "descriptor.json", "reference_time": "2026-01-02T04:00:00Z", "max_age_seconds": 7200}}}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    let layers = descriptor["layers"].as_array().unwrap();
+    let signature_layer = layers
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap();
+    assert_eq!(signature_layer["status"], "passed");
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    assert!(!not_performed.contains(&"key_binding"));
+    assert!(!not_performed.contains(&"envelope_freshness"));
+    assert!(not_performed.contains(&"clock_authenticity"));
+    assert!(not_performed.contains(&"key_revocation"));
+}
+
+#[test]
+fn verify_bundle_rejects_a_forged_signature() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const OTHER_KEY: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (linked_source, linked_bundle, id) = build(&work);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let signature_path = work.join("descriptor.sig.json");
+    let descriptor_path = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&linked_bundle)
+        .arg(&linked_source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key)
+        .args(["--producer-key-id", "bundle-producer", "--signature-output"])
+        .arg(&signature_path)
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    fs::write(&descriptor_path, &accepted.stdout).unwrap();
+    // Verifying against the wrong public key must fail closed.
+    let wrong_public_key =
+        producer_signature::decode_secret_key_bytes(OTHER_KEY.as_bytes().to_vec())
+            .unwrap()
+            .verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{wrong_public_key}", "subject": "descriptor.json"}}}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    let signature_layer = descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap();
+    assert_eq!(signature_layer["status"], "failed");
+}

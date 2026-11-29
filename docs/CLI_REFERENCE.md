@@ -51,6 +51,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-stderr` | 2 | Accept the pinned artifact after the stderr recheck; emits an anonymous acceptance descriptor, not reusable Evidence |
 | `mumei native-bundle recheck-observations` | 2 | Execute the reproduced executable once and compare its exit status, stdout and stderr with every record pin; no runtime/ABI semantics |
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
+| `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
 | `mumei verify` | 38 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
@@ -1075,6 +1076,28 @@ Usage: mumei native-bundle accept-observations [OPTIONS] --expected-build-id <EX
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--json` | false | — | Emit a bounded acceptance descriptor on an accepted outcome, not reusable Evidence or a certificate |
+
+## `mumei native-bundle verify`
+
+Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict
+
+Usage:
+
+```text
+Usage: mumei native-bundle verify [OPTIONS] <MANIFEST>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `MANIFEST` | Yes | mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--json` | false | — | Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text |
 
 ## `mumei build`
 

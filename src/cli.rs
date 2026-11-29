@@ -997,6 +997,14 @@ pub(crate) enum NativeBundleCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict
+    Verify {
+        /// mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory
+        manifest: String,
+        /// Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
