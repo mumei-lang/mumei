@@ -33,9 +33,16 @@ architectural flags — difference sign bit, subtraction overflow and unsigned
 borrow — while the lifter shortcuts signed comparisons straight to `bvslt`/
 `bvult`, so agreement is a genuine two's-complement theorem. The byte-write
 semantics (`%al` preserves the upper 56 bits of `%rax`) are part of the
-proved reference. jcc conditional branches share the same
-`condition_for_flags` formulation and stay excluded — path-sensitive proof
-infrastructure is future work.
+proved reference. jcc conditional branches are proved end to end through two-path chains:
+`cmpq`/`cmpl`/`testq` producers followed by `j<cc>` splitting into taken
+(movq $1) and not-taken (movq $0) paths. Each path's accumulated condition
+must be logically equivalent to the independent architectural reference
+(taken) or its negation (not-taken) — closing the chain through control
+flow, exercising the same `condition_for_flags` formulation the setcc
+proofs validate, via the branch-splitting machinery itself. Coverage: eight
+cmpq suffixes (l/le/g/ge/e/ne/b/a), one cmpl width spot, testq e/ne.
+Excluded honestly: nested/multi-branch path combinations, loop-carried
+paths, and backward branches — path-composition proofs are future work.
 
 Immediate forms are proved for the ALU family with small-magnitude
 constants: `addq/addl/subq/subl` (positive, negative and large-positive
@@ -56,7 +63,12 @@ lifter profile (fail-closed `unsupported_instruction`). The unaligned/
 overlap rejection is semantically meaningful: the lifter's aligned-qword
 memory model cannot represent byte-granular aliasing, so it rejects rather
 than mis-modeling. Width-variant and memory-source-arithmetic forms stay
-unproved for the same reason.
+unproved for the same reason. **Downstream impact**: array-parameter
+acceptance in machine-TV (positive displacement / indexed addressing over
+argument memory) presupposes a lifter-profile expansion first — the current
+profile deliberately covers only aligned negative-displacement frame slots,
+so array modeling work is blocked on that expansion decision, not on
+independent-semantics coverage.
 
 **Known boundary exclusion**: the x86-64 encoding sign-extends imm32, but
 the lifter parses the immediate text as a full-width literal — for operands
