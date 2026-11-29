@@ -144,6 +144,16 @@ pub(crate) enum Command {
         /// Disable P8-A spurious counterexample detection
         #[arg(long, help_heading = "Diagnostics")]
         disable_spurious_detection: bool,
+        /// Enable the append-only execution log (default: enabled)
+        #[arg(
+            long,
+            conflicts_with = "disable_execution_log",
+            help_heading = "Output"
+        )]
+        enable_execution_log: bool,
+        /// Disable the append-only execution log (default: enabled)
+        #[arg(long, help_heading = "Output")]
+        disable_execution_log: bool,
         /// Enable spec vacuity checking via mutation testing
         #[arg(long, help_heading = "Diagnostics")]
         enable_vacuity_check: bool,

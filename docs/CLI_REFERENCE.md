@@ -53,7 +53,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
 | `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
-| `mumei verify` | 38 | Z3 formal verification only (no codegen) |
+| `mumei verify` | 40 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
@@ -1182,6 +1182,13 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | `--detect-spec-drift <DETECT_SPEC_DRIFT>` | — | — | Path to an old proof certificate for spec drift detection |
 | `--cross-spec-verify` | false | — | Enable cross-specification consistency verification across atoms and emit cross_spec.json with agent_artifact_mapping |
 | `--cross-spec-files <CROSS_SPEC_FILES>` | — | — | Additional .mm files to include in cross-specification verification; contract_consistency/global_invariant_conflicts/circular_dependencies map to mumei-agent missing_constraints/divergences/drift_issues |
+
+#### Output
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--enable-execution-log` | false | — | Enable the append-only execution log (default: enabled) |
+| `--disable-execution-log` | false | — | Disable the append-only execution log (default: enabled) |
 
 #### Property-based testing
 

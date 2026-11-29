@@ -356,6 +356,8 @@ pub(crate) fn cmd_verify_command(command: Command) {
         strict_imports,
         allow_lean_verified,
         proof_store,
+        enable_execution_log: _,
+        disable_execution_log,
         cross_spec_verify,
         cross_spec_files,
         enable_spurious_detection,
@@ -555,6 +557,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                     input: &file_str,
                     manifest_config: manifest_config.clone(),
                     proof_store,
+                    disable_execution_log,
                     task_id: task_id.as_deref(),
                     solver_timeout,
                     cache_scope: &cache_scope,
@@ -638,6 +641,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                 input: &input,
                 manifest_config: manifest_config.clone(),
                 proof_store,
+                disable_execution_log,
                 task_id: task_id.as_deref(),
                 solver_timeout,
                 cache_scope: &cache_scope,
@@ -779,6 +783,7 @@ pub(crate) struct VerifyOptions<'a> {
     pub(crate) input: &'a str,
     pub(crate) manifest_config: Option<(PathBuf, manifest::Manifest)>,
     pub(crate) proof_store: bool,
+    pub(crate) disable_execution_log: bool,
     pub(crate) task_id: Option<&'a str>,
     pub(crate) solver_timeout: Option<u64>,
     pub(crate) cache_scope: &'a str,
@@ -1773,6 +1778,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         input,
         manifest_config,
         proof_store: proof_store_flag,
+        disable_execution_log,
         task_id,
         solver_timeout,
         cache_scope,
@@ -2671,17 +2677,19 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // fail or alter verification, so errors surface as a stderr note only.
     // Input-error early exits do not reach this point (documented v1
     // limitation).
-    record_execution_log(
-        execution_log_input_digest.as_deref(),
-        outcome,
-        OutcomeCounts {
-            verified,
-            failed,
-            unverifiable,
-            skipped,
-            escalated,
-        },
-    );
+    if !disable_execution_log {
+        record_execution_log(
+            execution_log_input_digest.as_deref(),
+            outcome,
+            OutcomeCounts {
+                verified,
+                failed,
+                unverifiable,
+                skipped,
+                escalated,
+            },
+        );
+    }
     if json_output {
         let report_path = atom_report_dir.join("report.json");
         // When the module contains a mix of passing and failing/unverifiable atoms,
