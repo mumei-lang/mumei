@@ -7,7 +7,7 @@
 ## 0. 要約
 
 - 現状の非線形処理は「Z3 の既定 `smt` solver を 1 本だけ使い、bounded low-degree の窓（P10-D / C-2）に入る atom だけ `smt.arith.nl.*` パラメータを上書きする」構造です。tactic の選択、`qfnia` / `qfnra-nlsat` の排他利用、portfolio はありません（§1）。
-- `std/` + `benchmarks/` + `tests/fixtures/` の 140 ファイル・496 atom を実測した結果、`nonlinear_arithmetic` タグ付きの atom は 35 件でした。窓内の 11 件はすべて Z3 `unsat` で確定しました。窓外の 24 件は、22 件が Z3 `unsat` でしたが、certificate 上は `escalation_reason = nonlinear_arithmetic` を保持しています。残りは `unknown` 1 件（finite-field）と `trusted` 1 件です（§2）。
+- `std/` + `benchmarks/` + `tests/fixtures/` の 140 ファイル・496 atom を実測した結果、`nonlinear_arithmetic` タグ付きの atom は 35 件でした。窓内の 11 件はすべて Z3 `unsat` で確定しました。窓外の 24 件は、22 件が Z3 `unsat` でしたが、certificate 上は `escalation_reason = nonlinear_arithmetic` を保持しています。残りは certificate 上 `unknown` の 1 件（finite-field。Z3 に解かせず Lean へ振り分ける経路）と `trusted` 1 件です（§2）。
 - 非線形 atom の phase query 455 本を 6 通りの Z3 設定で replay しました。判定結果（sat / unsat）は `qfnra-nlsat` 以外のすべての設定で一致しました。nlsat-first が実際に変えている `arith.nl.delay = 0` は、判定にも時間にも測定できる影響を与えていません（§3）。
 - 実測で見つかった hardness のホットスポットは **Gröbner basis heuristic** でした。`product_of_nonnegatives` の spec validation query は、in-process では spec validation の上限（5 s + interrupt 猶予 0.5 s）に達して `unknown`、既定設定の replay では 7.6–8.0 s かかります。`smt.arith.nl.grobner=false` にすると 0.59 s、`smt` tactic または `qfnra-nlsat` では 0.011 s で `unsat` になりました（§3.3）。
 - 改善案の優先度（§5）は、P1 が「Gröbner の切り分けと nlsat-first パラメータの見直し」と「unknown 時の bounded tactic fallback を verification 本体へ移植すること」です。P2 は「spec validation への nlsat-first 適用」と「仕様の書き方ガイド」、P3 は「部分的な証明分割」と「Lean 側の受け皿の拡充」です。
@@ -77,7 +77,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 | benchmarks | 窓外 | 1 | verified / unsat | `nonlinear_arithmetic`（`cube_on_small_nonneg`、3 次） |
 | std | 窓内 | 1 | verified / unsat | なし（`gcd.mm::lcm_from_gcd`） |
 | std | 窓外 | 17 | verified / unsat | `nonlinear_arithmetic` |
-| std | 窓外 | 1 | **unknown / unknown** | `nonlinear_arithmetic`（`finite_field.mm::ff_pow_square_expands`） |
+| std | 窓外 | 1 | unknown / unknown（※） | `nonlinear_arithmetic`（`finite_field.mm::ff_pow_square_expands`） |
 | tests/fixtures | 窓内 | 3 | verified / unsat | なし（`nlsat_first/bounded_low_degree_decided.mm`） |
 | tests/fixtures | 窓外 | 4 | verified / unsat | `nonlinear_arithmetic` |
 | tests/fixtures | 窓外 | 1 | trusted / skipped | `nonlinear_arithmetic`（`runtime_monitor/panicking_contract.mm::risky_square`） |
@@ -92,7 +92,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 
 観察:
 
-1. **Z3 が判定できなかったのは 35 件中 1 件（finite-field）だけ** です。現在の corpus に限ると、「非線形で Z3 が落ちる」ことはほとんど起きていません。#1514 の hardness は、主に corpus の外（machine-TV の TS02-D05 / RS03-D03 / PY02-D08、#1519 の非 2 冪定数による除算）で顕在化しています。
+1. **Z3 が実際に判定できなかった非線形 atom は 0 件** でした。※の finite-field 1 件は、`src/commands/verify.rs` の finite-field の振り分けで Z3 に証明を試させずに certificate へ `unknown` を記録する経路によるもので、solver の判定結果ではありません。現在の corpus に限ると、「非線形で Z3 が落ちる」ことはほとんど起きていません。#1514 の hardness は、主に corpus の外（machine-TV の TS02-D05 / RS03-D03 / PY02-D08、#1519 の非 2 冪定数による除算）で顕在化しています。
 2. 窓外の 22 件は Z3 `unsat` なのに `nonlinear_arithmetic` の escalation reason を持っています。つまり escalation 候補の母数を決めているのは solver の能力ではなく、**fragment 分類（構文的な窓）** です。窓を広げても solver の挙動は変わらず、escalation 候補の数だけが減ります。
 3. `docs/ROADMAP.md` P10-D の過去測定（std + benchmarks で 27 件、窓内 9 件）との差は 2 点あります。`pow_nat.mm::pow_nat` は abort のため今回は測定できていません（§2.4）。また、片側境界などの窓外 atom が増えています。
 
