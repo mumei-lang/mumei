@@ -713,17 +713,19 @@ body: {
 
 Counts can be pinned at the extremes with positive `exists` witnesses, as in `result == n || exists(k, 0, n, arr[k] < threshold)` (see `fold_count_gte` in `std/list.mm`). Prefer this witness form over `forall(...) => result == n`. A quantifier in the antecedent of an implication becomes a negated `forall` that Z3 must skolemize, and that is harder to prove.
 
-Exact aggregate values: a ghost prefix array. Exact equalities such as `result == sum(i, 0, n, arr[i])` or `count(...)` are not part of the specification language. `sum` and `count` are reserved binder names without a lowering, so such a clause is reported as `Unknown function` and is unverifiable. When an exact value is required, pass a ghost prefix-sum array and relate it with a bounded `forall`. Each caller must then establish that relation itself:
+### Bounded `sum` and `count`
+
+`sum(k, lo, hi, e)` sums the integer expression `e` over the half-open range `[lo, hi)` and is zero when `hi <= lo`. `count(k, lo, hi, p)` counts the indices where the Boolean predicate `p` holds; it is equivalent to summing `if p { 1 } else { 0 }`.
 
 ```mumei
-atom prefix_total(arr: [i64], s: [i64], n: i64) -> i64
-requires: len(arr) == n && len(s) == n + 1 && n >= 0 && s[0] == 0 && forall(i, 0, n, s[i + 1] == s[i] + arr[i]);
-ensures: result == s[n];
+atom total(arr: [i64], n: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result == sum(k, 0, n, arr[k]);
 body: {
     let acc = 0;
     let i = 0;
     while i < n
-    invariant: i >= 0 && i <= n && acc == s[i]
+    invariant: i >= 0 && i <= n && acc == sum(k, 0, i, arr[k])
     decreases: n - i
     {
         acc = acc + arr[i];
@@ -733,10 +735,12 @@ body: {
 };
 ```
 
+These folds are supported only with the Int encoding; under `--bitvec-i64`, clauses using them are unverifiable. A fold body must not depend on an enclosing binder, and calls inside it cannot have arguments that depend on the fold binder. The recursive-function encoding unfolds the definition but does not prove induction over the range, so properties such as nonnegativity or monotonicity must be carried in the loop invariant when needed. A ghost prefix array with a bounded `forall` remains an alternative when callers need additional prefix facts.
+
 Current limitations:
 
 - Callers can use a callee `ensures` that quantifies over an array argument. For example, once `n >= 1`, a caller of `all_gte` can conclude `arr[0] >= threshold` from `result == 1`.
-- Calls inside a quantifier body whose arguments depend on the bound variable are rejected (unverifiable).
+- Calls inside a bounded quantifier or fold body whose arguments depend on the bound variable are rejected (unverifiable).
 - Run `mumei verify --enable-vacuity-check` on such contracts. A range-only postcondition, such as `0 <= result <= n`, lets body mutants survive. That surfaces as `Specification is vacuous`.
 
 See [`ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md`](ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md) for the analysis behind these templates.

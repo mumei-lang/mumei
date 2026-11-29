@@ -782,6 +782,7 @@ pub(crate) fn validation_ctx<'a>(
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
         instantiation_params: std::cell::RefCell::new(Vec::new()),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
 
@@ -1029,6 +1030,7 @@ pub(crate) fn push_skip_warning(diagnostics: &mut Vec<String>, warning: String) 
 pub(crate) fn is_unsupported_clause_error(err: &impl std::fmt::Display) -> bool {
     let message = err.to_string();
     message.contains("Unknown function:")
+        || message.contains("sum/count are only supported in the Int encoding")
         || message.contains("requires exactly 4 arguments")
         || message.contains("first argument must be a variable name")
         || message.contains("start must be integer")

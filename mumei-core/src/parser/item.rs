@@ -1083,7 +1083,7 @@ fn collect_predicate_binders(expr: &Expr, bound: &mut HashSet<String>) {
             collect_stmt_binders(else_branch, bound);
         }
         Expr::Call(name, args) => {
-            if matches!(name.as_str(), "forall" | "exists") && args.len() == 4 {
+            if matches!(name.as_str(), "forall" | "exists" | "sum" | "count") && args.len() == 4 {
                 if let Some(Expr::Variable(var)) = args.first() {
                     bound.insert(var.clone());
                 }

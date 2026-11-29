@@ -106,6 +106,7 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -113,6 +114,35 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
         local_int_types: Default::default(),
         refined_operand_types: Default::default(),
     }
+}
+
+#[test]
+fn bounded_fold_definitions_are_distinct_across_vcs_sharing_a_context() {
+    let ctx = Context::new(&Config::new());
+    let module_env = ModuleEnv::new();
+    let first_vc = test_subsumption_vc(&ctx, &module_env);
+    let first_sum = expr_to_z3(
+        &first_vc,
+        &crate::parser::parse_expression("sum(k, 0, 1, 1)"),
+        &mut HashMap::new(),
+        None,
+    )
+    .unwrap()
+    .as_int()
+    .expect("sum lowers to Int");
+    let solver = Solver::new(&ctx);
+    solver.assert(&first_sum._eq(&Int::from_i64(&ctx, 1)).not());
+
+    let second_vc = test_subsumption_vc(&ctx, &module_env);
+    let _second_sum = expr_to_z3(
+        &second_vc,
+        &crate::parser::parse_expression("sum(k, 0, 1, 0)"),
+        &mut HashMap::new(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(solver.check(), SatResult::Unsat);
 }
 
 #[test]
@@ -1883,6 +1913,7 @@ fn test_constraint_budget_exceeded() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -1947,6 +1978,7 @@ fn test_constraint_budget_no_limit() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -2789,6 +2821,7 @@ fn test_subsumption_check_holds_with_requires() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3049,6 +3082,7 @@ fn test_subsumption_check_bool_param_and_result() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3150,6 +3184,7 @@ fn test_subsumption_check_call_ref_alias_x() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3251,6 +3286,7 @@ fn test_subsumption_check_call_ref_aliases_do_not_follow_concrete_names() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3325,6 +3361,7 @@ fn test_subsumption_check_array_length_does_not_alias_caller_symbol() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3397,6 +3434,7 @@ fn test_subsumption_check_array_length_aliases_follow_callback_position() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3472,6 +3510,7 @@ fn test_subsumption_check_fails_without_requires() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3579,6 +3618,7 @@ fn test_subsumption_check_crossed_param_names() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3694,6 +3734,7 @@ fn test_subsumption_check_trivial_contract_ensures_skipped() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -3790,6 +3831,7 @@ fn test_subsumption_check_concrete_true_ensures_fails() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -4435,6 +4477,7 @@ fn test_expr_to_z3_true_false_are_bool() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -4522,6 +4565,7 @@ fn test_expr_to_z3_pow_constant_folds_full_precision() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -4602,6 +4646,7 @@ fn test_tuple_result_indexing_uses_typed_components() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,
@@ -4774,6 +4819,7 @@ fn test_chained_comparison_normalizes_before_lowering() {
         contracts_in_instantiation: Default::default(),
         instantiation_params: Default::default(),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global: false,

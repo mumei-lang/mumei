@@ -365,6 +365,7 @@ pub fn verify_impl_with_options(
             contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
             instantiation_params: std::cell::RefCell::new(Vec::new()),
             recursion: Default::default(),
+            fold_functions: Default::default(),
             quantifier_binders: Default::default(),
             call_result_symbols: Default::default(),
 

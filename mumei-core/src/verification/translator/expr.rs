@@ -3901,7 +3901,7 @@ fn predicate_contains_shadowing_binder(expr: &Expr, operand: &str) -> bool {
                 || stmt_contains_shadowing_binder(else_branch, operand)
         }
         Expr::Call(name, args) => {
-            (matches!(name.as_str(), "forall" | "exists")
+            (matches!(name.as_str(), "forall" | "exists" | "sum" | "count")
                 && args
                     .first()
                     .is_some_and(|arg| matches!(arg, Expr::Variable(bound) if bound == operand)))
@@ -4118,7 +4118,8 @@ fn collect_refinement_free_identifiers(
             visit_stmt(else_branch, bound, enum_names, out);
         }
         Expr::Call(name, args)
-            if matches!(name.as_str(), "forall" | "exists") && args.len() == 4 =>
+            if matches!(name.as_str(), "forall" | "exists" | "sum" | "count")
+                && args.len() == 4 =>
         {
             collect_refinement_free_identifiers(&args[1], bound, enum_names, out);
             collect_refinement_free_identifiers(&args[2], bound, enum_names, out);
@@ -4251,6 +4252,12 @@ mod refined_predicate_rebinding_tests {
     #[test]
     fn free_identifier_collection_respects_quantifier_lambda_and_let_binders() {
         assert_eq!(free_identifiers("forall(i, 0, 1, i >= 0 && v > 0)"), ["v"]);
+        let mut sum_free = free_identifiers("sum(i, 0, n, arr[i])");
+        sum_free.sort();
+        assert_eq!(sum_free, ["arr", "n"]);
+        let mut count_free = free_identifiers("count(i, 0, n, arr[i] >= t)");
+        count_free.sort();
+        assert_eq!(count_free, ["arr", "n", "t"]);
         assert!(free_identifiers("|i: i64| i >= 0").is_empty());
         assert_eq!(free_identifiers("{ let i = v; i >= 0 }"), ["v"]);
         assert_eq!(free_identifiers("len(v) <= 10"), ["v"]);
@@ -4278,6 +4285,19 @@ mod refined_predicate_rebinding_tests {
             ],
         );
         assert!(refined_predicate_rebinds_operand(&quantifier, "v"));
+
+        for name in ["sum", "count"] {
+            let fold = Expr::Call(
+                name.to_string(),
+                vec![
+                    Expr::Variable("v".to_string()),
+                    Expr::Number(0),
+                    Expr::Number(1),
+                    Expr::Variable("v".to_string()),
+                ],
+            );
+            assert!(refined_predicate_rebinds_operand(&fold, "v"));
+        }
 
         let match_binding = Expr::Match {
             target: Box::new(Expr::Number(0)),
@@ -4542,6 +4562,122 @@ pub(crate) fn expr_to_z3<'a>(
                     };
 
                     Ok(quantifier_expr.into())
+                }
+                "sum" | "count"
+                    if !vc
+                        .module_env
+                        .get_atom(name)
+                        .is_some_and(|callee| callee.params.len() == args.len()) =>
+                {
+                    if args.len() != 4 {
+                        return Err(MumeiError::verification(format!(
+                            "{}() requires exactly 4 arguments: (var, start, end, body)",
+                            name
+                        )));
+                    }
+                    let var_name = match &args[0] {
+                        Expr::Variable(v) => v.clone(),
+                        _ => {
+                            return Err(MumeiError::verification(format!(
+                                "{}(): first argument must be a variable name",
+                                name
+                            )))
+                        }
+                    };
+                    if vc.bitvec_i64 {
+                        return Err(MumeiError::verification(
+                            "sum/count are only supported in the Int encoding; clauses using them are unverifiable with --bitvec-i64",
+                        ));
+                    }
+
+                    let start_z3 = as_int_like(&expr_to_z3(vc, &args[1], env, None)?).ok_or(
+                        MumeiError::type_error(format!("{}(): start must be integer", name)),
+                    )?;
+                    let end_z3 = as_int_like(&expr_to_z3(vc, &args[2], env, None)?).ok_or(
+                        MumeiError::type_error(format!("{}(): end must be integer", name)),
+                    )?;
+
+                    let bound_var = Int::fresh_const(ctx, var_name.as_str());
+                    let mut body_env = env.clone();
+                    body_env.insert(var_name.clone(), bound_var.clone().into());
+                    let range_cond =
+                        Bool::and(ctx, &[&bound_var.ge(&start_z3), &bound_var.lt(&end_z3)]);
+                    vc.quantifier_binders
+                        .borrow_mut()
+                        .push((var_name.clone(), bound_var.clone().into()));
+                    let marks = obligation_marks(vc);
+                    let body_res = expr_to_z3(vc, &args[3], &mut body_env, None);
+                    vc.quantifier_binders.borrow_mut().pop();
+                    rebind_deferred_obligations(vc, marks, &range_cond);
+
+                    let body_res = body_res?;
+                    let body_z3: Dynamic = if name == "count" {
+                        let predicate = body_res
+                            .as_bool()
+                            .ok_or(MumeiError::type_error("count(): predicate must be boolean"))?;
+                        predicate
+                            .ite(&Int::from_i64(ctx, 1), &Int::from_i64(ctx, 0))
+                            .into()
+                    } else {
+                        body_res
+                    };
+                    if let Some(binder) = vc.quantifier_binder_in(std::slice::from_ref(&body_z3)) {
+                        return Err(MumeiError::verification(format!(
+                            "{QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED}: the body of bounded {name} depends on enclosing binder '{binder}', which cannot be captured by its global recursive function"
+                        )));
+                    }
+                    let body_int = body_z3.as_int().ok_or(MumeiError::type_error(format!(
+                        "{}(): body must be integer",
+                        name
+                    )))?;
+
+                    let canonical_binder = Int::new_const(ctx, "__mumei_fold_binder");
+                    let canonical_body = body_int
+                        .substitute(&[(&bound_var, &canonical_binder)])
+                        .simplify();
+                    let key: Dynamic = canonical_body.clone().into();
+                    let reused = {
+                        let fold_functions = vc.fold_functions.borrow();
+                        fold_functions
+                            .iter()
+                            .find(|(cached_key, _)| cached_key == &key)
+                            .map(|(_, function)| function.apply(&[&start_z3, &end_z3]))
+                    };
+                    if let Some(result) = reused {
+                        return Ok(result);
+                    }
+
+                    static FOLD_FN_COUNTER: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    // Z3 hash-conses declarations by name and signature, so unique names prevent
+                    // one VCtx from rebinding another's recursive definition.
+                    let function_index =
+                        FOLD_FN_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let function_name = format!("__mumei_sum_{function_index}");
+                    let int_sort = Sort::int(ctx);
+                    let function = z3::RecFuncDecl::new(
+                        ctx,
+                        function_name,
+                        &[&int_sort, &int_sort],
+                        &int_sort,
+                    );
+                    let lo_param = Int::fresh_const(ctx, "__mumei_sum_lo");
+                    let hi_param = Int::fresh_const(ctx, "__mumei_sum_hi");
+                    let one = Int::from_i64(ctx, 1);
+                    let previous_hi = Int::sub(ctx, &[&hi_param, &one]);
+                    let recursive_sum = function
+                        .apply(&[&lo_param, &previous_hi])
+                        .as_int()
+                        .expect("bounded sum recursive function returns Int");
+                    let previous_body =
+                        canonical_body.substitute(&[(&canonical_binder, &previous_hi)]);
+                    let sum = Int::add(ctx, &[&recursive_sum, &previous_body]);
+                    let definition = hi_param.le(&lo_param).ite(&Int::from_i64(ctx, 0), &sum);
+                    function.add_def(&[&lo_param, &hi_param], &definition);
+
+                    let result = function.apply(&[&start_z3, &end_z3]);
+                    vc.fold_functions.borrow_mut().push((key, function));
+                    Ok(result)
                 }
                 "len" => {
                     if args.len() != 1 {

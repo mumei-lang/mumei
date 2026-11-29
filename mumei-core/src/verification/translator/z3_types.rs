@@ -922,6 +922,8 @@ pub(crate) fn is_read_only_array_builtin(name: &str) -> bool {
         name,
         "forall"
             | "exists"
+            | "sum"
+            | "count"
             | "len"
             | "matches"
             | "match_regex"
