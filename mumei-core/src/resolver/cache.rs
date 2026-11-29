@@ -89,7 +89,18 @@ use std::path::Path;
 /// direct reads, so cached verdicts must be re-derived.
 /// Version 43 admits bounded, inhabited mutual-recursive enum groups as Z3 datatypes.
 /// Version 44 preserves explicit comparison grouping and rejects nested middle-chain comparisons.
-pub const VERIFIER_POLICY_VERSION: u32 = 44;
+/// Version 45 fails closed on recursive call cycles without `decreases`
+/// measures or structural-descent evidence (issues #1522/#1544): atoms that
+/// "verified" under version 44 through circular contract assumptions must be
+/// re-derived.
+///
+/// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
+/// alter a verdict (soundness fixes included) MUST bump this constant and
+/// document the reason here, or cached successes keep being replayed by the
+/// verification cache and proof store. The `cache-policy-guard` CI workflow
+/// enforces this on pull requests; use `cache-impact: none` in the PR body
+/// only when the change provably cannot alter any verdict.
+pub const VERIFIER_POLICY_VERSION: u32 = 45;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3374,7 +3385,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "7002005f369e9804b705fcccdb7d24d6ec1eb1151f4bd330c22b274f8a35fbdb"
+            "5ec668a24501e3b00c1d6af5494bc8d0a13c30d303653578a67975a8294e072d"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3387,7 +3398,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_44() {
+    fn effect_free_proof_hash_matches_policy_version_45() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3396,7 +3407,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "369e8579e33fa3311a5cba77ce270b739fcc099d2cf8d532c51970ee86dcc8fa"
+            "193bde97e9967447b184b7424e012ccbbefc98bb9aa039986584b1a2e382350f"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
