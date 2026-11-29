@@ -1061,18 +1061,18 @@ fn declared_adapter_gate(
 
 #[derive(Clone, Copy)]
 pub(super) struct SignatureOptions<'a> {
-    signature: Option<&'a Path>,
-    producer_key: Option<&'a str>,
-    expected_producer_key: Option<&'a str>,
-    reference_time: Option<&'a str>,
-    max_age_seconds: Option<u64>,
-    key_registry: Option<&'a Path>,
-    registry_signature: Option<&'a Path>,
-    registry_key: Option<&'a str>,
-    revocation_list: Option<&'a Path>,
-    revocation_signature: Option<&'a Path>,
-    revocation_key: Option<&'a str>,
-    min_revocation_version: Option<u64>,
+    pub(super) signature: Option<&'a Path>,
+    pub(super) producer_key: Option<&'a str>,
+    pub(super) expected_producer_key: Option<&'a str>,
+    pub(super) reference_time: Option<&'a str>,
+    pub(super) max_age_seconds: Option<u64>,
+    pub(super) key_registry: Option<&'a Path>,
+    pub(super) registry_signature: Option<&'a Path>,
+    pub(super) registry_key: Option<&'a str>,
+    pub(super) revocation_list: Option<&'a Path>,
+    pub(super) revocation_signature: Option<&'a Path>,
+    pub(super) revocation_key: Option<&'a str>,
+    pub(super) min_revocation_version: Option<u64>,
 }
 
 pub(super) fn signature_options(args: &SignatureArgs) -> SignatureOptions<'_> {

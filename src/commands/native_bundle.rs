@@ -795,6 +795,332 @@ struct LoadedBundle {
     record_profile: Option<String>,
 }
 
+pub(crate) const BUNDLE_VERIFICATION_MANIFEST_SCHEMA: &str = "mumei.bundle-verification/v1";
+pub(crate) const BUNDLE_VERIFICATION_RESULT_SCHEMA: &str = "mumei.bundle-verification-result/v1";
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+
+/// One layer outcome in a composed bundle verification. `NotChecked` means
+/// the manifest did not declare the layer — never a pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayerStatus {
+    Passed,
+    Failed,
+    Inconclusive,
+    NotChecked,
+}
+
+impl LayerStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            LayerStatus::Passed => "passed",
+            LayerStatus::Failed => "failed",
+            LayerStatus::Inconclusive => "inconclusive",
+            LayerStatus::NotChecked => "not_checked",
+        }
+    }
+}
+
+struct ManifestSignature {
+    envelope: String,
+    producer_key: String,
+    expected_producer_key: Option<String>,
+    reference_time: Option<String>,
+    max_age_seconds: Option<u64>,
+    key_registry: Option<String>,
+    registry_signature: Option<String>,
+    registry_key: Option<String>,
+    revocation_list: Option<String>,
+    revocation_signature: Option<String>,
+    revocation_key: Option<String>,
+    min_revocation_version: Option<u64>,
+    subject: Option<String>,
+}
+
+struct VerifyManifest {
+    bundle: String,
+    source: String,
+    expected_build_id: String,
+    evidence: Option<String>,
+    signature: Option<ManifestSignature>,
+}
+
+fn manifest_opt_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        _ => Err(BundleError("manifest optional string field invalid")),
+    }
+}
+
+fn manifest_req_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<String, BundleError> {
+    manifest_opt_string(object, key)?.ok_or(BundleError("manifest required string field missing"))
+}
+
+fn manifest_opt_u64(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<u64>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(number)) => {
+            if number.as_u64().is_some() {
+                Ok(number.as_u64())
+            } else {
+                Err(BundleError("manifest numeric field invalid"))
+            }
+        }
+        _ => Err(BundleError("manifest numeric field invalid")),
+    }
+}
+
+fn parse_verify_manifest(bytes: &[u8]) -> Result<VerifyManifest, BundleError> {
+    let document: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| BundleError("manifest is not valid JSON"))?;
+    let object = document
+        .as_object()
+        .ok_or(BundleError("manifest is not a JSON object"))?;
+    if document["schema_version"].as_str() != Some(BUNDLE_VERIFICATION_MANIFEST_SCHEMA) {
+        return Err(BundleError(
+            "manifest schema_version is not mumei.bundle-verification/v1",
+        ));
+    }
+    let signature = match object.get("signature") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Object(sig)) => Some(ManifestSignature {
+            envelope: manifest_req_string(sig, "envelope")?,
+            producer_key: manifest_req_string(sig, "producer_key")?,
+            expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
+            reference_time: manifest_opt_string(sig, "reference_time")?,
+            max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
+            key_registry: manifest_opt_string(sig, "key_registry")?,
+            registry_signature: manifest_opt_string(sig, "registry_signature")?,
+            registry_key: manifest_opt_string(sig, "registry_key")?,
+            revocation_list: manifest_opt_string(sig, "revocation_list")?,
+            revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
+            revocation_key: manifest_opt_string(sig, "revocation_key")?,
+            min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
+            subject: manifest_opt_string(sig, "subject")?,
+        }),
+        _ => return Err(BundleError("manifest signature field is not an object")),
+    };
+    Ok(VerifyManifest {
+        bundle: manifest_req_string(object, "bundle")?,
+        source: manifest_req_string(object, "source")?,
+        expected_build_id: manifest_req_string(object, "expected_build_id")?,
+        evidence: manifest_opt_string(object, "evidence")?,
+        signature,
+    })
+}
+
+fn outcome_layer_status(outcome: Outcome) -> LayerStatus {
+    match outcome {
+        Outcome::EquivalentWithinProfile => LayerStatus::Passed,
+        Outcome::Different | Outcome::UndefinedBehavior => LayerStatus::Failed,
+        Outcome::Inconclusive => LayerStatus::Inconclusive,
+    }
+}
+
+/// Compose every layer recheck declared by one verification manifest into a
+/// single bounded acceptance verdict. The layer checks are the existing
+/// recheck implementations unchanged — the only new logic here is
+/// orchestration, verdict aggregation and honest accounting of the checks no
+/// input can establish. Paths in the manifest resolve against the manifest
+/// file's own directory so a distribution stays relocatable.
+pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
+    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest = parse_verify_manifest(&bytes)?;
+    if !is_digest(&manifest.expected_build_id) {
+        return Err(BundleError(
+            "manifest expected_build_id is not a SHA-256 hex digest",
+        ));
+    }
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let bundle = base.join(&manifest.bundle);
+    let source = base.join(&manifest.source);
+
+    let mut layers: Vec<(&'static str, LayerStatus)> = Vec::new();
+    let mut checks_not_performed: Vec<&'static str> = Vec::new();
+
+    let source_status = match recheck(&bundle, &source, &manifest.expected_build_id) {
+        Ok((SourceRecheck::RecheckedWithinProfile, _)) => LayerStatus::Passed,
+        Ok((SourceRecheck::Refuted, _)) => LayerStatus::Failed,
+        Ok((SourceRecheck::Inconclusive, _)) => LayerStatus::Inconclusive,
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("source", source_status));
+
+    let llvm_status = match recheck_llvm(&bundle, &source, &manifest.expected_build_id) {
+        Ok(LlvmRecheck::Rechecked(_))
+        | Ok(LlvmRecheck::ModuleRechecked(..))
+        | Ok(LlvmRecheck::MultifileRechecked(..)) => LayerStatus::Passed,
+        Ok(LlvmRecheck::Different) => LayerStatus::Failed,
+        Ok(LlvmRecheck::Inconclusive) => LayerStatus::Inconclusive,
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("llvm", llvm_status));
+
+    let artifact_status = match recheck_artifact(&bundle, &source, &manifest.expected_build_id) {
+        Ok(recheck) => match recheck.result {
+            ArtifactRecheck::Rechecked => LayerStatus::Passed,
+            ArtifactRecheck::Different => LayerStatus::Failed,
+            ArtifactRecheck::Inconclusive => LayerStatus::Inconclusive,
+        },
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("artifact", artifact_status));
+
+    let evidence_status = match &manifest.evidence {
+        None => {
+            checks_not_performed.push("evidence_acceptance");
+            LayerStatus::NotChecked
+        }
+        Some(path) => {
+            let evidence_path = base.join(path);
+            match recheck_evidence(
+                &bundle,
+                &source,
+                &evidence_path,
+                &manifest.expected_build_id,
+            ) {
+                Ok(outcome) => outcome_layer_status(outcome),
+                Err(_) => LayerStatus::Failed,
+            }
+        }
+    };
+    layers.push(("evidence", evidence_status));
+
+    let signature_status = match &manifest.signature {
+        None => {
+            checks_not_performed.push("producer_authenticity");
+            LayerStatus::NotChecked
+        }
+        Some(sig) => {
+            let subject_rel = sig.subject.clone().or_else(|| manifest.evidence.clone());
+            let Some(subject_rel) = subject_rel else {
+                return Err(BundleError(
+                    "signature declared without a subject or evidence record to bind",
+                ));
+            };
+            let subject_path = base.join(&subject_rel);
+            let envelope_path = base.join(&sig.envelope);
+            let registry_path = sig.key_registry.as_ref().map(|p| base.join(p));
+            let registry_sig_path = sig.registry_signature.as_ref().map(|p| base.join(p));
+            let revocation_path = sig.revocation_list.as_ref().map(|p| base.join(p));
+            let revocation_sig_path = sig.revocation_signature.as_ref().map(|p| base.join(p));
+            let subject_bytes = read_regular(&subject_path, MAX_EVIDENCE_BYTES)?;
+            let fingerprint = sha256(&subject_bytes);
+            let decoded_produced_at: Option<String> =
+                mumei_core::verification_evidence::decode(&subject_bytes)
+                    .ok()
+                    .and_then(|record| record.produced_at);
+            let signed_produced_at = Some(decoded_produced_at.as_deref());
+            let options = crate::commands::evidence::SignatureOptions {
+                signature: Some(envelope_path.as_path()),
+                producer_key: Some(sig.producer_key.as_str()),
+                expected_producer_key: sig.expected_producer_key.as_deref(),
+                reference_time: sig.reference_time.as_deref(),
+                max_age_seconds: sig.max_age_seconds,
+                key_registry: registry_path.as_deref(),
+                registry_signature: registry_sig_path.as_deref(),
+                registry_key: sig.registry_key.as_deref(),
+                revocation_list: revocation_path.as_deref(),
+                revocation_signature: revocation_sig_path.as_deref(),
+                revocation_key: sig.revocation_key.as_deref(),
+                min_revocation_version: sig.min_revocation_version,
+            };
+            match crate::commands::evidence::load_signature_acceptance(
+                options,
+                &fingerprint,
+                signed_produced_at,
+            ) {
+                Ok(Some(acceptance)) => {
+                    for check in &acceptance.binding.checks_not_performed {
+                        if !checks_not_performed.contains(check) {
+                            checks_not_performed.push(check);
+                        }
+                    }
+                    if acceptance.binding.failed_fields().is_empty() {
+                        LayerStatus::Passed
+                    } else {
+                        LayerStatus::Failed
+                    }
+                }
+                Ok(None) => LayerStatus::Inconclusive,
+                Err(_) => LayerStatus::Failed,
+            }
+        }
+    };
+    layers.push(("signature", signature_status));
+
+    // Host-clock authenticity cannot be established by any input to this
+    // process; the verdict names it rather than implying it.
+    if !checks_not_performed.contains(&"clock_authenticity") {
+        checks_not_performed.push("clock_authenticity");
+    }
+
+    let verdict = if layers
+        .iter()
+        .any(|(_, status)| *status == LayerStatus::Failed)
+    {
+        "rejected"
+    } else if layers
+        .iter()
+        .any(|(_, status)| *status == LayerStatus::Inconclusive)
+    {
+        "inconclusive"
+    } else {
+        "accepted"
+    };
+
+    if json {
+        let layer_entries: Vec<serde_json::Value> = layers
+            .iter()
+            .map(|(name, status)| serde_json::json!({"layer": name, "status": status.as_str()}))
+            .collect();
+        let descriptor = serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_RESULT_SCHEMA,
+            "verdict": verdict,
+            "layers": layer_entries,
+            "checks_performed": layers.iter()
+                .filter(|(_, status)| *status != LayerStatus::NotChecked)
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>(),
+            "checks_not_performed": checks_not_performed,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&descriptor)
+                .map_err(|_| BundleError("descriptor serialization failed"))?
+        );
+    } else {
+        println!("Bundle verification verdict: {verdict}");
+        for (name, status) in &layers {
+            println!("  {name}: {}", status.as_str());
+        }
+        if !checks_not_performed.is_empty() {
+            println!(
+                "  checks not performed: {}",
+                checks_not_performed.join(", ")
+            );
+        }
+    }
+
+    match verdict {
+        "accepted" => Ok(()),
+        "inconclusive" => {
+            eprintln!("Bundle verification inconclusive; no acceptance established.");
+            std::process::exit(3);
+        }
+        _ => Err(BundleError("bundle verification rejected")),
+    }
+}
+
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
         NativeBundleCommand::AcceptEvidence { bundle, source, evidence, expected_build_id, json } => {
@@ -913,6 +1239,9 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         },
+        NativeBundleCommand::Verify { manifest, json } => {
+            verify_bundle(Path::new(&manifest), json)
+        }
         NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope)| {
             println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}");
         }),
