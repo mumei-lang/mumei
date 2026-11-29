@@ -36,6 +36,26 @@ use cli::{Cli, Command};
 /// rather than needing more stack).
 const WORKER_STACK_SIZE: usize = 256 * 1024 * 1024;
 
+/// `MUMEI_WORKER_STACK_SIZE` overrides the reservation in bytes. Memory-
+/// constrained sandboxes (the reservation counts against RLIMIT_AS) can
+/// lower it at the cost of maximum verifiable nesting depth; deeper than
+/// the reduced stack allows degrades to the constraint-budget or a stack
+/// overflow abort rather than a wrong verdict.
+fn worker_stack_size() -> usize {
+    let Ok(raw) = std::env::var("MUMEI_WORKER_STACK_SIZE") else {
+        return WORKER_STACK_SIZE;
+    };
+    match raw.trim().parse::<usize>() {
+        Ok(size) if size >= 1024 * 1024 => size,
+        _ => {
+            eprintln!(
+                "warning: ignoring MUMEI_WORKER_STACK_SIZE={raw:?} (need a byte count >= 1 MiB); using the default"
+            );
+            WORKER_STACK_SIZE
+        }
+    }
+}
+
 fn main() {
     miette::set_hook(Box::new(|_| {
         Box::new(
@@ -48,11 +68,25 @@ fn main() {
 
     let cli = Cli::parse();
 
-    let worker = std::thread::Builder::new()
+    let stack_size = worker_stack_size();
+    let worker = match std::thread::Builder::new()
         .name("mumei-worker".into())
-        .stack_size(WORKER_STACK_SIZE)
+        .stack_size(stack_size)
         .spawn(move || run(cli))
-        .expect("spawn the mumei worker thread");
+    {
+        Ok(worker) => worker,
+        Err(error) => {
+            eprintln!("error: cannot start the verification worker thread: {error}");
+            eprintln!(
+                "  the {} MiB stack reservation counts against the process memory limit (ulimit -v / RLIMIT_AS);",
+                stack_size / (1024 * 1024)
+            );
+            eprintln!(
+                "  raise the memory limit above the reservation, or lower the reservation with MUMEI_WORKER_STACK_SIZE (bytes)."
+            );
+            std::process::exit(crate::commands::verify::EXIT_INTERNAL_ERROR);
+        }
+    };
     if let Err(payload) = worker.join() {
         std::panic::resume_unwind(payload);
     }
