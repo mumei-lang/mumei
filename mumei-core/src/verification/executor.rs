@@ -1820,6 +1820,34 @@ fn verify_inner_impl(
         }
     }
 
+    // Soundness gate (issue #1522): an atom on a recursive call cycle whose
+    // SCC is missing `decreases` measures must not verify at all. For that
+    // shape the legacy treatment encodes cycle-internal calls with the
+    // callee's own contract assumed — circular reasoning that accepts any
+    // postcondition, including impossible ones, since a same-argument
+    // self-call never produces a value. Unsupported-shape recursion is not
+    // gated here: its encoding keeps the call results fresh (no contract
+    // assumption), which is conservative but sound.
+    if vc.recursion.current_scc.borrow().is_none() {
+        if let Some(scc) = vc.recursive_scc_of(&atom.name) {
+            if let RecursiveSccEligibility::NeedsDecreases(missing) = &scc.eligibility {
+                return Err(MumeiError::verification_at(
+                    format!(
+                        "atom '{}' is on a recursive call cycle ({}) whose members are \
+                         missing `decreases`: {}. Recursion without termination evidence \
+                         cannot be verified: a cycle-internal call never produces a value, \
+                         so it cannot evidence any postcondition. Add a `decreases` clause \
+                         to every member of the cycle or restructure the recursion.",
+                        atom.name,
+                        scc.members.join(", "),
+                        missing.join(", ")
+                    ),
+                    atom.span.clone(),
+                ));
+            }
+        }
+    }
+
     seed_tuple_result_components(&vc, &mut env, "result", atom.return_type.as_deref());
     // 構造体を返す atom: param と対称に `result.<field>` のシンボルを事前生成する。
     // body 評価後に返り値のフィールドへ束縛し、Invariant(result) を暗黙の事後条件として課す。
