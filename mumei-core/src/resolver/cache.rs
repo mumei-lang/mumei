@@ -106,6 +106,9 @@ use std::path::Path;
 /// encoding only); clauses that were unverifiable as `Unknown function` may
 /// now verify or fail.
 /// Version 51 fails closed when a body obligation (loop invariant, termination, bounds) check returns unknown, instead of treating it as proven.
+/// Version 52 adds the compile-time workspace `std/` as a final import fallback
+/// (#1552), making prelude loading cwd-independent and changing hashes/verdicts
+/// for invocations that previously did not load the prelude.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -113,7 +116,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 51;
+pub const VERIFIER_POLICY_VERSION: u32 = 52;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3411,7 +3414,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_51() {
+    fn effect_free_proof_hash_matches_policy_version_52() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\

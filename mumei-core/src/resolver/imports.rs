@@ -1089,8 +1089,9 @@ pub(crate) fn register_imported_alias_names(
 ///
 /// 解決順序:
 /// 1. base_dir（インポート元ファイルのディレクトリ）からの相対パス
-/// 2. 標準ライブラリパス（コンパイラバイナリの隣の `std/`、または実行ディレクトリの `std/`）
+/// 2. 標準ライブラリパス（コンパイラバイナリの隣、実行ディレクトリ、または実行時の `CARGO_MANIFEST_DIR`）
 /// 3. MUMEI_STD_PATH 環境変数で指定されたパス
+/// 4. コンパイル時のワークスペース標準ライブラリパス
 ///
 /// これにより `import "std/option";` のようなインポートが、
 /// プロジェクト内に `std/` ディレクトリがなくても解決できる。
@@ -1166,12 +1167,21 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
         }
     }
 
+    // Keep the workspace prelude available without cwd/std so proof hashes stay cwd-independent.
+    let workspace_std_candidate = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(&path);
+    if import_str.starts_with("std/") || import_str.starts_with("std\\") {
+        if let Ok(canonical) = workspace_std_candidate.canonicalize() {
+            return Ok(canonical);
+        }
+    }
+
     // すべて失敗した場合はエラー
     Err(MumeiError::verification(
         format!(
-            "Cannot resolve import path '{}'\n  Searched:\n    - {}\n    - compiler binary directory\n    - current working directory\n    - MUMEI_STD_PATH environment variable",
+            "Cannot resolve import path '{}'\n  Searched:\n    - {}\n    - compiler binary directory\n    - current working directory\n    - CARGO_MANIFEST_DIR environment variable\n    - MUMEI_STD_PATH environment variable\n    - compile-time workspace std fallback ({})",
             import_path,
-            base_dir.join(&path).display()
+            base_dir.join(&path).display(),
+            workspace_std_candidate.display()
         )
     ))
 }
