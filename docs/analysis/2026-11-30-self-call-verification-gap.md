@@ -41,10 +41,20 @@ The verifier has two treatments for calls into a recursive call cycle (SCC):
    never affects the verdict.
 
 The unsupported-shape legacy path (arrays/structs/`ref mut`/consumes) is
-different in kind: its encoding keeps the call results fresh — no contract
-assumption — which is conservative but sound. The existing test
-`test_unsupported_array_and_struct_recursive_parameters_keep_fresh_results`
-pins that deliberate behavior, so the fix must not gate it.
+treated differently in this PR for pragmatic blast-radius reasons, but note
+an important caveat surfaced in review: the legacy direct-call encoding
+(`expr.rs` around the `recursive_instance` check) skips the callee-ensures
+assumption only while the callee's own contract is already being
+instantiated. Atoms verified outside such an instantiation — the usual case
+for a self-call in one's own body — may still pick up circular assumptions
+even on unsupported shapes. The unsupported-shape tests pass because their
+fixtures carry weak `ensures` clauses that do not exploit circularity, not
+because the encoding is fresh. Tightening the unsupported-shape boundary
+(structural recursion on ADTs, measure-bearing recursion over supported
+shapes) is follow-up design work tracked separately; this PR establishes
+the gate for the scalar `NeedsDecreases` shape where the circularity was
+demonstrated, and ordering fixes ensure atoms the congruent machinery could
+never handle are not wrongly rejected.
 
 ## Fix design
 
