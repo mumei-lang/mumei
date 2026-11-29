@@ -108,6 +108,39 @@ fn removed_execution_breaks_the_chain() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// `verify-chain` on a missing log file must fail rather than report an
+/// empty valid chain.
+#[test]
+fn missing_log_fails_chain_check() {
+    let dir = fixture_dir("missing");
+    let check = run(&dir, &["execution-log", "verify-chain", "--json"]);
+    assert!(!check.status.success(), "missing log must exit nonzero");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Verifying a source in a subdirectory records into the working
+/// directory's log, so the default chain check sees it.
+#[test]
+fn subdirectory_source_logs_to_working_directory() {
+    let dir = fixture_dir("subdir");
+    let sub = dir.join("nested");
+    std::fs::create_dir_all(&sub).expect("create nested dir");
+    std::fs::write(sub.join("one.mm"), PASSING).expect("write fixture");
+    let output = run(&dir, &["verify", "nested/one.mm", "--json"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("\"status\""),
+        "verification must complete: {stdout}"
+    );
+    let log = dir.join(".mumei").join("execution-log.jsonl");
+    assert!(log.exists(), "log must live in the working directory");
+    assert!(
+        !sub.join(".mumei").join("execution-log.jsonl").exists(),
+        "log must not live next to the source"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The log append must never break verification itself, even when the log
 /// location is unwritable.
 #[test]

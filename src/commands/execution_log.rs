@@ -12,6 +12,13 @@ pub(crate) fn cmd_execution_log(command: ExecutionLogCommand) {
             let log_path = log
                 .map(PathBuf::from)
                 .unwrap_or_else(|| xlog::execution_log_path(std::path::Path::new(".")));
+            if !log_path.exists() {
+                eprintln!(
+                    "error: execution log not found: {} (no executions recorded here yet?)",
+                    log_path.display()
+                );
+                std::process::exit(4);
+            }
             match xlog::verify_chain(&log_path) {
                 Ok(report) => {
                     if json {

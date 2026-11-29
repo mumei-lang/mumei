@@ -1870,6 +1870,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             );
         }
     }
+    // Capture the input digest before verification starts: hashing the file
+    // after the pass would bind the verdict to whatever content an editor
+    // saved mid-run instead of the content that was actually verified.
+    let execution_log_input_digest = std::fs::read(input)
+        .ok()
+        .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
         match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
@@ -2666,8 +2672,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // Input-error early exits do not reach this point (documented v1
     // limitation).
     record_execution_log(
-        input,
-        cache_base_dir,
+        execution_log_input_digest.as_deref(),
         outcome,
         OutcomeCounts {
             verified,
@@ -2834,18 +2839,11 @@ struct OutcomeCounts {
     escalated: usize,
 }
 
-fn record_execution_log(
-    input: &str,
-    cache_base_dir: &Path,
-    outcome: VerifyOutcome,
-    counts: OutcomeCounts,
-) {
+fn record_execution_log(input_digest: Option<&str>, outcome: VerifyOutcome, counts: OutcomeCounts) {
     use mumei_core::execution_log as xlog;
-    let input_bytes = match std::fs::read(input) {
-        Ok(bytes) => bytes,
-        Err(_) => return,
+    let Some(input_digest) = input_digest else {
+        return;
     };
-    let input_digest = xlog::input_digest_of(&input_bytes);
     let verdict_digest = xlog::verdict_digest_of(
         outcome.exit_code(),
         counts.verified,
@@ -2855,8 +2853,11 @@ fn record_execution_log(
         counts.escalated,
     );
     let declared_at = xlog::rfc3339_now();
+    // The log lives in the working directory's `.mumei/` regardless of where
+    // the source file sits: executions are ordered per project, and the
+    // `execution-log verify-chain` default must see them.
     if let Err(error) =
-        xlog::append_execution(cache_base_dir, &input_digest, &verdict_digest, &declared_at)
+        xlog::append_execution(Path::new("."), input_digest, &verdict_digest, &declared_at)
     {
         eprintln!("  note: execution log append failed (verification unaffected): {error}");
     }

@@ -95,9 +95,10 @@ pub fn chain_head(log_path: &Path) -> std::io::Result<String> {
 }
 
 /// Append one execution entry. Returns the entry with its chain digest.
-/// The append is a single `write` of one line so concurrent producers on
-/// POSIX cannot interleave bytes inside an entry (ordering between
-/// concurrent producers is still unspecified — a documented Phase A limit).
+/// Concurrent producers are serialized with an exclusive flock spanning
+/// the head read and the append, so writers cannot chain off the same tail
+/// (non-unix builds degrade to best-effort: the append is still a single
+/// write per line, but the read-write pair is not atomic).
 pub fn append_execution(
     base_dir: &Path,
     input_digest: &str,
@@ -105,8 +106,42 @@ pub fn append_execution(
     declared_at: &str,
 ) -> std::io::Result<ExecutionLogEntry> {
     let log_path = execution_log_path(base_dir);
+    // Refuse to write through symlinks: verifying a third party's working
+    // tree must never modify files outside it (hard links are inherent to
+    // POSIX and out of scope for this best-effort substrate).
+    for path in [
+        log_path.parent().map(|p| p.to_path_buf()),
+        Some(log_path.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Ok(meta) = path.symlink_metadata() {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("refusing to append through symlink: {}", path.display()),
+                ));
+            }
+        }
+    }
     if let Some(parent) = log_path.parent() {
         std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+    // Serialize concurrent producers: the head read and the append must be
+    // one critical section or two writers can chain off the same tail and
+    // corrupt every later link. flock is per-open-file-description, so the
+    // lock covers writers that cooperate by opening the same path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
     let prev = chain_head(&log_path)?;
     let mut entry = ExecutionLogEntry {
@@ -121,10 +156,6 @@ pub fn append_execution(
     entry.chain_digest = entry.compute_chain_digest();
     let mut line = serde_json::to_string(&entry).expect("entry serializes");
     line.push('\n');
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)?;
     file.write_all(line.as_bytes())?;
     Ok(entry)
 }
