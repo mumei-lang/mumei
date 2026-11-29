@@ -93,7 +93,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 観察:
 
 1. **Z3 が実際に判定できなかった非線形 atom は 0 件** でした。※の finite-field 1 件は、`src/commands/verify.rs` の finite-field の振り分けで Z3 に証明を試させずに certificate へ `unknown` を記録する経路によるもので、solver の判定結果ではありません。現在の corpus に限ると、「非線形で Z3 が落ちる」ことはほとんど起きていません。#1514 の hardness は、主に corpus の外（machine-TV の TS02-D05 / RS03-D03 / PY02-D08、#1519 の非 2 冪定数による除算）で顕在化しています。
-2. 窓外の 22 件は Z3 `unsat` なのに `nonlinear_arithmetic` の escalation reason を持っています。つまり escalation 候補の母数を決めているのは solver の能力ではなく、**fragment 分類（構文的な窓）** です。窓を広げても solver の挙動は変わらず、escalation 候補の数だけが減ります。
+2. 窓外の 22 件は Z3 `unsat` なのに `nonlinear_arithmetic` の escalation reason を持っています。つまり escalation 候補の母数を決めているのは solver の能力ではなく、**fragment 分類（構文的な窓）** です。ただし窓を広げると、新たに窓内に入る atom には nlsat-first パラメータ（`arith.nl.delay = 0` など）が適用され、Z3 の設定も変わります。したがって窓拡張の評価では、escalation 候補の数に加えて、設定が変わる atom の判定と所要時間も比較する必要があります。
 3. `docs/ROADMAP.md` P10-D の過去測定（std + benchmarks で 27 件、窓内 9 件）との差は 2 点あります。`pow_nat.mm::pow_nat` は abort のため今回は測定できていません（§2.4）。また、片側境界などの窓外 atom が増えています。
 
 ### 2.3 ファイル単位の所要時間
@@ -205,7 +205,7 @@ atom 496 件のうち、`nonlinear_arithmetic` タグ付きは 35 件でした�
 
 ### P3-b: 窓の拡張と Lean 側の受け皿の拡充
 
-- 窓外 22 件は Z3 で `unsat` が確定しています。窓の条件（片側境界、0 を除外しない除数）を緩める判断は、P1-b の fallback が入って unknown を減らしたあとに、escalation 母数の変化と合わせて測定します。
+- 窓外 22 件は Z3 で `unsat` が確定しています。窓の条件（片側境界、0 を除外しない除数）を緩める判断は、P1-b の fallback が入って unknown を減らしたあとに行います。測定では、escalation 母数の変化に加えて、新たに nlsat-first 設定が適用される atom の判定一致と所要時間も比較します。
 - finite-field（`ff_pow_square_expands`）は Z3 の対象外とし、Lean の担当範囲として明記します。既に `mumei-lean` の tactic ladder（`mumei_ff_pow`）で `lean_verified` へ昇格する経路があります（`docs/CROSS_PROJECT_ROADMAP.md`）。
 
 ## 6. 再現手順
