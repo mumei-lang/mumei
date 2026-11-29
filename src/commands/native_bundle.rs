@@ -1025,14 +1025,9 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
             let revocation_sig_path = sig.revocation_signature.as_ref().map(|p| base.join(p));
             let subject_is_evidence =
                 sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
-            let subject_bytes = if subject_is_evidence {
-                evidence_bytes
-                    .as_ref()
-                    .cloned()
-                    .map(Ok)
-                    .unwrap_or_else(|| read_regular(&subject_path, MAX_EVIDENCE_BYTES))?
-            } else {
-                read_regular(&subject_path, MAX_EVIDENCE_BYTES)?
+            let subject_bytes = match (subject_is_evidence, evidence_bytes) {
+                (true, Some(bytes)) => bytes,
+                _ => read_regular(&subject_path, MAX_EVIDENCE_BYTES)?,
             };
             let fingerprint = sha256(&subject_bytes);
             let decoded_produced_at: Option<String> =
