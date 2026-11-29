@@ -131,9 +131,10 @@ pub fn check_spec_satisfiability(
 ///
 /// A `Sat` result must come from the original solver so callers can read its
 /// model; a `Sat` retry has no model available on that solver.
-pub(crate) fn check_with_deadline(
-    solver: &Solver<'_>,
+pub(crate) fn check_with_deadline<'ctx>(
+    solver: &Solver<'ctx>,
     ctx: &Context,
+    tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> SatResult {
     let assertions = solver.get_assertions();
@@ -147,7 +148,7 @@ pub(crate) fn check_with_deadline(
     let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
         ctx,
         &assertions,
-        &[],
+        tracked,
         retry_budget_ms,
     );
     let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
@@ -429,7 +430,9 @@ pub fn check_spec_satisfiability_with_timeout(
             }
         };
 
-    if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+    if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+        == SatResult::Unsat
+    {
         return Err(SpecContradiction::new(
             &atom.name,
             "requires_unsat",
@@ -501,7 +504,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &local_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "ensures_unsat",
@@ -549,7 +558,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&combined_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &combined_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             let mut constraints = Vec::with_capacity(ensure_clauses.len() + 1);
             constraints.push(atom.requires.clone());
             constraints.extend(ensure_clauses.clone());
@@ -600,7 +615,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 continue;
             }
             implication_checks += 1;
-            if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+            if check_with_deadline(
+                &local_solver,
+                &ctx,
+                &vc.tracked_literals.borrow(),
+                timeout_ms,
+            ) == SatResult::Unsat
+            {
                 diagnostics.push(format!(
                     "ensures clause {} implies clause {} under requires",
                     left_index + 1,
@@ -1256,7 +1277,9 @@ fn check_standalone_refinements(
                 refined.span.clone(),
             )
         })?;
-        if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+            == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "refinement_unsat",
@@ -1799,7 +1822,7 @@ atom passthrough_clean(x: i64) -> i64
         solver.assert(&(&a * &b)._eq(&Int::from_i64(&ctx, 2_305_843_009_213_693_951)));
 
         assert_eq!(
-            check_with_deadline(&solver, &ctx, 1),
+            check_with_deadline(&solver, &ctx, &[], 1),
             SatResult::Unknown,
             "hard nonlinear check should be interrupted"
         );
@@ -1807,7 +1830,7 @@ atom passthrough_clean(x: i64) -> i64
         let recovery_solver = Solver::new(&ctx);
         recovery_solver.assert(&Int::from_i64(&ctx, 0)._eq(&Int::from_i64(&ctx, 1)));
         assert_eq!(
-            check_with_deadline(&recovery_solver, &ctx, 1000),
+            check_with_deadline(&recovery_solver, &ctx, &[], 1000),
             SatResult::Unsat,
             "the context should remain usable after an interrupt"
         );
