@@ -76,3 +76,11 @@ false-miss (spurious re-verification across directories), not a false-hit,
 so it does not weaken soundness; but it is a cache-efficiency and
 reproducibility smell worth a follow-up issue. The golden regeneration in
 this PR therefore replicates each test's exact invocation cwd.
+
+Issue #1552 confirmed the cause: `std/prelude` is module-wide hash input, but
+a development binary has no adjacent `std/`, so `resolve_path` previously
+found the prelude only when the invocation cwd contained `std/`. The resolver
+now adds a final `std/`-only fallback to the compile-time workspace `std/`
+after `MUMEI_STD_PATH`, preserving existing precedence while making prelude
+loading and proof hashes cwd-independent. Policy 52 forces cached verdicts and
+hashes from invocations that previously omitted the prelude to be re-derived.

@@ -106,6 +106,9 @@ use std::path::Path;
 /// encoding only); clauses that were unverifiable as `Unknown function` may
 /// now verify or fail.
 /// Version 51 fails closed when a body obligation (loop invariant, termination, bounds) check returns unknown, instead of treating it as proven.
+/// Version 52 adds the compile-time workspace `std/` as a final import fallback
+/// (#1552), making prelude loading cwd-independent and changing hashes/verdicts
+/// for invocations that previously did not load the prelude.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -113,7 +116,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 51;
+pub const VERIFIER_POLICY_VERSION: u32 = 52;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3398,7 +3401,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c846e223fa517a101e4a4a12becb2d6398b5a05595b1ee0e053c70bf1a998253"
+            "ae5ef0dc31b758e8bd5c0ce1d3c4a14afd321416356f5cfc125b1ac8ac8a27e9"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3411,7 +3414,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_51() {
+    fn effect_free_proof_hash_matches_policy_version_52() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3420,7 +3423,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "4d565b57a2d81eae4c7f30ed88eb4a32da8fb9177d8ee95816a029d4b598fa34"
+            "4e956bb7e652c9539d969ccb846d2856eb6af92da4eadfbdd87d4165b561cb72"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
