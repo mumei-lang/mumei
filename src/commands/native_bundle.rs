@@ -955,22 +955,31 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     };
     layers.push(("source", source_status));
 
-    let llvm_status = match recheck_llvm(&bundle, &source, &manifest.expected_build_id) {
-        Ok(LlvmRecheck::Rechecked(_))
-        | Ok(LlvmRecheck::ModuleRechecked(..))
-        | Ok(LlvmRecheck::MultifileRechecked(..)) => LayerStatus::Passed,
-        Ok(LlvmRecheck::Different) => LayerStatus::Failed,
-        Ok(LlvmRecheck::Inconclusive) => LayerStatus::Inconclusive,
+    // The LLVM and artifact layers share one once-read snapshot: loading
+    // twice would reopen the mid-command substitution residue this
+    // composition exists to close.
+    let llvm_loaded = recheck_llvm_loaded(&bundle, &source, &manifest.expected_build_id);
+    let llvm_status = match &llvm_loaded {
+        Ok((LlvmRecheck::Rechecked(_), _, _))
+        | Ok((LlvmRecheck::ModuleRechecked(..), _, _))
+        | Ok((LlvmRecheck::MultifileRechecked(..), _, _)) => LayerStatus::Passed,
+        Ok((LlvmRecheck::Different, _, _)) => LayerStatus::Failed,
+        Ok((LlvmRecheck::Inconclusive, _, _)) => LayerStatus::Inconclusive,
         Err(_) => LayerStatus::Failed,
     };
     layers.push(("llvm", llvm_status));
 
-    let artifact_status = match recheck_artifact(&bundle, &source, &manifest.expected_build_id) {
-        Ok(recheck) => match recheck.result {
-            ArtifactRecheck::Rechecked => LayerStatus::Passed,
-            ArtifactRecheck::Different => LayerStatus::Failed,
-            ArtifactRecheck::Inconclusive => LayerStatus::Inconclusive,
-        },
+    let artifact_status = match llvm_loaded {
+        Ok((result, loaded, family)) => {
+            match recheck_artifact_loaded(&bundle, result, loaded, family) {
+                Ok(recheck) => match recheck.result {
+                    ArtifactRecheck::Rechecked => LayerStatus::Passed,
+                    ArtifactRecheck::Different => LayerStatus::Failed,
+                    ArtifactRecheck::Inconclusive => LayerStatus::Inconclusive,
+                },
+                Err(_) => LayerStatus::Failed,
+            }
+        }
         Err(_) => LayerStatus::Failed,
     };
     layers.push(("artifact", artifact_status));
@@ -7635,6 +7644,19 @@ fn recheck_artifact(
     // or any component here would let a mid-command swap substitute a
     // self-consistent foreign IR/object/executable set.
     let (result, loaded, family) = recheck_llvm_loaded(bundle, source, expected_id)?;
+    recheck_artifact_loaded(bundle, result, loaded, family)
+}
+
+/// The artifact comparison over an already-loaded bundle snapshot: callers
+/// composing several layers (the verification manifest command) load once
+/// and thread the same snapshot through, so no layer can attest a different
+/// set of bytes than its neighbour.
+fn recheck_artifact_loaded(
+    bundle: &Path,
+    result: LlvmRecheck,
+    loaded: LoadedBundle,
+    family: RecordFamily,
+) -> Result<ArtifactRecheckResult, BundleError> {
     match result {
         LlvmRecheck::Rechecked(_)
         | LlvmRecheck::ModuleRechecked(..)

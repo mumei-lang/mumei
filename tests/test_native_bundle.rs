@@ -9251,3 +9251,30 @@ fn verify_bundle_key_rotation_flow() {
     assert_eq!(verdict_b, "accepted");
     assert_eq!(signature_b, "passed");
 }
+
+#[test]
+fn verify_bundle_rejects_a_substituted_object_component() {
+    // The artifact layer must compare the same snapshot the LLVM layer
+    // verified: a bundle whose pinned object file is replaced after the
+    // build is rejected, not accepted.
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (_source, bundle, id) = build(&work);
+    let object_path = bundle.join(BundleFile::Object.file_name());
+    let mut corrupted = fs::read(&object_path).unwrap();
+    let len = corrupted.len();
+    corrupted[len / 2] ^= 0xff;
+    fs::write(&object_path, corrupted).unwrap();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+}
