@@ -25,6 +25,18 @@ independently written bitwise AND (test), plus the property that no register
 is written. cmp does not materialize CF/OF/SF/ZF in this flag model, so those
 bits are excluded rather than proved.
 
+The flag-consumption side is proved end to end through setcc chains:
+`cmpq`/`cmpl`/`testq`/`testl` followed by `set<cc> %al` for the twelve
+signed/unsigned/zero/sign condition suffixes (cmp) and the zero/sign
+suffixes (test). The independent reference derives each condition from the
+architectural flags — difference sign bit, subtraction overflow and unsigned
+borrow — while the lifter shortcuts signed comparisons straight to `bvslt`/
+`bvult`, so agreement is a genuine two's-complement theorem. The byte-write
+semantics (`%al` preserves the upper 56 bits of `%rax`) are part of the
+proved reference. jcc conditional branches share the same
+`condition_for_flags` formulation and stay excluded — path-sensitive proof
+infrastructure is future work.
+
 For the logical forms the proved items are the destination result and the
 result-valued flag state; x86 clears CF/OF for logical forms but the lifter
 does not model flag clearing, so those bits are excluded rather than proved.

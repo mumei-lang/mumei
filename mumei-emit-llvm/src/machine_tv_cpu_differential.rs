@@ -1425,6 +1425,245 @@ flag_only_form_tests!(
     ),
 );
 
+/// Independent x86-spec condition reference for a `cmp` of width `width`:
+/// computes ZF/SF/OF/CF from the operands exactly as the architecture
+/// specifies — the difference's sign bit, the subtraction overflow and the
+/// unsigned borrow — then derives the condition from those flags. The
+/// lifter instead shortcuts `l`/`g` directly to `bvslt`/`bvult` families, so
+/// agreement is a genuine two's-complement theorem, not a tautology.
+fn cmp_condition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Bool<'ctx> {
+    let difference = left.bvsub(right);
+    let one = BV::from_u64(context, 1, 1);
+    let sign_of = |value: &BV<'ctx>| value.extract(width - 1, width - 1)._eq(&one);
+    let zero = left._eq(right);
+    let sign = sign_of(&difference);
+    let overflow = Bool::and(
+        context,
+        &[
+            &sign_of(left)._eq(&sign_of(right)).not(),
+            &sign_of(&difference)._eq(&sign_of(left)).not(),
+        ],
+    );
+    let carry = left.bvult(right);
+    let signed_less = sign._eq(&overflow).not();
+    match suffix {
+        "e" => zero,
+        "ne" => zero.not(),
+        "s" => sign,
+        "ns" => sign.not(),
+        "l" => signed_less,
+        "ge" => signed_less.not(),
+        "le" => Bool::or(context, &[&signed_less, &zero]),
+        "g" => Bool::and(context, &[&signed_less.not(), &zero.not()]),
+        "b" => carry.clone(),
+        "ae" => carry.not(),
+        "be" => Bool::or(context, &[&carry, &zero]),
+        "a" => Bool::and(context, &[&carry.not(), &zero.not()]),
+        other => panic!("unsupported condition suffix in reference: {other}"),
+    }
+}
+
+/// Independent x86-spec condition reference for a `test` of width `width`:
+/// the value is the bitwise AND, CF/OF are architecturally cleared, so only
+/// the zero/sign conditions are meaningful here.
+fn test_condition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Bool<'ctx> {
+    let value = left.bvand(right);
+    let zero = value._eq(&BV::from_u64(context, 0, width));
+    let sign = value
+        .extract(width - 1, width - 1)
+        ._eq(&BV::from_u64(context, 1, 1));
+    match suffix {
+        "e" => zero,
+        "ne" => zero.not(),
+        "s" => sign,
+        "ns" => sign.not(),
+        other => panic!("unsupported condition suffix in reference: {other}"),
+    }
+}
+
+/// Prove one cmp/test → setcc chain end to end: the byte written into `%al`
+/// is exactly the independent reference condition (upper bits of `%rax`
+/// preserved), quantified over all inputs. `assembly_pair` is the two
+/// instructions, e.g. `["cmpq %rsi, %rdi", "setl %al"]`.
+fn prove_setcc_chain(assembly_pair: [&str; 2], width: u32, is_cmp: bool, context: &Context) {
+    let suffix = assembly_pair[1]
+        .strip_prefix("set")
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("setcc mnemonic");
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(&assembly_pair);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("setcc chain forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("setcc chain reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    let left = initial[7].extract(width - 1, 0);
+    let right = initial[6].extract(width - 1, 0);
+    let condition = if is_cmp {
+        cmp_condition_reference(context, &left, &right, width, suffix)
+    } else {
+        test_condition_reference(context, &left, &right, width, suffix)
+    };
+    // `%al` is a byte write: upper 56 bits of `%rax` are preserved.
+    let byte = condition.ite(&BV::from_u64(context, 1, 8), &BV::from_u64(context, 0, 8));
+    let expected = initial[0].extract(63, 8).concat(&byte);
+    assert_proved_equal(context, &state.registers[0], &expected, "setcc byte write");
+}
+
+macro_rules! setcc_chain_tests {
+    ($(($name:ident, $pair:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the flag-consumption chain;
+            /// scope and exclusion discipline match the producer proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_setcc_chain($pair, $width, $cmp, &context);
+            }
+        )*
+    };
+}
+
+setcc_chain_tests!(
+    (
+        cmpq_sete_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "sete %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setne_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setne %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_sets_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "sets %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setns_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setns %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setl_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setl %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setge_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setge %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setle_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setle %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setg_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setg %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setb_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setb %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setae_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setae %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setbe_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setbe %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_seta_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "seta %al"],
+        64,
+        true
+    ),
+    (
+        cmpl_setl_chain_matches_independent_reference_semantics,
+        ["cmpl %esi, %edi", "setl %al"],
+        32,
+        true
+    ),
+    (
+        cmpl_setle_chain_matches_independent_reference_semantics,
+        ["cmpl %esi, %edi", "setle %al"],
+        32,
+        true
+    ),
+    (
+        testq_sete_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "sete %al"],
+        64,
+        false
+    ),
+    (
+        testq_setne_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "setne %al"],
+        64,
+        false
+    ),
+    (
+        testq_sets_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "sets %al"],
+        64,
+        false
+    ),
+    (
+        testq_setns_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "setns %al"],
+        64,
+        false
+    ),
+    (
+        testl_sete_chain_matches_independent_reference_semantics,
+        ["testl %esi, %edi", "sete %al"],
+        32,
+        false
+    ),
+);
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
