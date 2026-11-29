@@ -49,7 +49,7 @@ pub use cache::{
     collect_written_callees_from_body, compute_atom_hash, compute_contract_hash,
     compute_dependency_hashes, compute_proof_hash, compute_proof_hash_with_flags,
     invalidate_dependents, load_build_cache, load_verification_cache, migrate_old_cache,
-    save_build_cache, save_verification_cache, VerificationCacheEntry,
+    save_build_cache, save_verification_cache, VerificationCacheEntry, VERIFIER_POLICY_VERSION,
 };
 pub use dependencies::{
     resolve_manifest_dependencies, resolve_manifest_dependencies_with_full_options,

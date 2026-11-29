@@ -449,6 +449,20 @@ pub(crate) fn nlsat_first_unknown_message(solver: &Solver, phase: &str) -> Strin
     }
 }
 
+pub(crate) fn append_unknown_fallback_note(
+    message: String,
+    retry_result: Option<SatResult>,
+) -> String {
+    if retry_result == Some(SatResult::Unknown) {
+        format!(
+            "{}; bounded smt tactic retry also returned unknown.",
+            message.trim_end_matches('.')
+        )
+    } else {
+        message
+    }
+}
+
 enum ClauseLoweringOutcome<'a> {
     Trivial,
     Skipped,
@@ -1736,6 +1750,7 @@ fn verify_inner_impl(
         inferred_invariants: Some(&inferred_invariants_cell),
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
@@ -2028,7 +2043,7 @@ fn verify_inner_impl(
         };
         let track_label = format!("track_quantifier_{}", q_index);
         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-        solver.assert_and_track(&quantifier_expr, &track_bool);
+        vc.assert_and_track(&solver, &quantifier_expr, &track_bool);
         profile_solver_assertion(
             &vc,
             &track_label,
@@ -2081,7 +2096,7 @@ fn verify_inner_impl(
                             q_index, arr_name, access_index
                         );
                         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-                        solver.assert_and_track(&len_forall, &track_bool);
+                        vc.assert_and_track(&solver, &len_forall, &track_bool);
                         profile_solver_assertion(
                             &vc,
                             &track_label,
@@ -2452,7 +2467,7 @@ fn verify_inner_impl(
                 ClauseLoweringOutcome::Lowered(req_bool) => {
                     let track_requires_name = format!("track_requires_{req_idx}");
                     let track_requires = Bool::new_const(&ctx, track_requires_name.as_str());
-                    solver.assert_and_track(&req_bool, &track_requires);
+                    vc.assert_and_track(&solver, &req_bool, &track_requires);
                     profile_solver_assertion(&vc, "requires", Some(atom.span.to_string()));
                 }
             }
@@ -2851,7 +2866,23 @@ fn verify_inner_impl(
                     )?;
                     solver.push();
                     solver.assert(&ens_bool.not());
-                    let ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let assertions = solver.get_assertions();
+                    let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let mut ensures_retry_result = None;
+                    if ensures_check == SatResult::Unknown {
+                        let tracked_literals = vc.tracked_literals.borrow();
+                        let retry_result =
+                            crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+                                &ctx,
+                                &assertions,
+                                &tracked_literals,
+                                effective_timeout,
+                            );
+                        ensures_retry_result = Some(retry_result);
+                        if retry_result == SatResult::Unsat {
+                            ensures_check = SatResult::Unsat;
+                        }
+                    }
                     let mut spurious_candidate_help = None;
                     let mut counterexample_provenance = None;
                     let (
@@ -3336,6 +3367,7 @@ fn verify_inner_impl(
                         } else {
                             "Z3 returned unknown while checking the postcondition.".to_string()
                         };
+                        let message = append_unknown_fallback_note(message, ensures_retry_result);
                         let mut err = MumeiError::verification_at(message, atom.span.clone())
                             .with_verdict(VerdictKind::Inconclusive);
                         if let Some(help) = property_based_help {
@@ -3450,7 +3482,22 @@ fn verify_inner_impl(
 
     let z3_check_start = std::time::Instant::now();
     let profiler_final_check_start = profiler_checkpoint(&vc);
-    let final_check = crate::verification::phase_artifacts::check(&solver);
+    let assertions = solver.get_assertions();
+    let mut final_check = crate::verification::phase_artifacts::check(&solver);
+    let mut final_retry_result = None;
+    if final_check == SatResult::Unknown {
+        let tracked_literals = vc.tracked_literals.borrow();
+        let retry_result = crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+            &ctx,
+            &assertions,
+            &tracked_literals,
+            effective_timeout,
+        );
+        final_retry_result = Some(retry_result);
+        if retry_result == SatResult::Sat {
+            final_check = SatResult::Sat;
+        }
+    }
     profile_solver_check(&vc, profiler_final_check_start);
     context_reachability = match final_check {
         SatResult::Sat => ContextReachability::Reachable,
@@ -3569,6 +3616,7 @@ fn verify_inner_impl(
         } else {
             "Z3 returned unknown during the final consistency check.".to_string()
         };
+        let message = append_unknown_fallback_note(message, final_retry_result);
         let mut err = MumeiError::verification_at(message, atom.span.clone())
             .with_verdict(VerdictKind::Inconclusive);
         if let Some(help) = property_based_help {

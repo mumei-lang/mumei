@@ -133,6 +133,7 @@ pub(crate) struct VCtx<'a> {
     >,
     pub(crate) cover_obligations: Option<std::cell::RefCell<Vec<Bool<'a>>>>,
     pub(crate) spec_domain_obligations: std::cell::RefCell<Vec<Vec<Bool<'a>>>>,
+    pub(crate) tracked_literals: std::cell::RefCell<Vec<Bool<'a>>>,
     /// EffectCtx for tracking allowed vs used effects during body evaluation.
     pub(crate) effect_ctx: Option<&'a std::cell::RefCell<EffectCtx>>,
     /// Per-atom constraint budget: tracks the number of solver.assert() calls.
@@ -295,6 +296,18 @@ pub(crate) struct VCtx<'a> {
 }
 
 impl<'a> VCtx<'a> {
+    /// Every tracked assertion must go through this method so unknown-fallback
+    /// retries can re-assume its label.
+    pub(crate) fn assert_and_track(
+        &self,
+        solver: &Solver<'a>,
+        formula: &Bool<'a>,
+        label: &Bool<'a>,
+    ) {
+        solver.assert_and_track(formula, label);
+        self.tracked_literals.borrow_mut().push(label.clone());
+    }
+
     pub(crate) fn begin_spec_domain_clause(&self) {
         self.spec_domain_obligations.borrow_mut().push(Vec::new());
     }

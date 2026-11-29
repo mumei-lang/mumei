@@ -994,6 +994,8 @@ mod tests {
             ("check_i64_overflow", "Solver and proof"),
             ("enable_spurious_detection", "Diagnostics"),
             ("disable_spurious_detection", "Diagnostics"),
+            ("enable_execution_log", "Output"),
+            ("disable_execution_log", "Output"),
             ("enable_vacuity_check", "Diagnostics"),
             ("detect_loops", "Diagnostics"),
             ("suggest_cegis", "Diagnostics"),
