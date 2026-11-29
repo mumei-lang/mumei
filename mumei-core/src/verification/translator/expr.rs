@@ -4642,7 +4642,12 @@ pub(crate) fn expr_to_z3<'a>(
                         return Ok(result);
                     }
 
-                    let function_index = vc.fold_functions.borrow().len();
+                    static FOLD_FN_COUNTER: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    // Z3 hash-conses declarations by name and signature, so unique names prevent
+                    // one VCtx from rebinding another's recursive definition.
+                    let function_index =
+                        FOLD_FN_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let function_name = format!("__mumei_sum_{function_index}");
                     let int_sort = Sort::int(ctx);
                     let function = z3::RecFuncDecl::new(

@@ -116,6 +116,35 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
 }
 
 #[test]
+fn bounded_fold_definitions_are_distinct_across_vcs_sharing_a_context() {
+    let ctx = Context::new(&Config::new());
+    let module_env = ModuleEnv::new();
+    let first_vc = test_subsumption_vc(&ctx, &module_env);
+    let first_sum = expr_to_z3(
+        &first_vc,
+        &crate::parser::parse_expression("sum(k, 0, 1, 1)"),
+        &mut HashMap::new(),
+        None,
+    )
+    .unwrap()
+    .as_int()
+    .expect("sum lowers to Int");
+    let solver = Solver::new(&ctx);
+    solver.assert(&first_sum._eq(&Int::from_i64(&ctx, 1)).not());
+
+    let second_vc = test_subsumption_vc(&ctx, &module_env);
+    let _second_sum = expr_to_z3(
+        &second_vc,
+        &crate::parser::parse_expression("sum(k, 0, 1, 0)"),
+        &mut HashMap::new(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(solver.check(), SatResult::Unsat);
+}
+
+#[test]
 fn refined_operand_width_precedes_instantiated_parameter_type() {
     let ctx = Context::new(&z3::Config::new());
     let mut module_env = ModuleEnv::new();
