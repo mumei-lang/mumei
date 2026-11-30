@@ -483,6 +483,13 @@ fn check_while_invariant<'a>(
         *vc.call_result_lens.borrow_mut() = call_result_lens_snapshot.clone();
     };
     let mut loop_shared_markers = std::collections::HashMap::new();
+    // Invariant trials evaluate candidates speculatively: an obligation
+    // failure recorded under assert-then-assume continuation means the
+    // candidate is not verified under exact semantics, so the trial must
+    // fail rather than adopt the candidate on assumed facts. The restore
+    // closure truncates the recorder either way, so nothing leaks.
+    let recorder_len_at_trial_start = vc.body_obligation_failures.borrow().len();
+    vc.suppress_obligation_assume.set(true);
     let result = (|| -> MumeiResult<bool> {
         let inv =
             with_array_shared_markers_restored(env, |env| expr_to_z3(vc, invariant, env, None))?
@@ -513,6 +520,9 @@ fn check_while_invariant<'a>(
                 solver.assert(&inv_h);
                 solver.assert(&c_h);
                 stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                if vc.body_obligation_failures.borrow().len() > recorder_len_at_trial_start {
+                    return Ok(SatResult::Sat);
+                }
                 loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                 let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
                     expr_to_z3(vc, invariant, env, None)
@@ -527,6 +537,7 @@ fn check_while_invariant<'a>(
         })()?;
         Ok(step == SatResult::Unsat)
     })();
+    vc.suppress_obligation_assume.set(false);
     restore();
     *env = env_snapshot;
     env.extend(loop_shared_markers);
@@ -2648,22 +2659,26 @@ pub(crate) fn stmt_to_z3<'a>(
                     array, array
                 );
                 let check = super::context::check_body_obligation(vc, solver, &message);
+                solver.pop(1);
                 match check {
                     Ok(SatResult::Sat) => {
-                        solver.pop(1);
-                        return Err(MumeiError::verification(message)
-                            .with_help(
-                                "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
-                            )
-                            .with_verdict(crate::verification::VerdictKind::Rejected));
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &safe,
+                            MumeiError::verification(message)
+                                .with_help(
+                                    "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                                )
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
                     }
-                    Ok(SatResult::Unsat) => solver.pop(1),
+                    Ok(SatResult::Unsat) => {}
                     Ok(SatResult::Unknown) => {
                         unreachable!("unknown body obligations return an inconclusive error")
                     }
                     Err(error) => {
-                        solver.pop(1);
-                        return Err(error);
+                        super::context::record_body_obligation_failure(vc, solver, &safe, error);
                     }
                 }
             }
@@ -2922,7 +2937,16 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.push();
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
+                    // The inductive-step re-translation is a hypothetical
+                    // sub-verification context: obligation failures inside
+                    // it belong to the loop check itself, not to the main
+                    // translation pass, so they must not duplicate into the
+                    // recorder.
+                    let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
                     stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                    vc.body_obligation_failures
+                        .borrow_mut()
+                        .truncate(recorder_len_before_step);
                     loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                     let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
                         expr_to_z3(vc, &effective_invariant, env, None)
@@ -3015,7 +3039,12 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.push();
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
+                    // Same isolation for the termination-step re-translation.
+                    let recorder_len_before_term = vc.body_obligation_failures.borrow().len();
                     stmt_to_z3(vc, body, &mut term_env, Some(solver))?;
+                    vc.body_obligation_failures
+                        .borrow_mut()
+                        .truncate(recorder_len_before_term);
                     loop_shared_markers.extend(collect_array_shared_markers(&term_env));
                     let v_after =
                         as_int_like(&with_array_shared_markers_restored(&mut term_env, |env| {

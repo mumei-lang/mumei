@@ -63,6 +63,9 @@ pub(crate) fn record_body_obligation_failure(
     err: MumeiError,
 ) {
     vc.body_obligation_failures.borrow_mut().push(err);
+    if vc.suppress_obligation_assume.get() {
+        return;
+    }
     // The obligation was checked under the current branch path
     // conditions, which are not asserted on the persistent solver.
     // Assume it only where it was checked — `path_cond -> goal` — so the
@@ -213,6 +216,12 @@ pub(crate) struct VCtx<'a> {
     /// first recorded failure exactly where the aborting error used to
     /// surface, so atom verdicts are unchanged.
     pub(crate) body_obligation_failures: std::cell::RefCell<Vec<MumeiError>>,
+    /// When set (speculative invariant-trial evaluation), obligation
+    /// failures are still recorded — so the trial can reject the candidate —
+    /// but the goal is NOT assumed on the solver. Trial contexts havoc
+    /// variables, so a leaked assumption could constrain the main proof
+    /// with facts about speculative states.
+    pub(crate) suppress_obligation_assume: std::cell::Cell<bool>,
     pub(crate) held_resources: std::cell::RefCell<std::collections::HashMap<String, usize>>,
     pub(crate) acquire_counter: std::cell::RefCell<usize>,
     /// Monotonic per-context ID used to namespace loop snapshots during

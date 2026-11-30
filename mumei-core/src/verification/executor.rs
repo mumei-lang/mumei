@@ -1760,6 +1760,7 @@ fn verify_inner_impl(
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+        suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
         acquire_counter: std::cell::RefCell::new(0),
         loop_counter: std::cell::RefCell::new(0),
@@ -3575,6 +3576,27 @@ fn verify_inner_impl(
     if !recorded_before_consistency.is_empty() {
         let first = recorded_before_consistency.remove(0);
         drop(recorded_before_consistency);
+        let reason = format!("{}", first);
+        save_visualizer_report(
+            output_dir,
+            "failed",
+            &atom.name,
+            "N/A",
+            "N/A",
+            &reason,
+            None,
+            "body_obligation",
+            None,
+            Some(&atom.span),
+            None,
+            None,
+            None,
+            Some(&diagnostics),
+            Some(&ensures_outcome_summary(
+                context_reachability,
+                &ensures_outcomes,
+            )),
+        );
         return Err(first);
     }
     drop(recorded_before_consistency);
