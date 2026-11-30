@@ -9160,7 +9160,7 @@ fn write_verify_bundle_manifest(work: &Path, id: &str, fields: &str) -> std::pat
 fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
     let root = tempfile::tempdir().unwrap();
     let work = subdir(root.path(), "work");
-    let (_source, _bundle, id) = build(&work);
+    let (source, bundle, id) = build(&work);
     let manifest = work.join("verify.json");
     fs::write(
         &manifest,
@@ -9169,6 +9169,7 @@ fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
         ),
     )
     .unwrap();
+    let manifest_bytes = fs::read(&manifest).unwrap();
     let output = verify_bundle_cli(&manifest);
     assert_success(&output);
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -9189,6 +9190,23 @@ fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
     assert_eq!(status("artifact"), "passed");
     assert_eq!(status("evidence"), "not_checked");
     assert_eq!(status("signature"), "not_checked");
+    assert_eq!(
+        descriptor["inputs"]["manifest_sha256"],
+        native_bundle::sha256(&manifest_bytes)
+    );
+    assert_eq!(descriptor["inputs"]["record_sha256"], id);
+    for file in BundleFile::ALL {
+        assert_eq!(
+            descriptor["inputs"]["components"][file.file_name()],
+            native_bundle::sha256(&fs::read(bundle.join(file.file_name())).unwrap())
+        );
+    }
+    assert_eq!(
+        descriptor["inputs"]["source_sha256"],
+        native_bundle::sha256(&fs::read(source).unwrap())
+    );
+    assert!(descriptor["inputs"].get("evidence_sha256").is_none());
+    assert!(descriptor["inputs"].get("signature").is_none());
     let not_performed: Vec<&str> = descriptor["checks_not_performed"]
         .as_array()
         .unwrap()
@@ -9212,11 +9230,17 @@ fn verify_bundle_evidence_tracks_the_llvm_snapshot() {
     let work = subdir(root.path(), "matching");
     let (source, bundle, id) = build(&work);
     let evidence = save_evidence(&work, &source, &bundle, &id);
-    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let evidence_digest = native_bundle::sha256(&fs::read(&evidence).unwrap());
+    let manifest = write_verify_bundle_manifest(
+        &work,
+        &id,
+        &format!(r#", "evidence": "evidence.json", "evidence_sha256": "{evidence_digest}""#),
+    );
     let output = verify_bundle_cli(&manifest);
     assert_success(&output);
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(descriptor["inputs"]["evidence_sha256"], evidence_digest);
     assert_eq!(
         verify_bundle_layer_status(&descriptor, "evidence"),
         "passed"
@@ -9349,6 +9373,10 @@ fn verify_bundle_reports_invalid_and_missing_evidence_in_its_descriptor() {
             verify_bundle_layer_status(&descriptor, "evidence"),
             "failed"
         );
+        if contents.is_none() {
+            assert!(descriptor["inputs"].get("evidence_sha256").is_some());
+            assert!(descriptor["inputs"]["evidence_sha256"].is_null());
+        }
     }
 }
 
@@ -9379,6 +9407,14 @@ fn verify_bundle_signature_binds_the_default_evidence_subject() {
     assert_eq!(
         verify_bundle_layer_status(&descriptor, "signature"),
         "passed"
+    );
+    assert_eq!(
+        descriptor["inputs"]["signature"]["envelope_sha256"],
+        native_bundle::sha256(&fs::read(&envelope).unwrap())
+    );
+    assert_eq!(
+        descriptor["inputs"]["signature"]["subject_sha256"],
+        native_bundle::sha256(&fs::read(&evidence).unwrap())
     );
 
     let explicit_fields = format!(
@@ -9460,6 +9496,14 @@ fn verify_bundle_rejects_a_tampered_source() {
         .unwrap();
     assert_eq!(source_layer["status"], "failed");
     assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "failed");
+
+    fs::remove_file(work.join("source.mm")).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for field in ["record_sha256", "components", "source_sha256"] {
+        assert!(descriptor["inputs"][field].is_null(), "{field}");
+    }
 }
 
 #[test]
@@ -9796,6 +9840,21 @@ fn verify_bundle_accepts_the_full_registry_revocation_chain() {
         assert!(!not_performed.contains(&removed), "{removed} still listed");
     }
     assert!(not_performed.contains(&"clock_authenticity"));
+    let signature_inputs = &descriptor["inputs"]["signature"];
+    for (field, path) in [
+        ("envelope_sha256", "descriptor.sig.json"),
+        ("subject_sha256", "descriptor.json"),
+        ("key_registry_sha256", "registry.json"),
+        ("registry_signature_sha256", "registry.sig.json"),
+        ("revocation_list_sha256", "revocation.json"),
+        ("revocation_signature_sha256", "revocation.sig.json"),
+    ] {
+        assert_eq!(
+            signature_inputs[field],
+            native_bundle::sha256(&fs::read(fixture.work.join(path)).unwrap()),
+            "{field}"
+        );
+    }
 }
 
 #[test]
@@ -9872,6 +9931,11 @@ fn verify_bundle_enforces_manifest_digest_pins() {
                 },
                 "{pin}: {layer}"
             );
+        }
+        if pin == "evidence_sha256" {
+            assert!(descriptor["inputs"]["evidence_sha256"].is_null());
+        } else {
+            assert!(descriptor["inputs"]["signature"][pin].is_null(), "{pin}");
         }
     }
 
@@ -10071,6 +10135,7 @@ fn verify_bundle_rejects_a_substituted_object_component() {
     let len = corrupted.len();
     corrupted[len / 2] ^= 0xff;
     fs::write(&object_path, corrupted).unwrap();
+    let corrupted = fs::read(&object_path).unwrap();
     let manifest = work.join("verify.json");
     fs::write(
         &manifest,
@@ -10083,4 +10148,9 @@ fn verify_bundle_rejects_a_substituted_object_component() {
     assert!(!output.status.success());
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(descriptor["inputs"]["record_sha256"], id);
+    assert_eq!(
+        descriptor["inputs"]["components"][BundleFile::Object.file_name()],
+        native_bundle::sha256(&corrupted)
+    );
 }

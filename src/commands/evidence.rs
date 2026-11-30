@@ -1083,6 +1083,35 @@ pub(super) struct SignatureInputBytes {
     revocation_signature: Option<Result<Vec<u8>, &'static str>>,
 }
 
+pub(super) struct SignatureInputDigests {
+    pub(super) envelope: Option<Option<String>>,
+    pub(super) key_registry: Option<Option<String>>,
+    pub(super) registry_signature: Option<Option<String>>,
+    pub(super) revocation_list: Option<Option<String>>,
+    pub(super) revocation_signature: Option<Option<String>>,
+}
+
+impl SignatureInputBytes {
+    pub(super) fn digests(&self) -> SignatureInputDigests {
+        fn digest(input: &Option<Result<Vec<u8>, &'static str>>) -> Option<Option<String>> {
+            input.as_ref().map(|result| {
+                result
+                    .as_ref()
+                    .ok()
+                    .map(|bytes| native_bundle::sha256(bytes))
+            })
+        }
+
+        SignatureInputDigests {
+            envelope: digest(&self.envelope),
+            key_registry: digest(&self.key_registry),
+            registry_signature: digest(&self.registry_signature),
+            revocation_list: digest(&self.revocation_list),
+            revocation_signature: digest(&self.revocation_signature),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SignatureInputPins<'a> {
     pub(super) envelope: Option<&'a str>,

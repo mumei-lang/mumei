@@ -97,6 +97,11 @@ and the envelope is fresh. `clock_authenticity` always remains in
 establish the host clock's truth — `reference_time` is a declared consumer
 input, not a attested time source.
 
+The JSON result also has an additive `inputs` object containing observed
+digests of the manifest, bundle snapshot, and declared evidence and signature
+inputs. These digests describe the bytes read; the result descriptor itself
+is unsigned.
+
 ## What rotation does not give you
 
 - **Historical execution ordering.** Revocation is forward-looking: an
