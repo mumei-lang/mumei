@@ -2062,8 +2062,24 @@ fn bv_binary_op<'a>(
                 let result = crate::verification::phase_artifacts::check(solver);
                 solver.pop(1);
                 match result {
-                    SatResult::Sat => return Err(out_of_range_shift_error()),
-                    SatResult::Unknown => return Err(undecided_shift_error()),
+                    SatResult::Sat => {
+                        let goal = bv_shift_out_of_range(ctx, &rb).not();
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &goal,
+                            out_of_range_shift_error(),
+                        );
+                    }
+                    SatResult::Unknown => {
+                        let goal = bv_shift_out_of_range(ctx, &rb).not();
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &goal,
+                            undecided_shift_error(),
+                        );
+                    }
                     SatResult::Unsat => {}
                 }
             }
