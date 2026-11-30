@@ -2821,35 +2821,55 @@ pub(crate) fn stmt_to_z3<'a>(
                         }
                     }
                     let candidates = generate_candidates(cond, body, &modified_btree, &init_prefix);
-                    for candidate in &candidates {
-                        let combined = if inferred_adopted.is_empty() {
-                            candidate.clone()
-                        } else {
-                            inferred_adopted.iter().cloned().fold(
-                                candidate.clone(),
-                                |acc, adopted| {
-                                    Expr::BinaryOp(
-                                        Box::new(adopted),
-                                        crate::parser::Op::And,
-                                        Box::new(acc),
-                                    )
-                                },
-                            )
-                        };
-                        if matches!(
-                            check_while_invariant(
-                                vc,
-                                &combined,
-                                cond,
-                                body,
-                                env,
-                                solver,
-                                &modified_btree,
-                            ),
-                            Ok(true)
-                        ) {
-                            inferred_adopted.push(candidate.clone());
+                    // Fixpoint retry: a candidate can depend on another
+                    // candidate being adopted first (e.g. an upper bound
+                    // whose induction step needs the lower bound). Rejected
+                    // candidates are retried in later passes once more
+                    // conjuncts are adopted. Soundness is unaffected: each
+                    // adoption still requires check_while_invariant on the
+                    // full conjunction, which verifies the combined
+                    // invariant as a whole.
+                    let mut remaining: Vec<Expr> = candidates.clone();
+                    loop {
+                        let mut progress = false;
+                        let mut still_remaining = Vec::new();
+                        for candidate in remaining {
+                            let combined = if inferred_adopted.is_empty() {
+                                candidate.clone()
+                            } else {
+                                inferred_adopted.iter().cloned().fold(
+                                    candidate.clone(),
+                                    |acc, adopted| {
+                                        Expr::BinaryOp(
+                                            Box::new(adopted),
+                                            crate::parser::Op::And,
+                                            Box::new(acc),
+                                        )
+                                    },
+                                )
+                            };
+                            if matches!(
+                                check_while_invariant(
+                                    vc,
+                                    &combined,
+                                    cond,
+                                    body,
+                                    env,
+                                    solver,
+                                    &modified_btree,
+                                ),
+                                Ok(true)
+                            ) {
+                                inferred_adopted.push(candidate);
+                                progress = true;
+                            } else {
+                                still_remaining.push(candidate);
+                            }
                         }
+                        if !progress || still_remaining.is_empty() {
+                            break;
+                        }
+                        remaining = still_remaining;
                     }
                     if inferred_adopted.is_empty() {
                         return Err(MumeiError::verification(format!(

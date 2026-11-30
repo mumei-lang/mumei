@@ -184,3 +184,31 @@ fn reserved_inference_snapshot_name_is_rejected() {
         combined.contains("identifier '__loop0_init_i' is reserved for loop invariant inference")
     );
 }
+
+#[test]
+fn dependent_candidates_adopt_through_fixpoint_retry() {
+    // The accumulator `a` is alphabetically ordered before the counter `x`,
+    // so its snapshot candidates are generated before the counter's lower
+    // bound they may depend on. The fixpoint retry pass re-evaluates
+    // rejected candidates once further conjuncts are adopted; this pins
+    // that the full dependent set is adopted.
+    let output = run("tests/positive/infer_invariant_ordering.mm", true);
+    assert!(output.status.success(), "{:?}", output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json_start = stdout
+        .find("{\n  \"atom\"")
+        .expect("JSON object in verify output");
+    let payload: Value =
+        serde_json::from_str(&stdout[json_start..]).expect("verify --json payload");
+    let adopted: Vec<&str> = payload["inferred_invariants"][0]["adopted"]
+        .as_array()
+        .expect("adopted invariant candidates")
+        .iter()
+        .filter_map(|candidate| candidate.as_str())
+        .collect();
+    assert!(adopted
+        .iter()
+        .any(|text| text.contains("x <=") || text.contains("(x <")));
+    assert!(adopted.iter().any(|text| text.contains("init_x")));
+    assert!(adopted.iter().any(|text| text.contains("a >=")));
+}
