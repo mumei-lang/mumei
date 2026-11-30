@@ -639,6 +639,7 @@ atom caller(n: i64) -> i64
             "migrated atom should exist in new cache"
         );
         assert_eq!(new_cache["my_atom"].proof_hash, "oldhash123");
+        assert!(new_cache["my_atom"].z3_version.is_empty());
         assert_eq!(new_cache["my_atom"].result, "verified");
         let _ = std::fs::remove_dir_all(base_dir);
     }

@@ -2059,7 +2059,7 @@ pub fn migrate_old_cache(base_dir: &Path) {
                     name,
                     VerificationCacheEntry {
                         proof_hash: hash,
-                        z3_version: crate::verification::linked_z3_version_string(),
+                        z3_version: String::new(),
                         result: "verified".to_string(),
                         dependencies: Vec::new(),
                         type_deps: Vec::new(),
