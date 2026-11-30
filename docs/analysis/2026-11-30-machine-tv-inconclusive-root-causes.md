@@ -112,7 +112,7 @@ TS02-D05のwall time不安定対策として、escalated budget構造を再設�
 
 **設計変更**:
 - `ESCALATED_RESOURCE_LIMIT` 100M→10M（probe化：corpus最大成功5.8Mに1.7x headroom。TS02-D05の33M成功queryはint laneへ移行するが、int laneはこれを0.4sで処理しBVと一致するverdictを返す）
-- `ESCALATED_FUNCTION_RLIMIT_BUDGET` 100M→10M（capと同額＝1関数1 probe。初回grind敗北で以後のqueryはint直結——従来100M単一chargeで偶発的に実現していた「grind1回でint専念」セマンティクスを明示化）
+- `ESCALATED_FUNCTION_RLIMIT_BUDGET` 100M→10M（capと同額。budgetはunknown時のみchargeされ成功probeは消費しないため、正確には「初回のunknown grind敗北で以後のqueryはint直結」——従来100M単一chargeで偶発的に実現していた「grind1回でint専念」セマンティクスを明示化。成功probeは複数回ありうる）
 - `INT_REENCODING_RESOURCE_LIMIT`=100M新設（int lane capをescalated capから分離）
 
 **効果測定**（z3 4.14.1、非負荷）: TS02-D05 accepted **82.9s→32.6s（61%削減）**。grind空転が22s→2.2s/関数に縮小。全corpus 142測定で**verdict差分ゼロ**（accepted減少なし）。
