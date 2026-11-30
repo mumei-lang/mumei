@@ -380,7 +380,7 @@ fn link_recorded_inner(
         driver_target: toolchain.driver_target,
         linker: toolchain.linker,
         linker_version: toolchain.linker_version,
-        arguments_sha256,
+        arguments_sha256: Some(arguments_sha256),
         canonical_arguments_sha256,
         runtime_source_sha256,
         expected_exit_status: None,

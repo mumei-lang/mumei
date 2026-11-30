@@ -13,6 +13,9 @@ mod review;
 pub mod status;
 mod validation;
 
+/// Native-bundle certificates carry this fixed value; it is not a generation time.
+pub const REPRODUCIBLE_CERTIFICATE_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
+
 pub use crate::verification::{EscalationReason, LogicFragment};
 
 pub(crate) use bundle_io::load_certificate_unvalidated;
@@ -40,6 +43,15 @@ pub use models::{
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
+
+pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
+    let original_timestamp = std::mem::replace(
+        &mut cert.timestamp,
+        REPRODUCIBLE_CERTIFICATE_TIMESTAMP.to_owned(),
+    );
+    cert.certificate_hash = validation::compute_certificate_hash(cert);
+    original_timestamp
+}
 
 pub use validation::{
     check_certificate_hash, get_required_lowering_rules, lean_axiom_audit,
@@ -105,6 +117,43 @@ mod tests {
             effect_pre: HashMap::new(),
             effect_post: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn native_bundle_v2_timestamp_gate_rejects_rehashed_wall_clock_time() {
+        let atom = make_test_atom("main", "true", "true", "7");
+        let mut env = ModuleEnv::new();
+        env.register_atom(&atom);
+        let results = HashMap::from([(
+            "main".to_owned(),
+            (status::Z3_UNSAT.to_owned(), status::VERIFIED.to_owned()),
+        )]);
+        let mut cert = generate_certificate(
+            "native-source.mm",
+            &[&atom],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        let original_timestamp = pin_reproducible_timestamp(&mut cert);
+        assert_eq!(cert.timestamp, REPRODUCIBLE_CERTIFICATE_TIMESTAMP);
+
+        cert.timestamp = original_timestamp;
+        cert.certificate_hash = validation::compute_certificate_hash(&cert);
+        assert_eq!(
+            check_certificate_hash(&cert),
+            validation::CertificateHashCheck::Match
+        );
+        assert!(!crate::native_bundle::certificate_timestamp_matches_schema(
+            crate::native_bundle::SCHEMA,
+            &cert.timestamp,
+        ));
+        assert!(crate::native_bundle::certificate_timestamp_matches_schema(
+            crate::native_bundle::LEGACY_SCHEMA_V1,
+            &cert.timestamp,
+        ));
     }
 
     fn current_lean_metadata() -> LeanResultMetadata {
