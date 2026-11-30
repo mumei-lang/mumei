@@ -2437,4 +2437,89 @@ mod tests {
             other => panic!("expected an inconclusive mismatch, got {other:?}"),
         }
     }
+    /// T4 malicious-plugin substitution matrix (VERIFIER_PLUGIN_CONTRACT.md chapter 5):
+    /// a producer of forged evidence must not be able to upgrade an unproven atom
+    /// to `proven` without regenerating the certificate through the trusted host
+    /// generator. Every corruption of a host-generated certificate that is *not*
+    /// followed by re-running the trusted integrity chain must be detectable.
+    #[test]
+    fn test_malicious_evidence_substitution_matrix() {
+        let atom = make_test_atom("victim", "true", "result >= 0", "0");
+        let atoms: Vec<&parser::Atom> = vec![&atom];
+        let mut results = HashMap::new();
+        // Reality: the atom never verified.
+        results.insert(
+            "victim".to_string(),
+            ("unknown".to_string(), "failed".to_string()),
+        );
+        let module_env = ModuleEnv::new();
+        let honest =
+            generate_certificate("test.mm", &atoms, &results, &module_env, None, None, None);
+
+        // Baseline: the honest certificate does not claim the atom is proven.
+        let baseline = verify_certificate(&honest, &atoms, true);
+        assert_ne!(baseline[0].1, status::CERTIFICATE_PROVEN);
+
+        let corruption_cases: Vec<(&str, fn(&mut ProofCertificate))> = vec![
+            ("flip z3 result to unsat", |c: &mut ProofCertificate| {
+                c.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+            }),
+            ("flip status to verified", |c: &mut ProofCertificate| {
+                c.atoms[0].status = status::VERIFIED.to_string();
+            }),
+            (
+                "flip z3 result and status together",
+                |c: &mut ProofCertificate| {
+                    c.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+                    c.atoms[0].status = status::VERIFIED.to_string();
+                },
+            ),
+            (
+                "claim lean-verified without evidence",
+                |c: &mut ProofCertificate| {
+                    c.atoms[0].z3_check_result = status::Z3_LEAN_VERIFIED.to_string();
+                },
+            ),
+            ("strip provenance hash", |c: &mut ProofCertificate| {
+                c.atoms[0].content_hash = String::new();
+            }),
+        ];
+
+        for (label, corrupt) in corruption_cases {
+            let mut forged = honest.clone();
+            corrupt(&mut forged);
+            // The integrity chain must detect every forgery the attacker did not
+            // regenerate through the trusted generator.
+            assert!(
+                matches!(
+                    check_certificate_hash(&forged),
+                    CertificateHashCheck::Mismatch { .. } | CertificateHashCheck::Absent
+                ),
+                "{label}: corruption must break the integrity chain"
+            );
+            // Even if a consumer skipped the hash check, forged provenance must
+            // not survive content-hash binding for the strip case.
+            if label == "strip provenance hash" {
+                let outcome = verify_certificate(&forged, &atoms, true);
+                assert_ne!(
+                    outcome[0].1,
+                    status::CERTIFICATE_PROVEN,
+                    "{label}: stripped provenance must not verify as proven"
+                );
+            }
+        }
+
+        // Boundary documentation: the *only* way to pass the integrity chain is to
+        // regenerate it, which is exactly the trusted-generation path. Pin that
+        // refreshing integrity after tampering re-seals the file — meaning trust
+        // in a certificate is trust in its generator, never in the file alone.
+        let mut resealed = honest.clone();
+        resealed.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+        refresh_certificate_integrity(&mut resealed);
+        assert_eq!(
+            check_certificate_hash(&resealed),
+            CertificateHashCheck::Match,
+            "integrity refresh re-seals; consumers must trust the generator, not the file"
+        );
+    }
 }
