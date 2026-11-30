@@ -142,6 +142,8 @@ use std::path::Path;
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
 /// division) may now recheck as proven or refuted.
+/// Version 65 keys atom verification cache entries on the linked Z3 version;
+/// entries from another Z3 (or legacy entries) are re-verified.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -149,7 +151,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 64;
+pub const VERIFIER_POLICY_VERSION: u32 = 65;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -337,6 +339,8 @@ pub fn save_build_cache(base_dir: &Path, cache: &HashMap<String, String>) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationCacheEntry {
     pub proof_hash: String,
+    #[serde(default)]
+    pub z3_version: String,
     pub result: String, // "verified" or "failed"
     pub dependencies: Vec<String>,
     pub type_deps: Vec<String>,
@@ -347,6 +351,13 @@ pub struct VerificationCacheEntry {
     pub inferred_invariants: Vec<crate::verification::invariant_inference::InferredInvariant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cover_results: Vec<serde_json::Value>,
+}
+
+impl VerificationCacheEntry {
+    pub fn reusable_for(&self, proof_hash: &str) -> bool {
+        self.proof_hash == proof_hash
+            && self.z3_version == crate::verification::linked_z3_version_string()
+    }
 }
 
 /// Compute a proof hash that includes transitive dependency signatures and type predicates.
@@ -2048,6 +2059,7 @@ pub fn migrate_old_cache(base_dir: &Path) {
                     name,
                     VerificationCacheEntry {
                         proof_hash: hash,
+                        z3_version: crate::verification::linked_z3_version_string(),
                         result: "verified".to_string(),
                         dependencies: Vec::new(),
                         type_deps: Vec::new(),
@@ -3434,7 +3446,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "dd2e11705731e729f5331bf9b0e38c228c5033d1882bb7d2c465bf114bef88e5"
+            "fc632cb9bfecec5e7b19d35c200dc0d421ed0060b77d5e3ab45f32014d166980"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3447,7 +3459,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_64() {
+    fn effect_free_proof_hash_matches_policy_version_65() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3456,7 +3468,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "64d4f227278b6ed80dbea8c2a8271cb94f6f7b2210f147708a6e6adffc99120e"
+            "d81bcbac77b6f9f1ca03d1cbec04324f4bb834e8b08287f7c17ca702efacecb1"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

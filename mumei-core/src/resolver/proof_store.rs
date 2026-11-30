@@ -396,6 +396,7 @@ mod tests {
     fn cache_entry(hash: &str) -> VerificationCacheEntry {
         VerificationCacheEntry {
             proof_hash: hash.to_string(),
+            z3_version: crate::verification::linked_z3_version_string(),
             result: "verified".to_string(),
             dependencies: Vec::new(),
             type_deps: Vec::new(),

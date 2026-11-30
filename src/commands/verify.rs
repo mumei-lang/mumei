@@ -1114,7 +1114,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| entry.proof_hash == proof_hash)
+        .filter(|entry| entry.reusable_for(&proof_hash))
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
         if matches!(
@@ -1280,6 +1280,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 name.to_string(),
                 resolver::VerificationCacheEntry {
                     proof_hash: proof_hash.clone(),
+                    z3_version: verification::linked_z3_version_string(),
                     result: "verified".to_string(),
                     dependencies: deps,
                     type_deps,
