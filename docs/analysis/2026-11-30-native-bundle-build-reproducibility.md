@@ -122,7 +122,7 @@ mumei-demo と mumei-agent に、build で得た `build_id` の値を commit し
 **失うもの**
 - build_id では、build の event を区別できなくなる。
 - 実行ログ（scoping の S5 の案「input = build_id」）など、event を識別したいものには、別に event ID や時刻を持たせる必要がある。
-- 今の build_id を一意な key として使っているコードは、リポジトリ内には見つからなかった（`build_id` は descriptor の照合にだけ使われている）。
+- 今の build_id を一意な key として使っているコードは、`src/commands` と mumei-demo の scripts を grep した範囲では見つからなかった（`build_id` は descriptor の照合にだけ使われている）。実装の前に、mumei-agent も含めて網羅的に確かめる。
 
 **検証の強さ**
 - pin される bytes は変わらない。外れるのは、誰も検査していなかった wall-clock と一時パスだけである。
