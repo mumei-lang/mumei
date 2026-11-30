@@ -471,10 +471,8 @@ fn recheck_source_proves_nested_division_postcondition_with_widened_resource_lim
     // million unit resource limit of the independent postcondition
     // re-proof in well under a second and rechecked inconclusive, although
     // the same obligation completes in roughly half a second unbounded.
-    // Machine-code TV for the shape remains honestly inconclusive — the
-    // magic-multiplier equivalence of nested division is genuine nonlinear
-    // solver hardness, not a budget artifact — so this pin stops at the
-    // source and LLVM layers.
+    // The machine-TV equivalence is hard for BV encodings, but the policy-60
+    // Int re-encoding proves it after the BV tiers return unknown.
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.mm");
     let bundle = root.path().join("bundle");
@@ -499,13 +497,17 @@ fn recheck_source_proves_nested_division_postcondition_with_widened_resource_lim
     assert_success(&source_recheck);
     let llvm_recheck = consume("recheck-llvm", &source, &bundle, &id);
     assert_success(&llvm_recheck);
-    // Honest residual pin: machine-code TV on the nested magic-multiplier
-    // division shape is still inconclusive — budget escalation must not
-    // silently turn into a forced verdict here.
-    let machine_tv = consume("recheck-machine-tv", &source, &bundle, &id);
-    assert_eq!(machine_tv.status.code(), Some(3));
-    let stderr = String::from_utf8_lossy(&machine_tv.stderr);
-    assert!(stderr.contains("Machine-code TV inconclusive"), "{stderr}");
+    // This nested magic-multiplier equivalence is BV-encoding hardness, not
+    // a resource-budget artifact: after all BV tiers return unknown, the
+    // exact Int re-encoding (`machine_tv_int`, policy 60) proves it. Pin
+    // that verdict transfer here.
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let report: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        report["functions"]["clicksPerDay"]["outcome"],
+        "equivalent_within_profile"
+    );
 }
 
 #[test]
