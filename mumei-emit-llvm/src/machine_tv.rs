@@ -4,11 +4,13 @@ use llvm_sys::disassembler::{
 };
 use mumei_core::semantic_contract::{CallSite, CallValueShape, PureI64Body, LOOP_BOUND};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString},
     os::raw::c_char,
     ptr,
     sync::Once,
+    time::{Duration, Instant},
 };
 use z3::{
     ast::{Array, Ast, Bool, BV},
@@ -17,21 +19,99 @@ use z3::{
 
 pub const TIMEOUT_MS: u32 = 5_000;
 pub const RESOURCE_LIMIT: u32 = 1_000_000;
-/// Escalated budget for machine-TV solver work. The fast tier above
-/// exhausts its one million unit resource limit on nonlinear arithmetic
-/// folded through control-flow merging — measured as an `unknown` verdict
-/// in roughly a second, well before the wall-clock timeout. Path
-/// feasibility and guard reasoning run at this escalated budget directly,
-/// because a budget-exhausted `unknown` there corrupts which machine
-/// paths enter the comparison at all (spurious paths stay in, infeasible
-/// ones are not pruned); equivalence queries use it as a retry tier
-/// instead. The thirty second wall-clock cap bounds the cost of the
-/// genuinely undecidable residue.
+/// Per-query cap for escalated machine-TV solver work. Escalation is only
+/// attempted after the fast and simplify+smt fast tiers return unknown.
 /// `docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md` has
 /// the measurements behind these values.
 pub const ESCALATED_TIMEOUT_MS: u32 = 30_000;
 pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
+pub const ESCALATED_FUNCTION_BUDGET_MS: u32 = 30_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
+
+#[derive(Clone, Copy)]
+struct EscalationBudget {
+    remaining_ms: u64,
+    exhausted: bool,
+}
+
+thread_local! {
+    static ESCALATION_BUDGET: RefCell<Option<EscalationBudget>> = const { RefCell::new(None) };
+}
+
+struct EscalationScope {
+    outermost: bool,
+}
+
+impl EscalationScope {
+    fn new() -> Self {
+        let outermost = ESCALATION_BUDGET.with(|budget| {
+            let mut budget = budget.borrow_mut();
+            if budget.is_some() {
+                false
+            } else {
+                *budget = Some(EscalationBudget {
+                    remaining_ms: u64::from(ESCALATED_FUNCTION_BUDGET_MS),
+                    exhausted: false,
+                });
+                true
+            }
+        });
+        Self { outermost }
+    }
+
+    fn exhausted(&self) -> bool {
+        ESCALATION_BUDGET.with(|budget| {
+            budget
+                .borrow()
+                .as_ref()
+                .is_some_and(|budget| budget.exhausted)
+        })
+    }
+}
+
+impl Drop for EscalationScope {
+    fn drop(&mut self) {
+        if self.outermost {
+            ESCALATION_BUDGET.with(|budget| *budget.borrow_mut() = None);
+        }
+    }
+}
+
+fn next_escalated_timeout_ms() -> Option<u32> {
+    ESCALATION_BUDGET.with(|budget| {
+        let mut budget = budget.borrow_mut();
+        let Some(budget) = budget.as_mut() else {
+            return Some(ESCALATED_TIMEOUT_MS);
+        };
+        if budget.remaining_ms == 0 {
+            budget.exhausted = true;
+            return None;
+        }
+        Some(u64::from(ESCALATED_TIMEOUT_MS).min(budget.remaining_ms) as u32)
+    })
+}
+
+fn charge_escalation_budget(elapsed: Duration) {
+    let elapsed_ms = elapsed
+        .as_nanos()
+        .saturating_add(999_999)
+        .checked_div(1_000_000)
+        .unwrap_or(u128::MAX)
+        .min(u128::from(u64::MAX)) as u64;
+    ESCALATION_BUDGET.with(|budget| {
+        if let Some(budget) = budget.borrow_mut().as_mut() {
+            budget.remaining_ms = budget.remaining_ms.saturating_sub(elapsed_ms);
+            if budget.remaining_ms == 0 {
+                budget.exhausted = true;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+thread_local! {
+    static ESCALATED_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 static INITIALIZE_X86: Once = Once::new();
 
@@ -446,90 +526,97 @@ pub fn check_function_against_ir<'ctx>(
     call_targets: &BTreeMap<u64, CallTarget>,
     context: &'ctx Context,
 ) -> IrObjectEquivalence {
-    if !ir_object_signature_liftable(model) {
-        return IrObjectEquivalence::NotLiftable("unsupported_signature");
-    }
-    let result_leaf_count = model.result_shape.unwrap_or(1);
-    // A scalar i128 returns as one `rdx:rax` bit-vector edge, not a
-    // 64-bit leaf count — size the IR edge off the declared shape or
-    // the scalar value width.
-    let result_bits = model
-        .result_shape
-        .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
-    if ir_returns.is_empty()
-        || ir_returns
-            .iter()
-            .any(|(_, value)| value.get_size() != result_bits)
-    {
-        return IrObjectEquivalence::NotLiftable("unsupported_ir");
-    }
-    let instructions = match disassemble(bytes, address) {
-        Ok(instructions) => instructions,
-        Err(_) => return IrObjectEquivalence::NotLiftable("unsupported_instruction"),
-    };
-    let function_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let lifted = match lift(&instructions, function_size, model, call_targets, context) {
-        Ok(lifted) => lifted,
-        Err(FunctionOutcome::Unknown) => return IrObjectEquivalence::NotLiftable("solver_unknown"),
-        Err(FunctionOutcome::OutsideProfile(reason)) => {
-            return IrObjectEquivalence::NotLiftable(reason);
-        }
-        Err(_) => return IrObjectEquivalence::NotLiftable("lift_failed"),
-    };
-    if lifted.paths.is_empty() {
-        return IrObjectEquivalence::NotLiftable("no_liftable_path");
-    }
-    let substitutions = input_substitutions(model, &lifted.arguments);
-    for path in &lifted.paths {
-        if path.return_values.len() != result_leaf_count {
+    let scope = EscalationScope::new();
+    let result = (|| {
+        if !ir_object_signature_liftable(model) {
             return IrObjectEquivalence::NotLiftable("unsupported_signature");
         }
-        let machine_return = aggregate_return_value(&path.return_values).substitute(&substitutions);
-        let coverage: Vec<Bool> = ir_returns
-            .iter()
-            .map(|(condition, _)| condition.substitute(&substitutions))
-            .collect();
-        let coverage_refs = coverage.iter().collect::<Vec<_>>();
-        let mut mismatches = vec![Bool::or(context, &coverage_refs).not()];
-        for (condition, value) in ir_returns {
-            let condition = condition.substitute(&substitutions);
-            let value = value.substitute(&substitutions);
-            mismatches.push(Bool::and(
-                context,
-                &[&condition, &machine_return._eq(&value).not()],
-            ));
-        }
-        for (condition, defined) in ir_definedness {
-            let condition = condition.substitute(&substitutions);
-            let defined = defined.substitute(&substitutions);
-            mismatches.push(Bool::and(context, &[&condition, &defined.not()]));
-        }
-        // A machine call whose actual arguments do not match the
-        // source call site's expected ones is a mismatch — the
-        // arg-match obligation (design memo §3.1). Scalar-i64 paths
-        // carry no sret or exact-f64 obligations, but they are
-        // asserted for completeness.
-        mismatches.extend(
-            path.call_argument_obligations
+        let result_leaf_count = model.result_shape.unwrap_or(1);
+        // A scalar i128 returns as one `rdx:rax` bit-vector edge, not a
+        // 64-bit leaf count — size the IR edge off the declared shape or
+        // the scalar value width.
+        let result_bits = model
+            .result_shape
+            .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
+        if ir_returns.is_empty()
+            || ir_returns
                 .iter()
-                .chain(&path.exact_f64_call_argument_obligations)
-                .map(|obligation| obligation.substitute(&substitutions).not()),
-        );
-        if let Some(obligation) = &path.sret_pointer_obligation {
-            mismatches.push(obligation.substitute(&substitutions).not());
+                .any(|(_, value)| value.get_size() != result_bits)
+        {
+            return IrObjectEquivalence::NotLiftable("unsupported_ir");
         }
-        let mismatches_refs = mismatches.iter().collect::<Vec<_>>();
-        let result = check_query_with_escalated_fallback(context, |solver| {
-            assert_path_assumptions(solver, model, &lifted.arguments, path);
-            solver.assert(&Bool::or(context, &mismatches_refs));
-        });
-        match result {
-            SatResult::Unsat => {}
-            SatResult::Sat => return IrObjectEquivalence::Different,
-            SatResult::Unknown => return IrObjectEquivalence::NotLiftable("solver_unknown"),
+        let instructions = match disassemble(bytes, address) {
+            Ok(instructions) => instructions,
+            Err(_) => return IrObjectEquivalence::NotLiftable("unsupported_instruction"),
+        };
+        let function_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let lifted = match lift(&instructions, function_size, model, call_targets, context) {
+            Ok(lifted) => lifted,
+            Err(FunctionOutcome::Unknown) => {
+                return IrObjectEquivalence::NotLiftable("solver_unknown")
+            }
+            Err(FunctionOutcome::OutsideProfile(reason)) => {
+                return IrObjectEquivalence::NotLiftable(reason);
+            }
+            Err(_) => return IrObjectEquivalence::NotLiftable("lift_failed"),
+        };
+        if lifted.paths.is_empty() {
+            return IrObjectEquivalence::NotLiftable("no_liftable_path");
         }
-    }
-    IrObjectEquivalence::Equivalent
+        let substitutions = input_substitutions(model, &lifted.arguments);
+        for path in &lifted.paths {
+            if path.return_values.len() != result_leaf_count {
+                return IrObjectEquivalence::NotLiftable("unsupported_signature");
+            }
+            let machine_return =
+                aggregate_return_value(&path.return_values).substitute(&substitutions);
+            let coverage: Vec<Bool> = ir_returns
+                .iter()
+                .map(|(condition, _)| condition.substitute(&substitutions))
+                .collect();
+            let coverage_refs = coverage.iter().collect::<Vec<_>>();
+            let mut mismatches = vec![Bool::or(context, &coverage_refs).not()];
+            for (condition, value) in ir_returns {
+                let condition = condition.substitute(&substitutions);
+                let value = value.substitute(&substitutions);
+                mismatches.push(Bool::and(
+                    context,
+                    &[&condition, &machine_return._eq(&value).not()],
+                ));
+            }
+            for (condition, defined) in ir_definedness {
+                let condition = condition.substitute(&substitutions);
+                let defined = defined.substitute(&substitutions);
+                mismatches.push(Bool::and(context, &[&condition, &defined.not()]));
+            }
+            // A machine call whose actual arguments do not match the
+            // source call site's expected ones is a mismatch — the
+            // arg-match obligation (design memo §3.1). Scalar-i64 paths
+            // carry no sret or exact-f64 obligations, but they are
+            // asserted for completeness.
+            mismatches.extend(
+                path.call_argument_obligations
+                    .iter()
+                    .chain(&path.exact_f64_call_argument_obligations)
+                    .map(|obligation| obligation.substitute(&substitutions).not()),
+            );
+            if let Some(obligation) = &path.sret_pointer_obligation {
+                mismatches.push(obligation.substitute(&substitutions).not());
+            }
+            let mismatches_refs = mismatches.iter().collect::<Vec<_>>();
+            let result = check_query_with_escalated_fallback(context, |solver| {
+                assert_path_assumptions(solver, model, &lifted.arguments, path);
+                solver.assert(&Bool::or(context, &mismatches_refs));
+            });
+            match result {
+                SatResult::Unsat => {}
+                SatResult::Sat => return IrObjectEquivalence::Different,
+                SatResult::Unknown => return IrObjectEquivalence::NotLiftable("solver_unknown"),
+            }
+        }
+        IrObjectEquivalence::Equivalent
+    })();
+    fail_closed_ir_object_equivalence(result, scope.exhausted())
 }
 
 pub fn check_function_with_frame_memory<'ctx>(
@@ -543,7 +630,8 @@ pub fn check_function_with_frame_memory<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
-    check_function_with_result_width(
+    let scope = EscalationScope::new();
+    let (outcome, preservation, frame_memory) = check_function_with_result_width(
         bytes,
         address,
         model,
@@ -551,6 +639,11 @@ pub fn check_function_with_frame_memory<'ctx>(
         context,
         ResultWidth::I64,
         None,
+    );
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+        frame_memory,
     )
 }
 
@@ -577,35 +670,43 @@ pub fn check_function_with_frame_memory_against_ir<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
-    if !ir_object_signature_liftable(model) {
-        return (
-            FunctionOutcome::OutsideProfile("unsupported_signature"),
-            None,
-            FrameMemoryUse::default(),
-        );
-    }
-    let result_bits = model
-        .result_shape
-        .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
-    if ir_returns.is_empty()
-        || ir_returns
-            .iter()
-            .any(|(_, value)| value.get_size() != result_bits)
-    {
-        return (
-            FunctionOutcome::OutsideProfile("unsupported_ir"),
-            None,
-            FrameMemoryUse::default(),
-        );
-    }
-    check_function_with_result_width(
-        bytes,
-        address,
-        model,
-        call_targets,
-        context,
-        ResultWidth::I64,
-        Some((ir_returns, ir_definedness)),
+    let scope = EscalationScope::new();
+    let (outcome, preservation, frame_memory) = (|| {
+        if !ir_object_signature_liftable(model) {
+            return (
+                FunctionOutcome::OutsideProfile("unsupported_signature"),
+                None,
+                FrameMemoryUse::default(),
+            );
+        }
+        let result_bits = model
+            .result_shape
+            .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
+        if ir_returns.is_empty()
+            || ir_returns
+                .iter()
+                .any(|(_, value)| value.get_size() != result_bits)
+        {
+            return (
+                FunctionOutcome::OutsideProfile("unsupported_ir"),
+                None,
+                FrameMemoryUse::default(),
+            );
+        }
+        check_function_with_result_width(
+            bytes,
+            address,
+            model,
+            call_targets,
+            context,
+            ResultWidth::I64,
+            Some((ir_returns, ir_definedness)),
+        )
+    })();
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+        frame_memory,
     )
 }
 
@@ -618,6 +719,7 @@ pub fn check_entry_wrapper_with_preservation(
     call_targets: &BTreeMap<u64, CallTarget>,
     context: &Context,
 ) -> (FunctionOutcome, Option<CalleeSavedPreservation>) {
+    let scope = EscalationScope::new();
     let value = BV::fresh_const(context, "entry_wrapper_user_main_result", 64);
     let mut model = PureI64Body::synthetic_scalar("main", value.clone());
     model.result_leaf_doubles = vec![false];
@@ -644,7 +746,42 @@ pub fn check_entry_wrapper_with_preservation(
         ResultWidth::I32,
         None,
     );
-    (outcome, preservation)
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+    )
+}
+
+fn fail_closed_function_outcome(outcome: FunctionOutcome, exhausted: bool) -> FunctionOutcome {
+    // Exhaustion cannot preserve refutations or profile exclusions, but a
+    // completed equivalence proof needs no further solver budget.
+    if exhausted && outcome != FunctionOutcome::Equivalent {
+        FunctionOutcome::Unknown
+    } else {
+        outcome
+    }
+}
+
+fn fail_closed_preservation(
+    preservation: Option<CalleeSavedPreservation>,
+    exhausted: bool,
+) -> Option<CalleeSavedPreservation> {
+    if exhausted && preservation == Some(CalleeSavedPreservation::Violated) {
+        Some(CalleeSavedPreservation::Unknown)
+    } else {
+        preservation
+    }
+}
+
+fn fail_closed_ir_object_equivalence(
+    outcome: IrObjectEquivalence,
+    exhausted: bool,
+) -> IrObjectEquivalence {
+    if exhausted && outcome != IrObjectEquivalence::Equivalent {
+        IrObjectEquivalence::NotLiftable("solver_unknown")
+    } else {
+        outcome
+    }
 }
 
 fn check_function_with_result_width<'ctx>(
@@ -1362,28 +1499,28 @@ fn check_query_with_escalated_fallback<'ctx>(
     if simplify_result != SatResult::Unknown {
         return simplify_result;
     }
-    // Escalated-budget retry. The fast tier's resource limit — not its
-    // wall-clock timeout — is what produces `unknown` on nonlinear
-    // bitvector arithmetic folded through branch merging: Z3 spends the
-    // one million unit resource budget in about a second and reports
-    // `unknown` while the equivalent unbounded query finishes in well
-    // under ten seconds. Retrying once with a hundredfold resource limit
-    // recovers those verdicts, and the thirty second cap bounds the cost
-    // of the genuinely undecidable residue. Both tiers run the same
-    // sound decision procedure — the goals here are pure finite-domain
-    // bitvectors, so neither tier approximates unbounded
-    // integer arithmetic; the retry only widens how much search the same
-    // exact reasoning may perform. A bit-blast/sat tactic fallback was
-    // measured and dropped: with the resource limit fixed, the default
-    // pipeline already solves the merged-multiplication cases, and
-    // blasting 64-bit multipliers is strictly more explosive.
+    check_escalated_query(context, assert_query)
+}
+
+fn check_escalated_query<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+) -> SatResult {
+    let Some(timeout_ms) = next_escalated_timeout_ms() else {
+        return SatResult::Unknown;
+    };
+    let started = Instant::now();
     let escalated_solver = Solver::new(context);
     let mut params = Params::new(context);
-    params.set_u32("timeout", ESCALATED_TIMEOUT_MS);
+    params.set_u32("timeout", timeout_ms);
     params.set_u32("rlimit", ESCALATED_RESOURCE_LIMIT);
     escalated_solver.set_params(&params);
     assert_query(&escalated_solver);
-    escalated_solver.check()
+    #[cfg(test)]
+    ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
+    let result = escalated_solver.check();
+    charge_escalation_budget(started.elapsed());
+    result
 }
 
 const ARGUMENT_REGISTERS: [usize; 6] = [7, 6, 2, 1, 8, 9];
@@ -5155,17 +5292,12 @@ fn apply_sret_call_result_and_clobbers<'ctx>(
     Ok(())
 }
 
-fn path_solver<'ctx>(
+fn assert_path_context<'ctx>(
+    solver: &Solver<'ctx>,
     model: &PureI64Body<'ctx>,
     path_conditions: &[Bool<'ctx>],
     arguments: &[BV<'ctx>],
-    context: &'ctx Context,
-) -> Solver<'ctx> {
-    let solver = Solver::new(context);
-    let mut params = Params::new(context);
-    params.set_u32("timeout", ESCALATED_TIMEOUT_MS);
-    params.set_u32("rlimit", ESCALATED_RESOURCE_LIMIT);
-    solver.set_params(&params);
+) {
     let substitutions = input_substitutions(model, arguments);
     for assumption in model
         .param_domain
@@ -5179,7 +5311,6 @@ fn path_solver<'ctx>(
     for path_condition in path_conditions {
         solver.assert(&path_condition.substitute(&substitutions));
     }
-    solver
 }
 
 fn path_feasibility_status<'ctx>(
@@ -5188,7 +5319,9 @@ fn path_feasibility_status<'ctx>(
     arguments: &[BV<'ctx>],
     context: &'ctx Context,
 ) -> SatResult {
-    path_solver(model, path_conditions, arguments, context).check()
+    check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+    })
 }
 
 fn call_guard_status<'ctx>(
@@ -5198,27 +5331,29 @@ fn call_guard_status<'ctx>(
     arguments: &[BV<'ctx>],
     context: &'ctx Context,
 ) -> Option<bool> {
-    let solver = path_solver(model, path_conditions, arguments, context);
-    if solver.check() != SatResult::Sat {
+    let feasible = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+    });
+    if feasible != SatResult::Sat {
         return None;
     }
     // The guard is a model-side term — fold its input constants onto the
     // same variables as the machine terms before asserting it.
     let substitutions = input_substitutions(model, arguments);
     let guard = guard.substitute(&substitutions);
-    solver.push();
-    solver.assert(&guard.not());
-    let guard_true = solver.check();
-    solver.pop(1);
+    let guard_true = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&guard.not());
+    });
     match guard_true {
         SatResult::Unsat => return Some(true),
         SatResult::Unknown => return None,
         SatResult::Sat => {}
     }
-    solver.push();
-    solver.assert(&guard);
-    let guard_false = solver.check();
-    solver.pop(1);
+    let guard_false = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&guard);
+    });
     match guard_false {
         SatResult::Unsat => Some(false),
         SatResult::Sat | SatResult::Unknown => None,
@@ -5240,10 +5375,12 @@ fn prove_division_safe<'ctx>(
     safety: &Bool<'ctx>,
     context: &'ctx Context,
 ) -> Result<(), FunctionOutcome> {
-    let solver = path_solver(model, path_conditions, arguments, context);
     let substitutions = input_substitutions(model, arguments);
-    solver.assert(&safety.substitute(&substitutions).not());
-    division_safety_outcome(solver.check())
+    let counterexample_status = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&safety.substitute(&substitutions).not());
+    });
+    division_safety_outcome(counterexample_status)
 }
 
 fn lift_division<'ctx>(
@@ -15646,5 +15783,77 @@ entry:
             check_function(&call_ret, 0, &model, &target, &context),
             FunctionOutcome::Equivalent
         );
+    }
+
+    #[test]
+    fn exhausted_escalation_budget_returns_unknown_without_solving() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_ms = 0;
+        });
+        ESCALATED_CHECK_COUNT.with(|count| count.set(0));
+
+        assert_eq!(check_escalated_query(&context, |_| {}), SatResult::Unknown);
+        assert!(scope.exhausted());
+        ESCALATED_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn escalation_budget_charges_time_and_clamps_the_next_timeout() {
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_ms = 9_000;
+        });
+
+        assert_eq!(next_escalated_timeout_ms(), Some(9_000));
+        charge_escalation_budget(Duration::from_millis(2_500));
+        assert_eq!(next_escalated_timeout_ms(), Some(6_500));
+        assert!(!scope.exhausted());
+    }
+
+    #[test]
+    fn exhausted_escalation_fails_closed_without_replacing_equivalence() {
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::Different, true),
+            FunctionOutcome::Unknown
+        );
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::OutsideProfile("conditional_call"), true),
+            FunctionOutcome::Unknown
+        );
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::Equivalent, true),
+            FunctionOutcome::Equivalent
+        );
+        assert_eq!(
+            fail_closed_preservation(Some(CalleeSavedPreservation::Violated), true),
+            Some(CalleeSavedPreservation::Unknown)
+        );
+        assert_eq!(
+            fail_closed_ir_object_equivalence(IrObjectEquivalence::Different, true),
+            IrObjectEquivalence::NotLiftable("solver_unknown")
+        );
+        assert_eq!(
+            fail_closed_ir_object_equivalence(IrObjectEquivalence::Equivalent, true),
+            IrObjectEquivalence::Equivalent
+        );
+    }
+
+    #[test]
+    fn fast_decidable_query_does_not_enter_the_escalated_tier() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let value = BV::new_const(&context, "fast_decidable_value", 64);
+        ESCALATED_CHECK_COUNT.with(|count| count.set(0));
+
+        assert_eq!(
+            check_query_with_escalated_fallback(&context, |solver| {
+                solver.assert(&value._eq(&value));
+            }),
+            SatResult::Sat
+        );
+        ESCALATED_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 }
