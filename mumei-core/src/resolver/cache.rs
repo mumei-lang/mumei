@@ -117,17 +117,19 @@ use std::path::Path;
 /// with a hundredfold solver resource limit and escalates path-feasibility
 /// budgets; branch-merged nonlinear cases that were inconclusive may now be
 /// proved or refuted.
-/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
-/// checks, and retries struct field-constraint body obligations before
-/// propagating persistent unknown results.
-/// Version 58 re-solves machine-TV queries that remain unknown after every BV
-/// tier in an exact signed-canonical Int encoding, so native-bundle
-/// equivalence that was previously inconclusive may now be accepted or
-/// refuted.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
 /// division) may now recheck as proven or refuted.
+///
+/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
+/// checks, and retries struct field-constraint body obligations before
+/// propagating persistent unknown results.
+///
+/// Version 58 re-solves machine-TV queries that remain unknown after every BV
+/// tier in an exact signed-canonical Int encoding, so native-bundle
+/// equivalence that was previously inconclusive may now be accepted or
+/// refuted.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and

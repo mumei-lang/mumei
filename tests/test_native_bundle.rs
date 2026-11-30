@@ -7081,6 +7081,20 @@ atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };";
     );
 }
 
+const INCONCLUSIVE_XOR_DIVISION_SOURCE: &str =
+    "atom quotient_xor(x: i64) -> i64 requires: true; ensures: true; body: { (x / 86400) ^ x };\n\
+atom main() -> i64 requires: true; ensures: true; body: { quotient_xor(3) };";
+
+#[test]
+fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), INCONCLUSIVE_XOR_DIVISION_SOURCE);
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("object not accepted"));
+}
+
 const MF_HELPERS: &str =
     "atom helper(x: i64) -> i64 requires: x > 0; ensures: result == x + 1; body: { x + 1 };\n";
 const MF_ROOT: &str = "import \"helpers\" as h;\n\natom main() -> i64 requires: true; ensures: result == 6; body: { h::helper(5) };";
@@ -8986,6 +9000,28 @@ atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };",
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("saved object acceptance descriptor is not bound to the fresh attempt inputs"));
+}
+
+#[test]
+fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (accepted_source, accepted_bundle, accepted_id) =
+        build_source(&subdir(root.path(), "accepted"), MODULE);
+    let saved = save_object_acceptance(
+        root.path(),
+        &accepted_source,
+        &accepted_bundle,
+        &accepted_id,
+    );
+    let (source, bundle, id) = build_source(
+        &subdir(root.path(), "division"),
+        INCONCLUSIVE_XOR_DIVISION_SOURCE,
+    );
+    let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("no object acceptance consistency result established"));
 }
 
 #[test]

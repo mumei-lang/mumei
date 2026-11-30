@@ -9,14 +9,14 @@
 //! * `to_u(a,w) = ite(a < 0, a + 2^w, a)`;
 //! * `from_u(v,w) = ite(v >= 2^(w-1), v - 2^w, v)`.
 //!
-//! Only Boolean constants, and/or/not/implies/ite/equality, zero-arity
-//! uninterpreted Boolean and BV constants, and the explicitly handled BV
-//! operators are accepted. BV inputs are limited to 128 bits. Addition,
-//! subtraction, and multiplication wrap at their result width; signed
-//! comparisons use canonical signed values and unsigned comparisons use
-//! `to_u`. Shifts require literal amounts, and unsupported sorts or operators
-//! fail closed as Unknown. Encoding memoizes ASTs and rejects depth above 512
-//! or more than 20,000 distinct input nodes.
+//! The accepted vocabulary is Boolean constants, and/or/not/implies/ite/
+//! equality, zero-arity uninterpreted Boolean and BV constants, and the
+//! explicitly handled BV operators, including n-ary `concat`. BV inputs are
+//! limited to 128 bits. Addition, subtraction, and multiplication wrap at
+//! their result width; signed comparisons use canonical signed values and
+//! unsigned comparisons use `to_u`. Shifts require literal amounts, and
+//! unsupported sorts or operators fail closed as Unknown. Encoding memoizes
+//! ASTs and rejects depth above 512 or more than 20,000 distinct input nodes.
 //!
 //! Z3 Int division by a positive divisor is floor division with nonnegative
 //! remainder. Signed division therefore uses a separate truncation-toward-zero
@@ -29,6 +29,10 @@
 //! Logical shifts operate on `to_u`; arithmetic right shift uses floor
 //! division. `bit_i(x) = (to_u(x,w) div 2^i) mod 2`; literal extraction takes
 //! `(to_u(a) mod 2^(hi+1)) div 2^lo` and applies `from_u`.
+//!
+//! For n-ary `concat(a_1, ..., a_n)`, children are read left-to-right from
+//! most-significant to least-significant:
+//! `S(concat(a_1..a_n)) = from_u(Σ to_u(a_k,w_k)·2^(w_{k+1}+…+w_n), Σw)`.
 //!
 //! Bitwise operations use arithmetic over `to_u` and `bit_i`. For two
 //! symbolic operands, fresh 0/1 Int bits are constrained to reconstruct each
@@ -396,6 +400,37 @@ impl<'ctx> Encoder<'ctx> {
                 } else {
                     to_u(self.context, &value, child_width)
                 }
+            }
+            DeclKind::CONCAT if children.len() >= 2 => {
+                let arguments = children
+                    .iter()
+                    .map(|child| self.encode_bv_child(child, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let combined_width =
+                    arguments.iter().try_fold(0u32, |total, (_, child_width)| {
+                        total.checked_add(*child_width).ok_or(Unsupported)
+                    })?;
+                if combined_width != width || combined_width > MAX_BV_WIDTH {
+                    return Err(Unsupported);
+                }
+
+                let mut suffix_width = 0u32;
+                let mut terms = Vec::with_capacity(arguments.len());
+                for (value, child_width) in arguments.iter().rev() {
+                    let unsigned = to_u(self.context, value, *child_width);
+                    let term = if suffix_width == 0 {
+                        unsigned
+                    } else {
+                        let factor = power_of_two(self.context, suffix_width);
+                        Int::mul(self.context, &[&unsigned, &factor])
+                    };
+                    terms.push(term);
+                    suffix_width = suffix_width.checked_add(*child_width).ok_or(Unsupported)?;
+                }
+                terms.reverse();
+                let references = terms.iter().collect::<Vec<_>>();
+                let unsigned = Int::add(self.context, &references);
+                from_u(self.context, &unsigned, width)
             }
             DeclKind::BAND | DeclKind::BOR if children.len() == 2 => {
                 let left = self.encode_bv_child(&children[0], depth + 1)?;
@@ -1089,6 +1124,80 @@ mod tests {
         }
     }
 
+    fn assert_symbolic_concat(context: &Context) {
+        let left = BV::new_const(context, "symbolic_concat_left", 2);
+        let right = BV::new_const(context, "symbolic_concat_right", 2);
+        let expression = left.concat(&right);
+        let mut encoder = Encoder::new(context);
+        let Encoded::BitVector {
+            value: encoded_result,
+            width: 4,
+        } = encoder
+            .encode(&Dynamic::from(&expression), 0)
+            .expect("supported symbolic concat")
+        else {
+            panic!("expected a BV encoding");
+        };
+        let left_encoded = match encoder.variables.get(&Dynamic::from(&left)).unwrap() {
+            Encoded::BitVector { value, .. } => value.clone(),
+            Encoded::Bool(_) => panic!("expected a BV input"),
+        };
+        let right_encoded = match encoder.variables.get(&Dynamic::from(&right)).unwrap() {
+            Encoded::BitVector { value, .. } => value.clone(),
+            Encoded::Bool(_) => panic!("expected a BV input"),
+        };
+
+        for left_value in 0..4 {
+            for right_value in 0..4 {
+                let solver = Solver::new(context);
+                for side_constraint in &encoder.side_constraints {
+                    solver.assert(side_constraint);
+                }
+                let left_value = BV::from_u64(context, left_value, 2);
+                let right_value = BV::from_u64(context, right_value, 2);
+                solver.assert(&left_encoded._eq(&signed_value(context, &left_value)));
+                solver.assert(&right_encoded._eq(&signed_value(context, &right_value)));
+                assert_eq!(solver.check(), SatResult::Sat);
+                let model = solver.get_model().expect("sat model");
+                let actual = model
+                    .eval(&encoded_result, true)
+                    .expect("Int result")
+                    .simplify();
+                let expected = signed_value(context, &left_value.concat(&right_value).simplify());
+                assert_eq!(actual.to_string(), expected.to_string());
+            }
+        }
+    }
+
+    fn width_64_adversarial_values() -> Vec<u64> {
+        let mut values = vec![
+            0,
+            1,
+            (-1i64) as u64,
+            2,
+            (-2i64) as u64,
+            86_400,
+            (-86_400i64) as u64,
+            i64::MIN as u64,
+            (i64::MIN + 1) as u64,
+            i64::MAX as u64,
+            (i64::MAX - 1) as u64,
+            1u64 << 32,
+            (1u64 << 32) - 1,
+            1u64 << 31,
+            (-(1i64 << 31)) as u64,
+            0x1845_c8a0_ce51_2957,
+        ];
+        for multiplier in [1u64, 2, 1_000_000, 10_000_000_000_000] {
+            let base = 86_400 * multiplier;
+            values.push(base - 1);
+            values.push(base + 1);
+        }
+        values.sort_unstable();
+        values.dedup();
+        values
+    }
+
     fn check_query(context: &Context, assertion: &Bool<'_>) -> SatResult {
         check_int_reencoded(
             context,
@@ -1161,33 +1270,35 @@ mod tests {
     }
 
     #[test]
+    fn width_four_concats_match_z3_bv_evaluation() {
+        let context = context();
+        for left_width in 1..4 {
+            let right_width = 4 - left_width;
+            for left_value in 0..(1u64 << left_width) {
+                for right_value in 0..(1u64 << right_width) {
+                    let left = BV::from_u64(&context, left_value, left_width);
+                    let right = BV::from_u64(&context, right_value, right_width);
+                    assert_encoded_matches(&Dynamic::from(left.concat(&right)));
+                }
+            }
+        }
+
+        for first_value in 0..2 {
+            for second_value in 0..2 {
+                for third_value in 0..4 {
+                    let first = BV::from_u64(&context, first_value, 1);
+                    let second = BV::from_u64(&context, second_value, 1);
+                    let third = BV::from_u64(&context, third_value, 2);
+                    assert_encoded_matches(&Dynamic::from(first.concat(&second).concat(&third)));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn width_64_adversarial_binary_pairs_match_z3_bv_evaluation() {
         let context = context();
-        let mut values = vec![
-            0,
-            1,
-            (-1i64) as u64,
-            2,
-            (-2i64) as u64,
-            86_400,
-            (-86_400i64) as u64,
-            i64::MIN as u64,
-            (i64::MIN + 1) as u64,
-            i64::MAX as u64,
-            (i64::MAX - 1) as u64,
-            1u64 << 32,
-            (1u64 << 32) - 1,
-            1u64 << 31,
-            (-(1i64 << 31)) as u64,
-            0x1845_c8a0_ce51_2957,
-        ];
-        for multiplier in [1u64, 2, 1_000_000, 10_000_000_000_000] {
-            let base = 86_400 * multiplier;
-            values.push(base - 1);
-            values.push(base + 1);
-        }
-        values.sort_unstable();
-        values.dedup();
+        let values = width_64_adversarial_values();
 
         for left_value in &values {
             for right_value in &values {
@@ -1221,6 +1332,20 @@ mod tests {
     }
 
     #[test]
+    fn width_64_adversarial_concats_match_z3_bv_evaluation() {
+        let context = context();
+        for value in width_64_adversarial_values() {
+            let input = BV::from_u64(&context, value, 64);
+            let high = input.extract(63, 32);
+            let low = input.extract(31, 0);
+            assert_encoded_matches(&Dynamic::from(high.concat(&low)));
+
+            let reconstructed = input.extract(63, 63).concat(&input.extract(62, 0));
+            assert_encoded_matches(&Dynamic::from(reconstructed._eq(&input)));
+        }
+    }
+
+    #[test]
     fn symbolic_operators_respect_range_constraints_and_symbolic_bitwise_bits() {
         let context = context();
         let values = [0, 1, 7, 8, 15];
@@ -1228,6 +1353,7 @@ mod tests {
         assert_symbolic_bv_operator(&context, |left, right| left.bvsdiv(right), &values);
         assert_symbolic_bv_operator(&context, |left, right| left.bvand(right), &values);
         assert_symbolic_bv_operator(&context, |left, right| left.bvor(right), &values);
+        assert_symbolic_concat(&context);
     }
 
     #[test]
