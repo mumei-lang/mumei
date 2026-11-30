@@ -5200,9 +5200,23 @@ pub(crate) fn expr_to_z3<'a>(
                                             solver.assert(cond);
                                         }
                                         solver.assert(&req_bool.not());
-                                        if crate::verification::phase_artifacts::check(solver)
-                                            == SatResult::Sat
-                                        {
+                                        let precondition_check =
+                                            super::context::check_body_obligation(
+                                                vc,
+                                                solver,
+                                                &format!(
+                                                    "Call to '{}': precondition (requires) not satisfied at call site",
+                                                    name
+                                                ),
+                                            );
+                                        let precondition_check = match precondition_check {
+                                            Ok(result) => result,
+                                            Err(error) => {
+                                                solver.pop(1);
+                                                return Err(error);
+                                            }
+                                        };
+                                        if precondition_check == SatResult::Sat {
                                             // Extract counterexample: concrete argument values
                                             // that violate the callee's precondition.
                                             let raised_counterexample = if let Some(model) =
@@ -7216,17 +7230,22 @@ pub(crate) fn expr_to_z3<'a>(
                                     // holds on every reachable path.
                                     solver.assert(&vc.path_cond_conj());
                                     solver.assert(&constraint_bool.not());
-                                    if crate::verification::phase_artifacts::check(solver)
-                                        == SatResult::Sat
-                                    {
-                                        solver.pop(1);
+                                    let constraint_check = super::context::check_body_obligation(
+                                        vc,
+                                        solver,
+                                        &format!(
+                                            "Struct '{}' field '{}' constraint violated: {}",
+                                            type_name, field_name, constraint_raw
+                                        ),
+                                    );
+                                    solver.pop(1);
+                                    if constraint_check? == SatResult::Sat {
                                         return Err(MumeiError::verification(format!(
                                             "Struct '{}' field '{}' constraint violated: {}",
                                             type_name, field_name, constraint_raw
                                         ))
                                         .with_verdict(crate::verification::VerdictKind::Rejected));
                                     }
-                                    solver.pop(1);
                                 }
                             }
                         }
@@ -8227,10 +8246,17 @@ pub(crate) fn expr_to_z3<'a>(
                             if let Some(solver) = solver_opt {
                                 solver.push();
                                 solver.assert(&req_bool.not());
-                                if crate::verification::phase_artifacts::check(solver)
-                                    == SatResult::Sat
-                                {
-                                    solver.pop(1);
+                                let precondition_check =
+                                    super::context::check_body_obligation(
+                                        vc,
+                                        solver,
+                                        &format!(
+                                            "call(atom_ref({})): precondition '{}' may not hold at call site",
+                                            callee_name, caller_requires
+                                        ),
+                                    );
+                                solver.pop(1);
+                                if precondition_check? == SatResult::Sat {
                                     return Err(MumeiError::verification(format!(
                                         "call(atom_ref({})): precondition '{}' may not hold at call site",
                                         callee_name, caller_requires
@@ -8240,7 +8266,6 @@ pub(crate) fn expr_to_z3<'a>(
                                     )
                                     .with_verdict(crate::verification::VerdictKind::Rejected));
                                 }
-                                solver.pop(1);
                             }
                         }
                     }
