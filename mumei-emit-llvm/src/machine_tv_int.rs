@@ -11,7 +11,8 @@
 //!
 //! The accepted vocabulary is Boolean constants, and/or/not/implies/ite/
 //! equality, zero-arity uninterpreted Boolean and BV constants, and the
-//! explicitly handled BV operators, including n-ary `concat`. BV inputs are
+//! explicitly handled BV operators, including n-ary `concat`, bitwise
+//! complement/negation, and unsigned division/remainder. BV inputs are
 //! limited to 128 bits. Addition, subtraction, and multiplication wrap at
 //! their result width; signed comparisons use canonical signed values and
 //! unsigned comparisons use `to_u`. Shifts require literal amounts, and
@@ -434,13 +435,68 @@ impl<'ctx> Encoder<'ctx> {
                 let unsigned = Int::add(self.context, &references);
                 from_u(self.context, &unsigned, width)
             }
-            DeclKind::BAND | DeclKind::BOR if children.len() == 2 => {
+            DeclKind::BAND | DeclKind::BOR | DeclKind::BXOR if children.len() == 2 => {
                 let left = self.encode_bv_child(&children[0], depth + 1)?;
                 let right = self.encode_bv_child(&children[1], depth + 1)?;
                 if left.1 != width || right.1 != width {
                     return Err(Unsupported);
                 }
                 self.encode_bitwise(kind, &children[0], &children[1], left.0, right.0, width)?
+            }
+            DeclKind::BNOT if children.len() == 1 => {
+                let (value, child_width) = self.encode_bv_child(&children[0], depth + 1)?;
+                if child_width != width {
+                    return Err(Unsupported);
+                }
+                // Two's-complement bitwise complement is exactly `-x - 1` on
+                // the canonical signed representatives; the wrap is the
+                // identity here but keeps the invariant explicit.
+                let negated = value.unary_minus();
+                let one = Int::from_i64(self.context, 1);
+                let minus = Int::sub(self.context, &[&negated, &one]);
+                wrap(self.context, &minus, width)
+            }
+            DeclKind::BNEG if children.len() == 1 => {
+                let (value, child_width) = self.encode_bv_child(&children[0], depth + 1)?;
+                if child_width != width {
+                    return Err(Unsupported);
+                }
+                let negated = value.unary_minus();
+                wrap(self.context, &negated, width)
+            }
+            DeclKind::BUDIV | DeclKind::BUDIV_I | DeclKind::BUREM | DeclKind::BUREM_I
+                if children.len() == 2 =>
+            {
+                let (dividend, dividend_width) = self.encode_bv_child(&children[0], depth + 1)?;
+                let (divisor, divisor_width) = self.encode_bv_child(&children[1], depth + 1)?;
+                if dividend_width != width || divisor_width != width {
+                    return Err(Unsupported);
+                }
+                // Unsigned division/remainder operate on the canonical
+                // unsigned representatives; the dividend and divisor are
+                // nonnegative, so Z3 floor division/modulo is exact.
+                let unsigned_dividend = to_u(self.context, &dividend, width);
+                let unsigned_divisor = to_u(self.context, &divisor, width);
+                let zero = Int::from_i64(self.context, 0);
+                let divisor_is_zero = unsigned_divisor._eq(&zero);
+                let is_div = matches!(kind, DeclKind::BUDIV | DeclKind::BUDIV_I);
+                let nonzero_result = if is_div {
+                    unsigned_dividend.div(&unsigned_divisor)
+                } else {
+                    unsigned_dividend.modulo(&unsigned_divisor)
+                };
+                // SMT-LIB division-by-zero semantics: `bvudiv x 0` is all
+                // ones (2^w - 1), `bvurem x 0` is the dividend. The zero
+                // branch values are unsigned representatives converted with
+                // the same `from_u` as the nonzero branch.
+                let zero_result = if is_div {
+                    let modulus = power_of_two(self.context, width);
+                    Int::sub(self.context, &[&modulus, &Int::from_i64(self.context, 1)])
+                } else {
+                    unsigned_dividend.clone()
+                };
+                let unsigned_result = divisor_is_zero.ite(&zero_result, &nonzero_result);
+                from_u(self.context, &unsigned_result, width)
             }
             _ => return Err(Unsupported),
         };
@@ -457,6 +513,10 @@ impl<'ctx> Encoder<'ctx> {
         width: u32,
     ) -> Result<Int<'ctx>, Unsupported> {
         if left_ast == right_ast {
+            // x & x = x and x | x = x, but x ^ x = 0.
+            if kind == DeclKind::BXOR {
+                return Ok(Int::from_i64(self.context, 0));
+            }
             return Ok(left);
         }
         let left_literal = simplified_bv_numeral(left_ast)?;
@@ -477,6 +537,9 @@ impl<'ctx> Encoder<'ctx> {
             let right_one = right_bit._eq(&Int::from_i64(self.context, 1));
             let set = if kind == DeclKind::BAND {
                 Bool::and(self.context, &[&left_one, &right_one])
+            } else if kind == DeclKind::BXOR {
+                // xor of 0/1 bits is exactly the inequality of the bits.
+                left_one._eq(&right_one).not()
             } else {
                 Bool::or(self.context, &[&left_one, &right_one])
             };
@@ -504,16 +567,25 @@ impl<'ctx> Encoder<'ctx> {
                 let term = if kind == DeclKind::BAND {
                     Int::mul(self.context, &[&bit, &weight])
                 } else {
+                    // BOR and XOR alike: where the constant bit is set the
+                    // result bit is forced to 1 (BOR) or flipped (XOR); the
+                    // flipped contribution is `1 - bit`, and the BOR case
+                    // re-adds the operand below, so both need `1 - bit` here
+                    // only for XOR. BOR adds the whole operand separately.
                     let missing = Int::sub(self.context, &[&one, &bit]);
                     Int::mul(self.context, &[&missing, &weight])
                 };
                 terms.push(term);
+            } else if kind == DeclKind::BXOR {
+                // Where the constant bit is clear the result bit equals the
+                // operand bit; add its contribution at this position.
+                terms.push(Int::mul(self.context, &[&bit, &weight]));
             }
         }
         if kind == DeclKind::BOR {
             terms.push(unsigned);
         }
-        if matches!(kind, DeclKind::BAND | DeclKind::BOR) {
+        if matches!(kind, DeclKind::BAND | DeclKind::BOR | DeclKind::BXOR) {
             let result = if terms.is_empty() {
                 Int::from_i64(self.context, 0)
             } else {
@@ -1276,9 +1348,15 @@ mod tests {
                     left.bvsub(&right),
                     left.bvmul(&right),
                     left.bvsdiv(&right),
+                    left.bvudiv(&right),
+                    left.bvurem(&right),
                     left.bvand(&right),
                     left.bvor(&right),
+                    left.bvxor(&right),
                 ] {
+                    assert_encoded_matches(&Dynamic::from(expression));
+                }
+                for expression in [left.bvnot(), left.bvneg()] {
                     assert_encoded_matches(&Dynamic::from(expression));
                 }
                 for expression in [
@@ -1365,9 +1443,15 @@ mod tests {
                     left.bvsub(&right),
                     left.bvmul(&right),
                     left.bvsdiv(&right),
+                    left.bvudiv(&right),
+                    left.bvurem(&right),
                     left.bvand(&right),
                     left.bvor(&right),
+                    left.bvxor(&right),
                 ] {
+                    assert_encoded_matches(&Dynamic::from(expression));
+                }
+                for expression in [left.bvnot(), left.bvneg()] {
                     assert_encoded_matches(&Dynamic::from(expression));
                 }
                 for expression in [
@@ -1409,6 +1493,12 @@ mod tests {
         assert_symbolic_bv_operator(&context, |left, right| left.bvsdiv(right), &values);
         assert_symbolic_bv_operator(&context, |left, right| left.bvand(right), &values);
         assert_symbolic_bv_operator(&context, |left, right| left.bvor(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvxor(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvudiv(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvurem(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvxor(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvudiv(right), &values);
+        assert_symbolic_bv_operator(&context, |left, right| left.bvurem(right), &values);
         assert_symbolic_concat(&context);
     }
 
@@ -1570,14 +1660,6 @@ mod tests {
     fn unsupported_operators_and_sorts_return_unknown() {
         let context = context();
         let left = BV::new_const(&context, "unsupported_left", 8);
-        let right = BV::new_const(&context, "unsupported_right", 8);
-        for expression in [
-            left.bvudiv(&right)._eq(&left),
-            left.bvxor(&right)._eq(&left),
-            left.bvurem(&right)._eq(&left),
-        ] {
-            assert_eq!(check_query(&context, &expression), SatResult::Unknown);
-        }
         let shift = BV::new_const(&context, "symbolic_shift", 8);
         assert_eq!(
             check_query(&context, &left.bvshl(&shift)._eq(&left)),
