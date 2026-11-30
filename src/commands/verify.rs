@@ -334,6 +334,7 @@ fn warn_phase_artifact_write_failures() {
 }
 
 pub(crate) fn cmd_verify_command(command: Command) {
+    verification::query_cache::reset_stats();
     // Attach parent OTel context from TRACEPARENT/TRACESTATE env vars so that
     // all spans created within this command are children of the caller's trace.
     #[cfg(feature = "otel")]
@@ -2691,6 +2692,15 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         );
     }
     if json_output {
+        let query_cache_metrics = verification::query_cache::enabled().then(|| {
+            let stats = verification::query_cache::stats();
+            serde_json::json!({
+                "hits": stats.hits,
+                "misses": stats.misses,
+                "stores": stats.stores,
+                "bypassed": stats.bypassed,
+            })
+        });
         let report_path = atom_report_dir.join("report.json");
         // When the module contains a mix of passing and failing/unverifiable atoms,
         // report.json only reflects the last atom. Emitting a per-atom report in that
@@ -2729,6 +2739,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
             });
+            if let Some(metrics) = &query_cache_metrics {
+                payload["query_cache"] = metrics.clone();
+            }
             if let Some(failure_type) =
                 common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
                     diagnostic.failure_type.as_deref()
@@ -2776,6 +2789,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             .get(atom_name)
                             .cloned()
                             .unwrap_or_default());
+                        if let Some(metrics) = &query_cache_metrics {
+                            payload["query_cache"] = metrics.clone();
+                        }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);
                         }

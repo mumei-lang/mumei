@@ -120,6 +120,11 @@ use std::path::Path;
 /// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
 /// checks, and retries struct field-constraint body obligations before
 /// propagating persistent unknown results.
+/// Version 57 adds the opt-in, default-off content-addressed SMT query cache.
+/// When enabled, only Unsat results for identical canonical queries are
+/// reused; this can make a previously timed-out atom verify depending on
+/// cache warmth, while the default-off behavior leaves default verdicts
+/// unchanged.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear

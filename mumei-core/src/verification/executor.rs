@@ -3611,7 +3611,7 @@ fn verify_inner_impl(
     let z3_check_start = std::time::Instant::now();
     let profiler_final_check_start = profiler_checkpoint(&vc);
     let assertions = solver.get_assertions();
-    let mut final_check = crate::verification::phase_artifacts::check(&solver);
+    let mut final_check = crate::verification::phase_artifacts::check_uncached(&solver);
     let mut final_retry_result = None;
     if final_check == SatResult::Unknown {
         let tracked_literals = vc.tracked_literals.borrow();
