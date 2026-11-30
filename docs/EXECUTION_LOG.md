@@ -12,7 +12,7 @@ verification executions.
   "prev_chain_digest": "<digest of previous entry, or \"genesis\">",
   "input_digest": "sha256 of the input file bytes",
   "verdict_digest": "sha256 of the canonical outcome tally",
-  "verifier_build": "mumei <version>+policy<N>",
+  "verifier_build": "mumei <version>+policy<N>+z3-<major>.<minor>.<build>.<revision>",
   "declared_at": "producer-declared RFC3339 time — never witnessed",
   "chain_digest": "sha256 over every field above, in fixed order"
 }

@@ -63,6 +63,30 @@ fn verify_json(
     (output, payload)
 }
 
+#[test]
+fn verify_json_always_reports_the_linked_z3_version() {
+    let fixture = write_fixture(
+        "z3_version",
+        r#"
+atom z3_version(x: i64) -> i64
+requires: x >= 0;
+ensures: result >= x;
+body: x;
+"#,
+    );
+    let expected = mumei_core::verification::linked_z3_version_string();
+
+    let (output, payload) = verify_json(&fixture, &[]);
+    assert!(output.status.success());
+    assert_eq!(payload["z3_version"].as_str(), Some(expected.as_str()));
+
+    std::fs::remove_file(&fixture).expect("remove fixture for early-error check");
+    let (output, payload) = verify_json(&fixture, &[]);
+    assert!(!output.status.success());
+    assert_eq!(payload["z3_version"].as_str(), Some(expected.as_str()));
+    std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture dir");
+}
+
 /// A pattern candidate that does not mention the quantified variable (here
 /// `arr[j]`, bound by the inner `exists`) made Z3 return a null AST, which the
 /// z3 crate turned into a panic.

@@ -4428,7 +4428,8 @@ pub(crate) fn save_visualizer_report(
         "atom": name,
         "input_a": a,
         "input_b": b,
-        "reason": reason
+        "reason": reason,
+        "z3_version": crate::verification::linked_z3_version_string()
     });
     if !failure_type.is_empty() {
         report["failure_type"] = json!(failure_type);

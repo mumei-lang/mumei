@@ -4,7 +4,7 @@
 
 ## §0 問題
 
-TS02-D05 の Int 再解決では、Z3 4.8.12 は開始直後に `Unknown` を返して inconclusive となり、Z3 4.14.1 では受理された。同一の証拠と契約でも、実行環境の Z3 によって verdict が逆になる。TS02-D05 の保存済み proof certificate は `z3_version: "4.14.1"` を記録し、機械比較も Z3 バージョン差を toolchain drift として扱う一方、結果 JSON のトップレベルには Z3 バージョンがない（事実調査 §4、特に `z3-pin-facts.md:211-220`; demo の `proofs/typescript/ts-02-url-shortener/TS02-D05/fixed.proof.json:4-5`）。
+TS02-D05 の測定では、Z3 4.8.12 の fixed native verdict は inconclusive、Z3 4.14.1 では accepted となった。同一の証拠と契約でも、実行環境の Z3 によって verdict が変わる。測定 report は per-query の Unknown reason を示さないため、「Int 再解決が開始直後に Unknown を返す」という機序は未確認である（[`2026-11-30-z3-version-matrix-measurement.md`](2026-11-30-z3-version-matrix-measurement.md)）。TS02-D05 の保存済み proof certificate は `z3_version: "4.14.1"` を記録し、機械比較も Z3 バージョン差を toolchain drift として扱う（事実調査 §4、特に `z3-pin-facts.md:211-220`; demo の `proofs/typescript/ts-02-url-shortener/TS02-D05/fixed.proof.json:4-5`）。従来の結果 JSON と execution log には Z3 バージョンがなかったが、本変更で `verify --json` と execution log の記録を追加する。
 
 ローカルでも同一の `target/debug/mumei` を `LD_LIBRARY_PATH` で切り替えると、`ldd` が異なる `libz3.so.4` を解決する。`readelf -d` に RPATH/RUNPATH はなく、証明書生成が報告する Z3 も 4.8.12 / 4.14.1 に切り替わった（事実調査 `z3-pin-facts.md:53-110`）。
 
@@ -39,11 +39,11 @@ $ Z3_get_full_version (system / upstream)
 
 | artifact | Z3 を記録するか | runtime との一致を検査するか |
 |---|---|---|
-| Proof certificate | はい。必須の `z3_version` があり、証明書 integrity hash の対象になる（`mumei-core/src/proof_cert/models.rs:10-25`; `schema/proof-cert.schema.json:5-25`; `mumei-core/src/proof_cert/validation.rs:70-82`） | `verify-cert` は記録値と runtime の一致を要求しない。4.8.12 生成の証明書を 4.14.1 runtime で検証し成功した（`src/commands/verify_cert.rs:20-61`; 事実調査 `z3-pin-facts.md:208-209`） |
+| Proof certificate | はい。必須の `z3_version` があり、証明書 integrity hash の対象になる（`mumei-core/src/proof_cert/models.rs:10-25`; `schema/proof-cert.schema.json:5-25`; `mumei-core/src/proof_cert/validation.rs:70-82`） | 既定では不一致または欠落・不正値を警告し、通常の exit status は変えない。`--require-z3-match` 指定時は結果表示後に非ゼロ終了する |
 | Common Evidence | はい。settings と provenance の Z3 Tool/version に記録する（`mumei-core/src/source_evidence.rs:191-205,234-237`） | 記録面であり、runtime 一致検査は確認されていない |
 | Native bundle / machine-TV report | toolchain observation / machine-TV report に linked Z3 version を記録する（`src/commands/native_bundle.rs:418-446`; `mumei-demo/scripts/run_machine_tv_bench.py:298-312`） | bundle build ID には observation が入らない。bundle check は記録 version と runtime を比較しない（`native_bundle.rs:418-420,1474-1476`; 事実調査 `z3-pin-facts.md:217-219`） |
-| `verify --json` | いいえ。verdict counts と diagnostics、および有効時の query-cache counters は含むが Z3 version はない（`src/commands/verify.rs:2728-2744`） | — |
-| Execution log | いいえ。`verifier_build` は Mumei version と policy version を記録する（`mumei-core/src/execution_log.rs:29-43,70-75`） | — |
+| `verify --json` | はい。最上位に linked Z3 の4要素 version を常に含む | — |
+| Execution log | はい。`verifier_build` は Mumei version、policy version、linked Z3 version を記録する | consumer は値を opaque string として扱う |
 | Proof store key | はい。key に `z3:{z3_version}` を含める（`mumei-core/src/resolver/proof_store.rs:97-102`） | key/lookup で version を分離する |
 | Content-addressed query-cache key | はい。format tag、policy、4要素の linked Z3 version、canonical SMT2 を hash する（`mumei-core/src/verification/query_cache.rs:240-252`） | version の異なる環境間で query-cache entry を共有しない |
 | Atom verification cache / proof hash（`.mumei/cache/verification_cache.json`） | **いいえ。** atom/proof hash に Z3 version が入らない（`mumei-core/src/resolver/cache.rs:197-224,358-370,1986-2002`） | runtime Z3 の差で cache key は変わらない |
@@ -67,8 +67,7 @@ atom cache は別バージョンで作られた `verified` 結果を再生し得
 
 (i) と (iii) を組み合わせる。
 
-- `verify --json`、execution log、bundle build-ID observation に `z3_version` を追加する。bundle の現在の観測値は build ID に含まれていないため、その関係を記録可能にする（現状: `src/commands/native_bundle.rs:418-420`; `verify.rs:2728-2744`; `execution_log.rs:29-43`）。
-- `verify-cert` と bundle/pin の再検査で記録 version と runtime の不一致を検出する。既定では warning、strict flag 指定時は error とする。証明書は現状 `z3_version` を integrity hash に含めるが runtime との比較はなく、bundle check も比較しない（`src/commands/verify_cert.rs:20-61`; `src/commands/native_bundle/evidence.rs:85-108,1474-1476`）。
+- `verify --json` と execution log への Z3 version 記録、および `verify-cert` の既定 warning / `--require-z3-match` gate は本変更で追加する。bundle build-ID observation の記録と bundle/pin の runtime 比較は引き続き残課題である（`src/commands/native_bundle.rs:418-420`; `src/commands/verify.rs`; `mumei-core/src/execution_log.rs`; `src/commands/verify_cert.rs`）。
 - atom proof hash または `.mumei/cache` key に `z3_version` を加え、solver version ごとに atom cache entry を分離する。query cache はすでに full linked Z3 version を key に含めている（`mumei-core/src/resolver/cache.rs:358-370`; `mumei-core/src/verification/query_cache.rs:240-252`）。
 - runtime Z3 の最低 supported/tested 版として 4.14.1 を提案し、4.14.1 未満では warning を出す。machine-TV/R1 では許可された version set 外の Z3 による verdict を成功として通さず、fail closed で inconclusive にする。4.12.1 は現在の Linux release source が含む版であり、この基準とは別に §5 の matrix で挙動を測る。
 

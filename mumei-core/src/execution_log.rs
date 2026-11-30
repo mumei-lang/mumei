@@ -69,9 +69,10 @@ pub fn execution_log_path(base_dir: &Path) -> PathBuf {
 
 fn verifier_build_string() -> String {
     format!(
-        "mumei {}+policy{}",
+        "mumei {}+policy{}+z3-{}",
         env!("CARGO_PKG_VERSION"),
-        crate::resolver::VERIFIER_POLICY_VERSION
+        crate::resolver::VERIFIER_POLICY_VERSION,
+        crate::verification::linked_z3_version_string()
     )
 }
 

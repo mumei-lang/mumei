@@ -65,6 +65,16 @@ fn verify_executions_append_chained_entries() {
     assert_eq!(entries.len(), 2, "expected one entry per execution");
     assert_eq!(entries[0]["schema"], "mumei.execution-log-entry/v1");
     assert_eq!(entries[0]["prev_chain_digest"], "genesis");
+    let expected_verifier_build = format!(
+        "mumei {}+policy{}+z3-{}",
+        env!("CARGO_PKG_VERSION"),
+        mumei_core::resolver::VERIFIER_POLICY_VERSION,
+        mumei_core::verification::linked_z3_version_string()
+    );
+    assert_eq!(
+        entries[0]["verifier_build"].as_str(),
+        Some(expected_verifier_build.as_str())
+    );
     assert_eq!(
         entries[1]["prev_chain_digest"], entries[0]["chain_digest"],
         "second entry must link the first"
