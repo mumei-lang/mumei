@@ -252,7 +252,7 @@ pub struct LinearityCtx {
 ## Incremental Build (Enhanced Verification Cache)
 
 - **Cache file**: `.mumei/cache/verification_cache.json`
-- **Entry format**: `VerificationCacheEntry { proof_hash, result, dependencies, type_deps, timestamp }`
+- **Entry format**: `VerificationCacheEntry { proof_hash, z3_version, result, dependencies, type_deps, timestamp }`
 - **Proof hash**: `SHA256(name | requires | ensures | body_expr | consume | ref | effects | trust | callee signatures | type predicates)`
   - Includes transitive callee signatures (requires/ensures) — if a callee's contract changes, all callers are automatically re-verified
   - Includes type predicate content for refined type parameters

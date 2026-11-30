@@ -525,7 +525,7 @@ pub(crate) fn cmd_build(
 
                         let project_cache_hit = verification_cache
                             .get(&qualified_name)
-                            .is_some_and(|entry| entry.proof_hash == proof_hash);
+                            .is_some_and(|entry| entry.reusable_for(&proof_hash));
                         let store_entry = if project_cache_hit {
                             None
                         } else {
@@ -580,6 +580,8 @@ pub(crate) fn cmd_build(
                                         qualified_name.clone(),
                                         resolver::VerificationCacheEntry {
                                             proof_hash,
+                                            z3_version:
+                                                mumei_core::verification::linked_z3_version_string(),
                                             result: "verified".to_string(),
                                             dependencies: deps,
                                             type_deps,
@@ -778,7 +780,7 @@ pub(crate) fn cmd_build(
 
                     let project_cache_hit = verification_cache
                         .get(&atom.name)
-                        .is_some_and(|entry| entry.proof_hash == proof_hash);
+                        .is_some_and(|entry| entry.reusable_for(&proof_hash));
                     let store_entry = if project_cache_hit {
                         None
                     } else {
@@ -827,6 +829,8 @@ pub(crate) fn cmd_build(
                                     atom.name.clone(),
                                     resolver::VerificationCacheEntry {
                                         proof_hash,
+                                        z3_version:
+                                            mumei_core::verification::linked_z3_version_string(),
                                         result: "verified".to_string(),
                                         dependencies: deps,
                                         type_deps,

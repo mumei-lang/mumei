@@ -516,6 +516,7 @@ atom caller(n: i64) -> i64
             "test_atom".to_string(),
             VerificationCacheEntry {
                 proof_hash: "abc123".to_string(),
+                z3_version: crate::verification::linked_z3_version_string(),
                 result: "verified".to_string(),
                 dependencies: vec!["dep1".to_string()],
                 type_deps: vec!["Nat".to_string()],
@@ -533,6 +534,10 @@ atom caller(n: i64) -> i64
         assert!(loaded.contains_key("test_atom"));
         let entry = &loaded["test_atom"];
         assert_eq!(entry.proof_hash, "abc123");
+        assert_eq!(
+            entry.z3_version,
+            crate::verification::linked_z3_version_string()
+        );
         assert_eq!(entry.result, "verified");
         assert_eq!(entry.dependencies, vec!["dep1"]);
         assert_eq!(entry.type_deps, vec!["Nat"]);
@@ -550,6 +555,8 @@ atom caller(n: i64) -> i64
         }))
         .expect("cache entries without cover results remain readable");
         assert!(legacy_entry.cover_results.is_empty());
+        assert!(legacy_entry.z3_version.is_empty());
+        assert!(!legacy_entry.reusable_for("legacy"));
         let _ = std::fs::remove_dir_all(base_dir);
     }
 
@@ -573,6 +580,7 @@ atom caller(n: i64) -> i64
                 name.to_string(),
                 VerificationCacheEntry {
                     proof_hash: format!("hash_{}", name),
+                    z3_version: crate::verification::linked_z3_version_string(),
                     result: "verified".to_string(),
                     dependencies: vec![],
                     type_deps: vec![],
@@ -631,6 +639,7 @@ atom caller(n: i64) -> i64
             "migrated atom should exist in new cache"
         );
         assert_eq!(new_cache["my_atom"].proof_hash, "oldhash123");
+        assert!(new_cache["my_atom"].z3_version.is_empty());
         assert_eq!(new_cache["my_atom"].result, "verified");
         let _ = std::fs::remove_dir_all(base_dir);
     }

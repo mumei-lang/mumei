@@ -4,43 +4,43 @@
       "name": "ext_clamp",
       "status": "trusted",
       "content_hash": "2de8ef0ff52930e7956f92d5f6d00b041d62fe81b0ed977c7c76266d0cccf335",
-      "proof_hash": "bfebe1dcc51b3a6720154b772daa40d864e9d2cbeaf8f915da7e39a033f06e50"
+      "proof_hash": "5decd3a9dec976765df31103c91a5ed260210644d40a2ce10d2b04e91f21d21d"
     },
     {
       "name": "leaf",
       "status": "verified",
       "content_hash": "4a5f04b565b52cc4e485e8b2661ecf2969ca8cb66fb4716644168f337d9aed10",
-      "proof_hash": "5a404767566ad94c7e663a081bcc71670095a96534cba88dc617e2cdd42d098c"
+      "proof_hash": "4e1ecb2f203bf1a8362cd0175b384d77a2aa852a3b848380aeae30a7e4d76c92"
     },
     {
       "name": "mid",
       "status": "verified",
       "content_hash": "708c8a06b242cc28e7a1f073e777d790be75707298bdcda3b350c8996b8cb397",
-      "proof_hash": "eeaddcacaa52db1474e3b2a0d93c388b87a518fb1181674d75641ed3461aab32"
+      "proof_hash": "6ef809776e0e74fd71afdc8a80cbb1f47aa21af91143ca80331e8d9db0aa68f8"
     },
     {
       "name": "top",
       "status": "verified",
       "content_hash": "b0da5bb9293305444220f29ce011a69df8a45b8074564201a7d198fd8a078eb5",
-      "proof_hash": "9c67db377a9d652dd1cd8eab325dbbcf5cfe65b0164ecd6f77ec678a0ea03ed8"
+      "proof_hash": "86e0ecb2158f9995e28fad2787f7de0bedf4e3fed1b906ecf6a96efef3147044"
     },
     {
       "name": "span",
       "status": "verified",
       "content_hash": "639c5fa4a212c3f1841ae677d7ad929c8223ef4500afecc59aa60e991a8d55e8",
-      "proof_hash": "fe926600a619bcdd535575dbcfb29d5de6afee4ea05a77d45fbb7a2d5cd221c8"
+      "proof_hash": "35000a8253460206de10f20a585f264f4ef9a43aba61876f8c02209ae344c693"
     },
     {
       "name": "price",
       "status": "verified",
       "content_hash": "9bf6f4b2cfc40d83a98cf4e68d646058afa930af28e234ae3ccb136053106620",
-      "proof_hash": "4255bace8ad33fefd952101dcc47a3854e681e140df4e2835c6fa3e54f1dc83e"
+      "proof_hash": "177d9b2fad7809fd3d4b69ffe27543348654153176181344f9a9e3081235e4ab"
     },
     {
       "name": "safe",
       "status": "verified",
       "content_hash": "1e90c946c98e5aea81f9a3722233babb379dc35f86de9ef21c92b1882adf4ddf",
-      "proof_hash": "a3e50212cb9ce4ab3d812c26ff17a42483fcfc7cbaf9eca881ace00f05c24b28"
+      "proof_hash": "e04f9398433194eae6ba5b329ec28fd04e6627aaf1ab3ba5fddb00473fa56312"
     }
   ]
 }
