@@ -529,9 +529,28 @@ jobs:
         shell: pwsh
         run: |
           $z3Root = [System.IO.Path]::GetFullPath($env:Z3_ROOT).TrimEnd('\') + '\'
-          $z3DllSource = [System.IO.Path]::GetFullPath((Get-Command libz3.dll).Source)
-          if (-not $z3DllSource.StartsWith($z3Root, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Write-Host "::error::Expected libz3.dll under $z3Root, found $z3DllSource"
+          $pinnedZ3Dll = Join-Path $env:Z3_ROOT 'bin\libz3.dll'
+          if (-not (Test-Path -LiteralPath $pinnedZ3Dll -PathType Leaf)) {
+            Write-Host "::error::Expected pinned libz3.dll at $pinnedZ3Dll"
+            exit 1
+          }
+          $firstZ3DllDirectory = $null
+          foreach ($pathEntry in ($env:PATH -split ';')) {
+            $pathDirectory = $pathEntry.Trim().Trim('"')
+            if ([string]::IsNullOrWhiteSpace($pathDirectory)) {
+              continue
+            }
+            if (Test-Path -LiteralPath (Join-Path $pathDirectory 'libz3.dll') -PathType Leaf) {
+              $firstZ3DllDirectory = [System.IO.Path]::GetFullPath($pathDirectory).TrimEnd('\') + '\'
+              break
+            }
+          }
+          if ($null -eq $firstZ3DllDirectory) {
+            Write-Host "::error::No libz3.dll found in PATH"
+            exit 1
+          }
+          if (-not $firstZ3DllDirectory.StartsWith($z3Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "::error::Expected the first PATH libz3.dll under $z3Root, found $firstZ3DllDirectory"
             exit 1
           }
           $bin = "target/${{ matrix.target }}/release/mumei.exe"
@@ -562,10 +581,7 @@ jobs:
               export PATH="/workspace/.z3-musl/bin:$PATH"
               bin=target/x86_64-unknown-linux-musl/release/mumei
               file "$bin"
-              ldd_output="$(ldd "$bin" 2>&1)" || {
-                echo "::error::ldd failed for $bin"
-                exit 1
-              }
+              ldd_output="$(ldd "$bin" 2>&1 || true)"
               if printf "%s\n" "$ldd_output" | grep -qi "libz3"; then
                 echo "::error::Expected a statically linked Z3; ldd found libz3"
                 exit 1
