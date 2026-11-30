@@ -12,6 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 static CACHE_KEYS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static RECURSIVE_FUNCTIONS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static QUERY_CACHE_ENABLED: OnceLock<bool> = OnceLock::new();
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 static HITS: AtomicU64 = AtomicU64::new(0);
@@ -60,14 +61,16 @@ struct CanonicalQuery {
 }
 
 pub fn enabled() -> bool {
-    std::env::var("MUMEI_QUERY_CACHE")
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "on"
-            )
-        })
+    *QUERY_CACHE_ENABLED.get_or_init(|| {
+        std::env::var("MUMEI_QUERY_CACHE")
+            .ok()
+            .is_some_and(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "on"
+                )
+            })
+    })
 }
 
 pub fn stats() -> QueryCacheStats {
@@ -93,11 +96,7 @@ pub(crate) fn register_recursive_function_name(name: &str) {
         .insert(name.to_string());
 }
 
-pub(crate) fn lookup(solver: &Solver<'_>) -> Lookup {
-    if !enabled() {
-        return Lookup::Bypassed;
-    }
-
+pub(crate) fn lookup_enabled(solver: &Solver<'_>) -> Lookup {
     let smt2 = solver.to_string();
     let Some(query) = canonicalize_smt2(&smt2) else {
         BYPASSED.fetch_add(1, Ordering::Relaxed);
@@ -254,7 +253,16 @@ fn query_key(canonical_smt2: &str) -> String {
 }
 
 fn canonicalize_smt2(input: &str) -> Option<CanonicalQuery> {
+    if input.contains('…') {
+        return None;
+    }
     let tokens = tokenize(input)?;
+    if tokens
+        .iter()
+        .any(|token| token.kind == TokenKind::Symbol && token.text == "...")
+    {
+        return None;
+    }
     let (declarations, recursive_definitions) = declared_symbols(&tokens)?;
     let mut forms = parse_forms(&tokens)?;
     let symbols = tokens
@@ -811,6 +819,73 @@ mod tests {
             smt2.contains("Red") && smt2.contains("Blue"),
             "Solver::to_string() omitted datatype constructors: {smt2}"
         );
+    }
+
+    #[test]
+    fn solver_printer_preserves_deep_and_wide_queries() {
+        let deep_key = |leaf: &str| {
+            let config = Config::new();
+            let context = Context::new(&config);
+            let solver = Solver::new(&context);
+            let mut term = leaf.to_string();
+            for _ in 0..200 {
+                term = format!("(ite (= deep_guard 0) 1 {term})");
+            }
+            solver.from_string(format!(
+                "(declare-const deep_guard Int) (assert (= {term} 0))"
+            ));
+            let printed = solver.to_string();
+            let tokens = tokenize(&printed).expect("tokenize deep solver output");
+            assert!(!printed.contains('…'));
+            assert!(!tokens
+                .iter()
+                .any(|token| { token.kind == TokenKind::Symbol && token.text == "..." }));
+            let ite_count = tokens.iter().filter(|token| token.text == "ite").count();
+            assert!(
+                ite_count >= 200,
+                "expected at least 200 nested ites, got {ite_count}: {printed}"
+            );
+            query_key(&canonicalize_smt2(&printed).unwrap().text)
+        };
+        assert_ne!(deep_key("0"), deep_key("1"));
+
+        let declarations = (0..5000)
+            .map(|index| format!("(declare-const wide_{index} Int)"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let common = (0..4999)
+            .map(|index| format!("(= wide_{index} 0)"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let wide_key = |last: &str| {
+            let config = Config::new();
+            let context = Context::new(&config);
+            let solver = Solver::new(&context);
+            let source = format!("{declarations} (assert (and {common} {last}))");
+            solver.from_string(source);
+            let printed = solver.to_string();
+            let tokens = tokenize(&printed).expect("tokenize wide solver output");
+            assert!(!printed.contains('…'));
+            assert!(!tokens
+                .iter()
+                .any(|token| { token.kind == TokenKind::Symbol && token.text == "..." }));
+            assert!(
+                tokens.iter().filter(|token| token.text == "=").count() >= 5000,
+                "wide expression was elided: {} bytes",
+                printed.len()
+            );
+            query_key(&canonicalize_smt2(&printed).unwrap().text)
+        };
+        assert_ne!(wide_key("(= wide_4999 0)"), wide_key("(= wide_4999 1)"));
+    }
+
+    #[test]
+    fn truncated_printer_markers_bypass_canonicalization() {
+        assert!(canonicalize_smt2("(assert (= x ...))").is_none());
+        assert!(canonicalize_smt2("(assert (= x 0)) …").is_none());
+        assert!(canonicalize_smt2("(assert (= |...| \"...\"))").is_some());
+        assert!(canonicalize_smt2("(assert (= x 0)) ; ...").is_some());
+        assert!(canonicalize_smt2("(assert (= x \"…\"))").is_none());
     }
 
     #[test]
