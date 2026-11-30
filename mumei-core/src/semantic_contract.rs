@@ -9362,7 +9362,7 @@ fn bounded_source_tokens(source: &str) -> BodyResult<Vec<crate::parser::token::S
     let tokens = crate::parser::lexer::Lexer::new(source)
         .tokenize_checked()
         .map_err(|_| SemanticContractError::Parse)?;
-    if tokens.len() > 256 {
+    if tokens.len() > 512 {
         return Err(SemanticContractError::Unsupported("source token limit"));
     }
     let mut depth = 0usize;

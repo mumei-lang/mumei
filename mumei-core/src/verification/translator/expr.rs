@@ -4731,7 +4731,7 @@ pub(crate) fn expr_to_z3<'a>(
                     let int_sort = Sort::int(ctx);
                     let function = z3::RecFuncDecl::new(
                         ctx,
-                        function_name,
+                        function_name.as_str(),
                         &[&int_sort, &int_sort],
                         &int_sort,
                     );
@@ -4748,6 +4748,9 @@ pub(crate) fn expr_to_z3<'a>(
                     let sum = Int::add(ctx, &[&recursive_sum, &previous_body]);
                     let definition = hi_param.le(&lo_param).ite(&Int::from_i64(ctx, 0), &sum);
                     function.add_def(&[&lo_param, &hi_param], &definition);
+                    crate::verification::query_cache::register_recursive_function_name(
+                        &function_name,
+                    );
 
                     let result = function.apply(&[&start_z3, &end_z3]);
                     vc.fold_functions.borrow_mut().push((key, function));

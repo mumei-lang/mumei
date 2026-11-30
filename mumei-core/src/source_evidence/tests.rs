@@ -429,7 +429,7 @@ fn source_byte_token_depth_and_parameter_limits_are_enforced() {
     );
     let many_tokens = format!(
         "atom f(x: i64) -> i64 requires: true; ensures: {}; body: {{ x }};",
-        vec!["true"; 130].join(" && ")
+        vec!["true"; 300].join(" && ")
     );
     let deep = format!(
         "atom f(x: i64) -> i64 requires: true; ensures: true; body: {{ {}x{} }};",

@@ -117,19 +117,31 @@ use std::path::Path;
 /// with a hundredfold solver resource limit and escalates path-feasibility
 /// budgets; branch-merged nonlinear cases that were inconclusive may now be
 /// proved or refuted.
+/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
+/// checks, and retries struct field-constraint body obligations before
+/// propagating persistent unknown results.
+/// Version 57 adds the opt-in, default-off content-addressed SMT query cache.
+/// When enabled, only Unsat results for identical canonical queries are
+/// reused; this can make a previously timed-out atom verify depending on
+/// cache warmth, while the default-off behavior leaves default verdicts
+/// unchanged.
+/// Version 57 also restricts machine-TV equivalence to inputs admitted by
+/// `requires` (#1585).
+/// Version 58 raises the native-bundle machine-TV bounded-profile source
+/// token limit from 256 to 512 (#1588), allowing larger supported inputs to
+/// be rechecked and potentially proved or refuted.
+/// Version 59 makes the query cache bypass raw SMT text containing printer
+/// truncation markers, preventing an elided solver formula from sharing an
+/// Unsat key. The cache remains default-off, and opt-in Unsat reuse remains
+/// warmth-dependent.
+/// Version 60 re-solves machine-TV queries that remain unknown after every BV
+/// tier in an exact signed-canonical Int encoding, so native-bundle
+/// equivalence that was previously inconclusive may now be accepted or
+/// refuted.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
 /// division) may now recheck as proven or refuted.
-///
-/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
-/// checks, and retries struct field-constraint body obligations before
-/// propagating persistent unknown results.
-///
-/// Version 58 re-solves machine-TV queries that remain unknown after every BV
-/// tier in an exact signed-canonical Int encoding, so native-bundle
-/// equivalence that was previously inconclusive may now be accepted or
-/// refuted.
 ///
 /// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
 /// alter a verdict (soundness fixes included) MUST bump this constant and
@@ -137,7 +149,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 58;
+pub const VERIFIER_POLICY_VERSION: u32 = 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3422,7 +3434,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c67273ebfd338f9b04b84af9ac3f5bd4ad94943c7a4d661e87ce333f0f22de1f"
+            "1472805a8494ebe1b135f96ec2e8f17df8eb160d068dda986f98ca69dc4064d0"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3435,7 +3447,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_58() {
+    fn effect_free_proof_hash_matches_policy_version_60() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3444,7 +3456,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "9d783992cd8ae838cf125718e60780ff56966a4b0fb891bd159b329788c1bb2c"
+            "7c1bffa021a978ccd462b88bf49d8a807a40c98b21cf58462cb7dff11e9cdefb"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
