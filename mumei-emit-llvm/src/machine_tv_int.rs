@@ -702,12 +702,10 @@ pub(crate) fn check_int_reencoded<'ctx>(
     let Some(encoded_assertions) = encoded_assertions else {
         return (SatResult::Unknown, sweep_consumed);
     };
-    let Some(main_timeout_ms) = timeout_until(deadline, timeout_ms) else {
-        return (SatResult::Unknown, sweep_consumed);
-    };
-
+    // Fixed wall backstop rather than the remaining lane deadline — see
+    // the note in prove_terms_equal.
     let solver = Solver::new(context);
-    set_solver_params(&solver, context, main_timeout_ms, rlimit_cap);
+    set_solver_params(&solver, context, timeout_ms, rlimit_cap);
     for side_constraint in &encoder.side_constraints {
         solver.assert(side_constraint);
     }
@@ -852,9 +850,9 @@ fn prove_terms_equal<'ctx>(
     timeout_ms: u32,
     deadline: Instant,
 ) -> (bool, u64) {
-    let Some(pair_timeout_ms) = timeout_until(deadline, timeout_ms) else {
+    if deadline.checked_duration_since(Instant::now()).is_none() {
         return (false, 0);
-    };
+    }
     let mut encoder = Encoder::new(context);
     let Ok((left, width)) = encoder.encode_bv_child(left, 0) else {
         return (false, 0);
@@ -865,12 +863,13 @@ fn prove_terms_equal<'ctx>(
     if width != right_width {
         return (false, 0);
     }
-    let Some(pair_timeout_ms) = timeout_until(deadline, pair_timeout_ms) else {
-        return (false, 0);
-    };
     let solver = Solver::new(context);
     let rlimit_cap = crate::machine_tv::INT_REENCODING_SWEEP_PAIR_RLIMIT;
-    set_solver_params(&solver, context, pair_timeout_ms, rlimit_cap);
+    // The wall timeout is a fixed hang backstop: clamping it to the
+    // remaining lane deadline made sweep outcomes depend on how much wall
+    // time earlier queries had consumed, which varies with machine load.
+    // The rlimit cap is the binding deterministic constraint.
+    set_solver_params(&solver, context, timeout_ms, rlimit_cap);
     for side_constraint in &encoder.side_constraints {
         solver.assert(side_constraint);
     }

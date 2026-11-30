@@ -42,7 +42,7 @@ pub const ESCALATED_RESOURCE_LIMIT: u32 = 10_000_000;
 /// returns unknown and any non-equivalent outcome of that function is
 /// reported as inconclusive (fail-closed).
 pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 10_000_000;
-pub const INT_REENCODING_TIMEOUT_MS: u32 = 100_000;
+pub const INT_REENCODING_TIMEOUT_MS: u32 = 300_000;
 /// Per-query rlimit cap for Int re-encoding lane solver runs, decoupled
 /// from the escalated BV cap: re-encoded arithmetic queries routinely
 /// need more rlimit than the BV probe cap that routes them here.

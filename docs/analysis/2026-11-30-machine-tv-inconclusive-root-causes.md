@@ -118,3 +118,13 @@ TS02-D05のwall time不安定対策として、escalated budget構造を再設�
 **効果測定**（z3 4.14.1、非負荷）: TS02-D05 accepted **82.9s→32.6s（61%削減）**。grind空転が22s→2.2s/関数に縮小。全corpus 142測定で**verdict差分ゼロ**（accepted減少なし）。
 
 **環境依存の重要な注意**: この計測はz3 4.14.1（`LD_LIBRARY_PATH=/opt/z3-4.14.1/lib`）で行った。z3 4.8.12（Ubuntu同梱、LD_LIBRARY_PATH未設定時のfallback）ではint lane自体が失敗しTS02-D05はinconclusiveとなる——**verdictは実行時に解決されるlibz3のバージョンに依存する**。solver versionは事実上trusted baseの一部であり、証拠へのpinningは別途検討課題。
+
+## int lane wall-clock残存のrlimit化（2026-11-30、policy 64）
+
+#1602後の負荷テストで、verdictは負荷非依存だがint lane内部のクエリ経路がloaded runで1本余分に分岐する残存が観測された。原因は**deadline clamping**：lane deadline（wall-clock）の残り時間で各solverのwall timeout paramを縮小していたため、負荷下で先行クエリがwall時間を多く消費すると後続クエリのwall budgetが縮み、sweep置換結果が変わっていた。
+
+修正：
+- sweep pair/main solverのwall timeoutを固定値化（deadline残量でclampしない）——rlimit capが束縛制約、wallはhang backstopのみというescalated laneと同じ原則に統一
+- `INT_REENCODING_TIMEOUT_MS` 100s→300s（100M rlimit capのworst実時間~22s非負荷・4x負荷で~90sに対しbackstop倍率確保）、lane deadlineは600sのhang backstopとして残存
+
+検証：非負荷2ラン+CPU飽和負荷2ランでクエリシーケンスが**全4ランbyte-identical**（#1597の完全一致基準を回復）。非負荷時の挙動は修正前と同一（md5一致）でverdict/wall timeへの影響なし。corpusはint lane利用がTS02-D05のみのため影響範囲は限定的——TS02-D05/PY02-D08/RS03-D03のverdict不変を確認。
