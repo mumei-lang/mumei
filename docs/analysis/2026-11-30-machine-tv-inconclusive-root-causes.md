@@ -99,3 +99,22 @@ LLVM recheck側（TS02系）:
 - なお path feasibility solver（`path_solver`）も同じ rlimit 壁に依存しており、こちらは比較 shape の構造的前提となるため escalated budget を直接適用した
 
 TS02-D05 の inconclusive は solver budget とは無関係で、LLVM recheck の symbol correspondence 確立前の fail-closed（入れ子除算の admission 境界）であり、本修正の対象外である。
+
+## escalated cap引き下げとint lane分離（2026-11-30、policy 63）
+
+TS02-D05のwall time不安定対策として、escalated budget構造を再設計した。
+
+**発見1——時間支配の内訳**: z3 4.14.1環境でのtrace計測（TS02-D05 fixed、非負荷82.9s）では、wall timeの55%がBV escalatedの空転grind（rlimit cap到達までの敗北確定クエリ、22s×2関数）、36%がint laneの実証明クエリ。int lane自体は0.5-8s/queryで証明を完遂していた。
+
+**発見2——cap結合の欠陥**: int laneのper-query rlimit capが`ESCALATED_RESOURCE_LIMIT`に結合していた（`next_int_reencoding_rlimit`のclamp）。TS02-D05のint queryは最大~36M rlimitを必要とするため、escalated capを10M/40Mに下げるとint laneも同capで死に、inconclusiveに転落した。これはbudget分離設計の見落としであった。
+
+**発見3——corpus consumption分布**: mumei-demo 71case×2variantの全142測定で、escalated queryは12本のみ。成功クエリのconsumptionは9/10が1-10M、唯一TS02-D05の1本が33M。100M capまでgrindするのはTS02-D05の2本のみで、いずれも敗北クエリ（int laneが引き継いで証明）。
+
+**設計変更**:
+- `ESCALATED_RESOURCE_LIMIT` 100M→10M（probe化：corpus最大成功5.8Mに1.7x headroom。TS02-D05の33M成功queryはint laneへ移行するが、int laneはこれを0.4sで処理しBVと一致するverdictを返す）
+- `ESCALATED_FUNCTION_RLIMIT_BUDGET` 100M→10M（capと同額＝1関数1 probe。初回grind敗北で以後のqueryはint直結——従来100M単一chargeで偶発的に実現していた「grind1回でint専念」セマンティクスを明示化）
+- `INT_REENCODING_RESOURCE_LIMIT`=100M新設（int lane capをescalated capから分離）
+
+**効果測定**（z3 4.14.1、非負荷）: TS02-D05 accepted **82.9s→32.6s（61%削減）**。grind空転が22s→2.2s/関数に縮小。全corpus 142測定で**verdict差分ゼロ**（accepted減少なし）。
+
+**環境依存の重要な注意**: この計測はz3 4.14.1（`LD_LIBRARY_PATH=/opt/z3-4.14.1/lib`）で行った。z3 4.8.12（Ubuntu同梱、LD_LIBRARY_PATH未設定時のfallback）ではint lane自体が失敗しTS02-D05はinconclusiveとなる——**verdictは実行時に解決されるlibz3のバージョンに依存する**。solver versionは事実上trusted baseの一部であり、証拠へのpinningは別途検討課題。
