@@ -577,7 +577,7 @@ jobs:
             -w /workspace \
             alpine:3.21 sh -c '
               set -eu
-              apk add --no-cache file libffi libzstd zlib musl-utils python3 >/dev/null
+              apk add --no-cache file libffi zstd-libs zlib musl-utils python3 >/dev/null
               export PATH="/workspace/.z3-musl/bin:$PATH"
               bin=target/x86_64-unknown-linux-musl/release/mumei
               file "$bin"
