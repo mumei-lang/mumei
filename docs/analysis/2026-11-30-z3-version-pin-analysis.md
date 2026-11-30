@@ -23,15 +23,15 @@ $ Z3_get_full_version (system / upstream)
 |---|---|---|---|
 | 開発ビルド | 動的リンク。ローダーと `LD_LIBRARY_PATH` で解決し、RPATH/RUNPATH なし | 実行環境次第。今回のローカルでは既定が 4.14.1、システム側は 4.8.12 | いいえ。実行環境で変わる（事実調査 `z3-pin-facts.md:49-90`） |
 | Mumei CI | `.github/actions/setup-z3` で upstream の共有ライブラリを選択 | 4.14.1 | はい。アーカイブと SHA-256 を固定（`mumei/.github/actions/setup-z3/action.yml:7-41`） |
-| Linux GNU / musl リリース | `static-link-z3` による静的リンク | 現在の解決 `z3-sys 0.8.1` に含まれる Z3 4.12.1.0 | ソース解決上は 4.12.1.0。ただし Cargo.lock がコミットされず、crate 解決そのものは固定されていない（`mumei/.github/workflows/release.yml:391-393,117-168`; `z3-sys-0.8.1/z3/CMakeLists.txt:5`; 事実調査 `z3-pin-facts.md:133-155`） |
-| macOS リリース | Homebrew の Z3 と動的リンク | Homebrew が解決するバージョン | いいえ。ワークフローは `brew install z3`（`mumei/.github/workflows/release.yml:172-179,394-396`） |
-| Windows リリース | 動的リンクし、`libz3.dll` を同梱 | 5.1.0 | ダウンロード設定では固定（`mumei/.github/workflows/release.yml:344-399,487-500`） |
+| Linux GNU / musl リリース | GNU は公式アーカイブの `libz3.a`、musl は pinned source からビルドして静的リンク | 4.14.1 pinned (sha256) | はい。GNU アーカイブと musl source tarball の SHA-256 を固定 |
+| macOS リリース | 公式アーカイブの `libz3.a` を静的リンク | 4.14.1 pinned (sha256) | はい。アーキテクチャ別アーカイブの SHA-256 を固定 |
+| Windows リリース | 動的リンクし、`libz3.dll` を同梱 | 4.14.1 pinned (sha256) | はい。Windows アーカイブの SHA-256 を固定 |
 | mumei-demo の4 workflow | Mumei の setup action とキャッシュキーを使用 | 4.14.1 | はい（`chain-evidence.yml`、`execution-chain-lane.yml`、`integration.yml`、`machine-tv-cross-machine.yml`; 事実調査 `z3-pin-facts.md:161-173`） |
 | mumei-demo の `audit-evidence-pack` / `demo` | apt から Z3 を入れて動的リンク | runner の apt 版（4.8.x 系。workflow YAML はパッケージ版を固定しない） | いいえ（各 workflow の apt/build 手順は `z3-pin-facts.md:163-173`） |
 | mumei-agent の source-build 経路 | apt 版を使う動的リンク | runner の apt 版（workflow は版を固定しない） | いいえ（`dogfood-triage.yml`、`forge.yml`、`native-real-core.yml`、`proliferate.yml`; 事実調査 `z3-pin-facts.md:175-194`） |
 | mumei-lean | Mumei executable を実行しない | 該当なし | Z3 を導入せず、証明器の実行経路ではない（`ci.yml`、`lean-bridge-ci.yml`; 事実調査 `z3-pin-facts.md:191-194`） |
 
-観測された明示的な版だけで少なくとも **4.8.12 / 4.12.1 / 4.14.1 / 5.1.0** があり、macOS の unpinned Homebrew 版も加わる。ローカルの apt 候補 4.8.12-1 は Jammy の情報であり、GitHub Ubuntu 24.04 runner の正確な apt package revision を示すものではない（事実調査 `z3-pin-facts.md:81-90,169-173`）。
+変更前に観測された明示的な版だけで少なくとも **4.8.12 / 4.12.1 / 4.14.1 / 5.1.0** があり、macOS の unpinned Homebrew 版も加わっていた。ローカルの apt 候補 4.8.12-1 は Jammy の情報であり、GitHub Ubuntu 24.04 runner の正確な apt package revision を示すものではない（事実調査 `z3-pin-facts.md:81-90,169-173`）。
 
 したがって CI が Z3 4.14.1 で green でも、Linux リリース binary が静的に使う Z3 4.12.1 の検証結果にはならない。CI の verdict は、そのリリース binary の verdict を保証しない。さらに `Cargo.lock` は `.gitignore` 対象でリポジトリに存在せず、`z3 = "0.12"` / `z3-sys = "0.8"` の依存 crate 解決も commit ごとには固定されない（`mumei/Cargo.toml:42,56`; `mumei/mumei-core/Cargo.toml:12-13,35`; 事実調査 `z3-pin-facts.md:24-43,152-155`）。
 

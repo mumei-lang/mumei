@@ -1,6 +1,6 @@
 # R-b: unifying the release Z3 with the CI-tested Z3 — cost analysis
 
-Status: analysis only (no workflow or Cargo change). Follows
+Status: Option A implemented in this change. Follows
 [`2026-11-30-z3-version-pin-analysis.md`](2026-11-30-z3-version-pin-analysis.md) and
 [`2026-11-30-z3-version-matrix-measurement.md`](2026-11-30-z3-version-matrix-measurement.md).
 
