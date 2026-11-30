@@ -1639,10 +1639,12 @@ fn check_escalated_query<'ctx>(
     assert_query(&escalated_solver);
     #[cfg(test)]
     ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
-    let rlimit_before = extract_statistics_rlimit(&escalated_solver);
+    let trace_enabled = std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_some();
+    let rlimit_before = trace_enabled.then(|| extract_statistics_rlimit(&escalated_solver));
     let result = escalated_solver.check();
-    let consumed_rlimit =
-        extract_statistics_rlimit(&escalated_solver).saturating_sub(rlimit_before);
+    let consumed_rlimit = rlimit_before.map_or(0, |before| {
+        extract_statistics_rlimit(&escalated_solver).saturating_sub(before)
+    });
     trace_solver_run(&escalated_solver, "escalated", result, consumed_rlimit);
     let consumed = solver_charge(result, rlimit_cap);
     charge_escalation_budget(consumed);
