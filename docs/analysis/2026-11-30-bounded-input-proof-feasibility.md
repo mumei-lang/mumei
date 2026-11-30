@@ -60,3 +60,32 @@ signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_
 ## 方法論メモ
 
 probeは `/tmp/ts02b/`（requires有界化2variant、native-bundle build+accept-object）。#1581のSMT-LIB probe（magic_bounded.smt2でunsat実測）がtractabilityの根拠。実装は本doc承認後。
+
+## 追記（2026-11-30）: solver-level診断——真のblockerは被除数の非有界性と分岐条件内除算
+
+#1585実装後のprobe ladderで確立（全てmachine-TV accept-objectの実測）:
+
+| probe | 構造 | verdict |
+|---|---|---|
+| p1 | 単一除算 `x/86400`、入力有界 | ACCEPTED |
+| p2 | 入れ子除算（直線）、両入力有界 | ACCEPTED |
+| p5 | 分岐+magic除算、**clicks非有界** | inconclusive |
+| p6 | p5と同一形状、**clicks有界** | **ACCEPTED** |
+| p7 | TS02-D05完全形（分岐条件内に除算）、全入力有界 | inconclusive（**LLVM IR↔object層**で失敗） |
+| p8 | TS02-D05と意味的に同一だが除算を`let`にhoist、全入力有界 | **ACCEPTED** |
+
+### 確立した事実
+
+1. **真のblockerは外側除算の被除数（clicks）の非有界性**——分岐は交絡因子だった。`idiv(clicks, d1) == sdiv(clicks, d2)`の証明は除数が等しければ被除数に無関係に真だが、solverはcongruenceを適用できず非線形結合全体を全64bit域で解こうとして爆発する。clicks有界なら完全合成形すら証明成功（SMT-LIB理想化クエリでも確認: 有界unsat/非有界90秒未完了）
+2. **分岐条件内の除算は別層（LLVM IR↔object equivalence）でもhard**——意味的に同一でも`let`へのhoistでacceptedに転じる。除算が分岐条件に現れるとIR↔object両層で証明負荷が増す
+
+### consumerガイダンス（実用パターン）
+
+定数除算を含むatomをmachine-TV acceptedにするには:
+
+1. **requiresで入力を現実的な範囲に有界化**——特に除算の被除数となる入力。`clicks >= 0`だけでは不十分、`clicks < 2^20`等の上界が必要（verification-nativeの契約設計として、現実のドメインでは上界は自然な場合が多い）
+2. **除算を分岐条件からhoist**——`if x/c < 1`ではなく`let d = x/c`に束縛してから`if d < 1`とする。意味は同一で証明可能性が大きく変わる
+
+### congruence分解（A1）の示唆
+
+solverが `d1 == d2` から `f/d1 == f/d2` を導けないのは純粋にtactic限界——除数等価性を先に証明するクエリ分解（congruence分解）なら被除数非有界でも原理的に証明可能。soundness中立（分解は同値、失敗時は現状通りinconclusive）。実現性prototypeは別途実施。
