@@ -4,6 +4,7 @@ use crate::{
     linker,
 };
 use mumei_core::semantic_contract::RefinedAdmission;
+use mumei_core::verification::machine_tv_untested_z3_reason;
 use mumei_core::{
     hir, native_bundle::*, parser, producer_signature, proof_cert, resolver, semantic_contract,
     verification,
@@ -5230,6 +5231,18 @@ fn machine_tv_acceptance_decision(
     outcomes: &BTreeMap<String, FunctionOutcome>,
     entry_wrapper_applicable: bool,
 ) -> ObjectMachineTvAcceptanceDecision {
+    machine_tv_acceptance_decision_with(
+        outcomes,
+        entry_wrapper_applicable,
+        machine_tv_untested_z3_reason().is_none(),
+    )
+}
+
+fn machine_tv_acceptance_decision_with(
+    outcomes: &BTreeMap<String, FunctionOutcome>,
+    entry_wrapper_applicable: bool,
+    z3_tested: bool,
+) -> ObjectMachineTvAcceptanceDecision {
     if outcomes
         .values()
         .any(|outcome| *outcome == FunctionOutcome::Different)
@@ -5263,7 +5276,7 @@ fn machine_tv_acceptance_decision(
             }
         }
     }
-    if source_atom_count > 0 {
+    if source_atom_count > 0 && z3_tested {
         ObjectMachineTvAcceptanceDecision::Accepted
     } else {
         ObjectMachineTvAcceptanceDecision::Inconclusive
@@ -5813,7 +5826,7 @@ fn write_machine_tv(
             _ => (),
         }
     }
-    if json {
+    let result = if json {
         let mut checks_performed = vec![
             "toolchain_object_executable_reproduction",
             "object_symbol_correspondence",
@@ -5908,7 +5921,13 @@ fn write_machine_tv(
             println!("{line}");
         }
         Ok(())
+    };
+    result?;
+    if let Some(reason) = machine_tv_untested_z3_reason() {
+        eprintln!("{reason}");
+        std::process::exit(3);
     }
+    Ok(())
 }
 
 /// Step 1 of docs/DESIGN_OBJECT_TRANSLATION_CORRESPONDENCE.md: emit the
@@ -6908,6 +6927,14 @@ fn ir_object_equivalence_outcome(equivalence: machine_tv::IrObjectEquivalence) -
     }
 }
 
+fn ir_object_equivalence_outcome_with(outcome: &'static str, z3_tested: bool) -> &'static str {
+    if !z3_tested && outcome == "equivalent" {
+        "unknown"
+    } else {
+        outcome
+    }
+}
+
 /// Direct LLVM-IR ↔ object-function comparison over the shared
 /// `model.inputs` (design memo §7 Step 3 slice): per function,
 /// `"equivalent"`, `"different"`, `"unknown"` (the comparison ran and
@@ -6920,6 +6947,7 @@ fn ir_object_equivalence_outcome(equivalence: machine_tv::IrObjectEquivalence) -
 fn llvm_ir_object_equivalence_results(
     data: &ObjectRecheckData,
     record: &ObjectTranslationRecord,
+    z3_tested: bool,
 ) -> Option<BTreeMap<String, &'static str>> {
     let source_text = data.source_text.as_deref()?;
     if data.llvm_bytes.is_empty() {
@@ -6983,7 +7011,10 @@ fn llvm_ir_object_equivalence_results(
                 }
             }
         };
-        outcomes.insert(symbol, outcome);
+        outcomes.insert(
+            symbol,
+            ir_object_equivalence_outcome_with(outcome, z3_tested),
+        );
     }
     Some(outcomes)
 }
@@ -6997,7 +7028,18 @@ fn llvm_ir_object_equivalence_results(
 /// divergence, and `unchecked` an atom outside the subset — the edge
 /// claims the method, never coverage it does not have. `None` when
 /// no source text or IR bytes are on hand to run it at all.
-fn hir_llvm_atom_outcomes(data: &ObjectRecheckData) -> Option<BTreeMap<String, &'static str>> {
+fn hir_llvm_atom_outcome_with(outcome: &'static str, z3_tested: bool) -> &'static str {
+    if !z3_tested && outcome == "checked" {
+        "unknown"
+    } else {
+        outcome
+    }
+}
+
+fn hir_llvm_atom_outcomes_with(
+    data: &ObjectRecheckData,
+    z3_tested: bool,
+) -> Option<BTreeMap<String, &'static str>> {
     let source = data.source_text.as_deref()?;
     let llvm_ir = std::str::from_utf8(&data.llvm_bytes).ok()?;
     let mut env = verification::ModuleEnv::default();
@@ -7105,7 +7147,10 @@ fn hir_llvm_atom_outcomes(data: &ObjectRecheckData) -> Option<BTreeMap<String, &
             Ok(tv::Outcome::Different | tv::Outcome::UndefinedBehavior) => "inconsistent",
             _ => "unchecked",
         };
-        outcomes.insert(original_name, outcome);
+        outcomes.insert(
+            original_name,
+            hir_llvm_atom_outcome_with(outcome, z3_tested),
+        );
     }
     Some(outcomes)
 }
@@ -7262,8 +7307,9 @@ fn object_translation_correspondence_json(
     data: &ObjectRecheckData,
     record: &ObjectTranslationRecord,
 ) -> serde_json::Value {
-    let ir_equivalence = llvm_ir_object_equivalence_results(data, record);
-    let hir_llvm = hir_llvm_atom_outcomes(data);
+    let z3_tested = machine_tv_untested_z3_reason().is_none();
+    let ir_equivalence = llvm_ir_object_equivalence_results(data, record, z3_tested);
+    let hir_llvm = hir_llvm_atom_outcomes_with(data, z3_tested);
     let ir_data_globals = tv::ir_data_globals(&data.llvm_bytes).ok();
     let ir_symbol_attributes = tv::ir_symbol_attributes(&data.llvm_bytes).ok();
     object_translation_correspondence_checks(
@@ -7662,10 +7708,11 @@ fn evaluate_object_acceptance(
             ))
         }
         ObjectMachineTvAcceptanceDecision::Inconclusive => {
-            return Ok(ObjectAcceptance::Inconclusive(
+            let reason = machine_tv_untested_z3_reason().unwrap_or_else(|| {
                 "Machine-code TV inconclusive; not every source-atom function was proved equivalent"
-                    .to_owned(),
-            ))
+                    .to_owned()
+            });
+            return Ok(ObjectAcceptance::Inconclusive(reason));
         }
     }
     // DESIGN_OBJECT_ACCEPTANCE.md §4: acceptance additionally requires the
@@ -8405,12 +8452,13 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&accepted, true),
+            machine_tv_acceptance_decision_with(&accepted, true, true),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
         assert_eq!(
-            machine_tv_acceptance_decision(
+            machine_tv_acceptance_decision_with(
                 &BTreeMap::from([("main".to_owned(), FunctionOutcome::Equivalent)]),
+                true,
                 true,
             ),
             ObjectMachineTvAcceptanceDecision::Inconclusive
@@ -8421,7 +8469,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&different_source, true),
+            machine_tv_acceptance_decision_with(&different_source, true, true),
             ObjectMachineTvAcceptanceDecision::Different
         );
 
@@ -8430,7 +8478,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Different),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&different_wrapper, true),
+            machine_tv_acceptance_decision_with(&different_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Different
         );
 
@@ -8439,7 +8487,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Unknown),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unknown_wrapper, true),
+            machine_tv_acceptance_decision_with(&unknown_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -8451,7 +8499,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&outside_wrapper, true),
+            machine_tv_acceptance_decision_with(&outside_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -8460,7 +8508,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unknown_source, true),
+            machine_tv_acceptance_decision_with(&unknown_source, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -8472,7 +8520,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&absent_wrapper, false),
+            machine_tv_acceptance_decision_with(&absent_wrapper, false, true),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
 
@@ -8487,7 +8535,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unsupported_source, false),
+            machine_tv_acceptance_decision_with(&unsupported_source, false, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -8496,9 +8544,60 @@ mod tests {
             FunctionOutcome::OutsideProfile("not_a_source_atom"),
         )]);
         assert_eq!(
-            machine_tv_acceptance_decision(&only_non_source, false),
+            machine_tv_acceptance_decision_with(&only_non_source, false, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
+    }
+
+    #[test]
+    fn machine_tv_acceptance_requires_tested_z3_for_equivalence() {
+        let equivalent = BTreeMap::from([
+            ("__mumei_user_main".to_owned(), FunctionOutcome::Equivalent),
+            ("main".to_owned(), FunctionOutcome::Equivalent),
+        ]);
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&equivalent, true, false),
+            ObjectMachineTvAcceptanceDecision::Inconclusive
+        );
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&equivalent, true, true),
+            ObjectMachineTvAcceptanceDecision::Accepted
+        );
+
+        let different = BTreeMap::from([
+            ("__mumei_user_main".to_owned(), FunctionOutcome::Different),
+            ("main".to_owned(), FunctionOutcome::Equivalent),
+        ]);
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&different, true, false),
+            ObjectMachineTvAcceptanceDecision::Different
+        );
+    }
+
+    #[test]
+    fn untested_z3_downgrades_ir_object_equivalence_only() {
+        assert_eq!(
+            ir_object_equivalence_outcome_with("equivalent", false),
+            "unknown"
+        );
+        assert_eq!(
+            ir_object_equivalence_outcome_with("different", false),
+            "different"
+        );
+        assert_eq!(
+            ir_object_equivalence_outcome_with("equivalent", true),
+            "equivalent"
+        );
+    }
+
+    #[test]
+    fn untested_z3_downgrades_hir_llvm_equivalence_only() {
+        assert_eq!(hir_llvm_atom_outcome_with("checked", false), "unknown");
+        assert_eq!(
+            hir_llvm_atom_outcome_with("inconsistent", false),
+            "inconsistent"
+        );
+        assert_eq!(hir_llvm_atom_outcome_with("checked", true), "checked");
     }
 
     #[test]
@@ -8708,7 +8807,7 @@ entry:
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
         };
-        let outcomes = hir_llvm_atom_outcomes(&data).unwrap();
+        let outcomes = hir_llvm_atom_outcomes_with(&data, true).unwrap();
         assert_eq!(outcomes.get("main"), Some(&"checked"));
         assert_eq!(outcomes.get("caller"), Some(&"checked"));
         assert_eq!(outcomes.get("pair_sum"), Some(&"checked"));

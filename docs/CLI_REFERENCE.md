@@ -888,7 +888,7 @@ Usage: mumei native-bundle recheck-machine-tv [OPTIONS] --expected-build-id <EXP
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
-| `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor on success, not reusable Evidence or a certificate |
+| `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3 |
 
 ## `mumei native-bundle recheck-exit-status`
 

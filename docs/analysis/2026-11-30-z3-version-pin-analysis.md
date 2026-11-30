@@ -42,6 +42,7 @@ $ Z3_get_full_version (system / upstream)
 | Proof certificate | はい。必須の `z3_version` があり、証明書 integrity hash の対象になる（`mumei-core/src/proof_cert/models.rs:10-25`; `schema/proof-cert.schema.json:5-25`; `mumei-core/src/proof_cert/validation.rs:70-82`） | 既定では不一致または欠落・不正値を警告し、通常の exit status は変えない。`--require-z3-match` 指定時は結果表示後に非ゼロ終了する |
 | Common Evidence | はい。settings と provenance の Z3 Tool/version に記録する（`mumei-core/src/source_evidence.rs:191-205,234-237`） | 記録面であり、runtime 一致検査は確認されていない |
 | Native bundle / machine-TV report | toolchain observation / machine-TV report に linked Z3 version を記録する（`src/commands/native_bundle.rs:418-446`; `mumei-demo/scripts/run_machine_tv_bench.py:298-312`） | bundle build ID には observation が入らない。bundle check は記録 version と runtime を比較しない（`native_bundle.rs:418-420,1474-1476`; 事実調査 `z3-pin-facts.md:217-219`） |
+| Machine-TV tested-Z3 gate | machine-TV acceptance は linked Z3 4.14.x のみで通過し、未テスト版は既定で inconclusive。`MUMEI_ALLOW_UNTESTED_Z3` が明示 opt-in | 実装済み。通常の `verify`、proof certificate、std verdict は対象外。既知の制約: descriptors carry no producer Z3; a follow-up adds `z3_version` to the descriptor schema and gates the static projection |
 | `verify --json` | はい。最上位に linked Z3 の4要素 version を常に含む | — |
 | Execution log | はい。`verifier_build` は Mumei version、policy version、linked Z3 version を記録する | consumer は値を opaque string として扱う |
 | Proof store key | はい。key に `z3:{z3_version}` を含める（`mumei-core/src/resolver/proof_store.rs:97-102`） | key/lookup で version を分離する |
@@ -69,7 +70,7 @@ atom cache は別バージョンで作られた `verified` 結果を再生し得
 
 - `verify --json` と execution log への Z3 version 記録、および `verify-cert` の既定 warning / `--require-z3-match` gate は本変更で追加する。bundle build-ID observation の記録と bundle/pin の runtime 比較は引き続き残課題である（`src/commands/native_bundle.rs:418-420`; `src/commands/verify.rs`; `mumei-core/src/execution_log.rs`; `src/commands/verify_cert.rs`）。
 - atom proof hash または `.mumei/cache` key に `z3_version` を加え、solver version ごとに atom cache entry を分離する。query cache はすでに full linked Z3 version を key に含めている（`mumei-core/src/resolver/cache.rs:358-370`; `mumei-core/src/verification/query_cache.rs:240-252`）。
-- runtime Z3 の最低 supported/tested 版として 4.14.1 を提案し、4.14.1 未満では warning を出す。machine-TV/R1 では許可された version set 外の Z3 による verdict を成功として通さず、fail closed で inconclusive にする。4.12.1 は現在の Linux release source が含む版であり、この基準とは別に §5 の matrix で挙動を測る。
+- machine-TV/R1 の tested set は 4.14.x とし、他の linked Z3 による equivalence は既定で inconclusive にする gate を実装した。`MUMEI_ALLOW_UNTESTED_Z3=1` または `true` は明示的 opt-in である。4.12.1 は現在の Linux release source が含む版であり、この基準とは別に §5 の matrix で挙動を測る。
 
 R-a の atom hash/cache key 変更は cache-key 変更であり、`VERIFIER_POLICY_VERSION` の bump と `cache-impact` note が必要になる。query cache 自体はすでに Z3 version を key に含む。policy number は独立のまま維持する。
 
