@@ -292,8 +292,8 @@ enum List { Nil, Cons(i64, Self) }
 |---|---|---|---|
 | `fold_sum(n)` | `n >= 0 && forall(i, 0, n, arr[i] >= 0)` | `result >= 0 && forall(k, 0, n, arr[k] <= result) && (n == 0 => result == 0) && (n == 1 => result == arr[0])` | Sum all elements |
 | `fold_count_gte(n, threshold)` | `n >= 0 && len(arr) >= n` | `0 <= result <= n && (result == n || exists(k, 0, n, arr[k] < threshold)) && (result == 0 || exists(k, 0, n, arr[k] >= threshold))` | Count elements ≥ threshold |
-| `fold_min_index(n)` | `n >= 0` | `-1 <= result < n` | Index of minimum element |
-| `fold_max_index(n)` | `n >= 0` | `-1 <= result < n` | Index of maximum element |
+| `fold_min_index(arr, n)` | `n >= 0 && len(arr) >= n` | `(n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] <= arr[k]) && forall(k, 0, result, arr[k] > arr[result]))` | Index of the first minimum; `-1` when empty |
+| `fold_max_index(arr, n)` | `n >= 0 && len(arr) >= n` | `(n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] >= arr[k]) && forall(k, 0, result, arr[k] < arr[result]))` | Index of the first maximum; `-1` when empty |
 | `fold_all_gte(n, threshold)` | `n >= 0 && len(arr) >= n` | `result ∈ {0,1} && (result == 1 => forall(k, 0, n, arr[k] >= threshold)) && (result == 0 => exists(k, 0, n, arr[k] < threshold))` | All elements ≥ threshold? (runtime forall) |
 | `fold_any_gte(n, threshold)` | `n >= 0 && len(arr) >= n` | `result ∈ {0,1} && (result == 1 => exists(k, 0, n, arr[k] >= threshold)) && (result == 0 => forall(k, 0, n, arr[k] < threshold))` | Any element ≥ threshold? (runtime exists) |
 

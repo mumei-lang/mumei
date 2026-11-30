@@ -232,50 +232,48 @@ body: {
     count
 };
 
-// --- FoldMin: 配列の最小値のインデックス ---
+// --- FoldMin: 配列の最小値の最初のインデックス ---
 // 空配列の場合は -1 を返す。
-// ensures: result >= -1 && result < n
 //
 // early-return 分岐 (`n == 0` -> -1 / else -> valid index) も
 // Z3 path 条件と MIR move 解析で `trusted` 不要に検証できる。
-atom fold_min_index(n: i64)
-requires: n >= 0;
-ensures: result >= 0 - 1 && result < n;
+atom fold_min_index(arr: [i64], n: i64)
+requires: n >= 0 && len(arr) >= n;
+ensures: (n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] <= arr[k]) && forall(k, 0, result, arr[k] > arr[result]));
 body: {
     if n == 0 { 0 - 1 }
     else {
         let min_idx = 0;
         let i = 1;
         while i < n
-        invariant: i >= 1 && i <= n && min_idx >= 0 && min_idx < n
+        invariant: i >= 1 && i <= n && min_idx >= 0 && min_idx < i && forall(k, 0, i, arr[min_idx] <= arr[k]) && forall(k, 0, min_idx, arr[k] > arr[min_idx])
         decreases: n - i
         {
-            min_idx = min_idx;
+            if arr[i] < arr[min_idx] { min_idx = i } else { min_idx = min_idx };
             i = i + 1;
         };
         min_idx
     }
 };
 
-// --- FoldMax: 配列の最大値のインデックス ---
+// --- FoldMax: 配列の最大値の最初のインデックス ---
 // 空配列の場合は -1 を返す。
-// ensures: result >= -1 && result < n
 //
 // early-return 分岐 (`n == 0` -> -1 / else -> valid index) も
 // Z3 path 条件と MIR move 解析で `trusted` 不要に検証できる。
-atom fold_max_index(n: i64)
-requires: n >= 0;
-ensures: result >= 0 - 1 && result < n;
+atom fold_max_index(arr: [i64], n: i64)
+requires: n >= 0 && len(arr) >= n;
+ensures: (n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] >= arr[k]) && forall(k, 0, result, arr[k] < arr[result]));
 body: {
     if n == 0 { 0 - 1 }
     else {
         let max_idx = 0;
         let i = 1;
         while i < n
-        invariant: i >= 1 && i <= n && max_idx >= 0 && max_idx < n
+        invariant: i >= 1 && i <= n && max_idx >= 0 && max_idx < i && forall(k, 0, i, arr[max_idx] >= arr[k]) && forall(k, 0, max_idx, arr[k] < arr[max_idx])
         decreases: n - i
         {
-            max_idx = max_idx;
+            if arr[i] > arr[max_idx] { max_idx = i } else { max_idx = max_idx };
             i = i + 1;
         };
         max_idx
