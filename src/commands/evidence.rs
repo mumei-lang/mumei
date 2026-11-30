@@ -10,6 +10,9 @@ use mumei_core::semantic_contract::{self, RefinedAdmission, SEMANTIC_CONTRACT_VE
 use mumei_core::source_evidence::{
     self, AcceptOutcome, Options, Outcome, RecheckOutcome, MAX_RESOURCE_LIMIT, MAX_TIMEOUT_MS,
 };
+use mumei_core::verification::{
+    machine_tv_producer_z3_tested, machine_tv_untested_producer_z3_reason,
+};
 use mumei_core::verification_evidence::{self, MAX_INPUT_BYTES, SCHEMA_VERSION};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -2220,6 +2223,12 @@ fn check_object_acceptance(
     let descriptor = object_acceptance::decode(&bytes)
         .map_err(|_| "invalid native object acceptance descriptor")?;
     let payload = if emit_evidence {
+        if let Some(reason) =
+            machine_tv_untested_producer_z3_reason(descriptor.producer_z3_version.as_deref())
+        {
+            eprintln!("{reason}");
+            return Err("cannot project object acceptance descriptor into Common Evidence v1");
+        }
         let evidence = descriptor
             .to_verification_evidence(env!("CARGO_PKG_VERSION"))
             .map_err(|_| "cannot project object acceptance descriptor into Common Evidence v1")?;
@@ -2233,7 +2242,11 @@ fn check_object_acceptance(
     } else if json {
         let body = serde_json::json!({
             "schema_version": "mumei.native-object-acceptance-check/v1",
-            "descriptor_schema_version": object_acceptance::SCHEMA_VERSION,
+            "descriptor_schema_version": descriptor.schema_version,
+            "producer_z3_version": descriptor.producer_z3_version,
+            "producer_z3_tested": machine_tv_producer_z3_tested(
+                descriptor.producer_z3_version.as_deref()
+            ),
             "representation": "valid",
             "recheck": "not_performed",
             "scope": descriptor.scope,
@@ -2265,8 +2278,11 @@ fn check_object_acceptance(
     } else {
         format!(
             "Native object acceptance descriptor representation valid (scope: {}, evidence_fingerprint: {}).\n\
+             producer Z3: {}\n\
              Scope: representation and internal consistency only; Core recheck not rerun; no producer authenticity or grade promotion.\n",
-            descriptor.scope, descriptor.evidence_fingerprint
+            descriptor.scope,
+            descriptor.evidence_fingerprint,
+            descriptor.producer_z3_version.as_deref().unwrap_or("unknown")
         )
         .into_bytes()
     };

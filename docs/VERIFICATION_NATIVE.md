@@ -2874,7 +2874,7 @@ the float `fptosi` path. This does not claim CRT or loader behavior, or OS
 exit-status semantics.
 
 On acceptance, `--json` emits the
-`mumei.native-evidence-acceptance/v1` family with `acceptance: "evaluated"` and
+`mumei.native-evidence-acceptance/v2` object-route descriptor with `acceptance: "evaluated"` and
 `accepted: true`. It reports the expected build ID and SHA-256 digests of the
 staged, reproduced `program.ll` and `program.o`, together with the machine-TV
 function entries, input domain and dynamically composed checks. Its
@@ -2886,6 +2886,10 @@ input domain. The descriptor's `scope` is
 link correspondence is uncheckable, it uses
 `native_bundle_object_translation_correspondence_without_object_link` and
 leaves `object_link_correspondence` not performed.
+
+The v2 descriptor records the linked producer Z3 version as a four-component
+`z3_version`. Core reads v1 descriptors as legacy inputs with unknown producer
+Z3, but emits v2 only.
 
 The descriptor's `evidence_fingerprint` is the lowercase, unprefixed SHA-256
 hex digest of a compact UTF-8 JSON object with exactly these keys, in lexical
@@ -2956,8 +2960,9 @@ The expected build ID must come from a separately trusted channel, never from
 the descriptor. The descriptor is read once as a regular, non-symlink file of
 at most 1 MiB. Malformed or non-UTF-8 JSON and duplicate keys at any object
 level are rejected. So is any envelope other than an evaluated, accepted
-`mumei.native-evidence-acceptance/v1` descriptor with one of the two object
-scopes and a lowercase SHA-256 `evidence_fingerprint`. That includes saved
+`mumei.native-evidence-acceptance/v1` or `/v2` descriptor with one of the two
+object scopes and a lowercase SHA-256 `evidence_fingerprint`. V1 has no
+`z3_version`; v2 requires a four-component numeric producer version. That includes saved
 `accept-evidence` descriptors and saved Evidence reports. Descriptor strings
 never select tools or files to open.
 
@@ -2967,11 +2972,16 @@ establishes no consistency result. When the fresh acceptance succeeds, the
 consumer recomputes `evidence_fingerprint` as specified above. A saved
 fingerprint that differs is rejected as not bound to the fresh attempt inputs,
 which covers a descriptor from another bundle or source. With the fingerprint
-bound, the saved descriptor must equal the fresh descriptor field for field. A
-missing, added or edited field anywhere is rejected, including in
+bound, the saved and fresh descriptors must match in every field except
+`schema_version` and `z3_version`. A saved v1 descriptor warns that producer Z3
+is unknown; a differing v2 producer version warns with both versions. Neither
+version difference fails replay because the fresh result reruns machine-TV
+under the currently gated Z3 and is authoritative. Any other field mismatch
+is rejected, including in
 `checks_performed`, `checks_not_performed`, `functions` and the object
-translation record. Success prints the scope and exits 0. Nothing is written to
-stdout on rejection. Flat two-field `{double,i64}` and `{i64,double}` return
+translation record. JSON reports `saved_producer_z3_version` (string or null)
+and `recheck_z3_version`. Success prints the scope and exits 0. Nothing is
+written to stdout on rejection. Flat two-field `{double,i64}` and `{i64,double}` return
 pairs, which C09 admits through `xmm0` and `rax`, replay the same way. A saved
 descriptor for one field order is rejected as unbound against the other.
 
@@ -3452,17 +3462,26 @@ exits 3.
 mumei evidence check-object-acceptance <descriptor.json | --stdin> [--json | --emit-evidence]
 ```
 
-The object-route `mumei.native-evidence-acceptance/v1` descriptor emitted by
-`mumei native-bundle accept-object --json` now has a closed JSON Schema
+The object-route `mumei.native-evidence-acceptance/v2` descriptor emitted by
+`mumei native-bundle accept-object --json` has a closed JSON Schema
 (`schema/native-object-acceptance.schema.json`) and a strict Core decoder
 (`mumei_core::object_acceptance::decode`). It validates required fields,
 64-character lowercase SHA-256 digests (`build_id`, `llvm_sha256`,
-`object_sha256`, `evidence_fingerprint`), disjointness between
+`object_sha256`, `evidence_fingerprint`), a required four-component
+`z3_version`, disjointness between
 `checks_performed` and `checks_not_performed`, Core-owned check names
 (rejecting agent-owned `object_translation_correspondence`), scope consistency
 with `source_machine_tv.object_link_correspondence` and transformation edges,
 and coverage of all ten required `object_translation.correspondence.checks`
 items.
+
+Core also decodes v1 as read-only legacy input with unknown producer Z3.
+`--json` reports the decoded schema version, producer version or `null`, and
+whether that producer is in the tested set (ignoring any override). Static
+`--emit-evidence` projection is gated: missing or untested producer Z3 fails
+with empty stdout unless `MUMEI_ALLOW_UNTESTED_Z3` is explicitly enabled,
+which emits the existing warn-once diagnostic. Common Evidence v1 has no
+Z3-version slot, so its projection remains unchanged.
 
 With `--emit-evidence`, Core projects a validated descriptor into a bounded
 `mumei.verification-evidence/v1` record (`method: "bounded_model_checking"`,

@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/native-object-acceptance.schema.json",
-  "title": "Mumei Native Object Route Acceptance Descriptor v1",
-  "description": "Closed representation contract for the object-route mumei.native-evidence-acceptance/v1 descriptor emitted by `mumei native-bundle accept-object --json`. Validation establishes representation and internal consistency only; it does not rerun Core rechecks, authenticate the producer or descriptor, validate ABI/runtime/OS semantics, or promote a Seal Grade.",
+  "title": "Mumei Native Object Route Acceptance Descriptor v2",
+  "description": "Closed representation contract for the object-route mumei.native-evidence-acceptance/v2 descriptor emitted by `mumei native-bundle accept-object --json`. Schema v1 is read-only legacy input and does not record producer Z3. Validation establishes representation and internal consistency only; it does not rerun Core rechecks, authenticate the producer or descriptor, validate ABI/runtime/OS semantics, or promote a Seal Grade.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "z3_version",
     "acceptance",
     "accepted",
     "scope",
@@ -23,7 +24,8 @@
     "source_machine_tv"
   ],
   "properties": {
-    "schema_version": { "const": "mumei.native-evidence-acceptance/v1" },
+    "schema_version": { "const": "mumei.native-evidence-acceptance/v2" },
+    "z3_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$" },
     "acceptance": { "const": "evaluated" },
     "accepted": { "const": true },
     "scope": {

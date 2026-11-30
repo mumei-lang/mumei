@@ -63,7 +63,8 @@ def test_unknown_top_level_field_is_rejected() -> None:
 @pytest.mark.parametrize(
     ("mutator",),
     [
-        (lambda d: d.__setitem__("schema_version", "mumei.native-evidence-acceptance/v2"),),
+        (lambda d: d.__setitem__("schema_version", "mumei.native-evidence-acceptance/v1"),),
+        (lambda d: d.__setitem__("z3_version", "4.14.1"),),
         (lambda d: d.__setitem__("acceptance", "not_evaluated"),),
         (lambda d: d.__setitem__("accepted", False),),
         (lambda d: d.__setitem__("scope", "native_bundle_object_machine_code_translation_correspondence"),),

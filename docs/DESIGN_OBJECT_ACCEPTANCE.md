@@ -1,11 +1,10 @@
 # Design memo: object-translation acceptance producer
 
-Status: design memo (no implementation yet). Audit backlog item 4 —
-agent 側に `native-object-accept` ルート（`object_source_machine_code_correspondence`
-→ `object_translation_correspondence` 対応づけ、受理メタデータのみ消費）が
-計画されているが、Core 側には「object コードを受理 evidence に昇格させる」
-記述子を emit する producer がまだない。本メモは既存資産の棚卸し、受理が
-要求すべき条件、昇格後語彙、段階案をまとめる。
+Status: design memo with current implementation notes. The Core object-route
+producer emits schema v2 with producer Z3 provenance; v1 remains readable as
+legacy input. The mumei-agent#1452 consumer accepts both versions and is
+intended to merge before this Core change. This memo retains the original
+design rationale and summarizes the current descriptor contract below.
 
 前提となる整理: `mumei native-bundle accept-object` は #1228 で既に
 実装済みだが、これは machine-TV slice の受理であって object-translation
@@ -21,8 +20,8 @@ agent 側に `native-object-accept` ルート（`object_source_machine_code_corr
 
 - 目的: 再現された object コードを「object 翻訳段（`llvm_ir → object_code`
   とその補助対応関係）の受理 evidence」に昇格させる acceptance
-  descriptor の設計。`mumei.*acceptance/v1` 系の既存 schema に乗せ、
-  agent `native-object-accept` ルートが消費できる形にする。
+  descriptor の設計。既存の acceptance family を保ちつつ object-route
+  schema を v2 に拡張し、agent `native-object-accept` ルートが消費できる形にする。
 - スコープ:
   - correspondence 面（`correspondence.checks` の全項目）を受理判定に
     接続する
@@ -44,7 +43,7 @@ agent 側に `native-object-accept` ルート（`object_source_machine_code_corr
 
 | 機構 | 内容 | 位置づけ |
 | --- | --- | --- |
-| `mumei native-bundle accept-object`（#1228） | bundle 再現 + symbol/call-edge/link 再検査 + bounded machine-TV を走らせ、`mumei.native-evidence-acceptance/v1` を emit | 実装済み。受理 claim は machine-TV slice — 移行前の emit scope は `native_bundle_object_machine_code_translation_correspondence[_without_object_link]`、Step 3 以降は `native_bundle_object_translation_correspondence[_without_object_link]` を emit（現行出力は後者） |
+| `mumei native-bundle accept-object`（#1228） | bundle 再現 + symbol/call-edge/link 再検査 + bounded machine-TV を走らせ、`mumei.native-evidence-acceptance/v2` を emit | 実装済み。v2 は linked producer Z3 を四要素 `z3_version` として記録する。v1 は producer provenance のない legacy input として読み取り専用。受理 claim は machine-TV slice — 移行前の emit scope は `native_bundle_object_machine_code_translation_correspondence[_without_object_link]`、Step 3 以降は `native_bundle_object_translation_correspondence[_without_object_link]` を emit（現行出力は後者） |
 | `machine_tv_acceptance_decision` | `Outcome` 集合を `Accepted` / `Different` / `Unknown` に写像（Different→reject、Unknown→inconclusive、全件 equivalent で accepted） | 受理判定関数のパターンとして再利用（純粋関数で単体テスト可能） |
 | `write_object_machine_tv_acceptance` | JSON/text 出力、build_id・llvm_sha256・object_sha256 バインド、checks_performed / checks_not_performed 列挙 | 記述子 emit 経路として再利用 |
 | `report_object_acceptance_inconclusive` | inconclusive 時は記述子を emit せず終了コード 3 | fail-closed 境界の既存実装 |
@@ -53,7 +52,7 @@ agent 側に `native-object-accept` ルート（`object_source_machine_code_corr
 | `llvm_ir_object_edge_result` + `LLVM_IR_OBJECT_GATE_ITEMS` | 辺 result 集約（全項目 checked → `checked_correspondence`、1件 inconsistent → `inconsistent_correspondence`、1件 unchecked → `unchecked_not_translation_validated`） | 受理判定と同じ3値集約ルールとして再利用 |
 | `object_symbol_correspondence` / `object_call_edge_correspondence` / `object_link_correspondence` | 構造的なシンボル・呼出辺・リンク配置の対照（hard gate） | 受理の前提条件として既存（これらが fail したら記述子自体が出ない） |
 | canonical argv pin（`canonical_link_argument_vector_compared`） | リンクの再現決定性を固定 | 受理条件の一部として既存 |
-| saved-evidence recheck の考え方 | pinned bundle から再導出して証跡（build_id, sha256）を照合 | 消費側パターンとして再利用。`evidence::decode` 自体は `mumei.native-evidence/v1` 専用で受理記述子 schema（`mumei.native-evidence-acceptance/v1`）は読めない — 受理記述子側のデコードは別途必要（消費は agent 側の想定） |
+| saved-evidence recheck の考え方 | pinned bundle から再導出して証跡（build_id, sha256）を照合 | 消費側パターンとして再利用。`evidence::decode` 自体は `mumei.native-evidence/v1` 専用で受理記述子 schema（`mumei.native-evidence-acceptance/v1` または `/v2`）は読めない — 受理記述子側のデコードは別途必要（consumer は agent 側） |
 | e2e harness（`accept_object_emits_bounded_descriptor` 等） | accept-object の JSON/exit-code 検証 | 新受理条件の e2e パターンとして再利用 |
 
 ## 3. 欠けている部分
@@ -167,11 +166,18 @@ correspondence profile で立証可能な範囲で対応している」。
 - producer authenticity（誰が emit したか）、historical execution
 - subset 外関数・`solver_unknown` 関数（受理には入らない）
 
-## 5. 受理記述子の語彙案
+## 5. 受理記述子の現在の schema
 
-- **schema**: `mumei.native-evidence-acceptance/v1` を再利用
-  （`schema_version` 変更なし）。`acceptance: "evaluated"`,
-  `accepted: true` の立て方は既存通り。
+- **schema**: 現行 producer は `mumei.native-evidence-acceptance/v2` を emit。
+  v2 は required な四要素 `z3_version` を持つ。Core は v1 を読み取れるが、
+  v1 は producer Z3 が不明な legacy input であり、新規には emit しない。
+  `acceptance: "evaluated"`, `accepted: true` の立て方は既存通り。
+- **static projection**: `evidence check-object-acceptance --emit-evidence` は
+  producer Z3 が tested set（4.14.x）である場合のみ既定で Common Evidence v1
+  へ投影する。v1/unknown または untested producer は既定で拒否し、
+  `MUMEI_ALLOW_UNTESTED_Z3` は明示 override として警告付きで許可する。
+  Common Evidence v1 の Provenance に Z3 version slot はないため、その schema
+  は変更しない。
 - **scope**: `native_bundle_object_translation_correspondence`
   （新規値。`_without_object_link` suffix convention は継承）。
   machine-TV slice の既存 scope

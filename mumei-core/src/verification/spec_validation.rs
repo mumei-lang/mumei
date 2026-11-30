@@ -137,6 +137,24 @@ pub fn allow_untested_z3_from(value: Option<&str>) -> bool {
     matches!(value, Some("1")) || value.is_some_and(|value| value.eq_ignore_ascii_case("true"))
 }
 
+fn warn_untested_z3_override_once(version: &str) {
+    static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+    WARN_ONCE.call_once(|| {
+        eprintln!(
+            "warning: MUMEI_ALLOW_UNTESTED_Z3 allows machine-code TV equivalence proved with untested Z3 {version}"
+        );
+    });
+}
+
+fn apply_untested_z3_override(reason: String, version: &str) -> Option<String> {
+    if allow_untested_z3_from(std::env::var("MUMEI_ALLOW_UNTESTED_Z3").ok().as_deref()) {
+        warn_untested_z3_override_once(version);
+        None
+    } else {
+        Some(reason)
+    }
+}
+
 pub fn machine_tv_untested_z3_reason() -> Option<String> {
     let (major, minor, build, _) = linked_z3_version();
     if z3_version_is_tested_for_machine_tv((major, minor, build)) {
@@ -144,19 +162,45 @@ pub fn machine_tv_untested_z3_reason() -> Option<String> {
     }
 
     let linked = linked_z3_version_string();
-    if allow_untested_z3_from(std::env::var("MUMEI_ALLOW_UNTESTED_Z3").ok().as_deref()) {
-        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
-        WARN_ONCE.call_once(|| {
-            eprintln!(
-                "warning: MUMEI_ALLOW_UNTESTED_Z3 allows machine-code TV equivalence proved with untested Z3 {linked}"
-            );
-        });
+    apply_untested_z3_override(
+        format!(
+            "machine-code TV requires a tested Z3 (4.14.x); this verifier links Z3 {linked}. Set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
+        ),
+        &linked,
+    )
+}
+
+pub fn machine_tv_producer_z3_tested(producer: Option<&str>) -> bool {
+    producer
+        .and_then(parse_z3_version)
+        .is_some_and(z3_version_is_tested_for_machine_tv)
+}
+
+fn machine_tv_untested_producer_reason(producer: Option<&str>) -> Option<String> {
+    if machine_tv_producer_z3_tested(producer) {
         return None;
     }
 
-    Some(format!(
-        "machine-code TV requires a tested Z3 (4.14.x); this verifier links Z3 {linked}. Set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
-    ))
+    Some(match producer {
+        None => "object acceptance descriptor has no producer Z3 provenance (schema v1); re-run accept-object to produce a v2 descriptor, or set MUMEI_ALLOW_UNTESTED_Z3=1".to_owned(),
+        Some(version) => format!(
+            "object acceptance descriptor was produced with untested Z3 {version} (machine-code TV requires 4.14.x); set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
+        ),
+    })
+}
+
+#[cfg(test)]
+fn machine_tv_untested_producer_reason_with_override(
+    producer: Option<&str>,
+    allow_override: bool,
+) -> Option<String> {
+    let reason = machine_tv_untested_producer_reason(producer)?;
+    (!allow_override).then_some(reason)
+}
+
+pub fn machine_tv_untested_producer_z3_reason(producer: Option<&str>) -> Option<String> {
+    let reason = machine_tv_untested_producer_reason(producer)?;
+    apply_untested_z3_override(reason, producer.unwrap_or("unknown"))
 }
 
 pub fn parse_z3_version(version: &str) -> Option<(u32, u32, u32)> {
@@ -1500,6 +1544,34 @@ mod tests {
         for version in [(4, 12, 1), (4, 8, 12), (4, 15, 0), (5, 1, 0)] {
             assert!(!z3_version_is_tested_for_machine_tv(version));
         }
+    }
+
+    #[test]
+    fn producer_z3_gate_requires_tested_provenance_unless_overridden() {
+        assert!(machine_tv_producer_z3_tested(Some("4.14.1.0")));
+        assert!(!machine_tv_producer_z3_tested(Some("4.12.1.0")));
+        assert!(!machine_tv_producer_z3_tested(None));
+
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.14.1.0"), false),
+            None
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.12.1.0"), false),
+            Some("object acceptance descriptor was produced with untested Z3 4.12.1.0 (machine-code TV requires 4.14.x); set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway".to_owned())
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(None, false),
+            Some("object acceptance descriptor has no producer Z3 provenance (schema v1); re-run accept-object to produce a v2 descriptor, or set MUMEI_ALLOW_UNTESTED_Z3=1".to_owned())
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.12.1.0"), true),
+            None
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(None, true),
+            None
+        );
     }
 
     #[test]
