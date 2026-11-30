@@ -125,6 +125,12 @@ use std::path::Path;
 /// reused; this can make a previously timed-out atom verify depending on
 /// cache warmth, while the default-off behavior leaves default verdicts
 /// unchanged.
+/// Version 57 also restricts machine-TV equivalence to inputs admitted by
+/// `requires` (#1585).
+/// Version 58 makes the query cache bypass raw SMT text containing printer
+/// truncation markers, preventing an elided solver formula from sharing an
+/// Unsat key. The cache remains default-off, and opt-in Unsat reuse remains
+/// warmth-dependent.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
