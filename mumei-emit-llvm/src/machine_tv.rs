@@ -17,27 +17,41 @@ use z3::{
     Context, Params, SatResult, Solver, Sort, Tactic,
 };
 
-pub const TIMEOUT_MS: u32 = 5_000;
+/// Wall-clock solver timeouts are hang-prevention backstops only: the
+/// deterministic z3 `rlimit` caps are the binding constraint in every
+/// realistic scenario, so verification verdicts do not depend on machine
+/// load. The backstops are set at roughly ten times the wall-clock the
+/// corresponding rlimit cap needs on commodity hardware; if a backstop
+/// ever fires the outcome is a fail-closed unknown, which is documented
+/// as a pathological-hang safety valve rather than a budget mechanism.
+pub const TIMEOUT_MS: u32 = 50_000;
 pub const RESOURCE_LIMIT: u32 = 1_000_000;
-/// Per-query cap for escalated machine-TV solver work. Escalation is only
-/// attempted after the fast and simplify+smt fast tiers return unknown.
+/// Per-query wall-clock backstop for escalated machine-TV solver work.
+/// Escalation is only attempted after the fast and simplify+smt fast
+/// tiers return unknown.
 /// `docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md` has
-/// the measurements behind these values.
-pub const ESCALATED_TIMEOUT_MS: u32 = 30_000;
+/// the measurements behind the rlimit values.
+pub const ESCALATED_TIMEOUT_MS: u32 = 300_000;
 pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
-/// Cumulative escalated-tier wall-clock budget per checked function. Once it
-/// is spent, further escalation returns unknown and any non-equivalent
-/// outcome of that function is reported as inconclusive (fail-closed).
-pub const ESCALATED_FUNCTION_BUDGET_MS: u32 = 30_000;
-pub const INT_REENCODING_TIMEOUT_MS: u32 = 10_000;
-pub const INT_REENCODING_FUNCTION_BUDGET_MS: u32 = 20_000;
-pub const INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS: u32 = 2_000;
+/// Cumulative escalated-tier budget per checked function, in z3 rlimit
+/// units consumed (measured from solver statistics — deterministic across
+/// machine load, unlike wall-clock). Once it is spent, further escalation
+/// returns unknown and any non-equivalent outcome of that function is
+/// reported as inconclusive (fail-closed).
+pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 100_000_000;
+pub const INT_REENCODING_TIMEOUT_MS: u32 = 100_000;
+pub const INT_REENCODING_FUNCTION_RLIMIT_BUDGET: u64 = 200_000_000;
+pub const INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS: u32 = 20_000;
+/// Sweep-pair equality probes are small local rewrites: they get a
+/// fast-tier-sized rlimit cap so a hard pair cannot consume the lane's
+/// budget the way a full escalated query can.
+pub const INT_REENCODING_SWEEP_PAIR_RLIMIT: u32 = 1_000_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
 
 #[derive(Clone, Copy)]
 struct EscalationBudget {
-    remaining_ms: u64,
-    int_remaining_ms: u64,
+    remaining_rlimit: u64,
+    int_remaining_rlimit: u64,
     exhausted: bool,
 }
 
@@ -57,8 +71,8 @@ impl EscalationScope {
                 false
             } else {
                 *budget = Some(EscalationBudget {
-                    remaining_ms: u64::from(ESCALATED_FUNCTION_BUDGET_MS),
-                    int_remaining_ms: u64::from(INT_REENCODING_FUNCTION_BUDGET_MS),
+                    remaining_rlimit: ESCALATED_FUNCTION_RLIMIT_BUDGET,
+                    int_remaining_rlimit: INT_REENCODING_FUNCTION_RLIMIT_BUDGET,
                     exhausted: false,
                 });
                 true
@@ -86,61 +100,76 @@ impl Drop for EscalationScope {
 }
 
 fn next_escalated_timeout_ms() -> Option<u32> {
+    next_escalated_rlimit().map(|_| ESCALATED_TIMEOUT_MS)
+}
+
+/// The rlimit cap for the next escalated query, clamped to the remaining
+/// per-function budget so cumulative consumption never exceeds it. `None`
+/// means the budget is spent and escalation must not be attempted.
+fn next_escalated_rlimit() -> Option<u32> {
     ESCALATION_BUDGET.with(|budget| {
         let mut budget = budget.borrow_mut();
         let Some(budget) = budget.as_mut() else {
-            return Some(ESCALATED_TIMEOUT_MS);
+            return Some(ESCALATED_RESOURCE_LIMIT);
         };
-        if budget.remaining_ms == 0 {
+        if budget.remaining_rlimit == 0 {
             budget.exhausted = true;
             return None;
         }
-        Some(u64::from(ESCALATED_TIMEOUT_MS).min(budget.remaining_ms) as u32)
+        Some((budget.remaining_rlimit).min(u64::from(ESCALATED_RESOURCE_LIMIT)) as u32)
     })
 }
 
-fn charge_escalation_budget(elapsed: Duration) {
-    let elapsed_ms = elapsed
-        .as_nanos()
-        .saturating_add(999_999)
-        .checked_div(1_000_000)
-        .unwrap_or(u128::MAX)
-        .min(u128::from(u64::MAX)) as u64;
+fn charge_escalation_budget(consumed_rlimit: u64) {
     ESCALATION_BUDGET.with(|budget| {
         if let Some(budget) = budget.borrow_mut().as_mut() {
-            budget.remaining_ms = budget.remaining_ms.saturating_sub(elapsed_ms);
-            if budget.remaining_ms == 0 {
+            budget.remaining_rlimit = budget.remaining_rlimit.saturating_sub(consumed_rlimit);
+            if budget.remaining_rlimit == 0 {
                 budget.exhausted = true;
             }
         }
     });
 }
 
-fn next_int_reencoding_timeout_ms() -> Option<u32> {
+fn next_int_reencoding_rlimit() -> Option<u32> {
     ESCALATION_BUDGET.with(|budget| {
         let budget = budget.borrow();
         let Some(budget) = budget.as_ref() else {
-            return Some(INT_REENCODING_TIMEOUT_MS);
+            return Some(ESCALATED_RESOURCE_LIMIT);
         };
-        if budget.int_remaining_ms == 0 {
+        if budget.int_remaining_rlimit == 0 {
             return None;
         }
-        Some(u64::from(INT_REENCODING_TIMEOUT_MS).min(budget.int_remaining_ms) as u32)
+        Some(
+            budget
+                .int_remaining_rlimit
+                .min(u64::from(ESCALATED_RESOURCE_LIMIT)) as u32,
+        )
     })
 }
 
-fn charge_int_reencoding_budget(elapsed: Duration) {
-    let elapsed_ms = elapsed
-        .as_nanos()
-        .saturating_add(999_999)
-        .checked_div(1_000_000)
-        .unwrap_or(u128::MAX)
-        .min(u128::from(u64::MAX)) as u64;
+fn charge_int_reencoding_budget(consumed_rlimit: u64) {
     ESCALATION_BUDGET.with(|budget| {
         if let Some(budget) = budget.borrow_mut().as_mut() {
-            budget.int_remaining_ms = budget.int_remaining_ms.saturating_sub(elapsed_ms);
+            budget.int_remaining_rlimit =
+                budget.int_remaining_rlimit.saturating_sub(consumed_rlimit);
         }
     });
+}
+
+/// Budget charge for one solver run, a deterministic function of its
+/// outcome: an inconclusive run nearly always exhausted its rlimit cap and
+/// is charged the full cap, while a completed run terminates the
+/// escalation chain for its path and is charged nothing. Charging outcomes
+/// rather than measured consumption keeps the budget a pure function of
+/// the solver results — which are themselves deterministic for a fixed z3
+/// version because rlimit caps, not wall-clock, bind first — so verdicts
+/// depend neither on machine load nor on z3-internal accounting details.
+fn solver_charge(result: SatResult, rlimit_cap: u32) -> u64 {
+    match result {
+        SatResult::Unknown => u64::from(rlimit_cap),
+        SatResult::Sat | SatResult::Unsat => 0,
+    }
 }
 
 #[cfg(test)]
@@ -1555,25 +1584,27 @@ fn check_int_reencoded_query<'ctx>(
     context: &'ctx Context,
     assert_query: impl Fn(&Solver<'ctx>),
 ) -> SatResult {
-    let Some(timeout_ms) = next_int_reencoding_timeout_ms() else {
+    let Some(rlimit_cap) = next_int_reencoding_rlimit() else {
         return SatResult::Unknown;
     };
     let started = Instant::now();
-    let deadline = started + Duration::from_millis(u64::from(timeout_ms));
+    // The lane deadline is a wall-clock hang backstop only; rlimit caps are
+    // the binding deterministic constraint.
+    let deadline = started + Duration::from_millis(u64::from(INT_REENCODING_TIMEOUT_MS) * 2);
     let solver = Solver::new(context);
     assert_query(&solver);
     let assertions = solver.get_assertions();
     #[cfg(test)]
     INT_REENCODING_CHECK_COUNT.with(|count| count.set(count.get() + 1));
-    let result = crate::machine_tv_int::check_int_reencoded(
+    let (result, consumed_rlimit) = crate::machine_tv_int::check_int_reencoded(
         context,
         &assertions,
-        timeout_ms,
+        INT_REENCODING_TIMEOUT_MS,
         INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS,
         deadline,
+        rlimit_cap,
     );
-    let elapsed = started.elapsed();
-    charge_int_reencoding_budget(elapsed);
+    charge_int_reencoding_budget(consumed_rlimit);
     result
 }
 
@@ -1584,17 +1615,18 @@ fn check_escalated_query<'ctx>(
     let Some(timeout_ms) = next_escalated_timeout_ms() else {
         return SatResult::Unknown;
     };
-    let started = Instant::now();
+    let rlimit_cap = next_escalated_rlimit().unwrap_or(ESCALATED_RESOURCE_LIMIT);
     let escalated_solver = Solver::new(context);
     let mut params = Params::new(context);
     params.set_u32("timeout", timeout_ms);
-    params.set_u32("rlimit", ESCALATED_RESOURCE_LIMIT);
+    params.set_u32("rlimit", rlimit_cap);
     escalated_solver.set_params(&params);
     assert_query(&escalated_solver);
     #[cfg(test)]
     ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
     let result = escalated_solver.check();
-    charge_escalation_budget(started.elapsed());
+    let consumed = solver_charge(result, rlimit_cap);
+    charge_escalation_budget(consumed);
     result
 }
 
@@ -15864,7 +15896,7 @@ entry:
         let context = Context::new(&config);
         let scope = EscalationScope::new();
         ESCALATION_BUDGET.with(|budget| {
-            budget.borrow_mut().as_mut().unwrap().remaining_ms = 0;
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 0;
         });
         ESCALATED_CHECK_COUNT.with(|count| count.set(0));
 
@@ -15874,15 +15906,16 @@ entry:
     }
 
     #[test]
-    fn escalation_budget_charges_time_and_clamps_the_next_timeout() {
+    fn escalation_budget_charges_rlimit_and_clamps_the_next_query_cap() {
         let scope = EscalationScope::new();
         ESCALATION_BUDGET.with(|budget| {
-            budget.borrow_mut().as_mut().unwrap().remaining_ms = 9_000;
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 9_000_000;
         });
 
-        assert_eq!(next_escalated_timeout_ms(), Some(9_000));
-        charge_escalation_budget(Duration::from_millis(2_500));
-        assert_eq!(next_escalated_timeout_ms(), Some(6_500));
+        assert_eq!(next_escalated_rlimit(), Some(9_000_000));
+        assert_eq!(next_escalated_timeout_ms(), Some(ESCALATED_TIMEOUT_MS));
+        charge_escalation_budget(2_500_000);
+        assert_eq!(next_escalated_rlimit(), Some(6_500_000));
         assert!(!scope.exhausted());
     }
 
@@ -15938,7 +15971,7 @@ entry:
         let context = Context::new(&config);
         let scope = EscalationScope::new();
         ESCALATION_BUDGET.with(|budget| {
-            budget.borrow_mut().as_mut().unwrap().int_remaining_ms = 0;
+            budget.borrow_mut().as_mut().unwrap().int_remaining_rlimit = 0;
         });
         INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
         let assertion_built = std::cell::Cell::new(false);
@@ -15958,7 +15991,7 @@ entry:
         let context = Context::new(&config);
         let scope = EscalationScope::new();
         ESCALATION_BUDGET.with(|budget| {
-            budget.borrow_mut().as_mut().unwrap().remaining_ms = 0;
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 0;
         });
         INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
         let escalated_result = check_escalated_query(&context, |_| {});

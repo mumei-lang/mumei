@@ -661,15 +661,17 @@ pub(crate) fn check_int_reencoded<'ctx>(
     timeout_ms: u32,
     sweep_pair_timeout_ms: u32,
     deadline: Instant,
-) -> SatResult {
+    rlimit_cap: u32,
+) -> (SatResult, u64) {
     if timeout_until(deadline, timeout_ms).is_none() {
-        return SatResult::Unknown;
+        return (SatResult::Unknown, 0);
     }
     let sweep_terms = match collect_divisor_terms(assertions) {
         Ok(terms) => terms,
-        Err(Unsupported) => return SatResult::Unknown,
+        Err(Unsupported) => return (SatResult::Unknown, 0),
     };
-    let substitutions = sweep_equal_terms(context, &sweep_terms, sweep_pair_timeout_ms, deadline);
+    let (substitutions, sweep_consumed) =
+        sweep_equal_terms(context, &sweep_terms, sweep_pair_timeout_ms, deadline);
     let rewritten_assertions = if substitutions.is_empty() {
         assertions.to_vec()
     } else {
@@ -698,21 +700,23 @@ pub(crate) fn check_int_reencoded<'ctx>(
         )
         .collect::<Option<Vec<_>>>();
     let Some(encoded_assertions) = encoded_assertions else {
-        return SatResult::Unknown;
+        return (SatResult::Unknown, sweep_consumed);
     };
     let Some(main_timeout_ms) = timeout_until(deadline, timeout_ms) else {
-        return SatResult::Unknown;
+        return (SatResult::Unknown, sweep_consumed);
     };
 
     let solver = Solver::new(context);
-    set_solver_params(&solver, context, main_timeout_ms);
+    set_solver_params(&solver, context, main_timeout_ms, rlimit_cap);
     for side_constraint in &encoder.side_constraints {
         solver.assert(side_constraint);
     }
     for assertion in &encoded_assertions {
         solver.assert(assertion);
     }
-    match solver.check() {
+    let result = solver.check();
+    let consumed = sweep_consumed + solver_charge(result, rlimit_cap);
+    let verdict = match result {
         SatResult::Unsat => SatResult::Unsat,
         SatResult::Sat => match solver.get_model() {
             Some(model) if confirm_sat_model(context, &model, assertions, &encoder.variables) => {
@@ -721,13 +725,30 @@ pub(crate) fn check_int_reencoded<'ctx>(
             _ => SatResult::Unknown,
         },
         SatResult::Unknown => SatResult::Unknown,
+    };
+    (verdict, consumed)
+}
+
+/// Budget charge for one solver run, deterministic in its outcome: an
+/// inconclusive run is charged its full rlimit cap, a completed run
+/// nothing. See `solver_charge` in machine_tv.rs for the determinism
+/// argument.
+fn solver_charge(result: SatResult, rlimit_cap: u32) -> u64 {
+    match result {
+        SatResult::Unknown => u64::from(rlimit_cap),
+        SatResult::Sat | SatResult::Unsat => 0,
     }
 }
 
-fn set_solver_params<'ctx>(solver: &Solver<'ctx>, context: &'ctx Context, timeout_ms: u32) {
+fn set_solver_params<'ctx>(
+    solver: &Solver<'ctx>,
+    context: &'ctx Context,
+    timeout_ms: u32,
+    rlimit: u32,
+) {
     let mut params = Params::new(context);
     params.set_u32("timeout", timeout_ms);
-    params.set_u32("rlimit", crate::machine_tv::ESCALATED_RESOURCE_LIMIT);
+    params.set_u32("rlimit", rlimit);
     solver.set_params(&params);
 }
 
@@ -792,7 +813,8 @@ fn sweep_equal_terms<'ctx>(
     terms: &[Dynamic<'ctx>],
     sweep_pair_timeout_ms: u32,
     deadline: Instant,
-) -> Vec<(Dynamic<'ctx>, Dynamic<'ctx>)> {
+) -> (Vec<(Dynamic<'ctx>, Dynamic<'ctx>)>, u64) {
+    let mut consumed = 0u64;
     let mut substitutions = Vec::new();
     for index in 0..terms.len() {
         let Some(value) = terms[index].as_bv() else {
@@ -806,19 +828,21 @@ fn sweep_equal_terms<'ctx>(
             if previous_value.get_size() != width {
                 continue;
             }
-            if prove_terms_equal(
+            let (equal, pair_consumed) = prove_terms_equal(
                 context,
                 &terms[index],
                 &terms[previous],
                 sweep_pair_timeout_ms,
                 deadline,
-            ) {
+            );
+            consumed += pair_consumed;
+            if equal {
                 substitutions.push((terms[index].clone(), terms[previous].clone()));
                 break;
             }
         }
     }
-    substitutions
+    (substitutions, consumed)
 }
 
 fn prove_terms_equal<'ctx>(
@@ -827,30 +851,35 @@ fn prove_terms_equal<'ctx>(
     right: &Dynamic<'ctx>,
     timeout_ms: u32,
     deadline: Instant,
-) -> bool {
+) -> (bool, u64) {
     let Some(pair_timeout_ms) = timeout_until(deadline, timeout_ms) else {
-        return false;
+        return (false, 0);
     };
     let mut encoder = Encoder::new(context);
     let Ok((left, width)) = encoder.encode_bv_child(left, 0) else {
-        return false;
+        return (false, 0);
     };
     let Ok((right, right_width)) = encoder.encode_bv_child(right, 0) else {
-        return false;
+        return (false, 0);
     };
     if width != right_width {
-        return false;
+        return (false, 0);
     }
     let Some(pair_timeout_ms) = timeout_until(deadline, pair_timeout_ms) else {
-        return false;
+        return (false, 0);
     };
     let solver = Solver::new(context);
-    set_solver_params(&solver, context, pair_timeout_ms);
+    let rlimit_cap = crate::machine_tv::INT_REENCODING_SWEEP_PAIR_RLIMIT;
+    set_solver_params(&solver, context, pair_timeout_ms, rlimit_cap);
     for side_constraint in &encoder.side_constraints {
         solver.assert(side_constraint);
     }
     solver.assert(&left._eq(&right).not());
-    solver.check() == SatResult::Unsat
+    let result = solver.check();
+    (
+        result == SatResult::Unsat,
+        solver_charge(result, rlimit_cap),
+    )
 }
 
 fn confirm_sat_model<'ctx>(
@@ -1333,7 +1362,9 @@ mod tests {
             10_000,
             2_000,
             Instant::now() + Duration::from_secs(10),
+            crate::machine_tv::ESCALATED_RESOURCE_LIMIT,
         )
+        .0
     }
 
     #[test]
@@ -1740,7 +1771,7 @@ mod tests {
         assert!(terms
             .iter()
             .any(|term| term == &Dynamic::from(&transformed)));
-        let substitutions = sweep_equal_terms(
+        let (substitutions, _) = sweep_equal_terms(
             &context,
             &terms,
             2_000,
