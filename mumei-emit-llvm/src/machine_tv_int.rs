@@ -1362,7 +1362,7 @@ mod tests {
             10_000,
             2_000,
             Instant::now() + Duration::from_secs(10),
-            crate::machine_tv::ESCALATED_RESOURCE_LIMIT,
+            crate::machine_tv::INT_REENCODING_RESOURCE_LIMIT,
         )
         .0
     }

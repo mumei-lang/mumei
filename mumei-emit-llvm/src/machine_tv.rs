@@ -32,7 +32,7 @@ pub const RESOURCE_LIMIT: u32 = 1_000_000;
 /// `docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md` has
 /// the measurements behind the rlimit values.
 pub const ESCALATED_TIMEOUT_MS: u32 = 300_000;
-pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
+pub const ESCALATED_RESOURCE_LIMIT: u32 = 10_000_000;
 /// Cumulative escalated-tier budget per checked function, in z3 rlimit
 /// units charged per solver outcome: an inconclusive query is charged its
 /// full rlimit cap, a completed query nothing (it terminates the
@@ -41,8 +41,12 @@ pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
 /// not vary with machine load. Once it is spent, further escalation
 /// returns unknown and any non-equivalent outcome of that function is
 /// reported as inconclusive (fail-closed).
-pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 100_000_000;
+pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 10_000_000;
 pub const INT_REENCODING_TIMEOUT_MS: u32 = 100_000;
+/// Per-query rlimit cap for Int re-encoding lane solver runs, decoupled
+/// from the escalated BV cap: re-encoded arithmetic queries routinely
+/// need more rlimit than the BV probe cap that routes them here.
+pub const INT_REENCODING_RESOURCE_LIMIT: u32 = 100_000_000;
 pub const INT_REENCODING_FUNCTION_RLIMIT_BUDGET: u64 = 200_000_000;
 pub const INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS: u32 = 20_000;
 /// Sweep-pair equality probes are small local rewrites: they get a
@@ -138,7 +142,7 @@ fn next_int_reencoding_rlimit() -> Option<u32> {
     ESCALATION_BUDGET.with(|budget| {
         let budget = budget.borrow();
         let Some(budget) = budget.as_ref() else {
-            return Some(ESCALATED_RESOURCE_LIMIT);
+            return Some(INT_REENCODING_RESOURCE_LIMIT);
         };
         if budget.int_remaining_rlimit == 0 {
             return None;
@@ -146,7 +150,7 @@ fn next_int_reencoding_rlimit() -> Option<u32> {
         Some(
             budget
                 .int_remaining_rlimit
-                .min(u64::from(ESCALATED_RESOURCE_LIMIT)) as u32,
+                .min(u64::from(INT_REENCODING_RESOURCE_LIMIT)) as u32,
         )
     })
 }
@@ -1635,8 +1639,13 @@ fn check_escalated_query<'ctx>(
     assert_query(&escalated_solver);
     #[cfg(test)]
     ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
+    let trace_enabled = std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_some();
+    let rlimit_before = trace_enabled.then(|| extract_statistics_rlimit(&escalated_solver));
     let result = escalated_solver.check();
-    trace_solver_run(&escalated_solver, "escalated", result);
+    let consumed_rlimit = rlimit_before.map_or(0, |before| {
+        extract_statistics_rlimit(&escalated_solver).saturating_sub(before)
+    });
+    trace_solver_run(&escalated_solver, "escalated", result, consumed_rlimit);
     let consumed = solver_charge(result, rlimit_cap);
     charge_escalation_budget(consumed);
     result
@@ -1648,15 +1657,39 @@ fn check_escalated_query<'ctx>(
 /// wall-clock backstop firing (`timeout` — the load-sensitive safety
 /// valve), so a load-induced verdict flip is visible in logs instead of
 /// passing silently.
-fn trace_solver_run(solver: &Solver, tier: &str, result: SatResult) {
+fn extract_statistics_rlimit(solver: &Solver) -> u64 {
+    let stats = solver.get_statistics();
+    let direct = ["rlimit count", ":rlimit-count", "rlimit-count", "rlimit"]
+        .into_iter()
+        .find_map(|key| stats.value(key).map(statistics_value_as_u64));
+    direct.unwrap_or_else(|| {
+        stats
+            .entries()
+            .find(|entry| entry.key.contains("rlimit"))
+            .map(|entry| statistics_value_as_u64(entry.value))
+            .unwrap_or(0)
+    })
+}
+
+fn statistics_value_as_u64(value: z3::StatisticsValue) -> u64 {
+    match value {
+        z3::StatisticsValue::UInt(value) => u64::from(value),
+        z3::StatisticsValue::Double(value) if value.is_finite() && value >= 0.0 => value as u64,
+        z3::StatisticsValue::Double(_) => 0,
+    }
+}
+
+fn trace_solver_run(solver: &Solver, tier: &str, result: SatResult, consumed_rlimit: u64) {
     if std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_none() {
         return;
     }
     if result == SatResult::Unknown {
         let reason = solver.get_reason_unknown().unwrap_or_default();
-        eprintln!("machine-tv-trace: tier={tier} result={result:?} reason={reason}");
+        eprintln!(
+            "machine-tv-trace: tier={tier} result={result:?} reason={reason} rlimit={consumed_rlimit}"
+        );
     } else {
-        eprintln!("machine-tv-trace: tier={tier} result={result:?}");
+        eprintln!("machine-tv-trace: tier={tier} result={result:?} rlimit={consumed_rlimit}");
     }
 }
 
