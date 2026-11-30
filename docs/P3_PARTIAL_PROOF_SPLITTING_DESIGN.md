@@ -141,3 +141,17 @@ Open questions:
 4. Per-obligation budget と per-atom total budget の配分、retry 回数、unknown reason ごとの拡張可否。
 5. Cover reachability、unsupported/skipped clauses、precondition Unknown を obligation array にどう区別して表すか。
 6. `verify-cert` が optional `obligations` field を無視する場合の forward/backward compatibility と、Lean 側への obligation-level escalation の時期。
+
+## 8. 続編: S2 termination continuation の判断記録（2026-11-30）
+
+S2 の逸脱解消作業で termination check（decreases 負値・単調減少）の continuation 化を検討し、**early-return 維持**を選択した。根拠:
+
+1. **cascade noise の構造的実害**: negative check と monotonicity check は同一 `dec_expr` を対象とし、negative が失敗すれば monotonicity もほぼ必然的に失敗する——本質的な重複報告。抑制にはペアリング特別扱いが必要で、機構の複雑さが増す。
+2. **sub-verification 再翻訳の三重記録**: loop body は main pass・invariant step・termination step で最大3回翻訳される。continuation 記録を隔離しない限り同一失敗が3重に記録される（この隔離は独立修正として実装済み——step/termination step の再翻訳後に recorder を truncate）。
+3. **assume goal の不在**: termination check は havoc された `term_env` 文脈で検査され、main solver 文脈で意味のある assume goal が存在しない。record-only の continuation は cascade 抑制なしでは noise を増やすだけで、診断価値に対し複雑さが見合わない。
+
+将来の再検討条件: termination 専用の診断需要（複数 loop を持つ atom で各 termination を独立報告したい場合）が生じたら、ペアリング抑制付きの conversion を別途設計する。
+
+### 既知の制限: inference 候補依存順序
+
+invariant inference の候補評価は生成順に行われ、上限候補が下限候補未採用の文脈で評価されると bounds check が spurious に失敗して棄却される場合がある。候補間の依存を考慮した探索順・再試行の設計は continuation とは独立した inference エンジンの課題であり、follow-up タスクとして分離する。
