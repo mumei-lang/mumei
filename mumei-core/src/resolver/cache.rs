@@ -127,7 +127,10 @@ use std::path::Path;
 /// unchanged.
 /// Version 57 also restricts machine-TV equivalence to inputs admitted by
 /// `requires` (#1585).
-/// Version 58 makes the query cache bypass raw SMT text containing printer
+/// Version 58 raises the native-bundle machine-TV bounded-profile source
+/// token limit from 256 to 512 (#1588), allowing larger supported inputs to
+/// be rechecked and potentially proved or refuted.
+/// Version 59 makes the query cache bypass raw SMT text containing printer
 /// truncation markers, preventing an elided solver formula from sharing an
 /// Unsat key. The cache remains default-off, and opt-in Unsat reuse remains
 /// warmth-dependent.
@@ -142,7 +145,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 58;
+pub const VERIFIER_POLICY_VERSION: u32 = 59;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3427,7 +3430,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c67273ebfd338f9b04b84af9ac3f5bd4ad94943c7a4d661e87ce333f0f22de1f"
+            "b27337af204f6b5bc72eac5651a03207f010dbd14086ac436911c890b6859f9d"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3440,7 +3443,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_58() {
+    fn effect_free_proof_hash_matches_policy_version_59() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3449,7 +3452,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "9d783992cd8ae838cf125718e60780ff56966a4b0fb891bd159b329788c1bb2c"
+            "2f6c1145b25043d56dd71c57a8410d99ef21613563cd14b26ac431bca2b4eb86"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
