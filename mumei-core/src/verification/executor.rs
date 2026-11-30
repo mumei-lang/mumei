@@ -2574,20 +2574,12 @@ fn verify_inner_impl(
     // was still checked for diagnostics.
     let body_lowered = match body_lowered {
         Ok(val) => {
-            let mut recorded = vc.body_obligation_failures.borrow_mut();
-            if recorded.is_empty() {
-                Ok(val)
-            } else {
-                let mut first = recorded.remove(0);
-                if !recorded.is_empty() {
-                    first = first.with_help(format!(
-                        "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
-                        recorded.len()
-                    ));
-                }
-                drop(recorded);
-                Err(first)
-            }
+            // Cross-phase aggregation: when translation completed, recorded
+            // obligation failures stay in the recorder instead of aborting,
+            // so the ensures phase still runs and its outcomes complete the
+            // diagnostics. The first recorded failure surfaces at the
+            // ensures-exit drain — the atom verdict is unchanged.
+            Ok(val)
         }
         Err(err) => {
             // Obligation failures recorded before a hard translation error
@@ -3444,16 +3436,43 @@ fn verify_inner_impl(
                 }
             }
         }
-        if let Some(err) = first_ensures_error {
-            return Err(err);
-        }
         let mut recorded_after_ensures = vc.body_obligation_failures.borrow_mut();
         if !recorded_after_ensures.is_empty() {
-            let first = recorded_after_ensures.remove(0);
+            let mut first = recorded_after_ensures.remove(0);
+            if !recorded_after_ensures.is_empty() {
+                first = first.with_help(format!(
+                    "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
+                    recorded_after_ensures.len()
+                ));
+            }
             drop(recorded_after_ensures);
+            let reason = format!("{}", first);
+            save_visualizer_report(
+                output_dir,
+                "failed",
+                &atom.name,
+                "N/A",
+                "N/A",
+                &reason,
+                None,
+                "body_obligation",
+                None,
+                Some(&atom.span),
+                None,
+                None,
+                None,
+                Some(&diagnostics),
+                Some(&ensures_outcome_summary(
+                    context_reachability,
+                    &ensures_outcomes,
+                )),
+            );
             return Err(first);
         }
         drop(recorded_after_ensures);
+        if let Some(err) = first_ensures_error {
+            return Err(err);
+        }
         if skipped_ensures {
             metrics.record_phase(
                 "Phase 5: ensures verification (unverifiable)",
@@ -3548,6 +3567,17 @@ fn verify_inner_impl(
     }
 
     metrics.record_phase("Phase 5: ensures verification", phase_start.elapsed());
+
+    // Recorded obligation failures must surface before the deferred
+    // discharges and the final consistency check: an unconditional-looking
+    // contradiction there would hide the real (earlier) obligation failure.
+    let mut recorded_before_consistency = vc.body_obligation_failures.borrow_mut();
+    if !recorded_before_consistency.is_empty() {
+        let first = recorded_before_consistency.remove(0);
+        drop(recorded_before_consistency);
+        return Err(first);
+    }
+    drop(recorded_before_consistency);
 
     // Shift amounts that appeared in clauses lowered without a solver
     // (`requires`, `ensures`, invariants) are range-checked here, against the
