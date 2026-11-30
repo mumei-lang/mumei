@@ -9,6 +9,7 @@ use std::{
     fs,
     path::Path,
     process::{Command, Output, Stdio},
+    time::Instant,
 };
 
 const GOOD: &str = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
@@ -1449,6 +1450,59 @@ fn recheck_machine_tv_checks_many_live_with_solver_fallback() {
             "callee_saved_preservation": "preserved"
         })
     );
+}
+
+#[test]
+fn go02_d01_machine_tv_is_inconclusive_within_function_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let source_text = format!(
+        "{}\natom main() -> i64 requires: true; ensures: true; body: {{ percentileAt(100, 99) }};",
+        include_str!("fixtures/go02_d01_fixed.mm")
+    );
+    let (source, bundle, id) = build_source(root.path(), &source_text);
+
+    let started = Instant::now();
+    let recheck = recheck_machine_tv(&source, &bundle, &id, true);
+    let recheck_elapsed = started.elapsed();
+    eprintln!(
+        "GO02-D01 recheck-machine-tv elapsed: {:.3}s",
+        recheck_elapsed.as_secs_f64()
+    );
+    assert_eq!(
+        recheck.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+    assert!(String::from_utf8_lossy(&recheck.stderr)
+        .to_ascii_lowercase()
+        .contains("inconclusive"));
+    assert!(String::from_utf8_lossy(&recheck.stderr)
+        .to_ascii_lowercase()
+        .contains("unknown"));
+    assert!(!String::from_utf8_lossy(&recheck.stderr).contains("conditional_call"));
+    assert!(recheck_elapsed < std::time::Duration::from_secs(90));
+
+    let started = Instant::now();
+    let acceptance = accept_object(&source, &bundle, &id, true);
+    let acceptance_elapsed = started.elapsed();
+    eprintln!(
+        "GO02-D01 accept-object elapsed: {:.3}s",
+        acceptance_elapsed.as_secs_f64()
+    );
+    assert_eq!(
+        acceptance.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&acceptance.stdout),
+        String::from_utf8_lossy(&acceptance.stderr)
+    );
+    assert!(!acceptance.status.success());
+    assert!(String::from_utf8_lossy(&acceptance.stderr)
+        .to_ascii_lowercase()
+        .contains("inconclusive"));
+    assert!(acceptance_elapsed < std::time::Duration::from_secs(90));
 }
 
 #[test]
