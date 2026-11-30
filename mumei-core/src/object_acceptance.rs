@@ -453,7 +453,7 @@ impl ObjectAcceptanceDescriptor {
                 adapter: Adapter {
                     id: "mumei-core-object-acceptance".to_owned(),
                     version: tool_version.to_owned(),
-                    protocol_version: SCHEMA_VERSION.to_owned(),
+                    protocol_version: self.schema_version.clone(),
                 },
                 tool: Tool {
                     name: "mumei".to_owned(),
@@ -1024,7 +1024,10 @@ mod tests {
         let evidence = descriptor
             .to_verification_evidence("0.4.0-test")
             .expect("legacy projection must satisfy Common Evidence v1");
-        assert_eq!(evidence.provenance.adapter.protocol_version, SCHEMA_VERSION);
+        assert_eq!(
+            evidence.provenance.adapter.protocol_version,
+            SCHEMA_VERSION_V1
+        );
         let encoded = serde_json::to_value(&evidence).unwrap();
         assert!(encoded["provenance"].get("z3_version").is_none());
     }
