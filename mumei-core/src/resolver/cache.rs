@@ -339,7 +339,7 @@ pub fn save_build_cache(base_dir: &Path, cache: &HashMap<String, String>) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationCacheEntry {
     pub proof_hash: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub z3_version: String,
     pub result: String, // "verified" or "failed"
     pub dependencies: Vec<String>,

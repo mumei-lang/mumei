@@ -407,6 +407,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn proof_store_legacy_entry_without_z3_version_keeps_its_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProofStore::open(Some(dir.path())).unwrap();
+        let proof_hash = "proof-hash";
+        let z3_version = "z3-test";
+        let key = ProofStore::key(proof_hash, z3_version);
+        let mut entry = cache_entry(proof_hash);
+        entry.z3_version.clear();
+
+        store
+            .record("atom", proof_hash, z3_version, &entry)
+            .unwrap();
+
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(store.path(&key)).unwrap()).unwrap();
+        assert!(stored["entry"].get("z3_version").is_none());
+        assert!(matches!(
+            store.lookup(&key, proof_hash, z3_version),
+            StoreLookup::Hit(_)
+        ));
+    }
+
     #[cfg(unix)]
     fn foreign_owner_uid() -> u32 {
         unsafe { libc::geteuid() }.wrapping_add(1)
