@@ -29,6 +29,7 @@ Variables are grouped by how they are used. Integration and build variables are 
 
 | Variable | Default | Description |
 |---|---|---|
+| `MUMEI_MACHINE_TV_TRACE` | unset | Emits one stderr trace line per budgeted machine-TV solver run (tier, result, unknown-reason) so wall-clock backstop firing is visible rather than silent. |
 | `MUMEI_PROOF_BUNDLE` | unset | Fallback proof-certificate bundle used when resolving imported modules. |
 | `MUMEI_CANCEL_REASON` | unset | Cancellation reason included in generated proof-certificate provenance. |
 | `MUMEI_GENERATION_ID` | unset | Generation identifier included in proof-certificate provenance. |

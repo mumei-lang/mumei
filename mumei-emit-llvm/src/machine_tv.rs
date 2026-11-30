@@ -34,8 +34,11 @@ pub const RESOURCE_LIMIT: u32 = 1_000_000;
 pub const ESCALATED_TIMEOUT_MS: u32 = 300_000;
 pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
 /// Cumulative escalated-tier budget per checked function, in z3 rlimit
-/// units consumed (measured from solver statistics — deterministic across
-/// machine load, unlike wall-clock). Once it is spent, further escalation
+/// units charged per solver outcome: an inconclusive query is charged its
+/// full rlimit cap, a completed query nothing (it terminates the
+/// escalation chain for its path). This makes budget consumption a pure
+/// function of deterministic solver results — unlike wall-clock it does
+/// not vary with machine load. Once it is spent, further escalation
 /// returns unknown and any non-equivalent outcome of that function is
 /// reported as inconclusive (fail-closed).
 pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 100_000_000;
@@ -1604,8 +1607,16 @@ fn check_int_reencoded_query<'ctx>(
         deadline,
         rlimit_cap,
     );
+    trace_int_lane(result);
     charge_int_reencoding_budget(consumed_rlimit);
     result
+}
+
+fn trace_int_lane(result: SatResult) {
+    if std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_none() {
+        return;
+    }
+    eprintln!("machine-tv-trace: tier=int-reencoding result={result:?}");
 }
 
 fn check_escalated_query<'ctx>(
@@ -1625,9 +1636,28 @@ fn check_escalated_query<'ctx>(
     #[cfg(test)]
     ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
     let result = escalated_solver.check();
+    trace_solver_run(&escalated_solver, "escalated", result);
     let consumed = solver_charge(result, rlimit_cap);
     charge_escalation_budget(consumed);
     result
+}
+
+/// One stderr line per budgeted solver run when `MUMEI_MACHINE_TV_TRACE`
+/// is set: tier, result, and — for inconclusive runs — z3's reason. The
+/// reason distinguishes rlimit exhaustion (deterministic, expected) from
+/// wall-clock backstop firing (`timeout` — the load-sensitive safety
+/// valve), so a load-induced verdict flip is visible in logs instead of
+/// passing silently.
+fn trace_solver_run(solver: &Solver, tier: &str, result: SatResult) {
+    if std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_none() {
+        return;
+    }
+    if result == SatResult::Unknown {
+        let reason = solver.get_reason_unknown().unwrap_or_default();
+        eprintln!("machine-tv-trace: tier={tier} result={result:?} reason={reason}");
+    } else {
+        eprintln!("machine-tv-trace: tier={tier} result={result:?}");
+    }
 }
 
 const ARGUMENT_REGISTERS: [usize; 6] = [7, 6, 2, 1, 8, 9];
