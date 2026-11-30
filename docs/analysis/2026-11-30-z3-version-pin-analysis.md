@@ -83,6 +83,8 @@ R-a の atom hash/cache key 変更は cache-key 変更であり、`VERIFIER_POLI
 
 ## §5 先に取る測定と未確定事項
 
+Z3 バージョン別の実測結果は [Z3 バージョン別 verdict 測定結果](2026-11-30-z3-version-matrix-measurement.md) を参照。
+
 1. **TS02-D05 の version matrix:** Z3 4.8.12、4.12.1、4.14.1、5.1.0 で同じ入力・同じ契約を実行し、結果、最初の `Unknown`/`Unsat`、実際の linked version、実行時間を記録する。macOS の unpinned Homebrew 版は version を特定して matrix に追加する。
 2. **stdlib matrix:** 同じ基準・同じ cache 条件で 356 atom の std set を 4.8.12 と 4.14.1 で実行し、status 差と `Unknown` の位置を比較する。
 3. **静的リンク確認:** Linux release binary を実際に実行し、その binary が報告する linked Z3 version を確認する。現在の根拠は `z3-sys 0.8.1` の `z3/CMakeLists.txt` が 4.12.1.0 を宣言することだが、配布 artifact の実リンク version も確認対象とする（事実調査 `z3-pin-facts.md:39-43,135-155`）。
