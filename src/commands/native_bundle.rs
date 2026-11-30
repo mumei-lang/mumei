@@ -1122,6 +1122,154 @@ fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
     }
 }
 
+fn insert_signature_input_digest(
+    signature: &mut serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    digest: Option<Option<String>>,
+) {
+    if let Some(digest) = digest {
+        signature.insert(
+            name.to_owned(),
+            digest
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
+    }
+}
+
+fn verify_input_digests(
+    manifest_bytes: &[u8],
+    manifest: &VerifyManifest,
+    inputs: &VerifyInputs,
+) -> serde_json::Value {
+    let mut digests = serde_json::Map::new();
+    digests.insert(
+        "manifest_sha256".to_owned(),
+        serde_json::Value::String(sha256(manifest_bytes)),
+    );
+    match &inputs.snapshot {
+        Ok(snapshot) => {
+            digests.insert(
+                "record_sha256".to_owned(),
+                serde_json::Value::String(sha256(&snapshot.record)),
+            );
+            let components = snapshot
+                .files
+                .iter()
+                .map(|(file, bytes)| {
+                    (
+                        file.file_name().to_owned(),
+                        serde_json::Value::String(sha256(bytes)),
+                    )
+                })
+                .collect();
+            digests.insert(
+                "components".to_owned(),
+                serde_json::Value::Object(components),
+            );
+            match &snapshot.source {
+                SnapshotSource::Text(text) => {
+                    digests.insert(
+                        "source_sha256".to_owned(),
+                        serde_json::Value::String(sha256(text.as_bytes())),
+                    );
+                }
+                SnapshotSource::Multifile { members, root } => {
+                    let member_digests = members
+                        .iter()
+                        .map(|(name, text)| {
+                            (
+                                name.clone(),
+                                serde_json::Value::String(sha256(text.as_bytes())),
+                            )
+                        })
+                        .collect();
+                    digests.insert(
+                        "source_members".to_owned(),
+                        serde_json::Value::Object(member_digests),
+                    );
+                    digests.insert(
+                        "source_root".to_owned(),
+                        serde_json::Value::String(root.clone()),
+                    );
+                }
+            }
+        }
+        Err(_) => {
+            digests.insert("record_sha256".to_owned(), serde_json::Value::Null);
+            digests.insert("components".to_owned(), serde_json::Value::Null);
+            digests.insert("source_sha256".to_owned(), serde_json::Value::Null);
+        }
+    }
+
+    if manifest.evidence.is_some() {
+        let evidence_digest = inputs
+            .evidence
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|bytes| serde_json::Value::String(sha256(bytes)))
+            .unwrap_or(serde_json::Value::Null);
+        digests.insert("evidence_sha256".to_owned(), evidence_digest);
+    }
+
+    if let Some(manifest_signature) = &manifest.signature {
+        let signature_inputs = inputs
+            .signature
+            .as_ref()
+            .expect("declared signature inputs were read");
+        let input_digests = signature_inputs.trust.digests();
+        let mut signature = serde_json::Map::new();
+        signature.insert(
+            "envelope_sha256".to_owned(),
+            input_digests
+                .envelope
+                .flatten()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
+        if manifest_signature.subject.is_some() || manifest.evidence.is_some() {
+            let subject_digest = match signature_inputs.subject.as_ref() {
+                Some(Ok(bytes)) => Some(sha256(bytes)),
+                Some(Err(_)) => None,
+                None => inputs
+                    .evidence
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .map(|bytes| sha256(bytes)),
+            };
+            signature.insert(
+                "subject_sha256".to_owned(),
+                subject_digest
+                    .map(serde_json::Value::String)
+                    .unwrap_or(serde_json::Value::Null),
+            );
+        }
+        insert_signature_input_digest(
+            &mut signature,
+            "key_registry_sha256",
+            input_digests.key_registry,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "registry_signature_sha256",
+            input_digests.registry_signature,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "revocation_list_sha256",
+            input_digests.revocation_list,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "revocation_signature_sha256",
+            input_digests.revocation_signature,
+        );
+        digests.insert("signature".to_owned(), serde_json::Value::Object(signature));
+    }
+
+    serde_json::Value::Object(digests)
+}
+
 fn evaluate_verify(
     manifest: &VerifyManifest,
     bundle: &Path,
@@ -1288,6 +1436,7 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
     let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
     let bundle = base.join(&manifest.bundle);
     let inputs = read_verify_inputs(base, &manifest);
+    let input_digests = json.then(|| verify_input_digests(&bytes, &manifest, &inputs));
     let (layers, checks_not_performed) = evaluate_verify(&manifest, &bundle, inputs)?;
 
     let verdict = if layers
@@ -1318,6 +1467,7 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
                 .map(|(name, _)| *name)
                 .collect::<Vec<_>>(),
             "checks_not_performed": checks_not_performed,
+            "inputs": input_digests.expect("JSON input digests were computed"),
         });
         println!(
             "{}",

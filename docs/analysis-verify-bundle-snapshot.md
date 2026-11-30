@@ -42,9 +42,11 @@ read-and-evaluate wrappers.
 ## Recommendation
 
 Optional manifest digest pins now bind selected evidence, subject and trust
-inputs to expected content. The read phase still does not freeze the directory
-while unpinned bytes are being collected; the next step is to record consumed
-input digests in the verification result.
+inputs to expected content. The schema-v1 verification result now has an
+additive `inputs` object with observed digests of the bytes judged. It is
+unsigned, so a holder can forge the verdict and digests together; only rerunning
+verification or adding a signature closes that. The digests identify what was
+read, not a directory that remained frozen.
 
 ## Status
 
@@ -66,5 +68,8 @@ it was given, and the cross-layer bindings (evidence to the LLVM result and
 signature to the evidence bytes) use shared bytes. Optional manifest SHA-256
 pins close the read-timing gap for pinned inputs: each pin is checked against
 the captured bytes before evaluation. Unpinned inputs retain the previous
-non-atomic read-phase limit. The next step is recording consumed input digests
-in the verification result descriptor.
+non-atomic read-phase limit. The schema-v1 result descriptor now carries an
+additive `inputs` object with observed digests of the bytes judged. The
+descriptor is unsigned, so its verdict and digests can be forged together;
+only rerunning verification or adding a signature closes that. Digests say
+what was read, not that the directory stayed frozen.
