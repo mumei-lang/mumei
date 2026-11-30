@@ -178,7 +178,7 @@ jobs:
               set -ex
               # Install musl-native build dependencies
               apk add --no-cache \
-                gcc g++ musl-dev make cmake pkgconf \
+                gcc g++ musl-dev make cmake coreutils pkgconf \
                 llvm17-dev llvm17-static clang17-dev clang17-static \
                 curl bash perl linux-headers file \
                 libffi-dev zlib-dev zlib-static \
