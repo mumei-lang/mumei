@@ -120,6 +120,10 @@ use std::path::Path;
 /// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
 /// checks, and retries struct field-constraint body obligations before
 /// propagating persistent unknown results.
+/// Version 58 re-solves machine-TV queries that remain unknown after every BV
+/// tier in an exact signed-canonical Int encoding, so native-bundle
+/// equivalence that was previously inconclusive may now be accepted or
+/// refuted.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
@@ -131,7 +135,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 57;
+pub const VERIFIER_POLICY_VERSION: u32 = 58;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3416,7 +3420,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "d693f91aaa963f8b14763d492c887992ae9835ebefc4a056db77ecd6b74d18a6"
+            "c67273ebfd338f9b04b84af9ac3f5bd4ad94943c7a4d661e87ce333f0f22de1f"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3429,7 +3433,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_57() {
+    fn effect_free_proof_hash_matches_policy_version_58() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3438,7 +3442,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "3670acff26adb2e6d3aeb4b02cab0caf737bdfe90c218fd5c6027ca9fd4f9e79"
+            "9d783992cd8ae838cf125718e60780ff56966a4b0fb891bd159b329788c1bb2c"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

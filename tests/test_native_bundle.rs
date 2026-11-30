@@ -7065,16 +7065,20 @@ fn accept_object_accepts_loop_bundle_with_object_link() {
 }
 
 #[test]
-fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+fn accept_object_proves_constant_division_via_int_reencoding() {
     let root = tempfile::tempdir().unwrap();
     let source_text =
         "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };\n\
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };";
     let (source, bundle, id) = build_source(root.path(), source_text);
     let output = accept_object(&source, &bundle, &id, true);
-    assert_eq!(output.status.code(), Some(3));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("object not accepted"));
+    assert_success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["accepted"], true);
+    assert_eq!(
+        report["functions"]["quotient_seven"]["outcome"],
+        "equivalent_within_profile"
+    );
 }
 
 const MF_HELPERS: &str =
@@ -8962,7 +8966,7 @@ fn recheck_object_acceptance_rejects_tampered_pinned_inputs() {
 }
 
 #[test]
-fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+fn recheck_object_acceptance_rejects_foreign_descriptor_for_constant_division() {
     let root = tempfile::tempdir().unwrap();
     let (accepted_source, accepted_bundle, accepted_id) =
         build_source(&subdir(root.path(), "accepted"), MODULE);
@@ -8978,10 +8982,10 @@ fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };",
     );
     let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
-    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("no object acceptance consistency result established"));
+        .contains("saved object acceptance descriptor is not bound to the fresh attempt inputs"));
 }
 
 #[test]

@@ -29,11 +29,15 @@ pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
 /// is spent, further escalation returns unknown and any non-equivalent
 /// outcome of that function is reported as inconclusive (fail-closed).
 pub const ESCALATED_FUNCTION_BUDGET_MS: u32 = 30_000;
+pub const INT_REENCODING_TIMEOUT_MS: u32 = 10_000;
+pub const INT_REENCODING_FUNCTION_BUDGET_MS: u32 = 20_000;
+pub const INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS: u32 = 2_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
 
 #[derive(Clone, Copy)]
 struct EscalationBudget {
     remaining_ms: u64,
+    int_remaining_ms: u64,
     exhausted: bool,
 }
 
@@ -54,6 +58,7 @@ impl EscalationScope {
             } else {
                 *budget = Some(EscalationBudget {
                     remaining_ms: u64::from(ESCALATED_FUNCTION_BUDGET_MS),
+                    int_remaining_ms: u64::from(INT_REENCODING_FUNCTION_BUDGET_MS),
                     exhausted: false,
                 });
                 true
@@ -111,9 +116,37 @@ fn charge_escalation_budget(elapsed: Duration) {
     });
 }
 
+fn next_int_reencoding_timeout_ms() -> Option<u32> {
+    ESCALATION_BUDGET.with(|budget| {
+        let budget = budget.borrow();
+        let Some(budget) = budget.as_ref() else {
+            return Some(INT_REENCODING_TIMEOUT_MS);
+        };
+        if budget.int_remaining_ms == 0 {
+            return None;
+        }
+        Some(u64::from(INT_REENCODING_TIMEOUT_MS).min(budget.int_remaining_ms) as u32)
+    })
+}
+
+fn charge_int_reencoding_budget(elapsed: Duration) {
+    let elapsed_ms = elapsed
+        .as_nanos()
+        .saturating_add(999_999)
+        .checked_div(1_000_000)
+        .unwrap_or(u128::MAX)
+        .min(u128::from(u64::MAX)) as u64;
+    ESCALATION_BUDGET.with(|budget| {
+        if let Some(budget) = budget.borrow_mut().as_mut() {
+            budget.int_remaining_ms = budget.int_remaining_ms.saturating_sub(elapsed_ms);
+        }
+    });
+}
+
 #[cfg(test)]
 thread_local! {
     static ESCALATED_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INT_REENCODING_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 static INITIALIZE_X86: Once = Once::new();
@@ -1503,7 +1536,45 @@ fn check_query_with_escalated_fallback<'ctx>(
     if simplify_result != SatResult::Unknown {
         return simplify_result;
     }
-    check_escalated_query(context, assert_query)
+    let escalated_result = check_escalated_query(context, &assert_query);
+    check_int_after_escalated_result(context, assert_query, escalated_result)
+}
+
+fn check_int_after_escalated_result<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+    escalated_result: SatResult,
+) -> SatResult {
+    if escalated_result != SatResult::Unknown {
+        return escalated_result;
+    }
+    check_int_reencoded_query(context, assert_query)
+}
+
+fn check_int_reencoded_query<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+) -> SatResult {
+    let Some(timeout_ms) = next_int_reencoding_timeout_ms() else {
+        return SatResult::Unknown;
+    };
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(u64::from(timeout_ms));
+    let solver = Solver::new(context);
+    assert_query(&solver);
+    let assertions = solver.get_assertions();
+    #[cfg(test)]
+    INT_REENCODING_CHECK_COUNT.with(|count| count.set(count.get() + 1));
+    let result = crate::machine_tv_int::check_int_reencoded(
+        context,
+        &assertions,
+        timeout_ms,
+        INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS,
+        deadline,
+    );
+    let elapsed = started.elapsed();
+    charge_int_reencoding_budget(elapsed);
+    result
 }
 
 fn check_escalated_query<'ctx>(
@@ -13605,10 +13676,8 @@ entry:
     }
 
     #[test]
-    fn non_power_of_two_magic_division_is_currently_solver_unknown() {
-        // These pin current solver-budget behavior, not a semantic boundary: a
-        // future sound canonicalization or solver improvement should move them
-        // from Unknown to Equivalent.
+    fn non_power_of_two_magic_division_is_proven_by_int_reencoding() {
+        // These magic-division implementations are equivalent to their source models.
         let mut config = Config::new();
         config.set_timeout_msec(u64::from(TIMEOUT_MS));
         config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
@@ -13630,7 +13699,7 @@ entry:
         ];
         assert_eq!(
             check_function(&div3_bytes, 0, &div3_model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            FunctionOutcome::Equivalent
         );
 
         // The older hand-written `/7` survey fixture is folded into this
@@ -13652,7 +13721,7 @@ entry:
         ];
         assert_eq!(
             check_function(&div7_bytes, 0, &div7_model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            FunctionOutcome::Equivalent
         );
 
         let div10_model = source_model(
@@ -13672,7 +13741,7 @@ entry:
         ];
         assert_eq!(
             check_function(&div10_bytes, 0, &div10_model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            FunctionOutcome::Equivalent
         );
 
         let div100_model = source_model(
@@ -13693,7 +13762,7 @@ entry:
         ];
         assert_eq!(
             check_function(&div100_bytes, 0, &div100_model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            FunctionOutcome::Equivalent
         );
 
         let plus99_model = source_model(
@@ -13716,7 +13785,7 @@ entry:
         ];
         assert_eq!(
             check_function(&plus99_bytes, 0, &plus99_model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            FunctionOutcome::Equivalent
         );
     }
 
@@ -15851,6 +15920,7 @@ entry:
         let context = Context::new(&config);
         let value = BV::new_const(&context, "fast_decidable_value", 64);
         ESCALATED_CHECK_COUNT.with(|count| count.set(0));
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
 
         assert_eq!(
             check_query_with_escalated_fallback(&context, |solver| {
@@ -15859,5 +15929,51 @@ entry:
             SatResult::Sat
         );
         ESCALATED_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn zero_int_reencoding_budget_skips_building_and_solving() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().int_remaining_ms = 0;
+        });
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
+        let assertion_built = std::cell::Cell::new(false);
+
+        assert_eq!(
+            check_int_reencoded_query(&context, |_| assertion_built.set(true)),
+            SatResult::Unknown
+        );
+        assert!(!assertion_built.get());
+        assert!(!scope.exhausted());
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn int_reencoding_runs_when_escalation_was_skipped_for_exhaustion() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_ms = 0;
+        });
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
+        let escalated_result = check_escalated_query(&context, |_| {});
+        assert_eq!(escalated_result, SatResult::Unknown);
+        assert!(scope.exhausted());
+
+        let truth = Bool::from_bool(&context, true);
+        assert_eq!(
+            check_int_after_escalated_result(
+                &context,
+                |solver| solver.assert(&truth),
+                escalated_result,
+            ),
+            SatResult::Sat
+        );
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 1));
     }
 }
