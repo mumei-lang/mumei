@@ -471,10 +471,8 @@ fn recheck_source_proves_nested_division_postcondition_with_widened_resource_lim
     // million unit resource limit of the independent postcondition
     // re-proof in well under a second and rechecked inconclusive, although
     // the same obligation completes in roughly half a second unbounded.
-    // Machine-code TV for the shape remains honestly inconclusive — the
-    // magic-multiplier equivalence of nested division is genuine nonlinear
-    // solver hardness, not a budget artifact — so this pin stops at the
-    // source and LLVM layers.
+    // The machine-TV equivalence is hard for BV encodings, but the policy-60
+    // Int re-encoding proves it after the BV tiers return unknown.
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.mm");
     let bundle = root.path().join("bundle");
@@ -499,13 +497,17 @@ fn recheck_source_proves_nested_division_postcondition_with_widened_resource_lim
     assert_success(&source_recheck);
     let llvm_recheck = consume("recheck-llvm", &source, &bundle, &id);
     assert_success(&llvm_recheck);
-    // Honest residual pin: machine-code TV on the nested magic-multiplier
-    // division shape is still inconclusive — budget escalation must not
-    // silently turn into a forced verdict here.
-    let machine_tv = consume("recheck-machine-tv", &source, &bundle, &id);
-    assert_eq!(machine_tv.status.code(), Some(3));
-    let stderr = String::from_utf8_lossy(&machine_tv.stderr);
-    assert!(stderr.contains("Machine-code TV inconclusive"), "{stderr}");
+    // This nested magic-multiplier equivalence is BV-encoding hardness, not
+    // a resource-budget artifact: after all BV tiers return unknown, the
+    // exact Int re-encoding (`machine_tv_int`, policy 60) proves it. Pin
+    // that verdict transfer here.
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let report: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        report["functions"]["clicksPerDay"]["outcome"],
+        "equivalent_within_profile"
+    );
 }
 
 #[test]
@@ -7065,12 +7067,30 @@ fn accept_object_accepts_loop_bundle_with_object_link() {
 }
 
 #[test]
-fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+fn accept_object_proves_constant_division_via_int_reencoding() {
     let root = tempfile::tempdir().unwrap();
     let source_text =
         "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };\n\
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };";
     let (source, bundle, id) = build_source(root.path(), source_text);
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["accepted"], true);
+    assert_eq!(
+        report["functions"]["quotient_seven"]["outcome"],
+        "equivalent_within_profile"
+    );
+}
+
+const INCONCLUSIVE_XOR_DIVISION_SOURCE: &str =
+    "atom quotient_xor(x: i64) -> i64 requires: true; ensures: true; body: { (x / 86400) ^ x };\n\
+atom main() -> i64 requires: true; ensures: true; body: { quotient_xor(3) };";
+
+#[test]
+fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), INCONCLUSIVE_XOR_DIVISION_SOURCE);
     let output = accept_object(&source, &bundle, &id, true);
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
@@ -8962,7 +8982,7 @@ fn recheck_object_acceptance_rejects_tampered_pinned_inputs() {
 }
 
 #[test]
-fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+fn recheck_object_acceptance_rejects_foreign_descriptor_for_constant_division() {
     let root = tempfile::tempdir().unwrap();
     let (accepted_source, accepted_bundle, accepted_id) =
         build_source(&subdir(root.path(), "accepted"), MODULE);
@@ -8976,6 +8996,28 @@ fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result
         &subdir(root.path(), "division"),
         "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };\n\
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };",
+    );
+    let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("saved object acceptance descriptor is not bound to the fresh attempt inputs"));
+}
+
+#[test]
+fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (accepted_source, accepted_bundle, accepted_id) =
+        build_source(&subdir(root.path(), "accepted"), MODULE);
+    let saved = save_object_acceptance(
+        root.path(),
+        &accepted_source,
+        &accepted_bundle,
+        &accepted_id,
+    );
+    let (source, bundle, id) = build_source(
+        &subdir(root.path(), "division"),
+        INCONCLUSIVE_XOR_DIVISION_SOURCE,
     );
     let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
     assert_eq!(output.status.code(), Some(3));

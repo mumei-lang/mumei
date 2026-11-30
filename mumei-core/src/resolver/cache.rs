@@ -134,6 +134,10 @@ use std::path::Path;
 /// truncation markers, preventing an elided solver formula from sharing an
 /// Unsat key. The cache remains default-off, and opt-in Unsat reuse remains
 /// warmth-dependent.
+/// Version 60 re-solves machine-TV queries that remain unknown after every BV
+/// tier in an exact signed-canonical Int encoding, so native-bundle
+/// equivalence that was previously inconclusive may now be accepted or
+/// refuted.
 ///
 /// Version 55 widens the native-bundle source-recheck resource limit, so
 /// pinned postconditions whose re-proof was inconclusive (nested nonlinear
@@ -145,7 +149,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 59;
+pub const VERIFIER_POLICY_VERSION: u32 = 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3430,7 +3434,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "b27337af204f6b5bc72eac5651a03207f010dbd14086ac436911c890b6859f9d"
+            "1472805a8494ebe1b135f96ec2e8f17df8eb160d068dda986f98ca69dc4064d0"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3443,7 +3447,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_59() {
+    fn effect_free_proof_hash_matches_policy_version_60() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3452,7 +3456,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "2f6c1145b25043d56dd71c57a8410d99ef21613563cd14b26ac431bca2b4eb86"
+            "7c1bffa021a978ccd462b88bf49d8a807a40c98b21cf58462cb7dff11e9cdefb"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
