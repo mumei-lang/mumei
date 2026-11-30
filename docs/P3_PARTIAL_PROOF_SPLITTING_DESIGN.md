@@ -152,6 +152,6 @@ S2 の逸脱解消作業で termination check（decreases 負値・単調減少�
 
 将来の再検討条件: termination 専用の診断需要（複数 loop を持つ atom で各 termination を独立報告したい場合）が生じたら、ペアリング抑制付きの conversion を別途設計する。
 
-### 既知の制限: inference 候補依存順序
+### 解消済み: inference 候補依存順序（fixpoint retry 実装）
 
-invariant inference の候補評価は生成順に行われ、上限候補が下限候補未採用の文脈で評価されると bounds check が spurious に失敗して棄却される場合がある。候補間の依存を考慮した探索順・再試行の設計は continuation とは独立した inference エンジンの課題であり、follow-up タスクとして分離する。
+invariant inference の候補評価は生成順に行われ、上限候補が下限候補未採用の文脈で評価されると棄却される場合があった。fixpoint retry（棄却候補を採用進展がある限り後続 pass で再評価）で解消済み。soundness 不変: 各採用は従来どおり結合 invariant 全体の check_while_invariant 通過を要求し、採用済み conjunct を前提に使う同時帰納は標準的に sound。decidability への影響なし（候補数有限で各 pass は単調進展、必ず終了）。std 全ファイルの sweep で verdict 差異ゼロを確認（cache-impact: none）。
