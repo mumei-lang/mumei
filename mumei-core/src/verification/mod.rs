@@ -29,6 +29,7 @@ pub mod phase_artifacts;
 pub mod phase_contract;
 pub mod profiler;
 pub mod property_based;
+pub mod query_cache;
 pub mod raising;
 pub mod spec_validation;
 pub mod spurious_detection;
