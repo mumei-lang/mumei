@@ -1300,6 +1300,7 @@ fn assert_path_assumptions<'ctx>(
     for assumption in model
         .param_domain
         .iter()
+        .chain(&model.requires_domain)
         .chain(&model.array_len_domain)
         .chain(&model.definedness)
         .chain(&model.call_result_bounds)
@@ -12765,7 +12766,7 @@ entry:
         config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
         let context = Context::new(&config);
         let half_model = source_model(
-            "atom half(x: i64) -> i64 requires: x >= 0 && x <= 1000; ensures: result >= 0; body: { x / 2 };",
+            "atom half(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: { x / 2 };",
             &context,
         );
         let half_bytes = [

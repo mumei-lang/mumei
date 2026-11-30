@@ -131,7 +131,7 @@ use std::path::Path;
 /// verification cache and proof store. The `cache-policy-guard` CI workflow
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
-pub const VERIFIER_POLICY_VERSION: u32 = 56;
+pub const VERIFIER_POLICY_VERSION: u32 = 57;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3416,7 +3416,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "0a10b9b3c1f891135e098503befdad9266b1b1a23491242eafd12bfbf685c0d2"
+            "d693f91aaa963f8b14763d492c887992ae9835ebefc4a056db77ecd6b74d18a6"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3429,7 +3429,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_56() {
+    fn effect_free_proof_hash_matches_policy_version_57() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3438,7 +3438,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "31e541e64b50cac0e99af0e0f97b6203710964f3af365199ca9db91c5339678a"
+            "3670acff26adb2e6d3aeb4b02cab0caf737bdfe90c218fd5c6027ca9fd4f9e79"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

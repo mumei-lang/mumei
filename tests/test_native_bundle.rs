@@ -391,6 +391,36 @@ fn accept_object_proves_branch_merged_multiplication_via_escalated_budget() {
 }
 
 #[test]
+fn accept_object_proves_magic_division_for_requires_bounded_inputs() {
+    // Regression pin for requires-aware machine-TV: division by the
+    // constant 86400 lowers to a signed magic-multiplier sequence whose
+    // full 64-bit equivalence is beyond solver reach (see
+    // docs/analysis/2026-11-30-ts02-machine-tv-magic-multiplier-hardness.md),
+    // but the contract's guarantee domain is requires-admitted inputs
+    // only — with the input bounded by `requires`, acceptance succeeds.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom directdiv(x: i64) -> i64 requires: x >= 0 && x < 1048576; ensures: result >= 0 && result <= x; body: { x / 86400 };\natom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+}
+
+#[test]
 fn accept_object_proves_guarded_division_via_escalated_feasibility_budget() {
     // Regression pin for the escalated path-feasibility/guard budget in
     // machine TV: this division-guard-on-a-nonlinear-determinant shape
@@ -711,7 +741,7 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert_eq!(
         descriptor["functions"],
@@ -4775,7 +4805,7 @@ fn recheck_machine_tv_accept_object_u64_module() {
     assert_success(&llvm);
     assert_eq!(
         machine_tv["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
 
     let accepted = accept_object(&source, &bundle, &id, true);
@@ -6280,7 +6310,7 @@ fn loop_bundle_links_and_pins_runtime_but_keeps_runtime_out_of_claims() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires_and_loops_exiting_within_bound_4"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs_and_loops_exiting_within_bound_4"
     );
     let performed = descriptor["checks_performed"].as_array().unwrap();
     assert!(performed
@@ -6845,7 +6875,7 @@ fn accept_object_accepts_loop_bundle_with_object_link() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires_and_loops_exiting_within_bound_4"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs_and_loops_exiting_within_bound_4"
     );
     assert_eq!(
         descriptor["functions"]["loop_count"]["callee_saved_preservation"],
@@ -7553,7 +7583,7 @@ fn module_bundle_with_enum_values_rechecks_machine_tv_and_accept_object() {
     }
     assert_eq!(
         machine_tv["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert!(machine_tv["checks_performed"]
         .as_array()
