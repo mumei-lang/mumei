@@ -2223,6 +2223,14 @@ symbol nor a loader import, it prevents linked-object correspondence and
 `recheck-object` remains inconclusive; machine-TV reports that link check as
 not performed and can still report the loop function as outside profile.
 
+If the linked Z3 is untested, `recheck-machine-tv` emits its report with
+`source_machine_tv.status: "unchecked_not_translation_validated"`, prints the
+tested-Z3 reason, and exits 3 even when the raw function outcomes are
+equivalent. Consumers must honor that exit status rather than crediting
+`checks_performed`. `Different` remains exit 1. The explicit
+`MUMEI_ALLOW_UNTESTED_Z3` override permits the usual result and warns once per
+process.
+
 The assumed convention places integer arguments in `rdi`, `rsi`, `rdx`,
 `rcx`, `r8`, and `r9`, with the result in `rax`; it is declared and assumed,
 not verified. Caller-saved registers are fresh after calls and callee-saved
@@ -2678,6 +2686,15 @@ text paths print `Source machine-TV within profile: <status> ...` after
 the summary. This is a report only — no check, grade or verdict is
 promoted.
 
+The live machine-TV result is accepted only when the linked Z3 major/minor
+is in the tested set, currently 4.14.x. On an untested version,
+`recheck-machine-tv` leaves the source-machine-TV status unchecked, prints
+the gate reason, and exits 3 so consumers that use the command status do not
+credit the listed machine-TV checks. `MUMEI_ALLOW_UNTESTED_Z3` set exactly to
+`1` or case-insensitively to `true` opts in, emits one warning per process,
+and permits equivalent results. This gate does not apply to ordinary
+`mumei verify`, proof-certificate verdicts, or standard-library verification.
+
 Scalar f64 leaves are admitted only under a record profile that admits f64
 arithmetic. The bounded SSE2 profile handles register-only `movsd`, `movapd`,
 `movaps`, `movq`, `addsd`, `subsd`, `mulsd`, `divsd`, and `cmpeqsd`; f64
@@ -2842,6 +2859,11 @@ machine-code difference or an `inconsistent` correspondence item exits 1.
 Unknown, any other outside-profile result, no source-atom functions, an
 unchecked/unknown correspondence item, or a missing canonical argv pin exits 3
 with no descriptor; identity or artifact mismatches exit 1 as well.
+The linked Z3 must also be in the tested set (currently 4.14.x) before
+equivalence can be accepted. An untested Z3 exits 3 with
+`machine-code TV requires a tested Z3 (4.14.x); this verifier links Z3 <version>. Set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway`
+and emits no acceptance descriptor. Setting `MUMEI_ALLOW_UNTESTED_Z3` exactly
+to `1` or case-insensitively to `true` opts in with a once-per-process warning.
 
 When the source `main` model has the supported i64-carrier signature and
 `__mumei_user_main` is defined, `machine_code_entry_wrapper_tv` checks that the

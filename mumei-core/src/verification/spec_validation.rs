@@ -127,6 +127,38 @@ pub fn linked_z3_version_string() -> String {
     format!("{major}.{minor}.{build}.{revision}")
 }
 
+pub const MACHINE_TV_TESTED_Z3: &[(u32, u32)] = &[(4, 14)];
+
+pub fn z3_version_is_tested_for_machine_tv(version: (u32, u32, u32)) -> bool {
+    MACHINE_TV_TESTED_Z3.contains(&(version.0, version.1))
+}
+
+pub fn allow_untested_z3_from(value: Option<&str>) -> bool {
+    matches!(value, Some("1")) || value.is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+pub fn machine_tv_untested_z3_reason() -> Option<String> {
+    let (major, minor, build, _) = linked_z3_version();
+    if z3_version_is_tested_for_machine_tv((major, minor, build)) {
+        return None;
+    }
+
+    let linked = linked_z3_version_string();
+    if allow_untested_z3_from(std::env::var("MUMEI_ALLOW_UNTESTED_Z3").ok().as_deref()) {
+        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+        WARN_ONCE.call_once(|| {
+            eprintln!(
+                "warning: MUMEI_ALLOW_UNTESTED_Z3 allows machine-code TV equivalence proved with untested Z3 {linked}"
+            );
+        });
+        return None;
+    }
+
+    Some(format!(
+        "machine-code TV requires a tested Z3 (4.14.x); this verifier links Z3 {linked}. Set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
+    ))
+}
+
 pub fn parse_z3_version(version: &str) -> Option<(u32, u32, u32)> {
     let token = Regex::new(r"[0-9]+(?:\.[0-9]+){2,}")
         .ok()?
@@ -1458,6 +1490,26 @@ mod tests {
             linked_z3_version_string(),
             format!("{major}.{minor}.{build}.{revision}")
         );
+    }
+
+    #[test]
+    fn machine_tv_tested_z3_versions_match_the_tested_minor_set() {
+        for version in [(4, 14, 0), (4, 14, 1)] {
+            assert!(z3_version_is_tested_for_machine_tv(version));
+        }
+        for version in [(4, 12, 1), (4, 8, 12), (4, 15, 0), (5, 1, 0)] {
+            assert!(!z3_version_is_tested_for_machine_tv(version));
+        }
+    }
+
+    #[test]
+    fn untested_z3_override_requires_an_exact_supported_value() {
+        for value in [None, Some(""), Some("0"), Some(" 1"), Some("yes")] {
+            assert!(!allow_untested_z3_from(value), "{value:?}");
+        }
+        for value in [Some("1"), Some("true"), Some("TRUE")] {
+            assert!(allow_untested_z3_from(value), "{value:?}");
+        }
     }
 
     #[test]

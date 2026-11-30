@@ -932,7 +932,7 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
-        /// Emit a mumei.machine-code-tv/v1 descriptor on success, not reusable Evidence or a certificate
+        /// Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3
         #[arg(long)]
         json: bool,
     },
