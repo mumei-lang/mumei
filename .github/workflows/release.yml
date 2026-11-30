@@ -22,7 +22,7 @@ jobs:
   # binaries that report an older `mumei --version` than the tag name, or
   # leave main trailing the published release.
   check-tag-version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
           # Z3 is built from source via z3/static-link-z3 feature.
           # cmake is required for the Z3 source build.
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
+            os: ubuntu-24.04
             name: mumei-x86_64-unknown-linux-musl
           # Plan 7: Windows target (LLVM prebuilt installer, Z3 prebuilt)
           - target: x86_64-pc-windows-msvc
@@ -516,7 +516,7 @@ jobs:
 
   release:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Skip the GitHub Release upload on workflow_dispatch dry runs so the
     # Windows / musl build jobs can be validated without cutting a tag.
@@ -535,7 +535,7 @@ jobs:
 
   redeploy-pages:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     permissions:
@@ -585,7 +585,7 @@ jobs:
   # --- Homebrew Formula auto-update ---
   update-homebrew:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     steps:
