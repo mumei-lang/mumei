@@ -43,9 +43,11 @@
 //! The divisor sweep only substitutes a term for an earlier same-width term
 //! after a fresh, assumption-free exact encoding proves their inequality
 //! unsatisfiable. Each replacement is thus a global equality and preserves
-//! every query valuation. The final Sat check is additionally confirmed by
-//! mapping the Int model back to BV numerals and simplifying every original
-//! BV assertion to literal `true`; inability to do so returns Unknown.
+//! every query valuation. Only rewritten assertions are encoded, avoiding
+//! side constraints for eliminated subterms. For Sat confirmation, original
+//! zero-arity BV/Bool constants absent from the Int model are assigned zero or
+//! false; all original assertions are then simplified and must be literal
+//! `true`, otherwise the result is Unknown.
 //!
 //! The z3 0.12 wrapper does not expose the raw context pointer required by
 //! `Z3_get_decl_int_parameter`. Extract indices are read from the canonical
@@ -614,16 +616,6 @@ pub(crate) fn check_int_reencoded<'ctx>(
     };
 
     let mut encoder = Encoder::new(context);
-    // Encoding both forms ensures that Sat-model validation has values for
-    // variables removed by a globally proven sweep substitution.
-    for assertion in assertions.iter().chain(&rewritten_assertions) {
-        if !matches!(
-            encoder.encode(&Dynamic::from(assertion), 0),
-            Ok(Encoded::Bool(_))
-        ) {
-            return SatResult::Unknown;
-        }
-    }
     let encoded_assertions = rewritten_assertions
         .iter()
         .map(
@@ -798,38 +790,102 @@ fn confirm_sat_model<'ctx>(
     #[cfg(test)]
     SAT_MODEL_CONFIRMATION_COUNT.with(|count| count.set(count.get() + 1));
 
-    let mut from = Vec::with_capacity(variables.len());
-    let mut to = Vec::with_capacity(variables.len());
-    for (original, encoded) in variables {
+    let Ok(original_constants) = collect_original_constants(assertions) else {
+        return false;
+    };
+    let mut from = Vec::with_capacity(original_constants.len());
+    let mut to = Vec::with_capacity(original_constants.len());
+    for original in original_constants {
         from.push(original.clone());
-        match encoded {
-            Encoded::Bool(value) => {
-                let Some(value) = model.eval(value, true) else {
-                    return false;
+        match original.sort_kind() {
+            SortKind::Bool => {
+                let replacement = match variables.get(&original) {
+                    Some(Encoded::Bool(value)) => {
+                        let Some(value) = model.eval(value, true).and_then(|value| value.as_bool())
+                        else {
+                            return false;
+                        };
+                        Bool::from_bool(context, value)
+                    }
+                    None => Bool::from_bool(context, false),
+                    Some(Encoded::BitVector { .. }) => return false,
                 };
-                let Some(value) = value.as_bool() else {
-                    return false;
-                };
-                let value = Bool::from_bool(context, value);
-                to.push(Dynamic::from(&value));
+                to.push(Dynamic::from(replacement));
             }
-            Encoded::BitVector { value, width } => {
-                let Some(value) = model.eval(value, true) else {
+            SortKind::BV => {
+                let Some(original_bv) = original.as_bv() else {
                     return false;
                 };
-                let modulus = power_of_two(context, *width);
-                let unsigned = value.modulo(&modulus).simplify().to_string();
-                let Some(bit_vector) = BV::from_str(context, *width, &unsigned) else {
-                    return false;
+                let width = original_bv.get_size();
+                let replacement = match variables.get(&original) {
+                    Some(Encoded::BitVector {
+                        value,
+                        width: encoded_width,
+                    }) if *encoded_width == width => {
+                        let Some(value) = model.eval(value, true) else {
+                            return false;
+                        };
+                        let modulus = power_of_two(context, width);
+                        let unsigned = value.modulo(&modulus).simplify().to_string();
+                        let Some(bit_vector) = BV::from_str(context, width, &unsigned) else {
+                            return false;
+                        };
+                        bit_vector
+                    }
+                    None => BV::from_u64(context, 0, width),
+                    _ => return false,
                 };
-                to.push(Dynamic::from(bit_vector));
+                to.push(Dynamic::from(replacement));
             }
+            _ => return false,
         }
     }
     let pairs = from.iter().zip(&to).collect::<Vec<_>>();
     assertions
         .iter()
         .all(|assertion| assertion.substitute(&pairs).simplify().as_bool() == Some(true))
+}
+
+fn collect_original_constants<'ctx>(
+    assertions: &[Bool<'ctx>],
+) -> Result<Vec<Dynamic<'ctx>>, Unsupported> {
+    fn visit<'ctx>(
+        expression: &Dynamic<'ctx>,
+        depth: usize,
+        visited: &mut HashSet<Dynamic<'ctx>>,
+        constants: &mut Vec<Dynamic<'ctx>>,
+    ) -> Result<(), Unsupported> {
+        if depth > MAX_RECURSION_DEPTH {
+            return Err(Unsupported);
+        }
+        if !visited.insert(expression.clone()) {
+            return Ok(());
+        }
+        if visited.len() > MAX_DISTINCT_NODES || !expression.is_app() {
+            return Err(Unsupported);
+        }
+        let children = expression.children();
+        if expression.decl().kind() == DeclKind::UNINTERPRETED {
+            if !children.is_empty() {
+                return Err(Unsupported);
+            }
+            if !matches!(expression.sort_kind(), SortKind::Bool | SortKind::BV) {
+                return Err(Unsupported);
+            }
+            constants.push(expression.clone());
+        }
+        for child in children {
+            visit(&child, depth + 1, visited, constants)?;
+        }
+        Ok(())
+    }
+
+    let mut visited = HashSet::new();
+    let mut constants = Vec::new();
+    for assertion in assertions {
+        visit(&Dynamic::from(assertion), 0, &mut visited, &mut constants)?;
+    }
+    Ok(constants)
 }
 
 fn to_u<'ctx>(context: &'ctx Context, value: &Int<'ctx>, width: u32) -> Int<'ctx> {
@@ -1641,6 +1697,41 @@ mod tests {
             &solver.get_model().unwrap(),
             std::slice::from_ref(&assertion),
             &encoder.variables
+        ));
+    }
+
+    #[test]
+    fn sat_model_confirmation_defaults_absent_original_constants() {
+        let context = context();
+        let input = BV::new_const(&context, "confirmed_input_present", 8);
+        let omitted = BV::new_const(&context, "confirmed_input_omitted", 8);
+        let omitted_bool = Bool::new_const(&context, "confirmed_bool_omitted");
+        let encoded_input = z3::ast::Int::fresh_const(&context, "confirmed_input_int");
+        let solver = Solver::new(&context);
+        solver.assert(&encoded_input._eq(&z3::ast::Int::from_i64(&context, 0)));
+        assert_eq!(solver.check(), SatResult::Sat);
+        let variables = std::collections::HashMap::from([(
+            Dynamic::from(&input),
+            Encoded::BitVector {
+                value: encoded_input,
+                width: 8,
+            },
+        )]);
+
+        let assertions = [input._eq(&omitted), omitted_bool.not()];
+        assert!(confirm_sat_model(
+            &context,
+            &solver.get_model().unwrap(),
+            &assertions,
+            &variables,
+        ));
+
+        let false_under_zero = omitted._eq(&BV::from_u64(&context, 1, 8));
+        assert!(!confirm_sat_model(
+            &context,
+            &solver.get_model().unwrap(),
+            std::slice::from_ref(&false_under_zero),
+            &variables,
         ));
     }
 
