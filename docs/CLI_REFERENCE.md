@@ -73,7 +73,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei doc` | 2 | Generate documentation from source comments |
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
-| `mumei verify-cert` | 2 | Verify a proof certificate against current source |
+| `mumei verify-cert` | 3 | Verify a proof certificate against current source |
 | `mumei claims` | 11 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
@@ -1552,6 +1552,12 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 |---|---|---|---|
 | `--allow-lean-verified` | false | — | PR 2: Accept mumei-lean-emitted certificates (`z3_check_result == "lean_verified"`) as proven. Off by default — only Z3-discharged (`unsat`) atoms are accepted |
 | `--strict` | false | — | Treat drifted certificates as failures: exit non-zero when an atom is reported `changed` or when the certificate carries no `certificate_hash` to re-derive. Intended for CI gates that distribute certificates alongside sources |
+
+#### Certificate verification
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--require-z3-match` | false | — | Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime |
 
 ## `mumei claims`
 

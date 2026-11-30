@@ -355,6 +355,9 @@ pub(crate) enum Command {
         /// distribute certificates alongside sources.
         #[arg(long)]
         strict: bool,
+        /// Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime
+        #[arg(long, help_heading = "Certificate verification")]
+        require_z3_match: bool,
     },
     /// Summarize atom evidence and its freshness in a Claim Book
     Claims {

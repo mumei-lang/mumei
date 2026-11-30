@@ -120,6 +120,7 @@ LSP diagnostics include `relatedInformation` for multi-location errors, enabling
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `status` | `"success" \| "failed"` | Yes | Verification result |
+| `z3_version` | `string` | Yes | Four-component version of the libz3 linked into this verifier |
 | `atom` | `string` | Yes | Atom name being verified |
 | `input_a` | `string` | No | First input description (legacy; prefer `counterexample`) |
 | `input_b` | `string` | No | Second input description (legacy; prefer `counterexample`) |
@@ -141,6 +142,9 @@ LSP diagnostics include `relatedInformation` for multi-location errors, enabling
 | `type_definition_locations` | `array` | No | Constraint source locations |
 
 `counterexample` remains an object mapping source names to rendered strings.
+The final top-level JSON from `mumei verify --json` always includes
+`z3_version`, including early-error and summary reports; the version is
+reported as `major.minor.build.revision`.
 `counterexample_provenance.values` describes the same reported source values
 with a `raised` or `unraisable` status and the lowering used. Unraisable values
 retain their solver rendering and include a reason; their presence makes

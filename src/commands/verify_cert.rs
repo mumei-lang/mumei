@@ -1,6 +1,6 @@
 use crate::pipeline::*;
 use mumei_core::parser::Item;
-use mumei_core::{parser, proof_cert};
+use mumei_core::{parser, proof_cert, verification};
 use std::path::Path;
 
 pub(crate) fn cmd_verify_cert(
@@ -8,6 +8,7 @@ pub(crate) fn cmd_verify_cert(
     input: &str,
     allow_lean_verified: bool,
     strict: bool,
+    require_z3_match: bool,
 ) {
     println!(
         "🔍 Mumei verify-cert: checking '{}' against '{}'...",
@@ -22,6 +23,22 @@ pub(crate) fn cmd_verify_cert(
         Err(e) => {
             eprintln!("❌ {}", e);
             std::process::exit(1);
+        }
+    };
+    let runtime_z3 = verification::linked_z3_version();
+    let runtime_z3_string = verification::linked_z3_version_string();
+    let z3_version_mismatch = match verification::parse_z3_version(&cert.z3_version) {
+        Some(version) if version == (runtime_z3.0, runtime_z3.1, runtime_z3.2) => false,
+        Some(_) => {
+            eprintln!(
+                    "⚠️  certificate was produced with Z3 {} but this verifier links Z3 {}; verdicts on solver-sensitive obligations may differ",
+                    cert.z3_version, runtime_z3_string
+                );
+            true
+        }
+        None => {
+            eprintln!("⚠️  certificate does not record a parseable Z3 version");
+            true
         }
     };
 
@@ -287,7 +304,19 @@ pub(crate) fn cmd_verify_cert(
             if unhashed { "absent" } else { "present" }
         );
     }
-    if tampered || strict_failure || unproven > 0 || axiom_rejected > 0 || missing > 0 {
+    let z3_version_failure = require_z3_match && z3_version_mismatch;
+    if z3_version_failure {
+        eprintln!(
+            "❌ --require-z3-match: certificate Z3 version does not match the linked verifier"
+        );
+    }
+    if tampered
+        || strict_failure
+        || z3_version_failure
+        || unproven > 0
+        || axiom_rejected > 0
+        || missing > 0
+    {
         std::process::exit(1);
     }
 }

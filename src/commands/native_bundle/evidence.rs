@@ -113,8 +113,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 }
 
 fn z3_version() -> String {
-    let version = mumei_core::verification::linked_z3_version();
-    format!("{}.{}.{}.{}", version.0, version.1, version.2, version.3)
+    mumei_core::verification::linked_z3_version_string()
 }
 
 #[allow(clippy::too_many_arguments)]

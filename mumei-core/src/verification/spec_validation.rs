@@ -122,6 +122,24 @@ pub fn linked_z3_version() -> (u32, u32, u32, u32) {
     (major, minor, build, revision)
 }
 
+pub fn linked_z3_version_string() -> String {
+    let (major, minor, build, revision) = linked_z3_version();
+    format!("{major}.{minor}.{build}.{revision}")
+}
+
+pub fn parse_z3_version(version: &str) -> Option<(u32, u32, u32)> {
+    let token = Regex::new(r"[0-9]+(?:\.[0-9]+){2,}")
+        .ok()?
+        .find(version)?
+        .as_str();
+    let mut parts = token.split('.').map(str::parse::<u32>);
+    Some((
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    ))
+}
+
 /// Whether the linked libz3 reliably enforces the interrupt-backed deadline.
 pub fn solver_timeout_is_hard() -> bool {
     let (major, minor, _, _) = linked_z3_version();
@@ -1427,6 +1445,20 @@ mod tests {
     use super::*;
     use crate::parser::parse_atom;
     use z3::ast::Int;
+
+    #[test]
+    fn parses_z3_version_strings() {
+        assert_eq!(parse_z3_version("4.14.1.0"), Some((4, 14, 1)));
+        assert_eq!(parse_z3_version("z3 4.12.2"), Some((4, 12, 2)));
+        assert_eq!(parse_z3_version("4.8.12"), Some((4, 8, 12)));
+        assert_eq!(parse_z3_version(""), None);
+        assert_eq!(parse_z3_version("garbage"), None);
+        let (major, minor, build, revision) = linked_z3_version();
+        assert_eq!(
+            linked_z3_version_string(),
+            format!("{major}.{minor}.{build}.{revision}")
+        );
+    }
 
     #[test]
     fn unknown_param_type_fails_closed() {

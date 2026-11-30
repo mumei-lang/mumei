@@ -227,6 +227,7 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
         };
         let payload = serde_json::json!({
             "status": outcome.json_status(),
+            "z3_version": verification::linked_z3_version_string(),
             "verified": 0,
             "failed": 0,
             "unverifiable": 0,
@@ -947,6 +948,7 @@ fn write_cached_success_report(
     let mut report = serde_json::json!({
         "status": "success",
         "atom": &atom.name,
+        "z3_version": verification::linked_z3_version_string(),
         "input_a": "N/A",
         "input_b": "N/A",
         "reason": "Verified (cached, unchanged)",
@@ -2727,6 +2729,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             };
             let mut payload = serde_json::json!({
                 "status": status,
+                "z3_version": verification::linked_z3_version_string(),
                 "verified": verified,
                 "failed": failed,
                 "unverifiable": unverifiable,
@@ -2782,6 +2785,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             &diagnostics,
                             &loop_suggestions,
                         );
+                        payload["z3_version"] =
+                            serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);
                         payload["exit_code"] = serde_json::json!(outcome.exit_code());
                         let atom_name = payload["atom"].as_str().unwrap_or_default();
