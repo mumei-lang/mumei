@@ -196,6 +196,138 @@ fn build(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, String) {
     (source, bundle, id)
 }
 
+fn build_to(source: &Path, bundle: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ])
+}
+
+fn bundle_members(bundle: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    fn collect(root: &Path, directory: &Path, members: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                collect(root, &path, members);
+            } else {
+                members.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+
+    let mut members = BTreeMap::new();
+    collect(bundle, bundle, &mut members);
+    members
+}
+
+fn assert_reproducible_build(
+    source: &Path,
+    first_bundle: &Path,
+    second_bundle: &Path,
+    expected_scope: &str,
+    expected_schema: &str,
+) {
+    let first = build_to(source, first_bundle);
+    let second = build_to(source, second_bundle);
+    assert_success(&first);
+    assert_success(&second);
+    let first_members = bundle_members(first_bundle);
+    let second_members = bundle_members(second_bundle);
+    assert_eq!(first_members, second_members);
+    fs::remove_dir_all(first_bundle).unwrap();
+    let third = build_to(source, first_bundle);
+    assert_success(&third);
+    assert_eq!(first_members, bundle_members(first_bundle));
+
+    let outputs = [first, second, third];
+    let mut ids = Vec::new();
+    for output in &outputs {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines.len(), 5, "{stdout}");
+        assert_eq!(
+            lines[0],
+            "Native bundle built with fixed profile (project config/cache not loaded)."
+        );
+        assert!(lines[1].starts_with("Build ID: "));
+        assert_eq!(lines[2], format!("Scope: {expected_scope}"));
+        assert!(lines[3].starts_with("Build time (not in Build ID): "));
+        let raw_hash = lines[4]
+            .strip_prefix("Raw link argv sha256 (not in Build ID): ")
+            .unwrap();
+        assert_eq!(raw_hash.len(), 64);
+        assert!(raw_hash.chars().all(|ch| ch.is_ascii_hexdigit()));
+        ids.push(lines[1].strip_prefix("Build ID: ").unwrap().to_owned());
+    }
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[1], ids[2]);
+
+    let first_record: serde_json::Value =
+        serde_json::from_slice(&first_members[std::path::Path::new(RECORD_FILE)]).unwrap();
+    assert_eq!(first_record["schema"], expected_schema);
+    assert!(first_record["link_build"].get("arguments_sha256").is_none());
+    assert!(first_record["link_build"]["canonical_arguments_sha256"]
+        .as_str()
+        .is_some_and(|hash| hash.len() == 64));
+    let certificate: serde_json::Value =
+        serde_json::from_slice(&first_members[std::path::Path::new("proof-cert.json")]).unwrap();
+    assert_eq!(
+        certificate["timestamp"],
+        mumei_core::proof_cert::REPRODUCIBLE_CERTIFICATE_TIMESTAMP
+    );
+    let llvm_ir =
+        String::from_utf8(first_members[std::path::Path::new("program.ll")].clone()).unwrap();
+    assert!(llvm_ir.contains("; ModuleID = 'program.ll'"));
+    assert!(llvm_ir.contains("source_filename = \"mumei_merged\""));
+    assert_eq!(
+        native_bundle::sha256(&first_members[std::path::Path::new(RECORD_FILE)]),
+        ids[0]
+    );
+}
+
+#[test]
+fn native_bundle_builds_are_reproducible_for_all_record_families() {
+    let root = tempfile::tempdir().unwrap();
+
+    let single_source = root.path().join("single.mm");
+    fs::write(&single_source, GOOD).unwrap();
+    assert_reproducible_build(
+        &single_source,
+        &root.path().join("single-a"),
+        &root.path().join("single-b"),
+        native_bundle::SCOPE,
+        native_bundle::SCHEMA,
+    );
+
+    let module_source = root.path().join("module.mm");
+    fs::write(&module_source, MODULE).unwrap();
+    assert_reproducible_build(
+        &module_source,
+        &root.path().join("module-a"),
+        &root.path().join("module-b"),
+        native_bundle::MODULE_SCOPE,
+        native_bundle::MODULE_SCHEMA,
+    );
+
+    let multifile_source = root.path().join("app.mm");
+    fs::write(root.path().join("helpers.mm"), MF_HELPERS).unwrap();
+    fs::write(&multifile_source, MF_ROOT).unwrap();
+    assert_reproducible_build(
+        &multifile_source,
+        &root.path().join("multifile-a"),
+        &root.path().join("multifile-b"),
+        native_bundle::MODULE_SCOPE,
+        native_bundle::MULTIFILE_SCHEMA,
+    );
+}
+
 fn check(source: &Path, bundle: &Path, id: &str) -> Output {
     cli(&[
         "native-bundle",
@@ -326,7 +458,7 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
                 proof_cert::status::VERIFIED.into(),
             ),
         )]);
-        let cert = proof_cert::generate_certificate(
+        let mut cert = proof_cert::generate_certificate(
             native_bundle::SOURCE_LABEL,
             &[&atom],
             &results,
@@ -335,6 +467,7 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
             None,
             None,
         );
+        proof_cert::pin_reproducible_timestamp(&mut cert);
         fs::write(
             bundle.join("proof-cert.json"),
             serde_json::to_vec(&cert).unwrap(),
@@ -351,6 +484,80 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
     let bytes = serde_json::to_vec(&record).unwrap();
     fs::write(bundle.join(RECORD_FILE), &bytes).unwrap();
     native_bundle::sha256(&bytes)
+}
+
+fn rewrite_record(bundle: &Path, record: &serde_json::Value) -> String {
+    let bytes = serde_json::to_vec_pretty(record).unwrap();
+    fs::write(bundle.join(RECORD_FILE), &bytes).unwrap();
+    native_bundle::sha256(&bytes)
+}
+
+fn downgrade_record_to_v1(bundle: &Path, schema: &str) -> String {
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+    record["schema"] = serde_json::json!(schema);
+    record["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
+    rewrite_record(bundle, &record)
+}
+
+fn assert_legacy_commands(source: &Path, bundle: &Path, id: &str) {
+    assert_success(&check(source, bundle, id));
+    assert_success(&consume("recheck-artifact", source, bundle, id));
+    assert_success(&consume("accept-artifact --json", source, bundle, id));
+}
+
+#[test]
+fn legacy_v1_bundles_remain_accepted_for_all_record_families() {
+    let root = tempfile::tempdir().unwrap();
+
+    let single_source = root.path().join("single.mm");
+    let single_bundle = root.path().join("single-bundle");
+    fs::write(&single_source, GOOD).unwrap();
+    assert_success(&build_to(&single_source, &single_bundle));
+    let single_id = downgrade_record_to_v1(&single_bundle, native_bundle::LEGACY_SCHEMA_V1);
+    assert_legacy_commands(&single_source, &single_bundle, &single_id);
+
+    let module_source = root.path().join("module.mm");
+    let module_bundle = root.path().join("module-bundle");
+    fs::write(&module_source, MODULE).unwrap();
+    assert_success(&build_to(&module_source, &module_bundle));
+    let module_id = downgrade_record_to_v1(&module_bundle, native_bundle::LEGACY_MODULE_SCHEMA_V1);
+    assert_legacy_commands(&module_source, &module_bundle, &module_id);
+
+    let multifile_source = root.path().join("app.mm");
+    let multifile_bundle = root.path().join("multifile-bundle");
+    fs::write(root.path().join("helpers.mm"), MF_HELPERS).unwrap();
+    fs::write(&multifile_source, MF_ROOT).unwrap();
+    assert_success(&build_to(&multifile_source, &multifile_bundle));
+    let multifile_id =
+        downgrade_record_to_v1(&multifile_bundle, native_bundle::LEGACY_MULTIFILE_SCHEMA_V1);
+    assert_legacy_commands(&multifile_source, &multifile_bundle, &multifile_id);
+
+    let (source, bundle, _) = build(root.path());
+    let fresh_v2: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+
+    let mut v2_with_raw = fresh_v2.clone();
+    v2_with_raw["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
+    let id = rewrite_record(&bundle, &v2_with_raw);
+    assert!(!check(&source, &bundle, &id).status.success());
+
+    let mut v2_without_canonical = fresh_v2.clone();
+    v2_without_canonical["link_build"]
+        .as_object_mut()
+        .unwrap()
+        .remove("canonical_arguments_sha256");
+    let id = rewrite_record(&bundle, &v2_without_canonical);
+    assert!(!check(&source, &bundle, &id).status.success());
+
+    let mut v1_without_raw = fresh_v2;
+    v1_without_raw["schema"] = serde_json::json!(native_bundle::LEGACY_SCHEMA_V1);
+    v1_without_raw["link_build"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arguments_sha256");
+    let id = rewrite_record(&bundle, &v1_without_raw);
+    assert!(!check(&source, &bundle, &id).status.success());
 }
 
 #[test]
@@ -1721,10 +1928,7 @@ fn canonical_link_arguments_are_pinned_and_reproduced() {
         .to_owned();
     assert_eq!(canonical.len(), 64);
     assert!(canonical.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_ne!(
-        canonical,
-        record["link_build"]["arguments_sha256"].as_str().unwrap()
-    );
+    assert!(record["link_build"].get("arguments_sha256").is_none());
     let artifact = |source: &Path, bundle: &Path, id: &str| {
         Command::new(env!("CARGO_BIN_EXE_mumei"))
             .args([
@@ -1749,10 +1953,10 @@ fn canonical_link_arguments_are_pinned_and_reproduced() {
         .iter()
         .any(|entry| entry == "canonical_link_argument_vector_reproduction"));
 
-    // A record pinned before the field existed carries no pin — the
-    // recheck skips the comparison honestly rather than failing, and the
-    // acceptance descriptor names the check among the ones not performed
-    // rather than claiming it.
+    // V1 records retain the old raw hash while allowing the canonical pin
+    // to be absent.
+    record["schema"] = serde_json::json!(native_bundle::LEGACY_SCHEMA_V1);
+    record["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
     record["link_build"]
         .as_object_mut()
         .unwrap()
@@ -6835,7 +7039,7 @@ fn accept_object_fingerprint_binds_multifile_record_source_digest() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());
     let record = module_record(&bundle);
-    assert_eq!(record["schema"], "mumei.native-multifile-bundle/v1");
+    assert_eq!(record["schema"], native_bundle::MULTIFILE_SCHEMA);
     let source_sha256 = record["source"]["source_sha256"].as_str().unwrap();
     assert_ne!(
         source_sha256,
@@ -7529,7 +7733,7 @@ fn multifile_bundle_builds_and_rechecks_with_honest_consumer_rejections() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());
     let record = module_record(&bundle);
-    assert_eq!(record["schema"], "mumei.native-multifile-bundle/v1");
+    assert_eq!(record["schema"], native_bundle::MULTIFILE_SCHEMA);
     assert_eq!(record["source_files"]["root"], "app.mm");
     assert!(record["sources"]["app.mm"]["sha256"].is_string());
     assert!(record["sources"]["helpers.mm"]["sha256"].is_string());

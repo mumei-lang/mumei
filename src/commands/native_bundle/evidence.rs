@@ -579,7 +579,7 @@ mod tests {
                 driver_target: "x86_64-linux".into(),
                 linker: "gnu-ld".into(),
                 linker_version: "1".into(),
-                arguments_sha256: "args".into(),
+                arguments_sha256: Some("args".into()),
                 runtime_source_sha256: None,
                 canonical_arguments_sha256: None,
                 expected_exit_status: None,

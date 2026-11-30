@@ -443,6 +443,12 @@ fn compile_native_object(
     if bind_ir {
         module.set_triple(&triple);
         module.set_data_layout(&layout);
+        let module_name = ir_path
+            .file_name()
+            .ok_or_else(|| MumeiError::codegen("invalid native IR output path"))?
+            .to_string_lossy()
+            .into_owned();
+        module.set_name(&module_name);
         module
             .verify()
             .map_err(|e| MumeiError::codegen(format!("invalid native module: {e}")))?;

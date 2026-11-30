@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const SCHEMA: &str = "mumei.native-bundle/v1";
+pub const SCHEMA: &str = "mumei.native-bundle/v2";
+pub const LEGACY_SCHEMA_V1: &str = "mumei.native-bundle/v1";
 pub const PROFILE: &str = "mumei.native-pure-i64-main-linux-x86_64/v1";
 pub const SOURCE_LABEL: &str = "native-source.mm";
 pub const RECORD_FILE: &str = "native-bundle.json";
@@ -31,7 +32,8 @@ pub const RECHECK_RESOURCE_LIMIT: u32 = 100_000_000;
 /// atoms admitted under `mumei.pure-i64-wrapping-scalar/v1` as call targets.
 /// The fragment inherits wrapping i64 add/sub/mul — a semantic widening
 /// beyond strict C03, pinned in the record's `profile`.
-pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v1";
+pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v2";
+pub const LEGACY_MODULE_SCHEMA_V1: &str = "mumei.native-module-bundle/v1";
 pub const MODULE_PROFILE: &str = "mumei.native-pure-i64-module-linux-x86_64/v1";
 /// v2 profile: the module gate additionally admits refined scalar type
 /// declarations (`type Port = i64 where ...`) and signature members
@@ -226,7 +228,8 @@ pub fn module_refined_admission(profile: &str) -> Result<RefinedAdmission, Bundl
 /// declaration-order-insensitive). The merged text is what gets compiled
 /// and verified; the original members are pinned under `sources/` and
 /// the file-level import graph in `source_files`.
-pub const MULTIFILE_SCHEMA: &str = "mumei.native-multifile-bundle/v1";
+pub const MULTIFILE_SCHEMA: &str = "mumei.native-multifile-bundle/v2";
+pub const LEGACY_MULTIFILE_SCHEMA_V1: &str = "mumei.native-multifile-bundle/v1";
 pub const MULTIFILE_PROFILE: &str = "mumei.native-pure-i64-multifile-linux-x86_64/v1";
 /// Multifile v2: the same refined-scalar widening as `MODULE_PROFILE_V2`
 /// over the import-closure merge.
@@ -547,7 +550,8 @@ pub struct LinkBuild {
     pub driver_target: String,
     pub linker: String,
     pub linker_version: String,
-    pub arguments_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_sha256: Option<String>,
     /// SHA-256 of the embedded runtime C source when it was linked.
     /// Optional so records that did not link the runtime remain unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -815,6 +819,39 @@ pub struct NativeBundleRecord {
     pub files: BTreeMap<BundleFile, ContentIdentity>,
 }
 
+fn link_build_matches_schema(
+    schema: &str,
+    legacy_schema: &str,
+    current_schema: &str,
+    link_build: &LinkBuild,
+) -> bool {
+    let canonical_is_digest = link_build
+        .canonical_arguments_sha256
+        .as_deref()
+        .is_some_and(is_digest);
+    match schema {
+        schema if schema == legacy_schema => {
+            link_build
+                .arguments_sha256
+                .as_deref()
+                .is_some_and(is_digest)
+                && link_build
+                    .canonical_arguments_sha256
+                    .as_deref()
+                    .is_none_or(is_digest)
+        }
+        schema if schema == current_schema => {
+            link_build.arguments_sha256.is_none() && canonical_is_digest
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn certificate_timestamp_matches_schema(schema: &str, timestamp: &str) -> bool {
+    ![SCHEMA, MODULE_SCHEMA, MULTIFILE_SCHEMA].contains(&schema)
+        || timestamp == proof_cert::REPRODUCIBLE_CERTIFICATE_TIMESTAMP
+}
+
 pub fn load_pinned_record(
     bytes: &[u8],
     expected_id: &str,
@@ -824,7 +861,7 @@ pub fn load_pinned_record(
     }
     let record: NativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != SCHEMA
+    if (record.schema != SCHEMA && record.schema != LEGACY_SCHEMA_V1)
         || record.profile != PROFILE
         || record.scope != SCOPE
         || record.system_scope != SYSTEM_SCOPE
@@ -836,6 +873,9 @@ pub fn load_pinned_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(&record.schema, LEGACY_SCHEMA_V1, SCHEMA, &record.link_build) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if !record.object_build.target_triple.starts_with("x86_64-")
         || !record.object_build.target_triple.contains("linux")
         || record.object_build.data_layout.is_empty()
@@ -844,12 +884,6 @@ pub fn load_pinned_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -894,10 +928,12 @@ pub fn check_identity(
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;
-    if !matches!(
-        proof_cert::check_certificate_hash(&cert),
-        proof_cert::CertificateHashCheck::Match
-    ) || cert.atoms.len() != 1
+    if !certificate_timestamp_matches_schema(&record.schema, &cert.timestamp)
+        || !matches!(
+            proof_cert::check_certificate_hash(&cert),
+            proof_cert::CertificateHashCheck::Match
+        )
+        || cert.atoms.len() != 1
         || cert.mumei_version != binding.compiler_version
         || proof_cert::validate_certificate_translator_versions(&cert).is_err()
         || cert.atoms[0].name != "main"
@@ -1407,7 +1443,7 @@ pub fn load_pinned_module_record(
     }
     let record: ModuleNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != MODULE_SCHEMA
+    if (record.schema != MODULE_SCHEMA && record.schema != LEGACY_MODULE_SCHEMA_V1)
         || ![
             MODULE_PROFILE,
             MODULE_PROFILE_V2,
@@ -1451,6 +1487,14 @@ pub fn load_pinned_module_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(
+        &record.schema,
+        LEGACY_MODULE_SCHEMA_V1,
+        MODULE_SCHEMA,
+        &record.link_build,
+    ) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if !record.object_build.target_triple.starts_with("x86_64-")
         || !record.object_build.target_triple.contains("linux")
         || record.object_build.data_layout.is_empty()
@@ -1459,12 +1503,6 @@ pub fn load_pinned_module_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -1491,7 +1529,7 @@ pub fn load_pinned_multifile_record(
     }
     let record: MultifileNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != MULTIFILE_SCHEMA
+    if (record.schema != MULTIFILE_SCHEMA && record.schema != LEGACY_MULTIFILE_SCHEMA_V1)
         || ![
             MULTIFILE_PROFILE,
             MULTIFILE_PROFILE_V2,
@@ -1535,6 +1573,14 @@ pub fn load_pinned_multifile_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(
+        &record.schema,
+        LEGACY_MULTIFILE_SCHEMA_V1,
+        MULTIFILE_SCHEMA,
+        &record.link_build,
+    ) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if record.sources.is_empty()
         || record.sources.len() > MAX_SOURCE_FILES
         || record
@@ -1555,12 +1601,6 @@ pub fn load_pinned_multifile_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -1589,7 +1629,7 @@ pub fn check_module_identity(
         return Err(BundleError("source or compiler identity mismatch"));
     }
     check_leaf_widths(&record.leaf_widths, source, admission, &record.profile)?;
-    check_module_members(&record.files, &binding, &atoms, files)
+    check_module_members(&record.schema, &record.files, &binding, &atoms, files)
 }
 
 /// A v24+ record must pin the two-slot pairing it describes; every
@@ -1673,13 +1713,20 @@ pub fn check_multifile_identity(
         admission,
         &record.profile,
     )?;
-    check_module_members(&record.files, &prepared.binding, &prepared.atoms, files)
+    check_module_members(
+        &record.schema,
+        &record.files,
+        &prepared.binding,
+        &prepared.atoms,
+        files,
+    )
 }
 
 /// The member/certificate half of module-family identity — shared by the
 /// module and multifile paths once the record's `files` pins, the merged
 /// source binding and the atoms are established.
 fn check_module_members(
+    schema: &str,
     record_files: &BTreeMap<BundleFile, ContentIdentity>,
     binding: &ModuleSourceBinding,
     atoms: &[parser::Atom],
@@ -1697,10 +1744,12 @@ fn check_module_members(
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;
-    if !matches!(
-        proof_cert::check_certificate_hash(&cert),
-        proof_cert::CertificateHashCheck::Match
-    ) || cert.atoms.len() != atoms.len()
+    if !certificate_timestamp_matches_schema(schema, &cert.timestamp)
+        || !matches!(
+            proof_cert::check_certificate_hash(&cert),
+            proof_cert::CertificateHashCheck::Match
+        )
+        || cert.atoms.len() != atoms.len()
         || cert.mumei_version != binding.compiler_version
         || proof_cert::validate_certificate_translator_versions(&cert).is_err()
     {

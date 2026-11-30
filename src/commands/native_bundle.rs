@@ -1618,8 +1618,8 @@ pub(crate) fn run(command: NativeBundleCommand) {
         NativeBundleCommand::Verify { manifest, json } => {
             verify_bundle(Path::new(&manifest), json)
         }
-        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope)| {
-            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}");
+        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
+            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
         }),
         NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
         NativeBundleCommand::Check { bundle, source, expected_build_id } => check(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
@@ -2655,9 +2655,9 @@ fn record_family(record: &[u8]) -> Result<RecordFamily, BundleError> {
         .get("schema")
         .and_then(|schema| schema.as_str())
     {
-        Some(MODULE_SCHEMA) => Ok(RecordFamily::Module),
-        Some(MULTIFILE_SCHEMA) => Ok(RecordFamily::Multifile),
-        Some(SCHEMA) => Ok(RecordFamily::Single),
+        Some(MODULE_SCHEMA | LEGACY_MODULE_SCHEMA_V1) => Ok(RecordFamily::Module),
+        Some(MULTIFILE_SCHEMA | LEGACY_MULTIFILE_SCHEMA_V1) => Ok(RecordFamily::Multifile),
+        Some(SCHEMA | LEGACY_SCHEMA_V1) => Ok(RecordFamily::Single),
         _ => Err(BundleError("unsupported schema, scope or settings")),
     }
 }
@@ -2790,7 +2790,10 @@ fn link_recorded_bundle_object(
     }
 }
 
-fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleError> {
+fn build(
+    input: &Path,
+    output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError("unsupported host for first native profile"));
     }
@@ -2805,7 +2808,8 @@ fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleEr
         .iter()
         .any(|item| matches!(item, parser::Item::Import(_)))
     {
-        return build_multifile(&source, input, output).map(|id| (id, MODULE_SCOPE));
+        return build_multifile(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash));
     }
     let atoms = items
         .iter()
@@ -2829,13 +2833,19 @@ fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleEr
             )
         })
     {
-        build_module(&source, input, output).map(|id| (id, MODULE_SCOPE))
+        build_module(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
     } else {
-        build_single(&source, input, output).map(|id| (id, SCOPE))
+        build_single(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, SCOPE, build_time, raw_hash))
     }
 }
 
-fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_single(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     let (binding, atom) = prepare_source(source)?;
     let parent = output
         .parent()
@@ -2883,8 +2893,9 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
             proof_cert::status::VERIFIED.to_owned(),
         ),
     )]);
-    let cert =
+    let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.path().join(BundleFile::Certificate.file_name()),
         &serde_json::to_vec_pretty(&cert)
@@ -2911,6 +2922,10 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         || link_build.expected_stdout_sha256.is_some()
         || link_build.expected_stderr_sha256.is_some();
     link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let files = components(stage.path())?;
     let settings = BuildSettings::expected_for(&link_build);
     let record = NativeBundleRecord {
@@ -2937,12 +2952,17 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 /// The emit pipeline's products: the pinned component snapshot plus the
 /// object/link toolchain observations the record carries.
-type EmittedModule = (BTreeMap<BundleFile, Vec<u8>>, ObjectBuild, LinkBuild);
+type EmittedModule = (
+    BTreeMap<BundleFile, Vec<u8>>,
+    ObjectBuild,
+    LinkBuild,
+    String,
+);
 
 /// Verify every admitted atom, emit the shared IR/object/executable into
 /// `stage` and return the component snapshot plus toolchain
@@ -3011,7 +3031,7 @@ fn emit_module(
         })
         .collect();
     let atom_refs: Vec<&parser::Atom> = atoms.iter().collect();
-    let cert = proof_cert::generate_certificate(
+    let mut cert = proof_cert::generate_certificate(
         SOURCE_LABEL,
         &atom_refs,
         &results,
@@ -3020,6 +3040,7 @@ fn emit_module(
         None,
         None,
     );
+    let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.join(BundleFile::Certificate.file_name()),
         &serde_json::to_vec_pretty(&cert)
@@ -3046,7 +3067,7 @@ fn emit_module(
         || link_build.expected_stdout_sha256.is_some()
         || link_build.expected_stderr_sha256.is_some();
     link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
-    Ok((components(stage)?, object_build, link_build))
+    Ok((components(stage)?, object_build, link_build, build_time))
 }
 
 /// The record profile a module-family bundle pins for the source profile
@@ -3136,7 +3157,11 @@ fn ensure_module_loop_exit_domains(
     Ok(())
 }
 
-fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_module(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     // The producer always runs the widest (composite) admission; the
     // record's `profile` names a wider version only when the source
     // actually declares what needs it, so a plain module keeps pinning v1.
@@ -3155,7 +3180,7 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         .prefix(".mumei-proof-")
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
-    let (files, object_build, link_build) = emit_module(
+    let (files, object_build, mut link_build, build_time) = emit_module(
         &atoms,
         &types,
         &structs,
@@ -3164,6 +3189,10 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         proof_work.path(),
         admission,
     )?;
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let settings = BuildSettings::expected_for(&link_build);
     let record = ModuleNativeBundleRecord {
         schema: MODULE_SCHEMA.into(),
@@ -3225,7 +3254,7 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 /// Build a multifile bundle: read the root file's transitive imports
@@ -3238,7 +3267,11 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
 /// MUMEI_STD_PATH stdlib (`import "std/option"`, pinned under its
 /// importer-prefixed member key); `..` and absolute paths stay outside
 /// the member grammar.
-fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_multifile(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
     }
@@ -3341,7 +3374,7 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
         .prefix(".mumei-proof-")
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
-    let (files, object_build, link_build) = emit_module(
+    let (files, object_build, mut link_build, build_time) = emit_module(
         &atoms,
         &types,
         &structs,
@@ -3350,6 +3383,10 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
         proof_work.path(),
         admission,
     )?;
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let settings = BuildSettings::expected_for(&link_build);
     let sources_dir = stage.path().join(SOURCES_DIR);
     fs::create_dir(&sources_dir).map_err(|_| BundleError("cannot stage source members"))?;
@@ -3436,7 +3473,7 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str, BundleError> {
@@ -3835,12 +3872,11 @@ fn compare_evidence(
 /// object or executable is not what this toolchain emits from its pinned
 /// inputs is `Different`.
 ///
-/// `link_build.arguments_sha256` is deliberately not compared: it pins
-/// the build-time argument vector including absolute staging paths, so
-/// it is a build observation no recheck can reproduce. The optional
+/// V2 omits `link_build.arguments_sha256`; V1 retains it for compatibility.
+/// Neither schema compares that staging-path digest during recheck.
 /// `canonical_arguments_sha256` pins the same vector with those paths
-/// replaced by stable placeholders — re-derived here and compared when
-/// the record carries it. Executing either artifact, checking OS exit
+/// replaced by stable placeholders — required in V2 and re-derived here.
+/// Executing either artifact, checking OS exit
 /// status and ABI/runtime semantics stay out of scope.
 /// What the artifact stage established — the outcome, the record
 /// family, whether the canonical argv comparison actually ran, the
@@ -8180,8 +8216,8 @@ fn recheck_artifact_loaded(
     {
         return Ok(ArtifactRecheckResult::different(family));
     }
-    // Records pinned before `canonical_arguments_sha256` existed carry
-    // no pin to compare — the comparison is honest-absent for them.
+    // Legacy V1 records may omit `canonical_arguments_sha256`, which is
+    // different from a present-but-mismatched digest.
     if link_build
         .canonical_arguments_sha256
         .as_deref()
@@ -10029,7 +10065,7 @@ entry:
             driver_target: "x86_64-linux".into(),
             linker: "gnu-ld".into(),
             linker_version: "1".into(),
-            arguments_sha256: "args".into(),
+            arguments_sha256: Some("args".into()),
             runtime_source_sha256: None,
             canonical_arguments_sha256: None,
             expected_exit_status: None,
@@ -10605,7 +10641,7 @@ entry:
                 proof_cert::status::VERIFIED.into(),
             ),
         )]);
-        let certificate = proof_cert::generate_certificate(
+        let mut certificate = proof_cert::generate_certificate(
             SOURCE_LABEL,
             &[&atom],
             &results,
@@ -10614,6 +10650,7 @@ entry:
             None,
             None,
         );
+        proof_cert::pin_reproducible_timestamp(&mut certificate);
         fs::write(
             bundle.join(BundleFile::Certificate.file_name()),
             serde_json::to_vec(&certificate).unwrap(),
