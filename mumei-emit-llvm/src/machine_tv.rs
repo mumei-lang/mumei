@@ -25,6 +25,9 @@ pub const RESOURCE_LIMIT: u32 = 1_000_000;
 /// the measurements behind these values.
 pub const ESCALATED_TIMEOUT_MS: u32 = 30_000;
 pub const ESCALATED_RESOURCE_LIMIT: u32 = 100_000_000;
+/// Cumulative escalated-tier wall-clock budget per checked function. Once it
+/// is spent, further escalation returns unknown and any non-equivalent
+/// outcome of that function is reported as inconclusive (fail-closed).
 pub const ESCALATED_FUNCTION_BUDGET_MS: u32 = 30_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
 
