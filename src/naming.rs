@@ -29,7 +29,7 @@ const SAFETY_RELAXATIONS: &[(&str, &str)] = &[
     ),
     (
         "MUMEI_ALLOW_UNTESTED_Z3",
-        "Relaxes the machine-code TV tested-Z3 gate by accepting equivalence proved with an untested Z3.",
+        "Relaxes the machine-code TV tested-Z3 gate and static object-acceptance Evidence projection for untested or unknown producer Z3.",
     ),
 ];
 

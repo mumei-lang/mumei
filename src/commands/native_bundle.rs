@@ -7810,15 +7810,39 @@ fn recheck_object_acceptance(
     };
     let fresh = object_machine_tv_acceptance_descriptor(&accepted, expected_build_id)?;
     drop(accepted);
+    let saved_schema_version = saved["schema_version"].as_str().unwrap_or_default();
+    let saved_producer_z3_version = saved
+        .get("z3_version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let recheck_z3_version = fresh["z3_version"].as_str().unwrap_or_default();
     if saved["evidence_fingerprint"] != fresh["evidence_fingerprint"] {
         return Err(BundleError(
             "saved object acceptance descriptor is not bound to the fresh attempt inputs",
         ));
     }
-    if saved != fresh {
+    let mut comparable_saved = saved.clone();
+    let mut comparable_fresh = fresh.clone();
+    for descriptor in [&mut comparable_saved, &mut comparable_fresh] {
+        if let Some(object) = descriptor.as_object_mut() {
+            object.remove("schema_version");
+            object.remove("z3_version");
+        }
+    }
+    if comparable_saved != comparable_fresh {
         return Err(BundleError(
             "saved object acceptance descriptor differs from the fresh object acceptance",
         ));
+    }
+    if saved_schema_version == mumei_core::object_acceptance::SCHEMA_VERSION_V1 {
+        eprintln!(
+            "warning: saved object acceptance descriptor has no producer Z3 provenance (schema v1)"
+        );
+    } else if saved_producer_z3_version.as_deref() != Some(recheck_z3_version) {
+        eprintln!(
+            "warning: saved object acceptance descriptor was produced with Z3 {}; recheck used Z3 {recheck_z3_version}; the fresh result is authoritative",
+            saved_producer_z3_version.as_deref().unwrap_or("unknown")
+        );
     }
     if json_output {
         let supplied = |present: bool| {
@@ -7859,6 +7883,8 @@ fn recheck_object_acceptance(
             "expected_build_id": expected_build_id,
             "descriptor_digest": descriptor_digest,
             "evidence_fingerprint": fresh["evidence_fingerprint"].clone(),
+            "saved_producer_z3_version": saved_producer_z3_version,
+            "recheck_z3_version": recheck_z3_version,
             "trust_inputs": {
                 "expected_build_id": "required_separately_trusted_pin",
                 "producer_key": supplied(signature.producer_key.is_some()),
@@ -7998,7 +8024,8 @@ fn object_machine_tv_acceptance_descriptor(
         checks_not_performed.push("input_memory_base_alignment_validation");
     }
     let descriptor = serde_json::json!({
-        "schema_version": "mumei.native-evidence-acceptance/v1",
+        "schema_version": mumei_core::object_acceptance::SCHEMA_VERSION,
+        "z3_version": verification::linked_z3_version_string(),
         "acceptance": "evaluated",
         "accepted": true,
         "scope": scope,

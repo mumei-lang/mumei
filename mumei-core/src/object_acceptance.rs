@@ -1,7 +1,8 @@
 //! Closed-shape representation and consistency gate for the native object-route
-//! acceptance descriptor (`mumei.native-evidence-acceptance/v1`) emitted by
-//! `mumei native-bundle accept-object --json`, plus honest projection into the
-//! backend-neutral Common Evidence contract (`mumei.verification-evidence/v1`).
+//! acceptance descriptors (`mumei.native-evidence-acceptance/v1` and `/v2`)
+//! emitted by `mumei native-bundle accept-object --json`, plus honest
+//! projection into the backend-neutral Common Evidence contract
+//! (`mumei.verification-evidence/v1`).
 //!
 //! Validation establishes representation and internal consistency only: it does
 //! not rerun Core rechecks, authenticate the producer or descriptor, validate
@@ -18,7 +19,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub const SCHEMA_VERSION: &str = "mumei.native-evidence-acceptance/v1";
+pub const SCHEMA_VERSION_V1: &str = "mumei.native-evidence-acceptance/v1";
+pub const SCHEMA_VERSION_V2: &str = "mumei.native-evidence-acceptance/v2";
+pub const SCHEMA_VERSION: &str = SCHEMA_VERSION_V2;
 pub const SCOPE_WITH_OBJECT_LINK: &str = "native_bundle_object_translation_correspondence";
 pub const SCOPE_WITHOUT_OBJECT_LINK: &str =
     "native_bundle_object_translation_correspondence_without_object_link";
@@ -57,8 +60,27 @@ const OBJECT_LINK_CHECK_NAME: &str = "object_link_correspondence";
 const CHECKED_OBJECT_LINK_STATUS: &str = "checked_object_link_correspondence";
 const UNCHECKED_OBJECT_LINK_STATUS: &str = "unchecked_not_translation_validated";
 
-const TOP_LEVEL_KEYS: &[&str] = &[
+const TOP_LEVEL_KEYS_V1: &[&str] = &[
     "schema_version",
+    "acceptance",
+    "accepted",
+    "scope",
+    "checks_performed",
+    "checks_not_performed",
+    "build_id",
+    "llvm_sha256",
+    "object_sha256",
+    "evidence_fingerprint",
+    "register_convention_assumed",
+    "input_domain",
+    "functions",
+    "object_translation",
+    "source_machine_tv",
+];
+
+const TOP_LEVEL_KEYS_V2: &[&str] = &[
+    "schema_version",
+    "z3_version",
     "acceptance",
     "accepted",
     "scope",
@@ -148,6 +170,8 @@ impl From<StrictJsonError> for RepresentationError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ObjectAcceptanceDescriptor {
     pub schema_version: String,
+    #[serde(rename = "z3_version", skip_serializing_if = "Option::is_none")]
+    pub producer_z3_version: Option<String>,
     pub acceptance: String,
     pub accepted: bool,
     pub scope: String,
@@ -252,12 +276,20 @@ pub fn decode(bytes: &[u8]) -> Result<ObjectAcceptanceDescriptor, Representation
     let root = strict_json::parse(bytes)?;
     strict_json::reject_unrepresentable_integers(&root)?;
     let map = object(&root)?;
-    require_keys(map, TOP_LEVEL_KEYS)?;
-
     let schema_version = string_field(map, "schema_version")?;
-    if schema_version != SCHEMA_VERSION {
+    let (top_level_keys, producer_z3_version) = if schema_version == SCHEMA_VERSION_V1 {
+        (TOP_LEVEL_KEYS_V1, None)
+    } else if schema_version == SCHEMA_VERSION_V2 {
+        let version = string_field(map, "z3_version")?;
+        if !is_valid_z3_version_string(version) {
+            return Err(RepresentationError::InvalidValue);
+        }
+        (TOP_LEVEL_KEYS_V2, Some(version.to_owned()))
+    } else {
         return Err(RepresentationError::InvalidValue);
-    }
+    };
+    require_keys(map, top_level_keys)?;
+
     let acceptance = string_field(map, "acceptance")?;
     if acceptance != "evaluated" {
         return Err(RepresentationError::InvalidValue);
@@ -302,6 +334,7 @@ pub fn decode(bytes: &[u8]) -> Result<ObjectAcceptanceDescriptor, Representation
 
     Ok(ObjectAcceptanceDescriptor {
         schema_version: schema_version.to_owned(),
+        producer_z3_version,
         acceptance: acceptance.to_owned(),
         accepted,
         scope: scope.to_owned(),
@@ -317,6 +350,15 @@ pub fn decode(bytes: &[u8]) -> Result<ObjectAcceptanceDescriptor, Representation
         object_translation,
         source_machine_tv,
     })
+}
+
+fn is_valid_z3_version_string(version: &str) -> bool {
+    let mut components = version.split('.');
+    (0..4).all(|_| {
+        components.next().is_some_and(|component| {
+            !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) && components.next().is_none()
 }
 
 impl ObjectAcceptanceDescriptor {
@@ -919,9 +961,18 @@ mod tests {
         serde_json::from_slice(FIXTURE_BYTES).expect("fixture JSON is valid")
     }
 
+    fn legacy_fixture_value() -> Value {
+        let mut value = fixture_value();
+        value["schema_version"] = json!(SCHEMA_VERSION_V1);
+        value.as_object_mut().unwrap().remove("z3_version");
+        value
+    }
+
     #[test]
     fn decodes_fixture_and_projects_valid_verification_evidence() {
         let descriptor = decode(FIXTURE_BYTES).expect("fixture must decode");
+        assert_eq!(descriptor.schema_version, SCHEMA_VERSION_V2);
+        assert_eq!(descriptor.producer_z3_version.as_deref(), Some("4.14.1.0"));
         assert_eq!(descriptor.scope, SCOPE_WITH_OBJECT_LINK);
         let evidence = descriptor
             .to_verification_evidence("0.4.0-test")
@@ -940,6 +991,10 @@ mod tests {
             evidence.provenance.configuration_fingerprint,
             descriptor.evidence_fingerprint
         );
+        assert_eq!(
+            evidence.provenance.adapter.protocol_version,
+            SCHEMA_VERSION_V2
+        );
         assert!(evidence
             .exclusions
             .iter()
@@ -955,6 +1010,38 @@ mod tests {
         // Round-trip through Common Evidence v1 strict decoder.
         let encoded = serde_json::to_vec(&evidence).expect("serialize evidence");
         verification_evidence::decode(&encoded).expect("evidence must decode strictly");
+    }
+
+    #[test]
+    fn decodes_and_round_trips_v1_without_producer_z3_provenance() {
+        let legacy = legacy_fixture_value();
+        let descriptor = decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        assert_eq!(descriptor.schema_version, SCHEMA_VERSION_V1);
+        assert_eq!(descriptor.producer_z3_version, None);
+        assert_eq!(serde_json::to_value(&descriptor).unwrap(), legacy);
+
+        let evidence = descriptor
+            .to_verification_evidence("0.4.0-test")
+            .expect("legacy projection must satisfy Common Evidence v1");
+        assert_eq!(evidence.provenance.adapter.protocol_version, SCHEMA_VERSION);
+        let encoded = serde_json::to_value(&evidence).unwrap();
+        assert!(encoded["provenance"].get("z3_version").is_none());
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_v2_z3_provenance_and_v1_with_z3() {
+        let mut missing = fixture_value();
+        missing.as_object_mut().unwrap().remove("z3_version");
+        assert!(decode(&serde_json::to_vec(&missing).unwrap()).is_err());
+
+        let mut malformed = fixture_value();
+        malformed["z3_version"] = json!("4.14.1");
+        assert!(decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
+
+        let mut legacy_with_z3 = legacy_fixture_value();
+        legacy_with_z3["z3_version"] = json!("4.14.1.0");
+        assert!(decode(&serde_json::to_vec(&legacy_with_z3).unwrap()).is_err());
     }
 
     #[test]

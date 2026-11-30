@@ -6790,7 +6790,11 @@ fn accept_object_emits_bounded_descriptor_and_text_for_module_bundle() {
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         descriptor["schema_version"],
-        "mumei.native-evidence-acceptance/v1"
+        "mumei.native-evidence-acceptance/v2"
+    );
+    assert_eq!(
+        descriptor["z3_version"],
+        mumei_core::verification::linked_z3_version_string()
     );
     assert_eq!(descriptor["acceptance"], "evaluated");
     assert_eq!(descriptor["accepted"], true);
@@ -9302,6 +9306,14 @@ fn recheck_object_acceptance_json_marks_unsigned_authenticity_inputs_not_supplie
         document["schema_version"],
         serde_json::json!("mumei.native-object-acceptance-recheck/v1")
     );
+    assert_eq!(
+        document["saved_producer_z3_version"],
+        mumei_core::verification::linked_z3_version_string()
+    );
+    assert_eq!(
+        document["recheck_z3_version"],
+        mumei_core::verification::linked_z3_version_string()
+    );
     assert!(document.get("producer_signature").is_none());
     for key in [
         "producer_key",
@@ -9326,6 +9338,67 @@ fn recheck_object_acceptance_json_marks_unsigned_authenticity_inputs_not_supplie
     ] {
         assert!(not_performed.contains(&serde_json::json!(check)), "{check}");
     }
+}
+
+#[test]
+fn recheck_object_acceptance_warns_but_uses_fresh_producer_z3_provenance() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let fresh: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    let recheck_z3_version = mumei_core::verification::linked_z3_version_string();
+
+    let legacy_path = root.path().join("legacy-object-acceptance.json");
+    let mut legacy = fresh.clone();
+    legacy["schema_version"] = "mumei.native-evidence-acceptance/v1".into();
+    legacy.as_object_mut().unwrap().remove("z3_version");
+    fs::write(&legacy_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    let legacy_output = cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        legacy_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+        "--json",
+    ]);
+    assert_success(&legacy_output);
+    assert!(String::from_utf8_lossy(&legacy_output.stderr)
+        .contains("saved object acceptance descriptor has no producer Z3 provenance (schema v1)"));
+    let legacy_document: serde_json::Value = serde_json::from_slice(&legacy_output.stdout).unwrap();
+    assert!(legacy_document["saved_producer_z3_version"].is_null());
+    assert_eq!(legacy_document["recheck_z3_version"], recheck_z3_version);
+
+    let changed_path = root.path().join("changed-producer-z3.json");
+    let mut changed = fresh.clone();
+    changed["z3_version"] = "4.12.1.0".into();
+    fs::write(&changed_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+    let changed_output = cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        changed_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+        "--json",
+    ]);
+    assert_success(&changed_output);
+    let changed_stderr = String::from_utf8_lossy(&changed_output.stderr);
+    assert!(changed_stderr.contains("4.12.1.0"));
+    assert!(changed_stderr.contains(recheck_z3_version.as_str()));
+    let changed_document: serde_json::Value =
+        serde_json::from_slice(&changed_output.stdout).unwrap();
+    assert_eq!(changed_document["saved_producer_z3_version"], "4.12.1.0");
+    assert_eq!(changed_document["recheck_z3_version"], recheck_z3_version);
+
+    changed["register_convention_assumed"] = "tampered".into();
+    fs::write(&changed_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &changed_path),
+        "differs from the fresh object acceptance",
+    );
 }
 
 fn verify_bundle_cli(manifest: &Path) -> Output {

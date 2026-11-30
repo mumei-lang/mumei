@@ -28,7 +28,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence accept-list` | 16 | Normalize one declared requirement against a bounded Evidence list envelope — per-record verdicts plus an aggregate; no tool execution or proof acceptance |
 | `mumei evidence check-list` | 3 | Validate a bounded Evidence list envelope's representation — every record individually, not their truth or consistency |
 | `mumei evidence check-consistency` | 3 | Check a bounded Evidence list envelope's cross-record identity-pin agreement, not pin correctness or truth |
-| `mumei evidence check-object-acceptance` | 3 | Validate a native object-route acceptance descriptor and optionally project it into Common Evidence v1 |
+| `mumei evidence check-object-acceptance` | 3 | Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1 |
 | `mumei native-bundle` | 0 | Build/check a restricted native identity bundle (not artifact semantic proof) |
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
@@ -542,7 +542,7 @@ Usage: mumei evidence check-consistency [OPTIONS] [INPUT]
 
 ## `mumei evidence check-object-acceptance`
 
-Validate a native object-route acceptance descriptor and optionally project it into Common Evidence v1
+Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1
 
 Usage:
 
@@ -554,7 +554,7 @@ Usage: mumei evidence check-object-acceptance [OPTIONS] [INPUT]
 
 | Name | Required | Description |
 |---|---|---|
-| `INPUT` | No | Regular mumei.native-evidence-acceptance/v1 object-route JSON file (at most 262,144 bytes) |
+| `INPUT` | No | Regular mumei.native-evidence-acceptance/v1 or mumei.native-evidence-acceptance/v2 object-route JSON file (at most 262,144 bytes) |
 
 ### Options
 
@@ -562,7 +562,7 @@ Usage: mumei evidence check-object-acceptance [OPTIONS] [INPUT]
 |---|---|---|---|
 | `--stdin` | false | — | Read one object-route acceptance descriptor from standard input (at most 262,144 bytes) |
 | `--json` | false | — | Emit a static representation diagnostic JSON (not a recheck or acceptance receipt) |
-| `--emit-evidence` | false | — | Project the validated descriptor into a bounded mumei.verification-evidence/v1 record (no recheck or grade promotion) |
+| `--emit-evidence` | false | — | Project the validated descriptor into bounded Common Evidence v1 after the producer-Z3 gate (no recheck or grade promotion) |
 
 ## `mumei native-bundle`
 

@@ -7,11 +7,23 @@ const FIXTURE: &str =
     include_str!("fixtures/verification-evidence/native_object_acceptance_shape.json");
 
 fn run(args: &[&str], stdin_bytes: Option<&[u8]>) -> Output {
+    run_with_z3_override(args, stdin_bytes, None)
+}
+
+fn run_with_z3_override(
+    args: &[&str],
+    stdin_bytes: Option<&[u8]>,
+    override_value: Option<&str>,
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
     command
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .env_remove("MUMEI_ALLOW_UNTESTED_Z3");
+    if let Some(value) = override_value {
+        command.env("MUMEI_ALLOW_UNTESTED_Z3", value);
+    }
     if stdin_bytes.is_some() {
         command.stdin(Stdio::piped());
     } else {
@@ -23,6 +35,13 @@ fn run(args: &[&str], stdin_bytes: Option<&[u8]>) -> Output {
         stdin.write_all(bytes).expect("write stdin");
     }
     child.wait_with_output().expect("wait mumei")
+}
+
+fn legacy_fixture() -> Vec<u8> {
+    let mut value: Value = serde_json::from_str(FIXTURE).unwrap();
+    value["schema_version"] = json!("mumei.native-evidence-acceptance/v1");
+    value.as_object_mut().unwrap().remove("z3_version");
+    serde_json::to_vec(&value).unwrap()
 }
 
 #[test]
@@ -46,6 +65,7 @@ fn check_object_acceptance_valid_text_and_json_from_file_and_stdin() {
     );
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(stdout.contains("Native object acceptance descriptor representation valid"));
+    assert!(stdout.contains("producer Z3: 4.14.1.0"));
     assert!(stdout.contains("no producer authenticity or grade promotion"));
 
     let diag = run(
@@ -64,8 +84,10 @@ fn check_object_acceptance_valid_text_and_json_from_file_and_stdin() {
     );
     assert_eq!(
         value["descriptor_schema_version"],
-        "mumei.native-evidence-acceptance/v1"
+        "mumei.native-evidence-acceptance/v2"
     );
+    assert_eq!(value["producer_z3_version"], "4.14.1.0");
+    assert_eq!(value["producer_z3_tested"], true);
     assert_eq!(value["representation"], "valid");
     assert_eq!(value["recheck"], "not_performed");
     assert_eq!(
@@ -74,6 +96,49 @@ fn check_object_acceptance_valid_text_and_json_from_file_and_stdin() {
     );
     assert_eq!(value["checked_correspondence_items"], 10);
     assert_eq!(value["checked_functions"], 2);
+}
+
+#[test]
+fn check_object_acceptance_json_reports_v1_and_v2_producer_provenance() {
+    let v2 = run(
+        &["evidence", "check-object-acceptance", "--stdin", "--json"],
+        Some(FIXTURE.as_bytes()),
+    );
+    assert!(v2.status.success());
+    let v2: Value = serde_json::from_slice(&v2.stdout).unwrap();
+    assert_eq!(
+        v2["descriptor_schema_version"],
+        "mumei.native-evidence-acceptance/v2"
+    );
+    assert_eq!(v2["producer_z3_version"], "4.14.1.0");
+    assert_eq!(v2["producer_z3_tested"], true);
+
+    let mut untested: Value = serde_json::from_str(FIXTURE).unwrap();
+    untested["z3_version"] = json!("4.12.1.0");
+    let untested = serde_json::to_vec(&untested).unwrap();
+    let untested = run_with_z3_override(
+        &["evidence", "check-object-acceptance", "--stdin", "--json"],
+        Some(&untested),
+        Some("1"),
+    );
+    assert!(untested.status.success());
+    let untested: Value = serde_json::from_slice(&untested.stdout).unwrap();
+    assert_eq!(untested["producer_z3_version"], "4.12.1.0");
+    assert_eq!(untested["producer_z3_tested"], false);
+
+    let v1_bytes = legacy_fixture();
+    let v1 = run(
+        &["evidence", "check-object-acceptance", "--stdin", "--json"],
+        Some(&v1_bytes),
+    );
+    assert!(v1.status.success());
+    let v1: Value = serde_json::from_slice(&v1.stdout).unwrap();
+    assert_eq!(
+        v1["descriptor_schema_version"],
+        "mumei.native-evidence-acceptance/v1"
+    );
+    assert!(v1["producer_z3_version"].is_null());
+    assert_eq!(v1["producer_z3_tested"], false);
 }
 
 #[test]
@@ -115,6 +180,76 @@ fn check_object_acceptance_emit_evidence_round_trips_through_evidence_check() {
     );
     let check_json: Value = serde_json::from_slice(&checked.stdout).unwrap();
     assert_eq!(check_json["representation"], "valid");
+}
+
+#[test]
+fn check_object_acceptance_emit_evidence_gates_untested_or_unknown_producer_z3() {
+    let mut untested: Value = serde_json::from_str(FIXTURE).unwrap();
+    untested["z3_version"] = json!("4.12.1.0");
+    let untested = serde_json::to_vec(&untested).unwrap();
+    let untested_reason = "object acceptance descriptor was produced with untested Z3 4.12.1.0 (machine-code TV requires 4.14.x); set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway";
+
+    let rejected = run(
+        &[
+            "evidence",
+            "check-object-acceptance",
+            "--stdin",
+            "--emit-evidence",
+        ],
+        Some(&untested),
+    );
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains(untested_reason));
+
+    let allowed = run_with_z3_override(
+        &[
+            "evidence",
+            "check-object-acceptance",
+            "--stdin",
+            "--emit-evidence",
+        ],
+        Some(&untested),
+        Some("1"),
+    );
+    assert!(allowed.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&allowed.stdout).unwrap()["schema_version"],
+        "mumei.verification-evidence/v1"
+    );
+    let warning = String::from_utf8_lossy(&allowed.stderr);
+    assert!(warning.contains("warning: MUMEI_ALLOW_UNTESTED_Z3"));
+    assert!(warning.contains("4.12.1.0"));
+
+    let legacy = legacy_fixture();
+    let legacy_reason = "object acceptance descriptor has no producer Z3 provenance (schema v1); re-run accept-object to produce a v2 descriptor, or set MUMEI_ALLOW_UNTESTED_Z3=1";
+    let rejected_legacy = run(
+        &[
+            "evidence",
+            "check-object-acceptance",
+            "--stdin",
+            "--emit-evidence",
+        ],
+        Some(&legacy),
+    );
+    assert_eq!(rejected_legacy.status.code(), Some(1));
+    assert!(rejected_legacy.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected_legacy.stderr).contains(legacy_reason));
+
+    let allowed_legacy = run_with_z3_override(
+        &[
+            "evidence",
+            "check-object-acceptance",
+            "--stdin",
+            "--emit-evidence",
+        ],
+        Some(&legacy),
+        Some("1"),
+    );
+    assert!(allowed_legacy.status.success());
+    let warning = String::from_utf8_lossy(&allowed_legacy.stderr);
+    assert!(warning.contains("warning: MUMEI_ALLOW_UNTESTED_Z3"));
+    assert!(warning.contains("unknown"));
 }
 
 #[test]

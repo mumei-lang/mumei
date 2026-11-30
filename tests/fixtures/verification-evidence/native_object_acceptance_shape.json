@@ -1,5 +1,6 @@
 {
-  "schema_version": "mumei.native-evidence-acceptance/v1",
+  "schema_version": "mumei.native-evidence-acceptance/v2",
+  "z3_version": "4.14.1.0",
   "acceptance": "evaluated",
   "accepted": true,
   "scope": "native_bundle_object_translation_correspondence",

@@ -2802,13 +2802,15 @@ verified:` line reports the re-check verdict, not the certificate's stored
 claim.
 
 C02 #786 now also promotes the native object-route acceptance descriptor
-(`mumei.native-evidence-acceptance/v1` emitted by `mumei native-bundle accept-object --json`)
+(`mumei.native-evidence-acceptance/v2` emitted by `mumei native-bundle accept-object --json`;
+v1 remains read-only legacy input and v2 records the producer's four-part `z3_version`)
 into the backend-neutral evidence contract via
 `schema/native-object-acceptance.schema.json`, `mumei_core::object_acceptance`,
 and `mumei evidence check-object-acceptance [--json | --emit-evidence]`.
 Validation and projection are representation-only: every unchecked domain
 stays in `exclusions`, no Core recheck is rerun, and proof grades, Claim Book
-semantics, and Lean gates remain unchanged.
+semantics, and Lean gates remain unchanged. Static `--emit-evidence`
+projection requires a tested producer Z3 unless the explicit override is set.
 
 Opt-in detached-signature binding covers `mumei evidence accept` requirement
 routes, `accept-list` over raw list-envelope bytes, and `accept-source` over
