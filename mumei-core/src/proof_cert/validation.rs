@@ -79,7 +79,7 @@ pub(crate) fn compute_certificate_hash(cert: &ProofCertificate) -> String {
         .unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(json.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Outcome of re-deriving `certificate_hash` from a loaded certificate.

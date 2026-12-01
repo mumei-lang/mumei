@@ -375,7 +375,7 @@ pub fn compute_solver_config_fingerprint(
     );
     let mut hasher = Sha256::new();
     hasher.update(payload.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// PR 1: Centralised Z3 solver tuning for atoms whose contracts mix

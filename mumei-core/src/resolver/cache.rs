@@ -182,7 +182,7 @@ pub(crate) struct VerificationCache {
 pub(crate) fn compute_hash(source: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(source.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Atom の契約+body+メタデータのハッシュを計算する（Incremental Build 用）
@@ -310,7 +310,7 @@ pub fn compute_atom_hash(atom: &crate::parser::Atom) -> String {
         hasher.update(b"|str_bound:");
         hasher.update(bound.to_string().as_bytes());
     }
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Incremental Build 用: メインファイルのビルドキャッシュをロードする
@@ -652,7 +652,7 @@ pub fn compute_proof_hash_with_flags(
         }
     }
 
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn atom_effect_names(atom: &Atom) -> BTreeSet<String> {
@@ -964,7 +964,7 @@ pub(crate) fn resource_dependency_hash(name: &str, module_env: &ModuleEnv) -> Op
     hasher.update(b"|resource:");
     hasher.update(name.as_bytes());
     hash_resource_definition(&mut hasher, resource);
-    Some(format!("{:x}", hasher.finalize()))
+    Some(hex::encode(hasher.finalize()))
 }
 
 pub(crate) fn compute_legacy_dependency_hashes(
@@ -1051,7 +1051,7 @@ fn compute_dependency_hashes_with_names(
             if let Some(effect_def) = module_env.effect_defs.get(&name) {
                 let mut hasher = Sha256::new();
                 hash_effect_def(&mut hasher, effect_def);
-                hashes.insert(format!("effect:{name}"), format!("{:x}", hasher.finalize()));
+                hashes.insert(format!("effect:{name}"), hex::encode(hasher.finalize()));
             }
         }
     }
@@ -1225,12 +1225,12 @@ fn compute_dependency_hashes_with_names(
             hasher.update(b"|unit:");
             hasher.update(unit.as_bytes());
         }
-        hashes.insert(format!("type:{name}"), format!("{:x}", hasher.finalize()));
+        hashes.insert(format!("type:{name}"), hex::encode(hasher.finalize()));
     }
     for name in struct_names {
         let mut hasher = Sha256::new();
         hash_struct_contract(&mut hasher, &name, module_env);
-        hashes.insert(format!("struct:{name}"), format!("{:x}", hasher.finalize()));
+        hashes.insert(format!("struct:{name}"), hex::encode(hasher.finalize()));
     }
     if !legacy_names {
         for name in enum_names {
@@ -1250,7 +1250,7 @@ fn compute_dependency_hashes_with_names(
                 hasher.update(b"|unit:");
                 hasher.update(unit.as_bytes());
             }
-            hashes.insert(format!("enum:{name}"), format!("{:x}", hasher.finalize()));
+            hashes.insert(format!("enum:{name}"), hex::encode(hasher.finalize()));
         }
         for name in resource_names {
             if let Some(hash) = resource_dependency_hash(&name, module_env) {
@@ -1643,7 +1643,7 @@ fn compute_dependency_hash_for_callee(atom: &Atom, module_env: &ModuleEnv) -> St
     hash_dependency_signature_units(&mut hasher, atom, module_env);
     hash_string_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_string_map(&mut hasher, "effect_post", &atom.effect_post);
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn legacy_dependency_key_conflicts(atom: &Atom, key: &str, module_env: &ModuleEnv) -> bool {
@@ -1834,7 +1834,7 @@ pub fn compute_contract_hash(atom: &crate::parser::Atom) -> String {
     hash_string_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_string_map(&mut hasher, "effect_post", &atom.effect_post);
 
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub(crate) fn hash_field(hasher: &mut Sha256, label: &str, value: &str) {
