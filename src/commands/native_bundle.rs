@@ -508,12 +508,13 @@ enum ObservedChannel {
 /// on spawn failure, timeout or signal termination — never a claim about
 /// program semantics, only an OS exit-status observation.
 fn observed_exit_status(executable: &Path) -> Option<u32> {
-    let mut child = observation_command(executable)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = spawn_observation_command(
+        observation_command(executable)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     let deadline = Instant::now() + OBSERVATION_TIMEOUT;
     loop {
         match child.try_wait() {
@@ -542,11 +543,46 @@ fn observed_exit_status(executable: &Path) -> Option<u32> {
 /// test diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObservedStreamFailure {
-    SpawnFailed,
+    // Carries the error kind and raw OS code rather than the io::Error
+    // itself so the enum keeps its Copy/Eq derives — enough detail to
+    // diagnose the transient resource failures of issue #1530.
+    SpawnFailed(std::io::ErrorKind, Option<i32>),
     PipeTaken,
     TimedOutOrKilled,
     ReaderFailed,
     OutputOverCap,
+}
+
+/// Spawn `command` with bounded retries against transient OS resource
+/// pressure. Under the default parallel test harness (and in production
+/// consumer pipelines) concurrent spawns can momentarily hit EAGAIN (task
+/// or memory accounting), EMFILE/ENFILE (pipe-descriptor pressure — every
+/// observation allocates two pipe pairs) or ENOMEM (fork overcommit). These
+/// are transient by construction: retrying after a short backoff recovers,
+/// while a single-attempt spawn flakes the whole observation (issue #1530).
+/// Non-transient errors return immediately.
+fn spawn_observation_command(
+    command: &mut std::process::Command,
+) -> Result<std::process::Child, std::io::Error> {
+    const ATTEMPTS: u32 = 5;
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) => {
+                attempt += 1;
+                let transient = matches!(error.kind(), std::io::ErrorKind::ResourceBusy)
+                    || matches!(
+                        error.raw_os_error(),
+                        Some(code) if matches!(code, libc::EAGAIN | libc::EMFILE | libc::ENFILE | libc::ENOMEM)
+                    );
+                if !transient || attempt >= ATTEMPTS {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(25 * attempt as u64));
+            }
+        }
+    }
 }
 
 fn observed_stream(executable: &Path, channel: ObservedChannel) -> Option<String> {
@@ -567,9 +603,8 @@ fn observed_stream_inner(
             command.stdout(Stdio::null()).stderr(Stdio::piped());
         }
     }
-    let mut child = command
-        .spawn()
-        .map_err(|_| ObservedStreamFailure::SpawnFailed)?;
+    let mut child = spawn_observation_command(&mut command)
+        .map_err(|e| ObservedStreamFailure::SpawnFailed(e.kind(), e.raw_os_error()))?;
     // ChildStdout/ChildStderr are distinct types; erase to the shared
     // Read interface for the draining reader thread.
     let piped: Box<dyn std::io::Read + Send> = match channel {
@@ -668,12 +703,13 @@ enum RuntimeObservationCheck {
 /// Run `executable` once with no arguments, an empty environment, cwd set to
 /// its directory and closed stdin, observing both output channels.
 fn observed_invocation(executable: &Path) -> Result<InvocationObservation, ObservedStreamFailure> {
-    let mut child = observation_command(executable)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| ObservedStreamFailure::SpawnFailed)?;
+    let mut child = spawn_observation_command(
+        observation_command(executable)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| ObservedStreamFailure::SpawnFailed(e.kind(), e.raw_os_error()))?;
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
@@ -10176,10 +10212,10 @@ entry:
     #[test]
     fn invocation_observation_reports_spawn_failure() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
+        assert!(matches!(
             observed_invocation(&dir.path().join("missing")),
-            Err(ObservedStreamFailure::SpawnFailed)
-        );
+            Err(ObservedStreamFailure::SpawnFailed(_, Some(2)))
+        ));
     }
 
     #[test]
