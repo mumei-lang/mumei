@@ -372,8 +372,22 @@ pub fn compute_proof_hash_with_flags(
     module_env: &ModuleEnv,
     flags: &[&str],
 ) -> String {
+    compute_proof_hash_with_policy(atom, module_env, flags, VERIFIER_POLICY_VERSION)
+}
+
+/// Variant of [`compute_proof_hash_with_flags`] with the policy version as an
+/// explicit input. Production callers must use [`compute_proof_hash`] /
+/// [`compute_proof_hash_with_flags`], which inject `VERIFIER_POLICY_VERSION`;
+/// this seam exists so cache-invalidation tests can pin that distinct policy
+/// versions yield distinct proof hashes (issue #1544).
+pub fn compute_proof_hash_with_policy(
+    atom: &crate::parser::Atom,
+    module_env: &ModuleEnv,
+    flags: &[&str],
+    policy_version: u32,
+) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(format!("|policy:{VERIFIER_POLICY_VERSION}").as_bytes());
+    hasher.update(format!("|policy:{policy_version}").as_bytes());
 
     // 1. Include everything from the basic atom hash
     hasher.update(atom.name.as_bytes());
@@ -2234,6 +2248,18 @@ mod nominal_hash_tests {
         compute_proof_hash(&root, &module_env)
     }
 
+    fn proof_hash_for_policy(source: &str, root_name: &str, policy_version: u32) -> String {
+        let items = parse_module(source);
+        let mut module_env = ModuleEnv::default();
+        for item in items {
+            if let Item::Atom(atom) = item {
+                module_env.atoms.insert(atom.name.clone(), atom);
+            }
+        }
+        let root = module_env.atoms.get(root_name).unwrap().clone();
+        compute_proof_hash_with_policy(&root, &module_env, &[], policy_version)
+    }
+
     fn proof_hash_with_effect_def(effect_def: crate::parser::ast::EffectDef) -> String {
         let items = parse_module(
             "atom main(x: i64) -> i64\n\
@@ -3457,6 +3483,25 @@ body: { p.a };\n";
             "g",
         );
         assert_ne!(baseline, changed);
+    }
+
+    #[test]
+    #[test]
+    fn policy_version_bump_invalidates_proof_hash() {
+        // Issue #1544 pin: bumping VERIFIER_POLICY_VERSION must change every
+        // atom's proof hash, so stale cache entries keyed under the old
+        // version can never be replayed. This is the invalidation mechanism
+        // the cache-policy-guard workflow enforces a human decision on.
+        let source = "atom main(x: i64) -> i64\n\
+                      requires: true;\n\
+                      ensures: result == x;\n\
+                      body: x;\n";
+        let current = proof_hash_for_policy(source, "main", VERIFIER_POLICY_VERSION);
+        let bumped = proof_hash_for_policy(source, "main", VERIFIER_POLICY_VERSION + 1);
+        assert_ne!(current, bumped);
+        // The default constructors must agree with the explicit seam at the
+        // current version, so production keys really do carry the policy.
+        assert_eq!(proof_hash_for(source, "main"), current);
     }
 
     #[test]
