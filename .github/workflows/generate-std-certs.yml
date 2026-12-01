@@ -69,7 +69,7 @@ jobs:
             --output std-proof-bundle.json \
             --mumei-version "${GITHUB_REF_NAME#v}"
       - name: Upload certificates artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: std-proof-certs
           path: |

@@ -89,7 +89,7 @@ jobs:
       - name: Check proof bundle drift
         run: python3 scripts/check_proof_bundle_drift.py --bundle std-proof-bundle.json --metrics docs/STDLIB_METRICS.md --baseline scripts/std_proof_baseline.json --certs-dir std/certs
       - name: Upload proof artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: std-proof-gate
           path: |
