@@ -8220,6 +8220,12 @@ pub struct PureI64Body<'ctx> {
     /// `--bitvec-i64` verification requires. Empty unless the caller admitted
     /// those operators; their conjunction is the domain the source binds.
     pub definedness: Vec<Bool<'ctx>>,
+    /// The atom's declared `requires` clause encoded over the entry
+    /// inputs under the same bitvector domain as the body: machine
+    /// translation validation proves equivalence for requires-admitted
+    /// inputs only, which is exactly the contract's guarantee domain —
+    /// inputs outside `requires` are contractually undefined.
+    pub requires_domain: Vec<Bool<'ctx>>,
     /// Explicit definedness obligations for effect arguments and
     /// array-parameter reads, established under the atom's assumptions.
     pub perform_definedness: Vec<Bool<'ctx>>,
@@ -8325,6 +8331,7 @@ impl<'ctx> PureI64Body<'ctx> {
             call_sites: Vec::new(),
             call_result_bounds: Vec::new(),
             definedness: Vec::new(),
+            requires_domain: Vec::new(),
             perform_definedness: Vec::new(),
             callback_calls: Vec::new(),
             param_domain: Vec::new(),
@@ -9355,7 +9362,7 @@ fn bounded_source_tokens(source: &str) -> BodyResult<Vec<crate::parser::token::S
     let tokens = crate::parser::lexer::Lexer::new(source)
         .tokenize_checked()
         .map_err(|_| SemanticContractError::Parse)?;
-    if tokens.len() > 256 {
+    if tokens.len() > 512 {
         return Err(SemanticContractError::Unsupported("source token limit"));
     }
     let mut depth = 0usize;
@@ -9712,6 +9719,39 @@ fn encode_atom_body<'ctx>(
             }
         })
         .collect();
+    let requires_domain = {
+        let expression =
+            parse_expression_checked(&atom.requires).map_err(|_| SemanticContractError::Parse)?;
+        let mut requires_definedness = Vec::new();
+        let mut requires_writes = HashMap::new();
+        let mut requires_loop_exits = Vec::new();
+        let mut requires_call_sites = Vec::new();
+        let encoded = source_expr(
+            &expression,
+            context,
+            &env,
+            &top,
+            &mut requires_definedness,
+            0,
+            &BTreeSet::new(),
+            &mut requires_writes,
+            &mut requires_loop_exits,
+            &mut requires_call_sites,
+            call_returns,
+            enums,
+        )?;
+        match encoded {
+            SourceValue::Boolean(clause) => {
+                // Division/shift definedness inside the requires clause
+                // itself binds the domain the clause is meaningful on;
+                // treat those obligations as further domain constraints.
+                let mut clauses = requires_definedness;
+                clauses.push(clause);
+                clauses
+            }
+            _ => return Err(SemanticContractError::Unsupported("requires kind")),
+        }
+    };
     Ok(PureI64Body {
         function_name: atom.name.clone(),
         source_sha256,
@@ -9734,6 +9774,7 @@ fn encode_atom_body<'ctx>(
         call_result_bounds,
         array_result,
         definedness,
+        requires_domain,
         perform_definedness,
         param_domain,
         array_len_domain,

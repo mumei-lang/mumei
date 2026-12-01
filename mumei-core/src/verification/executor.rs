@@ -408,7 +408,7 @@ pub(crate) fn configure_array_quantifier_params(ctx: &Context, solver: &Solver) 
 /// (see `fragment::bounded_low_degree_nonlinear_profile`).
 ///
 /// The smt arithmetic solver only falls back to the bounded `nlsat` check
-/// after `arith.nl.delay` (default 500) final-check rounds of incremental
+/// after `arith.nl.delay` (default 10 in Z3 4.14) final-check rounds of incremental
 /// linearization. For obligations we already know are small polynomials over
 /// bounded variables we invoke `nlsat` immediately and keep Groebner-basis
 /// lemmas enabled, so Z3 decides `sat`/`unsat` inside the normal timeout and
@@ -416,6 +416,7 @@ pub(crate) fn configure_array_quantifier_params(ctx: &Context, solver: &Solver) 
 /// recognized `smt.arith.nl.*` module parameters (unrecognized solver params
 /// would silently drop assertions in z3-rs 0.12, see
 /// `configure_array_quantifier_params`).
+/// Spec-validation solvers for bounded nonlinear atoms use these parameters too.
 pub(crate) fn configure_nlsat_first_params(ctx: &Context, solver: &Solver) {
     let mut params = z3::Params::new(ctx);
     params.set_bool("arith.nl", true);
@@ -446,6 +447,20 @@ pub(crate) fn nlsat_first_unknown_message(solver: &Solver, phase: &str) -> Strin
                 format!(", reason: {reason}")
             }
         )
+    }
+}
+
+pub(crate) fn append_unknown_fallback_note(
+    message: String,
+    retry_result: Option<SatResult>,
+) -> String {
+    if retry_result == Some(SatResult::Unknown) {
+        format!(
+            "{}; bounded smt tactic retry also returned unknown.",
+            message.trim_end_matches('.')
+        )
+    } else {
+        message
     }
 }
 
@@ -1730,17 +1745,22 @@ fn verify_inner_impl(
     let profiler_cell = std::cell::RefCell::new(IncrementalProfiler::new(&solver, &ctx));
     let mut vc = VCtx {
         ctx: &ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: effective_timeout,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: Some(&linearity_ctx_cell),
         inferred_invariants: Some(&inferred_invariants_cell),
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: Some(&effect_ctx_cell),
         constraint_count: Some(&constraint_count_cell),
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+        suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
         acquire_counter: std::cell::RefCell::new(0),
         loop_counter: std::cell::RefCell::new(0),
@@ -1762,6 +1782,7 @@ fn verify_inner_impl(
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
         instantiation_params: std::cell::RefCell::new(Vec::new()),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
         bitvec_i64_global,
@@ -1816,6 +1837,66 @@ fn verify_inner_impl(
                 }
                 *vc.recursion.current_scc.borrow_mut() = Some(scc);
                 *vc.recursion.current_measure.borrow_mut() = Some(measures);
+            }
+        }
+    }
+
+    // Soundness gate (issue #1522): an atom on a recursive call cycle that
+    // the congruent recursive-contract setup did not engage must not verify
+    // at all. The legacy treatment encodes cycle-internal calls with the
+    // callee's own contract assumed — circular reasoning that accepts any
+    // postcondition, including impossible ones, since a same-argument
+    // self-call never produces a value. Probe evidence: circularity reaches
+    // every non-congruent shape — scalar self-calls, recursive-ADT
+    // self-calls (`result > 1000000` over an enum parameter verified), and
+    // even async atoms bounded by `max_unroll` — so the gate covers
+    // unsupported shapes as well; sound recursive-ADT recursion is
+    // re-admitted separately through structural termination (see
+    // docs/ADT_STRUCTURAL_RECURSION_DESIGN.md).
+    if vc.recursion.current_scc.borrow().is_none() {
+        if let Some(scc) = vc.recursive_scc_of(&atom.name) {
+            // Structural termination admission: recursion over ADTs that
+            // descends to a strict substructure at a fixed parameter
+            // position in every cycle-internal call terminates by
+            // construction (finite trees), so the legacy contract
+            // assumption is sound inductive reasoning and the gate does
+            // not fire.
+            if crate::verification::support::recursion::structural_descent_position(
+                vc.module_env,
+                &scc,
+            )
+            .is_some()
+            {
+                // falls through to legacy encoding, which is sound here
+            } else {
+                let detail = match &scc.eligibility {
+                    RecursiveSccEligibility::NeedsDecreases(missing) => format!(
+                        "members are missing `decreases`: {}. Add a `decreases` clause \
+                     to every member of the cycle",
+                        missing.join(", ")
+                    ),
+                    RecursiveSccEligibility::Unsupported(reason) => format!(
+                        "the shape is unsupported for congruent recursive contracts: {reason}. \
+                     Restructure the recursion or see docs/ADT_STRUCTURAL_RECURSION_DESIGN.md \
+                     for the structural-recursion direction"
+                    ),
+                    RecursiveSccEligibility::Eligible => {
+                        "no `decreases` measure is declared. Add one to every member of the \
+                     cycle"
+                            .to_string()
+                    }
+                };
+                return Err(MumeiError::verification_at(
+                    format!(
+                        "atom '{}' is on a recursive call cycle ({}) but {detail}. \
+                     Recursion without termination evidence cannot be verified: a \
+                     cycle-internal call never produces a value, so it cannot evidence \
+                     any postcondition.",
+                        atom.name,
+                        scc.members.join(", ")
+                    ),
+                    atom.span.clone(),
+                ));
             }
         }
     }
@@ -1945,8 +2026,11 @@ fn verify_inner_impl(
                         )
                     {
                         if let Some(idx_int) = as_int_like(&idx_z3) {
-                            pattern_asts
-                                .push(z3_dynamic_array(&vc, arr_name, &env).select(&idx_int));
+                            let pattern_ast =
+                                z3_dynamic_array(&vc, arr_name, &env).select(&idx_int);
+                            if is_admissible_trigger(&pattern_ast) {
+                                pattern_asts.push(pattern_ast);
+                            }
                         }
                     }
                 }
@@ -1965,7 +2049,7 @@ fn verify_inner_impl(
         };
         let track_label = format!("track_quantifier_{}", q_index);
         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-        solver.assert_and_track(&quantifier_expr, &track_bool);
+        vc.assert_and_track(&solver, &quantifier_expr, &track_bool);
         profile_solver_assertion(
             &vc,
             &track_label,
@@ -2002,10 +2086,14 @@ fn verify_inner_impl(
                     ) {
                         let body = range_cond.implies(&in_bounds);
                         let pattern_ast = z3_dynamic_array(&vc, arr_name, &env).select(&idx_int);
-                        let pattern_refs: Vec<&dyn z3::ast::Ast> =
-                            vec![&pattern_ast as &dyn z3::ast::Ast];
-                        let pattern = z3::Pattern::new(&ctx, &pattern_refs);
-                        let len_forall = z3::ast::forall_const(&ctx, &[&i], &[&pattern], &body);
+                        let len_forall = if is_admissible_trigger(&pattern_ast) {
+                            let pattern_refs: Vec<&dyn z3::ast::Ast> =
+                                vec![&pattern_ast as &dyn z3::ast::Ast];
+                            let pattern = z3::Pattern::new(&ctx, &pattern_refs);
+                            z3::ast::forall_const(&ctx, &[&i], &[&pattern], &body)
+                        } else {
+                            z3::ast::forall_const(&ctx, &[&i], &[], &body)
+                        };
                         // Include `access_index` so that each arr[..] access
                         // in a multi-access forall (e.g. `arr[i] <= arr[i + 1]`)
                         // gets a distinct unsat-core tracking label.
@@ -2014,7 +2102,7 @@ fn verify_inner_impl(
                             q_index, arr_name, access_index
                         );
                         let track_bool = Bool::new_const(&ctx, track_label.as_str());
-                        solver.assert_and_track(&len_forall, &track_bool);
+                        vc.assert_and_track(&solver, &len_forall, &track_bool);
                         profile_solver_assertion(
                             &vc,
                             &track_label,
@@ -2385,7 +2473,7 @@ fn verify_inner_impl(
                 ClauseLoweringOutcome::Lowered(req_bool) => {
                     let track_requires_name = format!("track_requires_{req_idx}");
                     let track_requires = Bool::new_const(&ctx, track_requires_name.as_str());
-                    solver.assert_and_track(&req_bool, &track_requires);
+                    vc.assert_and_track(&solver, &req_bool, &track_requires);
                     profile_solver_assertion(&vc, "requires", Some(atom.span.to_string()));
                 }
             }
@@ -2481,6 +2569,33 @@ fn verify_inner_impl(
     vc.check_i64_overflow.set(check_i64_overflow);
     let body_lowered = stmt_to_z3(&vc, &hir_atom.body_stmt, &mut env, Some(&solver));
     vc.check_i64_overflow.set(false);
+    // P3-S2: obligation failures recorded under assert-then-assume
+    // continuation surface exactly where the first aborting error used to
+    // surface, so atom verdicts are unchanged while every later obligation
+    // was still checked for diagnostics.
+    let body_lowered = match body_lowered {
+        Ok(val) => {
+            // Cross-phase aggregation: when translation completed, recorded
+            // obligation failures stay in the recorder instead of aborting,
+            // so the ensures phase still runs and its outcomes complete the
+            // diagnostics. The first recorded failure surfaces at the
+            // ensures-exit drain — the atom verdict is unchanged.
+            Ok(val)
+        }
+        Err(err) => {
+            // Obligation failures recorded before a hard translation error
+            // (for example the deferred division-safety discharge) happened
+            // earlier in program order, so they keep surfacing first.
+            let mut recorded = vc.body_obligation_failures.borrow_mut();
+            if recorded.is_empty() {
+                Err(err)
+            } else {
+                let first = recorded.remove(0);
+                drop(recorded);
+                Err(first)
+            }
+        }
+    };
     let body_result = match body_lowered {
         Ok(val) => val,
         Err(e) => {
@@ -2524,8 +2639,11 @@ fn verify_inner_impl(
                     }
                 }
             }
+            let is_unverifiable = is_unverifiable_error_message(&err_str);
             // Determine failure type: division-by-zero and budget exceeded get their own categories
-            let body_failure_type = if err_str.contains("division by zero") {
+            let body_failure_type = if is_unverifiable {
+                "unverifiable"
+            } else if err_str.contains("division by zero") {
                 FAILURE_DIVISION_BY_ZERO
             } else if err_str.contains("Termination measure violation") {
                 FAILURE_TERMINATION_MEASURE_VIOLATED
@@ -2542,16 +2660,24 @@ fn verify_inner_impl(
                 None
             };
             let constraint_mappings = build_constraint_mappings_for_atom(atom, module_env);
-            let semantic_fb = build_semantic_feedback(
-                &constraint_mappings,
-                counterexample.as_ref(),
-                atom,
-                body_failure_type,
-                None,
-            );
+            let semantic_fb = if is_unverifiable {
+                None
+            } else {
+                build_semantic_feedback(
+                    &constraint_mappings,
+                    counterexample.as_ref(),
+                    atom,
+                    body_failure_type,
+                    None,
+                )
+            };
             save_visualizer_report(
                 output_dir,
-                "failed",
+                if is_unverifiable {
+                    "unverifiable"
+                } else {
+                    "failed"
+                },
                 &atom.name,
                 "N/A",
                 "N/A",
@@ -2749,6 +2875,10 @@ fn verify_inner_impl(
             )?;
             env.insert("result".to_string(), body_result.clone());
         }
+        // P3-S1: keep checking the remaining ensures conjuncts after a
+        // failure or unknown so diagnostics cover every clause. The first
+        // error is still the one returned, so atom verdicts are unchanged.
+        let mut first_ensures_error: Option<MumeiError> = None;
         for ens_clause in split_top_level_conjunctions(&body_ensures) {
             match lower_clause_with_skip(
                 &vc,
@@ -2784,7 +2914,23 @@ fn verify_inner_impl(
                     )?;
                     solver.push();
                     solver.assert(&ens_bool.not());
-                    let ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let assertions = solver.get_assertions();
+                    let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let mut ensures_retry_result = None;
+                    if ensures_check == SatResult::Unknown {
+                        let tracked_literals = vc.tracked_literals.borrow();
+                        let retry_result =
+                            crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+                                &ctx,
+                                &assertions,
+                                &tracked_literals,
+                                effective_timeout,
+                            );
+                        ensures_retry_result = Some(retry_result);
+                        if retry_result == SatResult::Unsat {
+                            ensures_check = SatResult::Unsat;
+                        }
+                    }
                     let mut spurious_candidate_help = None;
                     let mut counterexample_provenance = None;
                     let (
@@ -3097,19 +3243,24 @@ fn verify_inner_impl(
                         ensures_outcome_summary(context_reachability, &ensures_outcomes);
                     if ensures_check == SatResult::Sat {
                         if let Some(help) = spurious_candidate_help {
-                            return Err(MumeiError::verification_at(
-                                format!(
-                                    "Spurious counterexample detected for atom '{}'. Spurious counterexample candidate for atom '{}'",
-                                    atom.name, atom.name
-                                ),
-                                atom.span.clone(),
-                            )
-                            .with_help(help)
-                            .with_counterexample_provenance(
-                                ce_value.clone(),
-                                counterexample_provenance.clone(),
-                            )
-                            .with_verdict(VerdictKind::Inconclusive));
+                            if first_ensures_error.is_none() {
+                                first_ensures_error = Some(
+                                    MumeiError::verification_at(
+                                        format!(
+                                            "Spurious counterexample detected for atom '{}'. Spurious counterexample candidate for atom '{}'",
+                                            atom.name, atom.name
+                                        ),
+                                        atom.span.clone(),
+                                    )
+                                    .with_help(help)
+                                    .with_counterexample_provenance(
+                                        ce_value.clone(),
+                                        counterexample_provenance.clone(),
+                                    )
+                                    .with_verdict(VerdictKind::Inconclusive),
+                                );
+                            }
+                            continue;
                         }
                         let constraint_mappings =
                             build_constraint_mappings_for_atom(atom, module_env);
@@ -3245,7 +3396,10 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        return Err(err);
+                        if first_ensures_error.is_none() {
+                            first_ensures_error = Some(err);
+                        }
+                        continue;
                     }
                     if ensures_check == SatResult::Unknown {
                         let property_based_help = property_based_config
@@ -3269,15 +3423,56 @@ fn verify_inner_impl(
                         } else {
                             "Z3 returned unknown while checking the postcondition.".to_string()
                         };
+                        let message = append_unknown_fallback_note(message, ensures_retry_result);
                         let mut err = MumeiError::verification_at(message, atom.span.clone())
                             .with_verdict(VerdictKind::Inconclusive);
                         if let Some(help) = property_based_help {
                             err = err.with_help(help);
                         }
-                        return Err(err);
+                        if first_ensures_error.is_none() {
+                            first_ensures_error = Some(err);
+                        }
+                        continue;
                     }
                 }
             }
+        }
+        let mut recorded_after_ensures = vc.body_obligation_failures.borrow_mut();
+        if !recorded_after_ensures.is_empty() {
+            let mut first = recorded_after_ensures.remove(0);
+            if !recorded_after_ensures.is_empty() {
+                first = first.with_help(format!(
+                    "{} additional body obligation(s) failed or remained undecided after this one; earlier obligations were assumed for conditional checking",
+                    recorded_after_ensures.len()
+                ));
+            }
+            drop(recorded_after_ensures);
+            let reason = format!("{}", first);
+            save_visualizer_report(
+                output_dir,
+                "failed",
+                &atom.name,
+                "N/A",
+                "N/A",
+                &reason,
+                None,
+                "body_obligation",
+                None,
+                Some(&atom.span),
+                None,
+                None,
+                None,
+                Some(&diagnostics),
+                Some(&ensures_outcome_summary(
+                    context_reachability,
+                    &ensures_outcomes,
+                )),
+            );
+            return Err(first);
+        }
+        drop(recorded_after_ensures);
+        if let Some(err) = first_ensures_error {
+            return Err(err);
         }
         if skipped_ensures {
             metrics.record_phase(
@@ -3374,6 +3569,38 @@ fn verify_inner_impl(
 
     metrics.record_phase("Phase 5: ensures verification", phase_start.elapsed());
 
+    // Recorded obligation failures must surface before the deferred
+    // discharges and the final consistency check: an unconditional-looking
+    // contradiction there would hide the real (earlier) obligation failure.
+    let mut recorded_before_consistency = vc.body_obligation_failures.borrow_mut();
+    if !recorded_before_consistency.is_empty() {
+        let first = recorded_before_consistency.remove(0);
+        drop(recorded_before_consistency);
+        let reason = format!("{}", first);
+        save_visualizer_report(
+            output_dir,
+            "failed",
+            &atom.name,
+            "N/A",
+            "N/A",
+            &reason,
+            None,
+            "body_obligation",
+            None,
+            Some(&atom.span),
+            None,
+            None,
+            None,
+            Some(&diagnostics),
+            Some(&ensures_outcome_summary(
+                context_reachability,
+                &ensures_outcomes,
+            )),
+        );
+        return Err(first);
+    }
+    drop(recorded_before_consistency);
+
     // Shift amounts that appeared in clauses lowered without a solver
     // (`requires`, `ensures`, invariants) are range-checked here, against the
     // solver that already carries the preconditions.
@@ -3383,7 +3610,22 @@ fn verify_inner_impl(
 
     let z3_check_start = std::time::Instant::now();
     let profiler_final_check_start = profiler_checkpoint(&vc);
-    let final_check = crate::verification::phase_artifacts::check(&solver);
+    let assertions = solver.get_assertions();
+    let mut final_check = crate::verification::phase_artifacts::check_uncached(&solver);
+    let mut final_retry_result = None;
+    if final_check == SatResult::Unknown {
+        let tracked_literals = vc.tracked_literals.borrow();
+        let retry_result = crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+            &ctx,
+            &assertions,
+            &tracked_literals,
+            effective_timeout,
+        );
+        final_retry_result = Some(retry_result);
+        if retry_result == SatResult::Sat {
+            final_check = SatResult::Sat;
+        }
+    }
     profile_solver_check(&vc, profiler_final_check_start);
     context_reachability = match final_check {
         SatResult::Sat => ContextReachability::Reachable,
@@ -3502,6 +3744,7 @@ fn verify_inner_impl(
         } else {
             "Z3 returned unknown during the final consistency check.".to_string()
         };
+        let message = append_unknown_fallback_note(message, final_retry_result);
         let mut err = MumeiError::verification_at(message, atom.span.clone())
             .with_verdict(VerdictKind::Inconclusive);
         if let Some(help) = property_based_help {
@@ -3742,6 +3985,15 @@ fn verify_inner_impl(
         return Err(MumeiError::verification_at(reason, atom.span.clone()));
     }
 
+    // Obligation failures recorded while lowering ensures or cover
+    // expressions must still surface; a recorded failure can never verify.
+    let mut recorded = vc.body_obligation_failures.borrow_mut();
+    if !recorded.is_empty() {
+        let first = recorded.remove(0);
+        drop(recorded);
+        return Err(first);
+    }
+    drop(recorded);
     // Print metrics summary (always for now; future: gate behind --verbose)
     metrics.print_summary();
 
@@ -4176,7 +4428,8 @@ pub(crate) fn save_visualizer_report(
         "atom": name,
         "input_a": a,
         "input_b": b,
-        "reason": reason
+        "reason": reason,
+        "z3_version": crate::verification::linked_z3_version_string()
     });
     if !failure_type.is_empty() {
         report["failure_type"] = json!(failure_type);

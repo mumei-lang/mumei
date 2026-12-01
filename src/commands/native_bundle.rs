@@ -4,6 +4,7 @@ use crate::{
     linker,
 };
 use mumei_core::semantic_contract::RefinedAdmission;
+use mumei_core::verification::machine_tv_untested_z3_reason;
 use mumei_core::{
     hir, native_bundle::*, parser, producer_signature, proof_cert, resolver, semantic_contract,
     verification,
@@ -78,7 +79,7 @@ const MACHINE_CODE_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
 const MACHINE_CODE_F64_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
 const MACHINE_CODE_TV_INPUT_DOMAIN: &str =
-    "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires";
+    "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs";
 const MACHINE_CODE_TV_REFINED_INPUT_DOMAIN: &str =
     "module_members_signed_i64_inputs_with_refined_scalar_signature_predicate_domains_not_process_exit_status";
 const EXIT_STATUS_RECHECK_SCOPE: &str =
@@ -143,28 +144,23 @@ fn machine_tv_register_convention_assumed_with_wide_scalars(
     }
 }
 
-fn machine_tv_register_convention_assumed_with_frame_memory(
-    equivalent_f64_leaf_count: usize,
-    equivalent_composite_aggregate_count: usize,
-    equivalent_f64_composite_aggregate_count: usize,
-    equivalent_wide_composite_aggregate_count: usize,
-    equivalent_wide_scalar_count: usize,
-    equivalent_red_zone_frame_memory_count: usize,
-    equivalent_allocated_frame_memory_count: usize,
-) -> String {
+fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCounts) -> String {
     let mut convention = machine_tv_register_convention_assumed_with_wide_scalars(
-        equivalent_f64_leaf_count,
-        equivalent_composite_aggregate_count,
-        equivalent_f64_composite_aggregate_count,
-        equivalent_wide_composite_aggregate_count,
-        equivalent_wide_scalar_count,
+        counts.equivalent_f64_leaf_count,
+        counts.equivalent_composite_aggregate_count,
+        counts.equivalent_f64_composite_aggregate_count,
+        counts.equivalent_wide_composite_aggregate_convention_count,
+        counts.equivalent_wide_scalar_count,
     )
     .to_owned();
-    if equivalent_red_zone_frame_memory_count > 0 {
+    if counts.equivalent_red_zone_frame_memory_count > 0 {
         convention.push_str("_leaf_red_zone_frame_memory_assumed_unclobbered");
     }
-    if equivalent_allocated_frame_memory_count > 0 {
+    if counts.equivalent_allocated_frame_memory_count > 0 {
         convention.push_str("_allocated_frame_memory_assumed_callee_isolated");
+    }
+    if counts.equivalent_input_memory_count > 0 {
+        convention.push_str("_input_memory_readonly_separated_base_aligned");
     }
     convention
 }
@@ -418,6 +414,70 @@ fn observation_host() -> serde_json::Value {
         "arch": std::env::consts::ARCH,
         "family": std::env::consts::FAMILY,
     })
+}
+
+/// Observe the effective solver and native toolchain linked or selected by this binary.
+/// The observation records versions and target identities only; it does not attest the host,
+/// artifact semantics, or producer authenticity and never enters the bundle manifest/build ID.
+fn native_toolchain_observation_with_link(link: linker::LinkToolchain) -> serde_json::Value {
+    let z3 = verification::linked_z3_version();
+    let (llvm_version, target_triple) = mumei_emit_llvm::codegen::linked_llvm_toolchain();
+    serde_json::json!({
+        "schema_version": "mumei.native-toolchain-observation/v1",
+        "scope": "effective_toolchain_identity_observation_only/no_environment_or_artifact_semantic_attestation",
+        "host": observation_host(),
+        "target_triple": target_triple,
+        "solvers": {
+            "z3": {
+                "binding": "linked",
+                "version": format!("{}.{}.{}.{}", z3.0, z3.1, z3.2, z3.3),
+            }
+        },
+        "llvm": {
+            "binding": "linked",
+            "version": llvm_version,
+        },
+        "link": {
+            "driver": link.driver,
+            "driver_version": link.driver_version,
+            "driver_target": link.driver_target,
+            "linker": link.linker,
+            "linker_version": link.linker_version,
+        }
+    })
+}
+
+fn native_toolchain_observation() -> Result<serde_json::Value, BundleError> {
+    linker::observe_link_toolchain()
+        .map(native_toolchain_observation_with_link)
+        .map_err(|_| BundleError("native toolchain observation failed"))
+}
+
+fn write_native_toolchain_observation(json: bool) -> Result<(), BundleError> {
+    let observation = native_toolchain_observation()?;
+    if json {
+        let mut bytes = serde_json::to_vec_pretty(&observation)
+            .map_err(|_| BundleError("cannot encode native toolchain observation"))?;
+        bytes.push(b'\n');
+        std::io::stdout()
+            .lock()
+            .write_all(&bytes)
+            .map_err(|_| BundleError("cannot write native toolchain observation"))
+    } else {
+        println!(
+            "Native toolchain observation: z3 {} linked; LLVM {} linked for {}; link driver {} {} targeting {}; linker {} {}.\nScope: {}",
+            observation["solvers"]["z3"]["version"].as_str().unwrap_or_default(),
+            observation["llvm"]["version"].as_str().unwrap_or_default(),
+            observation["target_triple"].as_str().unwrap_or_default(),
+            observation["link"]["driver"].as_str().unwrap_or_default(),
+            observation["link"]["driver_version"].as_str().unwrap_or_default(),
+            observation["link"]["driver_target"].as_str().unwrap_or_default(),
+            observation["link"]["linker"].as_str().unwrap_or_default(),
+            observation["link"]["linker_version"].as_str().unwrap_or_default(),
+            observation["scope"].as_str().unwrap_or_default(),
+        );
+        Ok(())
+    }
 }
 
 /// Resolve `executable` to an absolute path when possible, then spawn it under
@@ -731,6 +791,713 @@ struct LoadedBundle {
     record_profile: Option<String>,
 }
 
+struct SnapshotRecheck {
+    source: SourceRecheck,
+    llvm: Result<LlvmRecheck, BundleError>,
+    loaded: LoadedBundle,
+    family: RecordFamily,
+}
+
+enum SnapshotSource {
+    Text(String),
+    Multifile {
+        members: BTreeMap<String, String>,
+        root: String,
+    },
+}
+
+struct SnapshotInputs {
+    record: Vec<u8>,
+    files: BTreeMap<BundleFile, Vec<u8>>,
+    family: RecordFamily,
+    source: SnapshotSource,
+}
+
+pub(crate) const BUNDLE_VERIFICATION_MANIFEST_SCHEMA: &str = "mumei.bundle-verification/v1";
+pub(crate) const BUNDLE_VERIFICATION_RESULT_SCHEMA: &str = "mumei.bundle-verification-result/v1";
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+
+/// One layer outcome in a composed bundle verification. `NotChecked` means
+/// the manifest did not declare the layer — never a pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayerStatus {
+    Passed,
+    Failed,
+    Inconclusive,
+    NotChecked,
+}
+
+impl LayerStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            LayerStatus::Passed => "passed",
+            LayerStatus::Failed => "failed",
+            LayerStatus::Inconclusive => "inconclusive",
+            LayerStatus::NotChecked => "not_checked",
+        }
+    }
+}
+
+struct ManifestSignature {
+    envelope: String,
+    producer_key: String,
+    expected_producer_key: Option<String>,
+    reference_time: Option<String>,
+    max_age_seconds: Option<u64>,
+    key_registry: Option<String>,
+    registry_signature: Option<String>,
+    registry_key: Option<String>,
+    revocation_list: Option<String>,
+    revocation_signature: Option<String>,
+    revocation_key: Option<String>,
+    min_revocation_version: Option<u64>,
+    subject: Option<String>,
+    envelope_sha256: Option<String>,
+    subject_sha256: Option<String>,
+    key_registry_sha256: Option<String>,
+    registry_signature_sha256: Option<String>,
+    revocation_list_sha256: Option<String>,
+    revocation_signature_sha256: Option<String>,
+}
+
+struct VerifyManifest {
+    bundle: String,
+    source: String,
+    expected_build_id: String,
+    evidence: Option<String>,
+    evidence_sha256: Option<String>,
+    signature: Option<ManifestSignature>,
+}
+
+struct SignatureInputs {
+    subject: Option<Result<Vec<u8>, BundleError>>,
+    trust: crate::commands::evidence::SignatureInputBytes,
+}
+
+struct VerifyInputs {
+    snapshot: Result<SnapshotInputs, BundleError>,
+    evidence: Option<Result<Vec<u8>, BundleError>>,
+    signature: Option<SignatureInputs>,
+}
+
+type VerifyLayers = Vec<(&'static str, LayerStatus)>;
+type UnperformedChecks = Vec<&'static str>;
+
+fn manifest_opt_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if !value.is_empty() => Ok(Some(value.clone())),
+        _ => Err(BundleError("manifest optional string field invalid")),
+    }
+}
+
+fn manifest_opt_digest(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<String>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if is_digest(value) => Ok(Some(value.clone())),
+        _ => Err(BundleError(
+            "manifest digest pin is not a SHA-256 hex digest",
+        )),
+    }
+}
+
+fn manifest_req_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<String, BundleError> {
+    manifest_opt_string(object, key)?.ok_or(BundleError("manifest required string field missing"))
+}
+
+fn manifest_opt_u64(
+    object: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Option<u64>, BundleError> {
+    match object.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(number)) => {
+            if number.as_u64().is_some() {
+                Ok(number.as_u64())
+            } else {
+                Err(BundleError("manifest numeric field invalid"))
+            }
+        }
+        _ => Err(BundleError("manifest numeric field invalid")),
+    }
+}
+
+fn parse_verify_manifest(bytes: &[u8]) -> Result<VerifyManifest, BundleError> {
+    let document: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| BundleError("manifest is not valid JSON"))?;
+    let object = document
+        .as_object()
+        .ok_or(BundleError("manifest is not a JSON object"))?;
+    if document["schema_version"].as_str() != Some(BUNDLE_VERIFICATION_MANIFEST_SCHEMA) {
+        return Err(BundleError(
+            "manifest schema_version is not mumei.bundle-verification/v1",
+        ));
+    }
+    let signature = match object.get("signature") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Object(sig)) => {
+            let signature = ManifestSignature {
+                envelope: manifest_req_string(sig, "envelope")?,
+                producer_key: manifest_req_string(sig, "producer_key")?,
+                expected_producer_key: manifest_opt_string(sig, "expected_producer_key")?,
+                reference_time: manifest_opt_string(sig, "reference_time")?,
+                max_age_seconds: manifest_opt_u64(sig, "max_age_seconds")?,
+                key_registry: manifest_opt_string(sig, "key_registry")?,
+                registry_signature: manifest_opt_string(sig, "registry_signature")?,
+                registry_key: manifest_opt_string(sig, "registry_key")?,
+                revocation_list: manifest_opt_string(sig, "revocation_list")?,
+                revocation_signature: manifest_opt_string(sig, "revocation_signature")?,
+                revocation_key: manifest_opt_string(sig, "revocation_key")?,
+                min_revocation_version: manifest_opt_u64(sig, "min_revocation_version")?,
+                subject: manifest_opt_string(sig, "subject")?,
+                envelope_sha256: manifest_opt_digest(sig, "envelope_sha256")?,
+                subject_sha256: manifest_opt_digest(sig, "subject_sha256")?,
+                key_registry_sha256: manifest_opt_digest(sig, "key_registry_sha256")?,
+                registry_signature_sha256: manifest_opt_digest(sig, "registry_signature_sha256")?,
+                revocation_list_sha256: manifest_opt_digest(sig, "revocation_list_sha256")?,
+                revocation_signature_sha256: manifest_opt_digest(
+                    sig,
+                    "revocation_signature_sha256",
+                )?,
+            };
+            if (signature.subject_sha256.is_some() && signature.subject.is_none())
+                || (signature.key_registry_sha256.is_some() && signature.key_registry.is_none())
+                || (signature.registry_signature_sha256.is_some()
+                    && signature.registry_signature.is_none())
+                || (signature.revocation_list_sha256.is_some()
+                    && signature.revocation_list.is_none())
+                || (signature.revocation_signature_sha256.is_some()
+                    && signature.revocation_signature.is_none())
+            {
+                return Err(BundleError("manifest digest pin without its input"));
+            }
+            Some(signature)
+        }
+        _ => return Err(BundleError("manifest signature field is not an object")),
+    };
+    let bundle = manifest_req_string(object, "bundle")?;
+    let source = manifest_req_string(object, "source")?;
+    let expected_build_id = manifest_req_string(object, "expected_build_id")?;
+    let evidence = manifest_opt_string(object, "evidence")?;
+    let evidence_sha256 = manifest_opt_digest(object, "evidence_sha256")?;
+    if evidence_sha256.is_some() && evidence.is_none() {
+        return Err(BundleError("manifest digest pin without its input"));
+    }
+    Ok(VerifyManifest {
+        bundle,
+        source,
+        expected_build_id,
+        evidence,
+        evidence_sha256,
+        signature,
+    })
+}
+
+fn outcome_layer_status(outcome: Outcome) -> LayerStatus {
+    match outcome {
+        Outcome::EquivalentWithinProfile => LayerStatus::Passed,
+        Outcome::Different | Outcome::UndefinedBehavior => LayerStatus::Failed,
+        Outcome::Inconclusive => LayerStatus::Inconclusive,
+    }
+}
+
+fn manifest_digest_matches(bytes: &[u8], pin: Option<&str>) -> bool {
+    pin.is_none_or(|pin| sha256(bytes) == pin)
+}
+
+fn pin_manifest_bytes(
+    bytes: Vec<u8>,
+    pin: Option<&str>,
+    mismatch: &'static str,
+) -> Result<Vec<u8>, BundleError> {
+    if manifest_digest_matches(&bytes, pin) {
+        Ok(bytes)
+    } else {
+        Err(BundleError(mismatch))
+    }
+}
+
+fn read_verify_inputs(base: &Path, manifest: &VerifyManifest) -> VerifyInputs {
+    let bundle = base.join(&manifest.bundle);
+    let source = base.join(&manifest.source);
+    let snapshot = read_snapshot_inputs(&bundle, &source, &manifest.expected_build_id);
+    let evidence = manifest.evidence.as_ref().map(|path| {
+        read_regular(&base.join(path), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+            pin_manifest_bytes(
+                bytes,
+                manifest.evidence_sha256.as_deref(),
+                "evidence digest pin mismatch",
+            )
+        })
+    });
+    let signature = manifest.signature.as_ref().map(|sig| {
+        let subject_rel = sig.subject.as_ref().or(manifest.evidence.as_ref());
+        let subject_is_evidence =
+            sig.subject.is_none() || sig.subject.as_deref() == manifest.evidence.as_deref();
+        let subject = match subject_rel {
+            None => Some(Err(BundleError(
+                "signature declared without a subject or evidence record to bind",
+            ))),
+            Some(_)
+                if subject_is_evidence
+                    && evidence.as_ref().is_some_and(|result| result.is_ok()) =>
+            {
+                let evidence_bytes = evidence
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .expect("successful evidence read");
+                if manifest_digest_matches(evidence_bytes, sig.subject_sha256.as_deref()) {
+                    None
+                } else {
+                    Some(Err(BundleError("signature subject digest pin mismatch")))
+                }
+            }
+            Some(subject_rel) => Some(
+                read_regular(&base.join(subject_rel), MAX_EVIDENCE_BYTES).and_then(|bytes| {
+                    let bytes = if subject_is_evidence {
+                        pin_manifest_bytes(
+                            bytes,
+                            manifest.evidence_sha256.as_deref(),
+                            "evidence digest pin mismatch",
+                        )?
+                    } else {
+                        bytes
+                    };
+                    pin_manifest_bytes(
+                        bytes,
+                        sig.subject_sha256.as_deref(),
+                        "signature subject digest pin mismatch",
+                    )
+                }),
+            ),
+        };
+        let envelope_path = base.join(&sig.envelope);
+        let registry_path = sig.key_registry.as_ref().map(|path| base.join(path));
+        let registry_sig_path = sig.registry_signature.as_ref().map(|path| base.join(path));
+        let revocation_path = sig.revocation_list.as_ref().map(|path| base.join(path));
+        let revocation_sig_path = sig
+            .revocation_signature
+            .as_ref()
+            .map(|path| base.join(path));
+        let options = crate::commands::evidence::SignatureOptions {
+            signature: Some(envelope_path.as_path()),
+            producer_key: Some(sig.producer_key.as_str()),
+            expected_producer_key: sig.expected_producer_key.as_deref(),
+            reference_time: sig.reference_time.as_deref(),
+            max_age_seconds: sig.max_age_seconds,
+            key_registry: registry_path.as_deref(),
+            registry_signature: registry_sig_path.as_deref(),
+            registry_key: sig.registry_key.as_deref(),
+            revocation_list: revocation_path.as_deref(),
+            revocation_signature: revocation_sig_path.as_deref(),
+            revocation_key: sig.revocation_key.as_deref(),
+            min_revocation_version: sig.min_revocation_version,
+        };
+        SignatureInputs {
+            subject,
+            trust: crate::commands::evidence::read_signature_inputs(
+                options,
+                crate::commands::evidence::SignatureInputPins {
+                    envelope: sig.envelope_sha256.as_deref(),
+                    key_registry: sig.key_registry_sha256.as_deref(),
+                    registry_signature: sig.registry_signature_sha256.as_deref(),
+                    revocation_list: sig.revocation_list_sha256.as_deref(),
+                    revocation_signature: sig.revocation_signature_sha256.as_deref(),
+                },
+            ),
+        }
+    });
+    VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    }
+}
+
+fn insert_signature_input_digest(
+    signature: &mut serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    digest: Option<Option<String>>,
+) {
+    if let Some(digest) = digest {
+        signature.insert(
+            name.to_owned(),
+            digest
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
+    }
+}
+
+fn verify_input_digests(
+    manifest_bytes: &[u8],
+    manifest: &VerifyManifest,
+    inputs: &VerifyInputs,
+) -> serde_json::Value {
+    let mut digests = serde_json::Map::new();
+    digests.insert(
+        "manifest_sha256".to_owned(),
+        serde_json::Value::String(sha256(manifest_bytes)),
+    );
+    match &inputs.snapshot {
+        Ok(snapshot) => {
+            digests.insert(
+                "record_sha256".to_owned(),
+                serde_json::Value::String(sha256(&snapshot.record)),
+            );
+            let components = snapshot
+                .files
+                .iter()
+                .map(|(file, bytes)| {
+                    (
+                        file.file_name().to_owned(),
+                        serde_json::Value::String(sha256(bytes)),
+                    )
+                })
+                .collect();
+            digests.insert(
+                "components".to_owned(),
+                serde_json::Value::Object(components),
+            );
+            match &snapshot.source {
+                SnapshotSource::Text(text) => {
+                    digests.insert(
+                        "source_sha256".to_owned(),
+                        serde_json::Value::String(sha256(text.as_bytes())),
+                    );
+                }
+                SnapshotSource::Multifile { members, root } => {
+                    let member_digests = members
+                        .iter()
+                        .map(|(name, text)| {
+                            (
+                                name.clone(),
+                                serde_json::Value::String(sha256(text.as_bytes())),
+                            )
+                        })
+                        .collect();
+                    digests.insert(
+                        "source_members".to_owned(),
+                        serde_json::Value::Object(member_digests),
+                    );
+                    digests.insert(
+                        "source_root".to_owned(),
+                        serde_json::Value::String(root.clone()),
+                    );
+                }
+            }
+        }
+        Err(_) => {
+            digests.insert("record_sha256".to_owned(), serde_json::Value::Null);
+            digests.insert("components".to_owned(), serde_json::Value::Null);
+            digests.insert("source_sha256".to_owned(), serde_json::Value::Null);
+        }
+    }
+
+    if manifest.evidence.is_some() {
+        let evidence_digest = inputs
+            .evidence
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|bytes| serde_json::Value::String(sha256(bytes)))
+            .unwrap_or(serde_json::Value::Null);
+        digests.insert("evidence_sha256".to_owned(), evidence_digest);
+    }
+
+    if let Some(manifest_signature) = &manifest.signature {
+        let signature_inputs = inputs
+            .signature
+            .as_ref()
+            .expect("declared signature inputs were read");
+        let input_digests = signature_inputs.trust.digests();
+        let mut signature = serde_json::Map::new();
+        signature.insert(
+            "envelope_sha256".to_owned(),
+            input_digests
+                .envelope
+                .flatten()
+                .map(serde_json::Value::String)
+                .unwrap_or(serde_json::Value::Null),
+        );
+        if manifest_signature.subject.is_some() || manifest.evidence.is_some() {
+            let subject_digest = match signature_inputs.subject.as_ref() {
+                Some(Ok(bytes)) => Some(sha256(bytes)),
+                Some(Err(_)) => None,
+                None => inputs
+                    .evidence
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .map(|bytes| sha256(bytes)),
+            };
+            signature.insert(
+                "subject_sha256".to_owned(),
+                subject_digest
+                    .map(serde_json::Value::String)
+                    .unwrap_or(serde_json::Value::Null),
+            );
+        }
+        insert_signature_input_digest(
+            &mut signature,
+            "key_registry_sha256",
+            input_digests.key_registry,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "registry_signature_sha256",
+            input_digests.registry_signature,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "revocation_list_sha256",
+            input_digests.revocation_list,
+        );
+        insert_signature_input_digest(
+            &mut signature,
+            "revocation_signature_sha256",
+            input_digests.revocation_signature,
+        );
+        digests.insert("signature".to_owned(), serde_json::Value::Object(signature));
+    }
+
+    serde_json::Value::Object(digests)
+}
+
+fn evaluate_verify(
+    manifest: &VerifyManifest,
+    bundle: &Path,
+    inputs: VerifyInputs,
+) -> Result<(VerifyLayers, UnperformedChecks), BundleError> {
+    let VerifyInputs {
+        snapshot,
+        evidence,
+        signature,
+    } = inputs;
+    let snapshot = snapshot
+        .and_then(|snapshot| recheck_snapshot_inputs(snapshot, &manifest.expected_build_id));
+    let mut layers: Vec<(&'static str, LayerStatus)> = Vec::new();
+    let mut checks_not_performed: Vec<&'static str> = Vec::new();
+
+    let source_status = match &snapshot {
+        Ok(snapshot) => match snapshot.source {
+            SourceRecheck::RecheckedWithinProfile => LayerStatus::Passed,
+            SourceRecheck::Refuted => LayerStatus::Failed,
+            SourceRecheck::Inconclusive => LayerStatus::Inconclusive,
+        },
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("source", source_status));
+
+    // The source, LLVM, artifact and evidence layers share one once-read
+    // snapshot; loading twice would reopen the mid-command substitution
+    // residue this composition exists to close.
+    let llvm_loaded = snapshot.and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    );
+    let llvm_status = match &llvm_loaded {
+        Ok((LlvmRecheck::Rechecked(_), _, _))
+        | Ok((LlvmRecheck::ModuleRechecked(..), _, _))
+        | Ok((LlvmRecheck::MultifileRechecked(..), _, _)) => LayerStatus::Passed,
+        Ok((LlvmRecheck::Different, _, _)) => LayerStatus::Failed,
+        Ok((LlvmRecheck::Inconclusive, _, _)) => LayerStatus::Inconclusive,
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("llvm", llvm_status));
+
+    let (evidence_status, evidence_bytes) = match (&manifest.evidence, evidence) {
+        (None, _) => {
+            checks_not_performed.push("evidence_acceptance");
+            (LayerStatus::NotChecked, None)
+        }
+        (Some(_), Some(Ok(bytes))) => {
+            let status = match &llvm_loaded {
+                Ok((result, _, _)) => compare_evidence_bytes(result, &bytes)
+                    .map(outcome_layer_status)
+                    .unwrap_or(LayerStatus::Failed),
+                Err(_) => LayerStatus::Failed,
+            };
+            (status, Some(bytes))
+        }
+        (Some(_), Some(Err(_)) | None) => (LayerStatus::Failed, None),
+    };
+
+    let artifact_status = match llvm_loaded {
+        Ok((result, loaded, family)) => {
+            // Artifact rechecking reads and writes only freshly staged outputs, not original inputs.
+            match recheck_artifact_loaded(bundle, result, loaded, family) {
+                Ok(recheck) => match recheck.result {
+                    ArtifactRecheck::Rechecked => LayerStatus::Passed,
+                    ArtifactRecheck::Different => LayerStatus::Failed,
+                    ArtifactRecheck::Inconclusive => LayerStatus::Inconclusive,
+                },
+                Err(_) => LayerStatus::Failed,
+            }
+        }
+        Err(_) => LayerStatus::Failed,
+    };
+    layers.push(("artifact", artifact_status));
+
+    layers.push(("evidence", evidence_status));
+
+    let signature_status = match (&manifest.signature, signature) {
+        (None, _) => {
+            checks_not_performed.push("producer_authenticity");
+            LayerStatus::NotChecked
+        }
+        (Some(sig), Some(signature_inputs)) => {
+            let subject_bytes = match signature_inputs.subject {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(error)) => return Err(error),
+                None => evidence_bytes.ok_or(BundleError(
+                    "signature declared without a subject or evidence record to bind",
+                ))?,
+            };
+            let fingerprint = sha256(&subject_bytes);
+            let decoded_produced_at: Option<String> =
+                mumei_core::verification_evidence::decode(&subject_bytes)
+                    .ok()
+                    .and_then(|record| record.produced_at);
+            let signed_produced_at = Some(decoded_produced_at.as_deref());
+            let options = crate::commands::evidence::SignatureOptions {
+                signature: Some(Path::new(&sig.envelope)),
+                producer_key: Some(sig.producer_key.as_str()),
+                expected_producer_key: sig.expected_producer_key.as_deref(),
+                reference_time: sig.reference_time.as_deref(),
+                max_age_seconds: sig.max_age_seconds,
+                key_registry: sig.key_registry.as_deref().map(Path::new),
+                registry_signature: sig.registry_signature.as_deref().map(Path::new),
+                registry_key: sig.registry_key.as_deref(),
+                revocation_list: sig.revocation_list.as_deref().map(Path::new),
+                revocation_signature: sig.revocation_signature.as_deref().map(Path::new),
+                revocation_key: sig.revocation_key.as_deref(),
+                min_revocation_version: sig.min_revocation_version,
+            };
+            match crate::commands::evidence::evaluate_signature_acceptance(
+                options,
+                crate::commands::evidence::SignatureInputSource::Preloaded(&signature_inputs.trust),
+                &fingerprint,
+                signed_produced_at,
+            ) {
+                Ok(Some(acceptance)) => {
+                    for check in &acceptance.binding.checks_not_performed {
+                        if !checks_not_performed.contains(check) {
+                            checks_not_performed.push(check);
+                        }
+                    }
+                    if acceptance.binding.failed_fields().is_empty() {
+                        LayerStatus::Passed
+                    } else {
+                        LayerStatus::Failed
+                    }
+                }
+                Ok(None) => LayerStatus::Inconclusive,
+                Err(_) => LayerStatus::Failed,
+            }
+        }
+        (Some(_), None) => unreachable!("declared signature inputs were read"),
+    };
+    layers.push(("signature", signature_status));
+
+    // Host-clock authenticity cannot be established by any input to this
+    // process; the verdict names it rather than implying it.
+    if !checks_not_performed.contains(&"clock_authenticity") {
+        checks_not_performed.push("clock_authenticity");
+    }
+
+    Ok((layers, checks_not_performed))
+}
+
+/// Compose every layer recheck declared by one verification manifest into a
+/// single bounded acceptance verdict. The layer checks are the existing
+/// recheck implementations unchanged — the only new logic here is
+/// orchestration, verdict aggregation and honest accounting of the checks no
+/// input can establish. Paths in the manifest resolve against the manifest
+/// file's own directory so a distribution stays relocatable.
+pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), BundleError> {
+    let bytes = read_regular(manifest_path, MAX_MANIFEST_BYTES)?;
+    let manifest = parse_verify_manifest(&bytes)?;
+    if !is_digest(&manifest.expected_build_id) {
+        return Err(BundleError(
+            "manifest expected_build_id is not a SHA-256 hex digest",
+        ));
+    }
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let bundle = base.join(&manifest.bundle);
+    let inputs = read_verify_inputs(base, &manifest);
+    let input_digests = json.then(|| verify_input_digests(&bytes, &manifest, &inputs));
+    let (layers, checks_not_performed) = evaluate_verify(&manifest, &bundle, inputs)?;
+
+    let verdict = if layers
+        .iter()
+        .any(|(_, status)| *status == LayerStatus::Failed)
+    {
+        "rejected"
+    } else if layers
+        .iter()
+        .any(|(_, status)| *status == LayerStatus::Inconclusive)
+    {
+        "inconclusive"
+    } else {
+        "accepted"
+    };
+
+    if json {
+        let layer_entries: Vec<serde_json::Value> = layers
+            .iter()
+            .map(|(name, status)| serde_json::json!({"layer": name, "status": status.as_str()}))
+            .collect();
+        let descriptor = serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_RESULT_SCHEMA,
+            "verdict": verdict,
+            "layers": layer_entries,
+            "checks_performed": layers.iter()
+                .filter(|(_, status)| *status != LayerStatus::NotChecked)
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>(),
+            "checks_not_performed": checks_not_performed,
+            "inputs": input_digests.expect("JSON input digests were computed"),
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&descriptor)
+                .map_err(|_| BundleError("descriptor serialization failed"))?
+        );
+    } else {
+        println!("Bundle verification verdict: {verdict}");
+        for (name, status) in &layers {
+            println!("  {name}: {}", status.as_str());
+        }
+        if !checks_not_performed.is_empty() {
+            println!(
+                "  checks not performed: {}",
+                checks_not_performed.join(", ")
+            );
+        }
+    }
+
+    match verdict {
+        "accepted" => Ok(()),
+        "inconclusive" => {
+            eprintln!("Bundle verification inconclusive; no acceptance established.");
+            std::process::exit(3);
+        }
+        _ => Err(BundleError("bundle verification rejected")),
+    }
+}
+
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
         NativeBundleCommand::AcceptEvidence { bundle, source, evidence, expected_build_id, json } => {
@@ -849,9 +1616,13 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         },
-        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope)| {
-            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}");
+        NativeBundleCommand::Verify { manifest, json } => {
+            verify_bundle(Path::new(&manifest), json)
+        }
+        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
+            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
         }),
+        NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
         NativeBundleCommand::Check { bundle, source, expected_build_id } => check(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
             println!("Native bundle identity consistent with pinned build ID.\nScope: {scope}");
         }),
@@ -1885,9 +2656,9 @@ fn record_family(record: &[u8]) -> Result<RecordFamily, BundleError> {
         .get("schema")
         .and_then(|schema| schema.as_str())
     {
-        Some(MODULE_SCHEMA) => Ok(RecordFamily::Module),
-        Some(MULTIFILE_SCHEMA) => Ok(RecordFamily::Multifile),
-        Some(SCHEMA) => Ok(RecordFamily::Single),
+        Some(MODULE_SCHEMA | LEGACY_MODULE_SCHEMA_V1) => Ok(RecordFamily::Module),
+        Some(MULTIFILE_SCHEMA | LEGACY_MULTIFILE_SCHEMA_V1) => Ok(RecordFamily::Multifile),
+        Some(SCHEMA | LEGACY_SCHEMA_V1) => Ok(RecordFamily::Single),
         _ => Err(BundleError("unsupported schema, scope or settings")),
     }
 }
@@ -2020,7 +2791,10 @@ fn link_recorded_bundle_object(
     }
 }
 
-fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleError> {
+fn build(
+    input: &Path,
+    output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError("unsupported host for first native profile"));
     }
@@ -2035,7 +2809,8 @@ fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleEr
         .iter()
         .any(|item| matches!(item, parser::Item::Import(_)))
     {
-        return build_multifile(&source, input, output).map(|id| (id, MODULE_SCOPE));
+        return build_multifile(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash));
     }
     let atoms = items
         .iter()
@@ -2059,13 +2834,19 @@ fn build(input: &Path, output: &Path) -> Result<(String, &'static str), BundleEr
             )
         })
     {
-        build_module(&source, input, output).map(|id| (id, MODULE_SCOPE))
+        build_module(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
     } else {
-        build_single(&source, input, output).map(|id| (id, SCOPE))
+        build_single(&source, input, output)
+            .map(|(id, build_time, raw_hash)| (id, SCOPE, build_time, raw_hash))
     }
 }
 
-fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_single(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     let (binding, atom) = prepare_source(source)?;
     let parent = output
         .parent()
@@ -2080,6 +2861,22 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
     let mut env = verification::ModuleEnv::default();
+    // Register the source's type-level declarations before the atom: a
+    // struct/enum/refined/capability-typed parameter must resolve through the
+    // env the same way `mumei verify`'s module environment does, or the
+    // fail-closed unknown-type validation rejects the bundle's own atoms.
+    if let Ok(items) = parser::parse_module_checked(source) {
+        for item in &items {
+            match item {
+                parser::Item::TypeDef(typedef) => env.register_type(typedef),
+                parser::Item::StructDef(def) => env.register_struct(def),
+                parser::Item::EnumDef(def) => env.register_enum(def),
+                parser::Item::EffectDef(def) => env.register_effect(def),
+                parser::Item::CapabilityDef(def) => env.register_capability(def),
+                _ => {}
+            }
+        }
+    }
     env.register_atom(&atom);
     let lowered = hir::lower_atom_to_hir(&atom);
     verification::verify_with_verification_config(
@@ -2097,8 +2894,9 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
             proof_cert::status::VERIFIED.to_owned(),
         ),
     )]);
-    let cert =
+    let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.path().join(BundleFile::Certificate.file_name()),
         &serde_json::to_vec_pretty(&cert)
@@ -2125,6 +2923,10 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         || link_build.expected_stdout_sha256.is_some()
         || link_build.expected_stderr_sha256.is_some();
     link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let files = components(stage.path())?;
     let settings = BuildSettings::expected_for(&link_build);
     let record = NativeBundleRecord {
@@ -2151,12 +2953,17 @@ fn build_single(source: &str, input: &Path, output: &Path) -> Result<String, Bun
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 /// The emit pipeline's products: the pinned component snapshot plus the
 /// object/link toolchain observations the record carries.
-type EmittedModule = (BTreeMap<BundleFile, Vec<u8>>, ObjectBuild, LinkBuild);
+type EmittedModule = (
+    BTreeMap<BundleFile, Vec<u8>>,
+    ObjectBuild,
+    LinkBuild,
+    String,
+);
 
 /// Verify every admitted atom, emit the shared IR/object/executable into
 /// `stage` and return the component snapshot plus toolchain
@@ -2225,7 +3032,7 @@ fn emit_module(
         })
         .collect();
     let atom_refs: Vec<&parser::Atom> = atoms.iter().collect();
-    let cert = proof_cert::generate_certificate(
+    let mut cert = proof_cert::generate_certificate(
         SOURCE_LABEL,
         &atom_refs,
         &results,
@@ -2234,6 +3041,7 @@ fn emit_module(
         None,
         None,
     );
+    let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.join(BundleFile::Certificate.file_name()),
         &serde_json::to_vec_pretty(&cert)
@@ -2260,7 +3068,7 @@ fn emit_module(
         || link_build.expected_stdout_sha256.is_some()
         || link_build.expected_stderr_sha256.is_some();
     link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
-    Ok((components(stage)?, object_build, link_build))
+    Ok((components(stage)?, object_build, link_build, build_time))
 }
 
 /// The record profile a module-family bundle pins for the source profile
@@ -2350,7 +3158,11 @@ fn ensure_module_loop_exit_domains(
     Ok(())
 }
 
-fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_module(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     // The producer always runs the widest (composite) admission; the
     // record's `profile` names a wider version only when the source
     // actually declares what needs it, so a plain module keeps pinning v1.
@@ -2369,7 +3181,7 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         .prefix(".mumei-proof-")
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
-    let (files, object_build, link_build) = emit_module(
+    let (files, object_build, mut link_build, build_time) = emit_module(
         &atoms,
         &types,
         &structs,
@@ -2378,6 +3190,10 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
         proof_work.path(),
         admission,
     )?;
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let settings = BuildSettings::expected_for(&link_build);
     let record = ModuleNativeBundleRecord {
         schema: MODULE_SCHEMA.into(),
@@ -2439,7 +3255,7 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 /// Build a multifile bundle: read the root file's transitive imports
@@ -2452,7 +3268,11 @@ fn build_module(source: &str, input: &Path, output: &Path) -> Result<String, Bun
 /// MUMEI_STD_PATH stdlib (`import "std/option"`, pinned under its
 /// importer-prefixed member key); `..` and absolute paths stay outside
 /// the member grammar.
-fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, BundleError> {
+fn build_multifile(
+    source: &str,
+    input: &Path,
+    output: &Path,
+) -> Result<(String, String, String), BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
     }
@@ -2555,7 +3375,7 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
         .prefix(".mumei-proof-")
         .tempdir_in(parent)
         .map_err(|_| BundleError("cannot stage proof"))?;
-    let (files, object_build, link_build) = emit_module(
+    let (files, object_build, mut link_build, build_time) = emit_module(
         &atoms,
         &types,
         &structs,
@@ -2564,6 +3384,10 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
         proof_work.path(),
         admission,
     )?;
+    let raw_link_argv_sha256 = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
     let settings = BuildSettings::expected_for(&link_build);
     let sources_dir = stage.path().join(SOURCES_DIR);
     fs::create_dir(&sources_dir).map_err(|_| BundleError("cannot stage source members"))?;
@@ -2650,7 +3474,7 @@ fn build_multifile(source: &str, input: &Path, output: &Path) -> Result<String, 
     write(&stage.path().join(RECORD_FILE), &bytes)?;
     publish(stage.path(), output)?;
     let _ = stage.keep();
-    Ok(id)
+    Ok((id, build_time, raw_link_argv_sha256))
 }
 
 fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str, BundleError> {
@@ -2737,155 +3561,230 @@ fn recheck_llvm_loaded(
     source: &Path,
     expected_id: &str,
 ) -> Result<(LlvmRecheck, LoadedBundle, RecordFamily), BundleError> {
-    let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
+    recheck_snapshot(bundle, source, expected_id).and_then(
+        |SnapshotRecheck {
+             llvm,
+             loaded,
+             family,
+             ..
+         }| llvm.map(|result| (result, loaded, family)),
+    )
+}
+
+fn recheck_snapshot(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
+    read_snapshot_inputs(bundle, source, expected_id)
+        .and_then(|inputs| recheck_snapshot_inputs(inputs, expected_id))
+}
+
+fn read_snapshot_inputs(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<SnapshotInputs, BundleError> {
+    let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
-    if record_family(&bytes)? == RecordFamily::Multifile {
-        let record = load_pinned_multifile_record(&bytes, expected_id)?;
-        let mut loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: None,
-            record_profile: Some(record.profile.clone()),
-        };
-        let (members, root) = multifile_inputs(bundle, source)?;
-        match recheck_multifile_source(&bytes, expected_id, &root, &members, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Multifile));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
+    let family = record_family(&record)?;
+    let source = match family {
+        RecordFamily::Multifile => {
+            load_pinned_multifile_record(&record, expected_id)?;
+            let (members, root) = multifile_inputs(bundle, source)?;
+            SnapshotSource::Multifile { members, root }
         }
-        let merged = merge_import_closure(
-            &root,
-            &members,
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("import closure merge failed"))?
-        .0;
-        loaded.source_text = Some(merged.clone());
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &merged,
-            llvm_ir,
-            Options::default(),
-            multifile_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
+        RecordFamily::Module | RecordFamily::Single => {
+            SnapshotSource::Text(bounded_source_text(source)?)
         }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
-                    MULTIFILE_RECHECK_PROFILE,
-                    Box::new(evidence::from_multifile_recheck(
-                        expected_id,
-                        &record,
-                        &report,
-                        &merged,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Multifile,
-        ));
-    }
-    let source = bounded_source_text(source)?;
-    if record_family(&bytes)? == RecordFamily::Module {
-        let record = load_pinned_module_record(&bytes, expected_id)?;
-        let loaded = LoadedBundle {
-            object_build: record.object_build.clone(),
-            link_build: record.link_build.clone(),
-            files,
-            source_text: Some(source.clone()),
-            record_profile: Some(record.profile.clone()),
-        };
-        match recheck_module_source(&bytes, expected_id, &source, &loaded.files)? {
-            SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-            SourceRecheck::Inconclusive => {
-                return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Module));
-            }
-            SourceRecheck::RecheckedWithinProfile => (),
-        }
-        let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-            .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-        let report = tv::validate_native_module(
-            &source,
-            llvm_ir,
-            Options::default(),
-            module_refined_admission(&record.profile)?,
-        )
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded module profile"))?;
-        if loaded.object_build.target_triple != report.target
-            || loaded.object_build.data_layout != report.data_layout
-        {
-            return Err(BundleError(
-                "native LLVM snapshot/toolchain observation mismatch",
-            ));
-        }
-        return Ok((
-            match report.outcome {
-                Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
-                    report.profile,
-                    Box::new(evidence::from_module_recheck(
-                        expected_id,
-                        &record,
-                        &report,
-                        &source,
-                    )?),
-                ),
-                Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-                Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-            },
-            loaded,
-            RecordFamily::Module,
-        ));
-    }
-    let record = load_pinned_record(&bytes, expected_id)?;
-    let loaded = LoadedBundle {
-        object_build: record.object_build.clone(),
-        link_build: record.link_build.clone(),
-        files,
-        source_text: Some(source.clone()),
-        record_profile: None,
     };
-    match recheck_source(&bytes, expected_id, &source, &loaded.files)? {
-        SourceRecheck::Refuted => return Err(BundleError("source postcondition refuted")),
-        SourceRecheck::Inconclusive => {
-            return Ok((LlvmRecheck::Inconclusive, loaded, RecordFamily::Single));
+    Ok(SnapshotInputs {
+        record,
+        files,
+        family,
+        source,
+    })
+}
+
+fn recheck_snapshot_inputs(
+    inputs: SnapshotInputs,
+    expected_id: &str,
+) -> Result<SnapshotRecheck, BundleError> {
+    let SnapshotInputs {
+        record: record_bytes,
+        files,
+        family,
+        source,
+    } = inputs;
+    match (family, source) {
+        (RecordFamily::Multifile, SnapshotSource::Multifile { members, root }) => {
+            let record = load_pinned_multifile_record(&record_bytes, expected_id)?;
+            let mut loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: None,
+                record_profile: Some(record.profile.clone()),
+            };
+            let source_result = recheck_multifile_source(
+                &record_bytes,
+                expected_id,
+                &root,
+                &members,
+                &loaded.files,
+            )?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let merged = merge_import_closure(
+                        &root,
+                        &members,
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| BundleError("import closure merge failed"))?
+                    .0;
+                    loaded.source_text = Some(merged.clone());
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
+                        &merged,
+                        llvm_ir,
+                        Options::default(),
+                        multifile_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::MultifileRechecked(
+                            MULTIFILE_RECHECK_PROFILE,
+                            Box::new(evidence::from_multifile_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &merged,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
         }
-        SourceRecheck::RecheckedWithinProfile => (),
+        (RecordFamily::Module, SnapshotSource::Text(source)) => {
+            let record = load_pinned_module_record(&record_bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: Some(record.profile.clone()),
+            };
+            let source_result =
+                recheck_module_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_module(
+                        &source,
+                        llvm_ir,
+                        Options::default(),
+                        module_refined_admission(&record.profile)?,
+                    )
+                    .map_err(|_| {
+                        BundleError("native LLVM snapshot outside bounded module profile")
+                    })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::ModuleRechecked(
+                            report.profile,
+                            Box::new(evidence::from_module_recheck(
+                                expected_id,
+                                &record,
+                                &report,
+                                &source,
+                            )?),
+                        ),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
+        }
+        (RecordFamily::Single, SnapshotSource::Text(source)) => {
+            let record = load_pinned_record(&record_bytes, expected_id)?;
+            let loaded = LoadedBundle {
+                object_build: record.object_build.clone(),
+                link_build: record.link_build.clone(),
+                files,
+                source_text: Some(source.clone()),
+                record_profile: None,
+            };
+            let source_result = recheck_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let llvm = match source_result {
+                SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
+                SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
+                SourceRecheck::RecheckedWithinProfile => (|| {
+                    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
+                        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
+                    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
+                        .map_err(|_| {
+                            BundleError("native LLVM snapshot outside bounded translation profile")
+                        })?;
+                    if loaded.object_build.target_triple != report.target
+                        || loaded.object_build.data_layout != report.data_layout
+                    {
+                        return Err(BundleError(
+                            "native LLVM snapshot/toolchain observation mismatch",
+                        ));
+                    }
+                    Ok(match report.outcome {
+                        Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
+                            evidence::from_recheck(expected_id, &record, &report)?,
+                        )),
+                        Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
+                        Outcome::Inconclusive => LlvmRecheck::Inconclusive,
+                    })
+                })(),
+            };
+            Ok(SnapshotRecheck {
+                source: source_result,
+                llvm,
+                loaded,
+                family,
+            })
+        }
+        _ => unreachable!("snapshot source representation matches its record family"),
     }
-    let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
-        .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-    let report = tv::validate_native_main(&source, llvm_ir, Options::default())
-        .map_err(|_| BundleError("native LLVM snapshot outside bounded translation profile"))?;
-    if loaded.object_build.target_triple != report.target
-        || loaded.object_build.data_layout != report.data_layout
-    {
-        return Err(BundleError(
-            "native LLVM snapshot/toolchain observation mismatch",
-        ));
-    }
-    Ok((
-        match report.outcome {
-            Outcome::EquivalentWithinProfile => LlvmRecheck::Rechecked(Box::new(
-                evidence::from_recheck(expected_id, &record, &report)?,
-            )),
-            Outcome::Different | Outcome::UndefinedBehavior => LlvmRecheck::Different,
-            Outcome::Inconclusive => LlvmRecheck::Inconclusive,
-        },
-        loaded,
-        RecordFamily::Single,
-    ))
 }
 
 fn recheck_evidence(
@@ -2915,28 +3814,38 @@ fn recheck_evidence_bytes(
         return Err(BundleError("invalid expected build ID"));
     }
     let saved = evidence::decode(evidence_bytes)?;
-    compare_evidence(recheck_llvm(bundle, source, expected_id)?, &saved)
+    compare_evidence(&recheck_llvm(bundle, source, expected_id)?, &saved)
+}
+
+/// The evidence comparison over an LLVM result a caller already computed
+/// from its once-read bundle snapshot: the saved record is compared against
+/// that fresh result, never against a second load of the bundle.
+fn compare_evidence_bytes(
+    result: &LlvmRecheck,
+    evidence_bytes: &[u8],
+) -> Result<Outcome, BundleError> {
+    compare_evidence(result, &evidence::decode(evidence_bytes)?)
 }
 
 fn compare_evidence(
-    result: LlvmRecheck,
+    result: &LlvmRecheck,
     saved: &evidence::ConsumerEvidence,
 ) -> Result<Outcome, BundleError> {
     match (result, saved) {
         (LlvmRecheck::Rechecked(fresh), evidence::ConsumerEvidence::Single(saved))
-            if *fresh == **saved =>
+            if **fresh == **saved =>
         {
             Ok(Outcome::EquivalentWithinProfile)
         }
         (LlvmRecheck::ModuleRechecked(_, fresh), evidence::ConsumerEvidence::Module(saved))
-            if *fresh == *saved =>
+            if **fresh == *saved =>
         {
             Ok(Outcome::EquivalentWithinProfile)
         }
         (
             LlvmRecheck::MultifileRechecked(_, fresh),
             evidence::ConsumerEvidence::Multifile(saved),
-        ) if *fresh == *saved => Ok(Outcome::EquivalentWithinProfile),
+        ) if **fresh == *saved => Ok(Outcome::EquivalentWithinProfile),
         (LlvmRecheck::Rechecked(_), evidence::ConsumerEvidence::Single(_))
         | (LlvmRecheck::ModuleRechecked(..), evidence::ConsumerEvidence::Module(_))
         | (LlvmRecheck::MultifileRechecked(..), evidence::ConsumerEvidence::Multifile(_)) => Err(
@@ -2964,12 +3873,11 @@ fn compare_evidence(
 /// object or executable is not what this toolchain emits from its pinned
 /// inputs is `Different`.
 ///
-/// `link_build.arguments_sha256` is deliberately not compared: it pins
-/// the build-time argument vector including absolute staging paths, so
-/// it is a build observation no recheck can reproduce. The optional
+/// V2 omits `link_build.arguments_sha256`; V1 retains it for compatibility.
+/// Neither schema compares that staging-path digest during recheck.
 /// `canonical_arguments_sha256` pins the same vector with those paths
-/// replaced by stable placeholders — re-derived here and compared when
-/// the record carries it. Executing either artifact, checking OS exit
+/// replaced by stable placeholders — required in V2 and re-derived here.
+/// Executing either artifact, checking OS exit
 /// status and ABI/runtime semantics stay out of scope.
 /// What the artifact stage established — the outcome, the record
 /// family, whether the canonical argv comparison actually ran, the
@@ -4298,6 +5206,7 @@ struct MachineTvCounts {
     equivalent_wide_scalar_count: usize,
     equivalent_red_zone_frame_memory_count: usize,
     equivalent_allocated_frame_memory_count: usize,
+    equivalent_input_memory_count: usize,
     object_function_count: usize,
 }
 
@@ -4321,6 +5230,18 @@ enum ObjectMachineTvAcceptanceDecision {
 fn machine_tv_acceptance_decision(
     outcomes: &BTreeMap<String, FunctionOutcome>,
     entry_wrapper_applicable: bool,
+) -> ObjectMachineTvAcceptanceDecision {
+    machine_tv_acceptance_decision_with(
+        outcomes,
+        entry_wrapper_applicable,
+        machine_tv_untested_z3_reason().is_none(),
+    )
+}
+
+fn machine_tv_acceptance_decision_with(
+    outcomes: &BTreeMap<String, FunctionOutcome>,
+    entry_wrapper_applicable: bool,
+    z3_tested: bool,
 ) -> ObjectMachineTvAcceptanceDecision {
     if outcomes
         .values()
@@ -4355,7 +5276,7 @@ fn machine_tv_acceptance_decision(
             }
         }
     }
-    if source_atom_count > 0 {
+    if source_atom_count > 0 && z3_tested {
         ObjectMachineTvAcceptanceDecision::Accepted
     } else {
         ObjectMachineTvAcceptanceDecision::Inconclusive
@@ -4535,6 +5456,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
     let mut equivalent_wide_scalar_count = 0usize;
     let mut equivalent_red_zone_frame_memory_count = 0usize;
     let mut equivalent_allocated_frame_memory_count = 0usize;
+    let mut equivalent_input_memory_count = 0usize;
     let mut has_cyclic_or_loop_bound_outcome = false;
     for function_name in &data.object_surface.defined {
         let is_entry_wrapper = function_name == "main";
@@ -4739,6 +5661,9 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                     if frame_memory_use.allocated {
                         equivalent_allocated_frame_memory_count += 1;
                     }
+                    if frame_memory_use.input {
+                        equivalent_input_memory_count += 1;
+                    }
                     if has_source_loop {
                         equivalent_source_loop_count += 1;
                     }
@@ -4808,6 +5733,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         equivalent_wide_scalar_count,
         equivalent_red_zone_frame_memory_count,
         equivalent_allocated_frame_memory_count,
+        equivalent_input_memory_count,
         object_function_count: data.object_surface.defined.len(),
     };
     let mut coverage = machine_tv_coverage_checks(
@@ -4900,7 +5826,7 @@ fn write_machine_tv(
             _ => (),
         }
     }
-    if json {
+    let result = if json {
         let mut checks_performed = vec![
             "toolchain_object_executable_reproduction",
             "object_symbol_correspondence",
@@ -4922,6 +5848,10 @@ fn write_machine_tv(
         }
         checks_performed.extend(evaluation.coverage.0.iter().copied());
         checks_not_performed.extend(evaluation.coverage.1.iter().copied());
+        if evaluation.counts.equivalent_input_memory_count > 0 {
+            checks_not_performed.push("input_memory_frame_separation_validation");
+            checks_not_performed.push("input_memory_base_alignment_validation");
+        }
         let record = data.object_translation.clone().unwrap_or_else(|| {
             object_translation_parse(&data.object_bytes, &data.executable_bytes)
         });
@@ -4930,17 +5860,7 @@ fn write_machine_tv(
             "schema_version": "mumei.machine-code-tv/v1",
             "scope": evaluation.scope,
             "build_id": expected_build_id,
-            "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(
-                evaluation.counts.equivalent_f64_leaf_count,
-                evaluation.counts.equivalent_composite_aggregate_count,
-                evaluation.counts.equivalent_f64_composite_aggregate_count,
-                evaluation
-                    .counts
-                    .equivalent_wide_composite_aggregate_convention_count,
-                evaluation.counts.equivalent_wide_scalar_count,
-                evaluation.counts.equivalent_red_zone_frame_memory_count,
-                evaluation.counts.equivalent_allocated_frame_memory_count,
-            ),
+            "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
             "input_domain": evaluation.input_domain,
             "functions": evaluation.functions,
             "object_translation": object_translation_json(
@@ -5001,7 +5921,13 @@ fn write_machine_tv(
             println!("{line}");
         }
         Ok(())
+    };
+    result?;
+    if let Some(reason) = machine_tv_untested_z3_reason() {
+        eprintln!("{reason}");
+        std::process::exit(3);
     }
+    Ok(())
 }
 
 /// Step 1 of docs/DESIGN_OBJECT_TRANSLATION_CORRESPONDENCE.md: emit the
@@ -6001,6 +6927,14 @@ fn ir_object_equivalence_outcome(equivalence: machine_tv::IrObjectEquivalence) -
     }
 }
 
+fn ir_object_equivalence_outcome_with(outcome: &'static str, z3_tested: bool) -> &'static str {
+    if !z3_tested && outcome == "equivalent" {
+        "unknown"
+    } else {
+        outcome
+    }
+}
+
 /// Direct LLVM-IR ↔ object-function comparison over the shared
 /// `model.inputs` (design memo §7 Step 3 slice): per function,
 /// `"equivalent"`, `"different"`, `"unknown"` (the comparison ran and
@@ -6013,6 +6947,7 @@ fn ir_object_equivalence_outcome(equivalence: machine_tv::IrObjectEquivalence) -
 fn llvm_ir_object_equivalence_results(
     data: &ObjectRecheckData,
     record: &ObjectTranslationRecord,
+    z3_tested: bool,
 ) -> Option<BTreeMap<String, &'static str>> {
     let source_text = data.source_text.as_deref()?;
     if data.llvm_bytes.is_empty() {
@@ -6076,7 +7011,10 @@ fn llvm_ir_object_equivalence_results(
                 }
             }
         };
-        outcomes.insert(symbol, outcome);
+        outcomes.insert(
+            symbol,
+            ir_object_equivalence_outcome_with(outcome, z3_tested),
+        );
     }
     Some(outcomes)
 }
@@ -6090,7 +7028,18 @@ fn llvm_ir_object_equivalence_results(
 /// divergence, and `unchecked` an atom outside the subset — the edge
 /// claims the method, never coverage it does not have. `None` when
 /// no source text or IR bytes are on hand to run it at all.
-fn hir_llvm_atom_outcomes(data: &ObjectRecheckData) -> Option<BTreeMap<String, &'static str>> {
+fn hir_llvm_atom_outcome_with(outcome: &'static str, z3_tested: bool) -> &'static str {
+    if !z3_tested && outcome == "checked" {
+        "unknown"
+    } else {
+        outcome
+    }
+}
+
+fn hir_llvm_atom_outcomes_with(
+    data: &ObjectRecheckData,
+    z3_tested: bool,
+) -> Option<BTreeMap<String, &'static str>> {
     let source = data.source_text.as_deref()?;
     let llvm_ir = std::str::from_utf8(&data.llvm_bytes).ok()?;
     let mut env = verification::ModuleEnv::default();
@@ -6198,7 +7147,10 @@ fn hir_llvm_atom_outcomes(data: &ObjectRecheckData) -> Option<BTreeMap<String, &
             Ok(tv::Outcome::Different | tv::Outcome::UndefinedBehavior) => "inconsistent",
             _ => "unchecked",
         };
-        outcomes.insert(original_name, outcome);
+        outcomes.insert(
+            original_name,
+            hir_llvm_atom_outcome_with(outcome, z3_tested),
+        );
     }
     Some(outcomes)
 }
@@ -6355,8 +7307,9 @@ fn object_translation_correspondence_json(
     data: &ObjectRecheckData,
     record: &ObjectTranslationRecord,
 ) -> serde_json::Value {
-    let ir_equivalence = llvm_ir_object_equivalence_results(data, record);
-    let hir_llvm = hir_llvm_atom_outcomes(data);
+    let z3_tested = machine_tv_untested_z3_reason().is_none();
+    let ir_equivalence = llvm_ir_object_equivalence_results(data, record, z3_tested);
+    let hir_llvm = hir_llvm_atom_outcomes_with(data, z3_tested);
     let ir_data_globals = tv::ir_data_globals(&data.llvm_bytes).ok();
     let ir_symbol_attributes = tv::ir_symbol_attributes(&data.llvm_bytes).ok();
     object_translation_correspondence_checks(
@@ -6755,10 +7708,11 @@ fn evaluate_object_acceptance(
             ))
         }
         ObjectMachineTvAcceptanceDecision::Inconclusive => {
-            return Ok(ObjectAcceptance::Inconclusive(
+            let reason = machine_tv_untested_z3_reason().unwrap_or_else(|| {
                 "Machine-code TV inconclusive; not every source-atom function was proved equivalent"
-                    .to_owned(),
-            ))
+                    .to_owned()
+            });
+            return Ok(ObjectAcceptance::Inconclusive(reason));
         }
     }
     // DESIGN_OBJECT_ACCEPTANCE.md §4: acceptance additionally requires the
@@ -6856,15 +7810,39 @@ fn recheck_object_acceptance(
     };
     let fresh = object_machine_tv_acceptance_descriptor(&accepted, expected_build_id)?;
     drop(accepted);
+    let saved_schema_version = saved["schema_version"].as_str().unwrap_or_default();
+    let saved_producer_z3_version = saved
+        .get("z3_version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let recheck_z3_version = fresh["z3_version"].as_str().unwrap_or_default();
     if saved["evidence_fingerprint"] != fresh["evidence_fingerprint"] {
         return Err(BundleError(
             "saved object acceptance descriptor is not bound to the fresh attempt inputs",
         ));
     }
-    if saved != fresh {
+    let mut comparable_saved = saved.clone();
+    let mut comparable_fresh = fresh.clone();
+    for descriptor in [&mut comparable_saved, &mut comparable_fresh] {
+        if let Some(object) = descriptor.as_object_mut() {
+            object.remove("schema_version");
+            object.remove("z3_version");
+        }
+    }
+    if comparable_saved != comparable_fresh {
         return Err(BundleError(
             "saved object acceptance descriptor differs from the fresh object acceptance",
         ));
+    }
+    if saved_schema_version == mumei_core::object_acceptance::SCHEMA_VERSION_V1 {
+        eprintln!(
+            "warning: saved object acceptance descriptor has no producer Z3 provenance (schema v1)"
+        );
+    } else if saved_producer_z3_version.as_deref() != Some(recheck_z3_version) {
+        eprintln!(
+            "warning: saved object acceptance descriptor was produced with Z3 {}; recheck used Z3 {recheck_z3_version}; the fresh result is authoritative",
+            saved_producer_z3_version.as_deref().unwrap_or("unknown")
+        );
     }
     if json_output {
         let supplied = |present: bool| {
@@ -6905,6 +7883,8 @@ fn recheck_object_acceptance(
             "expected_build_id": expected_build_id,
             "descriptor_digest": descriptor_digest,
             "evidence_fingerprint": fresh["evidence_fingerprint"].clone(),
+            "saved_producer_z3_version": saved_producer_z3_version,
+            "recheck_z3_version": recheck_z3_version,
             "trust_inputs": {
                 "expected_build_id": "required_separately_trusted_pin",
                 "producer_key": supplied(signature.producer_key.is_some()),
@@ -7038,8 +8018,14 @@ fn object_machine_tv_acceptance_descriptor(
             && evaluation.outcomes.get("main") == Some(&FunctionOutcome::Equivalent),
         &evaluation.coverage,
     );
+    let mut checks_not_performed = checks_not_performed;
+    if evaluation.counts.equivalent_input_memory_count > 0 {
+        checks_not_performed.push("input_memory_frame_separation_validation");
+        checks_not_performed.push("input_memory_base_alignment_validation");
+    }
     let descriptor = serde_json::json!({
-        "schema_version": "mumei.native-evidence-acceptance/v1",
+        "schema_version": mumei_core::object_acceptance::SCHEMA_VERSION,
+        "z3_version": verification::linked_z3_version_string(),
         "acceptance": "evaluated",
         "accepted": true,
         "scope": scope,
@@ -7049,17 +8035,7 @@ fn object_machine_tv_acceptance_descriptor(
         "llvm_sha256": llvm_sha256,
         "object_sha256": object_sha256,
         "evidence_fingerprint": evidence_fingerprint,
-        "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(
-            evaluation.counts.equivalent_f64_leaf_count,
-            evaluation.counts.equivalent_composite_aggregate_count,
-            evaluation.counts.equivalent_f64_composite_aggregate_count,
-            evaluation
-                .counts
-                .equivalent_wide_composite_aggregate_convention_count,
-            evaluation.counts.equivalent_wide_scalar_count,
-            evaluation.counts.equivalent_red_zone_frame_memory_count,
-            evaluation.counts.equivalent_allocated_frame_memory_count,
-        ),
+        "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
         "input_domain": &evaluation.input_domain,
         "functions": &evaluation.functions,
         "object_translation": object_translation_json(
@@ -7225,6 +8201,19 @@ fn recheck_artifact(
     // or any component here would let a mid-command swap substitute a
     // self-consistent foreign IR/object/executable set.
     let (result, loaded, family) = recheck_llvm_loaded(bundle, source, expected_id)?;
+    recheck_artifact_loaded(bundle, result, loaded, family)
+}
+
+/// The artifact comparison over an already-loaded bundle snapshot: callers
+/// composing several layers (the verification manifest command) load once
+/// and thread the same snapshot through, so no layer can attest a different
+/// set of bytes than its neighbour.
+fn recheck_artifact_loaded(
+    bundle: &Path,
+    result: LlvmRecheck,
+    loaded: LoadedBundle,
+    family: RecordFamily,
+) -> Result<ArtifactRecheckResult, BundleError> {
     match result {
         LlvmRecheck::Rechecked(_)
         | LlvmRecheck::ModuleRechecked(..)
@@ -7301,8 +8290,8 @@ fn recheck_artifact(
     {
         return Ok(ArtifactRecheckResult::different(family));
     }
-    // Records pinned before `canonical_arguments_sha256` existed carry
-    // no pin to compare — the comparison is honest-absent for them.
+    // Legacy V1 records may omit `canonical_arguments_sha256`, which is
+    // different from a present-but-mismatched digest.
     if link_build
         .canonical_arguments_sha256
         .as_deref()
@@ -7371,6 +8360,44 @@ fn publish(_: &Path, _: &Path) -> Result<(), BundleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_toolchain_observation_records_effective_identity() {
+        let observation = native_toolchain_observation_with_link(linker::LinkToolchain {
+            driver: "cc".into(),
+            driver_version: "11.4.0".into(),
+            driver_target: "x86_64-linux-gnu".into(),
+            linker: "gnu-ld".into(),
+            linker_version: "2.38".into(),
+        });
+        let z3 = verification::linked_z3_version();
+        let (llvm_version, target_triple) = mumei_emit_llvm::codegen::linked_llvm_toolchain();
+
+        assert_eq!(
+            observation["schema_version"],
+            "mumei.native-toolchain-observation/v1"
+        );
+        assert_eq!(
+            observation["scope"],
+            "effective_toolchain_identity_observation_only/no_environment_or_artifact_semantic_attestation"
+        );
+        assert_eq!(observation["host"], observation_host());
+        assert_eq!(observation["target_triple"], target_triple);
+        assert_eq!(observation["solvers"]["z3"]["binding"], "linked");
+        assert_eq!(
+            observation["solvers"]["z3"]["version"],
+            format!("{}.{}.{}.{}", z3.0, z3.1, z3.2, z3.3)
+        );
+        assert_eq!(observation["llvm"]["binding"], "linked");
+        assert_eq!(observation["llvm"]["version"], llvm_version);
+        assert_eq!(observation["link"]["driver"], "cc");
+        assert_eq!(observation["link"]["driver_version"], "11.4.0");
+        assert_eq!(observation["link"]["driver_target"], "x86_64-linux-gnu");
+        assert_eq!(observation["link"]["linker"], "gnu-ld");
+        assert_eq!(observation["link"]["linker_version"], "2.38");
+        assert!(observation.get("environment").is_none());
+        assert!(observation.get("path").is_none());
+    }
 
     #[test]
     fn llvm_ir_object_edge_result_requires_every_promotion_gate() {
@@ -7452,12 +8479,13 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&accepted, true),
+            machine_tv_acceptance_decision_with(&accepted, true, true),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
         assert_eq!(
-            machine_tv_acceptance_decision(
+            machine_tv_acceptance_decision_with(
                 &BTreeMap::from([("main".to_owned(), FunctionOutcome::Equivalent)]),
+                true,
                 true,
             ),
             ObjectMachineTvAcceptanceDecision::Inconclusive
@@ -7468,7 +8496,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&different_source, true),
+            machine_tv_acceptance_decision_with(&different_source, true, true),
             ObjectMachineTvAcceptanceDecision::Different
         );
 
@@ -7477,7 +8505,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Different),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&different_wrapper, true),
+            machine_tv_acceptance_decision_with(&different_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Different
         );
 
@@ -7486,7 +8514,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Unknown),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unknown_wrapper, true),
+            machine_tv_acceptance_decision_with(&unknown_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -7498,7 +8526,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&outside_wrapper, true),
+            machine_tv_acceptance_decision_with(&outside_wrapper, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -7507,7 +8535,7 @@ mod tests {
             ("main".to_owned(), FunctionOutcome::Equivalent),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unknown_source, true),
+            machine_tv_acceptance_decision_with(&unknown_source, true, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -7519,7 +8547,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&absent_wrapper, false),
+            machine_tv_acceptance_decision_with(&absent_wrapper, false, true),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
 
@@ -7534,7 +8562,7 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            machine_tv_acceptance_decision(&unsupported_source, false),
+            machine_tv_acceptance_decision_with(&unsupported_source, false, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
 
@@ -7543,9 +8571,60 @@ mod tests {
             FunctionOutcome::OutsideProfile("not_a_source_atom"),
         )]);
         assert_eq!(
-            machine_tv_acceptance_decision(&only_non_source, false),
+            machine_tv_acceptance_decision_with(&only_non_source, false, true),
             ObjectMachineTvAcceptanceDecision::Inconclusive
         );
+    }
+
+    #[test]
+    fn machine_tv_acceptance_requires_tested_z3_for_equivalence() {
+        let equivalent = BTreeMap::from([
+            ("__mumei_user_main".to_owned(), FunctionOutcome::Equivalent),
+            ("main".to_owned(), FunctionOutcome::Equivalent),
+        ]);
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&equivalent, true, false),
+            ObjectMachineTvAcceptanceDecision::Inconclusive
+        );
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&equivalent, true, true),
+            ObjectMachineTvAcceptanceDecision::Accepted
+        );
+
+        let different = BTreeMap::from([
+            ("__mumei_user_main".to_owned(), FunctionOutcome::Different),
+            ("main".to_owned(), FunctionOutcome::Equivalent),
+        ]);
+        assert_eq!(
+            machine_tv_acceptance_decision_with(&different, true, false),
+            ObjectMachineTvAcceptanceDecision::Different
+        );
+    }
+
+    #[test]
+    fn untested_z3_downgrades_ir_object_equivalence_only() {
+        assert_eq!(
+            ir_object_equivalence_outcome_with("equivalent", false),
+            "unknown"
+        );
+        assert_eq!(
+            ir_object_equivalence_outcome_with("different", false),
+            "different"
+        );
+        assert_eq!(
+            ir_object_equivalence_outcome_with("equivalent", true),
+            "equivalent"
+        );
+    }
+
+    #[test]
+    fn untested_z3_downgrades_hir_llvm_equivalence_only() {
+        assert_eq!(hir_llvm_atom_outcome_with("checked", false), "unknown");
+        assert_eq!(
+            hir_llvm_atom_outcome_with("inconsistent", false),
+            "inconsistent"
+        );
+        assert_eq!(hir_llvm_atom_outcome_with("checked", true), "checked");
     }
 
     #[test]
@@ -7755,7 +8834,7 @@ entry:
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
         };
-        let outcomes = hir_llvm_atom_outcomes(&data).unwrap();
+        let outcomes = hir_llvm_atom_outcomes_with(&data, true).unwrap();
         assert_eq!(outcomes.get("main"), Some(&"checked"));
         assert_eq!(outcomes.get("caller"), Some(&"checked"));
         assert_eq!(outcomes.get("pair_sum"), Some(&"checked"));
@@ -9112,7 +10191,7 @@ entry:
             driver_target: "x86_64-linux".into(),
             linker: "gnu-ld".into(),
             linker_version: "1".into(),
-            arguments_sha256: "args".into(),
+            arguments_sha256: Some("args".into()),
             runtime_source_sha256: None,
             canonical_arguments_sha256: None,
             expected_exit_status: None,
@@ -9312,8 +10391,417 @@ entry:
             (LlvmRecheck::Different, Outcome::Different),
             (LlvmRecheck::Inconclusive, Outcome::Inconclusive),
         ] {
-            assert_eq!(compare_evidence(fresh, &saved).unwrap(), expected);
+            assert_eq!(compare_evidence(&fresh, &saved).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn evidence_comparison_uses_the_loaded_bundle_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        fs::write(
+            &source,
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
+        )
+        .unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+
+        let mut saved = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut saved,
+        )
+        .unwrap();
+        let (result, _loaded, _family) =
+            recheck_llvm_loaded(&bundle, &source, &expected_id).unwrap();
+
+        let foreign_source = dir.path().join("foreign.mm");
+        let foreign_bundle = dir.path().join("foreign-bundle");
+        fs::write(
+            &foreign_source,
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };",
+        )
+        .unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
+        fs::write(
+            bundle.join(BundleFile::LlvmIr.file_name()),
+            fs::read(foreign_bundle.join(BundleFile::LlvmIr.file_name())).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            compare_evidence_bytes(&result, &saved).unwrap(),
+            Outcome::EquivalentWithinProfile
+        );
+        assert!(!matches!(
+            recheck_evidence_bytes(&bundle, &source, &saved, &expected_id),
+            Ok(Outcome::EquivalentWithinProfile)
+        ));
+
+        let mut tampered: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        tampered["acceptance"] = serde_json::json!("tampered");
+        let tampered = serde_json::to_vec(&tampered).unwrap();
+        assert!(compare_evidence_bytes(&result, &tampered).is_err());
+
+        let mut other_family: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        other_family["schema_version"] =
+            serde_json::json!("mumei.native-module-consumer-evidence/v1");
+        let other_family = serde_json::to_vec(&other_family).unwrap();
+        assert_eq!(
+            compare_evidence_bytes(&result, &other_family)
+                .unwrap_err()
+                .0,
+            "saved native evidence belongs to the other bundle family"
+        );
+    }
+
+    #[test]
+    fn verify_evaluation_reads_no_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let signature_path = dir.path().join("evidence.sig.json");
+        let manifest_path = dir.path().join("verify.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        fs::write(&evidence_path, &evidence_bytes).unwrap();
+
+        let (secret_key_hex, producer_key) = producer_signature::generate_keypair();
+        let secret_key =
+            producer_signature::decode_secret_key_bytes(secret_key_hex.into_bytes()).unwrap();
+        let envelope = producer_signature::sign(
+            &evidence_bytes,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
+        let envelope_bytes = serde_json::to_vec(&envelope).unwrap();
+        fs::write(&signature_path, &envelope_bytes).unwrap();
+
+        let (root_secret_hex, root_public_key) = producer_signature::generate_keypair();
+        let root_secret =
+            producer_signature::decode_secret_key_bytes(root_secret_hex.into_bytes()).unwrap();
+        let registry_path = dir.path().join("registry.json");
+        let registry_signature_path = dir.path().join("registry.sig.json");
+        let registry_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::PRODUCER_KEY_REGISTRY_SCHEMA,
+            "registry": {
+                "read-evaluate-test": {
+                    "principal": "read-evaluate-test",
+                    "not_before": "2026-01-01T00:00:00Z",
+                    "not_after": "2026-12-31T23:59:59Z",
+                }
+            },
+        }))
+        .unwrap();
+        fs::write(&registry_path, &registry_bytes).unwrap();
+        let registry_envelope =
+            producer_signature::sign(&registry_bytes, &root_secret, "root-key", None).unwrap();
+        fs::write(
+            &registry_signature_path,
+            serde_json::to_vec(&registry_envelope).unwrap(),
+        )
+        .unwrap();
+
+        let revocation_list_path = dir.path().join("revocation.json");
+        let revocation_signature_path = dir.path().join("revocation.sig.json");
+        let revocation_list_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": producer_signature::KEY_REVOCATION_LIST_V2_SCHEMA,
+            "list_version": 1,
+            "issued_at": "2026-01-02T00:00:00Z",
+            "revoked_keys": [],
+        }))
+        .unwrap();
+        fs::write(&revocation_list_path, &revocation_list_bytes).unwrap();
+        let revocation_envelope =
+            producer_signature::sign(&revocation_list_bytes, &root_secret, "root-key", None)
+                .unwrap();
+        fs::write(
+            &revocation_signature_path,
+            serde_json::to_vec(&revocation_envelope).unwrap(),
+        )
+        .unwrap();
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "signature": {
+                "envelope": "evidence.sig.json",
+                "producer_key": producer_key,
+                "expected_producer_key": "read-evaluate-test",
+                "reference_time": "2026-01-02T04:00:00Z",
+                "max_age_seconds": 7200,
+                "key_registry": "registry.json",
+                "registry_signature": "registry.sig.json",
+                "registry_key": root_public_key,
+                "revocation_list": "revocation.json",
+                "revocation_signature": "revocation.sig.json",
+                "revocation_key": root_public_key,
+                "min_revocation_version": 1,
+            },
+        }))
+        .unwrap();
+        fs::write(&manifest_path, &manifest_bytes).unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+
+        let foreign_source = dir.path().join("foreign.mm");
+        let foreign_bundle = dir.path().join("foreign-bundle");
+        let foreign_source_text =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
+        fs::write(&foreign_source, foreign_source_text).unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
+        let foreign_id = sha256(&fs::read(foreign_bundle.join(RECORD_FILE)).unwrap());
+        let mut foreign_evidence = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&foreign_bundle, &foreign_source, &foreign_id).unwrap(),
+            true,
+            &mut foreign_evidence,
+        )
+        .unwrap();
+        let foreign_envelope = producer_signature::sign(
+            &foreign_evidence,
+            &secret_key,
+            "read-evaluate-test",
+            Some("2026-01-02T03:04:05Z"),
+        )
+        .unwrap();
+        for role in BundleFile::ALL {
+            fs::write(
+                bundle.join(role.file_name()),
+                fs::read(foreign_bundle.join(role.file_name())).unwrap(),
+            )
+            .unwrap();
+        }
+        fs::write(
+            bundle.join(RECORD_FILE),
+            fs::read(foreign_bundle.join(RECORD_FILE)).unwrap(),
+        )
+        .unwrap();
+        fs::write(&source, foreign_source_text).unwrap();
+        fs::write(&evidence_path, &foreign_evidence).unwrap();
+        fs::write(
+            &signature_path,
+            serde_json::to_vec(&foreign_envelope).unwrap(),
+        )
+        .unwrap();
+        for path in [
+            &registry_path,
+            &registry_signature_path,
+            &revocation_list_path,
+            &revocation_signature_path,
+        ] {
+            fs::write(path, b"invalid trust input").unwrap();
+        }
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert_eq!(
+            layers.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["source", "llvm", "artifact", "evidence", "signature"]
+        );
+        assert!(layers
+            .iter()
+            .all(|(_, status)| *status == LayerStatus::Passed));
+
+        let fresh_inputs = read_verify_inputs(dir.path(), &manifest);
+        let (fresh_layers, _) = evaluate_verify(&manifest, &bundle, fresh_inputs).unwrap();
+        assert!(fresh_layers
+            .iter()
+            .any(|(_, status)| *status == LayerStatus::Failed));
+        assert!(fresh_layers
+            .iter()
+            .any(|(name, status)| { *name == "signature" && *status == LayerStatus::Failed }));
+    }
+
+    #[test]
+    fn verify_evidence_digest_pin_binds_bytes_not_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let evidence_path = dir.path().join("evidence.json");
+        let original_source =
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original_source).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+        let expected_id = sha256(&record_bytes);
+        let mut evidence_bytes = Vec::new();
+        write_llvm_recheck(
+            recheck_llvm(&bundle, &source, &expected_id).unwrap(),
+            true,
+            &mut evidence_bytes,
+        )
+        .unwrap();
+        let evidence_sha256 = sha256(&evidence_bytes);
+        let evidence_value: serde_json::Value = serde_json::from_slice(&evidence_bytes).unwrap();
+        let replacement = serde_json::to_vec(&evidence_value).unwrap();
+        assert_ne!(replacement, evidence_bytes);
+        assert!(evidence::decode(&replacement).is_ok());
+        fs::write(&evidence_path, replacement).unwrap();
+
+        let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": BUNDLE_VERIFICATION_MANIFEST_SCHEMA,
+            "bundle": "bundle",
+            "source": "source.mm",
+            "expected_build_id": expected_id,
+            "evidence": "evidence.json",
+            "evidence_sha256": evidence_sha256,
+        }))
+        .unwrap();
+        let manifest = parse_verify_manifest(&manifest_bytes).unwrap();
+        let inputs = read_verify_inputs(dir.path(), &manifest);
+        assert!(matches!(
+            &inputs.evidence,
+            Some(Err(BundleError("evidence digest pin mismatch")))
+        ));
+
+        let (layers, _) = evaluate_verify(&manifest, &bundle, inputs).unwrap();
+        assert!(layers
+            .iter()
+            .any(|(name, status)| { *name == "evidence" && *status == LayerStatus::Failed }));
+        for layer in ["source", "llvm", "artifact"] {
+            assert!(layers
+                .iter()
+                .any(|(name, status)| *name == layer && *status == LayerStatus::Passed));
+        }
+        assert!(layers
+            .iter()
+            .any(|(name, status)| *name == "signature" && *status == LayerStatus::NotChecked));
+    }
+
+    #[test]
+    fn recheck_snapshot_uses_one_source_snapshot_for_composed_layers() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        let original = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        fs::write(&source, original).unwrap();
+        let _ = build(&source, &bundle).unwrap();
+        let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::RecheckedWithinProfile);
+        assert!(matches!(&snapshot.llvm, Ok(LlvmRecheck::Rechecked(_))));
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+
+        let changed = "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        fs::write(&source, changed).unwrap();
+        assert_eq!(snapshot.loaded.source_text.as_deref(), Some(original));
+        assert!(!matches!(
+            recheck(&bundle, &source, &expected_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+
+        let module_source =
+            "atom helper() -> i64 requires: true; ensures: result == 7; body: { 7 };\n\
+            atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+        let module_path = dir.path().join("module.mm");
+        let module_bundle = dir.path().join("module-bundle");
+        fs::write(&module_path, module_source).unwrap();
+        let _ = build(&module_path, &module_bundle).unwrap();
+        let module_id = sha256(&fs::read(module_bundle.join(RECORD_FILE)).unwrap());
+        let module_snapshot = recheck_snapshot(&module_bundle, &module_path, &module_id).unwrap();
+        assert_eq!(
+            module_snapshot.source,
+            SourceRecheck::RecheckedWithinProfile
+        );
+        assert!(matches!(
+            &module_snapshot.llvm,
+            Ok(LlvmRecheck::ModuleRechecked(..))
+        ));
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        let changed_module = module_source.replace("ensures: result == 7", "ensures: result == 8");
+        fs::write(&module_path, changed_module).unwrap();
+        assert_eq!(
+            module_snapshot.loaded.source_text.as_deref(),
+            Some(module_source)
+        );
+        assert!(!matches!(
+            recheck(&module_bundle, &module_path, &module_id),
+            Ok((SourceRecheck::RecheckedWithinProfile, _))
+        ));
+    }
+
+    #[test]
+    fn recheck_snapshot_keeps_a_refuted_source_result_out_of_the_outer_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mm");
+        let bundle = dir.path().join("bundle");
+        fs::write(
+            &source,
+            "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
+        )
+        .unwrap();
+        let _ = build(&source, &bundle).unwrap();
+
+        let refuted_source =
+            "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";
+        let (binding, atom) = prepare_source(refuted_source).unwrap();
+        let mut env = verification::ModuleEnv::default();
+        env.register_atom(&atom);
+        let results = HashMap::from([(
+            "main".into(),
+            (
+                proof_cert::status::Z3_UNSAT.into(),
+                proof_cert::status::VERIFIED.into(),
+            ),
+        )]);
+        let mut certificate = proof_cert::generate_certificate(
+            SOURCE_LABEL,
+            &[&atom],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        proof_cert::pin_reproducible_timestamp(&mut certificate);
+        fs::write(
+            bundle.join(BundleFile::Certificate.file_name()),
+            serde_json::to_vec(&certificate).unwrap(),
+        )
+        .unwrap();
+        let mut record: NativeBundleRecord =
+            serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+        record.source = binding;
+        for role in BundleFile::ALL {
+            record.files.insert(
+                role,
+                ContentIdentity::of(&fs::read(bundle.join(role.file_name())).unwrap()),
+            );
+        }
+        let record_bytes = serde_json::to_vec(&record).unwrap();
+        fs::write(bundle.join(RECORD_FILE), &record_bytes).unwrap();
+        let expected_id = sha256(&record_bytes);
+        fs::write(&source, refuted_source).unwrap();
+
+        let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
+        assert_eq!(snapshot.source, SourceRecheck::Refuted);
+        assert!(matches!(
+            snapshot.llvm,
+            Err(BundleError("source postcondition refuted"))
+        ));
     }
 
     #[test]
@@ -10140,6 +11628,7 @@ entry:
                 equivalent_wide_scalar_count: 0,
                 equivalent_red_zone_frame_memory_count: 0,
                 equivalent_allocated_frame_memory_count: 0,
+                equivalent_input_memory_count: 0,
                 object_function_count: 1,
             },
             coverage: (vec![], vec!["object_link_correspondence"]),

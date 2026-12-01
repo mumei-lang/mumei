@@ -17,8 +17,11 @@ Variables are grouped by how they are used. Integration and build variables are 
 | `ENABLE_RECONSTRUCTION_LOSS` | off | Adds reconstruction-loss details to `mumei verify` failure reports when the value is non-empty and is not `0` or `false` after trimming and lowercasing. |
 | `ENABLE_SELF_CORRECTION` | off | Adds self-correction feedback instructions to `mumei verify` loss-vector reports when the value is non-empty and is not `0` or `false` after trimming and lowercasing. |
 | `MUMEI_ENABLE_VACUITY_CHECK` | off | Enables vacuity checks only for `mumei build` when set exactly to `1`; `mumei verify` uses `--enable-vacuity-check` instead. |
+| `MUMEI_ALLOW_UNTESTED_Z3` | off | Relaxes the machine-code TV tested-Z3 gate and static object-acceptance Evidence projection for untested or unknown producer Z3 when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; emits a warning once per process. |
+| `MUMEI_WORKER_STACK_SIZE` | 268435456 (256 MiB) | Worker-thread stack reservation in bytes for deep-recursion verification headroom; the reservation counts against address-space limits (RLIMIT_AS), so memory-constrained sandboxes can lower it at the cost of maximum verifiable nesting depth; values below 1 MiB are ignored with a warning. |
 | `MUMEI_LEAN_PATH` | auto-detected when unset | Overrides `mumei verify`'s bridge discovery and accepts `bridge.py` itself or a checkout with `scripts/bridge.py`; unset searches current and adjacent checkouts plus `$HOME/repos/mumei-lean`. |
 | `MUMEI_PROOF_STORE` | $HOME/.mumei/proof-store | Selects the proof-store directory when a store is opened without an explicit path; it does not enable store use, and the fallback requires `HOME` to be set. |
+| `MUMEI_QUERY_CACHE` | off | Enables the content-addressed SMT query cache when set case-insensitively to `1`, `true`, or `on`; only `unsat` results are cached. |
 | `MUMEI_REGISTRY_ALLOW_PLAINTEXT` | off | Allows non-loopback registry URLs using HTTP only when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; loopback HTTP is allowed without it. |
 | `MUMEI_REGISTRY_URL` | unset | Overrides the remote package registry URL from mumei.toml when non-empty. |
 | `MUMEI_STD_PATH` | unset | Additional directory searched for Mumei standard-library modules. |
@@ -27,6 +30,7 @@ Variables are grouped by how they are used. Integration and build variables are 
 
 | Variable | Default | Description |
 |---|---|---|
+| `MUMEI_MACHINE_TV_TRACE` | unset | Emits one stderr trace line per budgeted machine-TV solver run (tier, result, unknown-reason) so wall-clock backstop firing is visible rather than silent. |
 | `MUMEI_PROOF_BUNDLE` | unset | Fallback proof-certificate bundle used when resolving imported modules. |
 | `MUMEI_CANCEL_REASON` | unset | Cancellation reason included in generated proof-certificate provenance. |
 | `MUMEI_GENERATION_ID` | unset | Generation identifier included in proof-certificate provenance. |

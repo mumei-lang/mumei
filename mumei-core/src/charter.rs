@@ -893,7 +893,11 @@ fn check_implication(
         }
     }
 
-    match check_with_deadline(&solver, &context, timeout_ms) {
+    let result = {
+        let tracked = vc.tracked_literals.borrow();
+        check_with_deadline(&solver, &context, &tracked, timeout_ms)
+    };
+    match result {
         SatResult::Unsat => ImplicationResult::Proven,
         SatResult::Sat => {
             let mut counterexample = BTreeMap::new();

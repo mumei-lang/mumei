@@ -12,7 +12,8 @@ on:
 permissions:
   contents: write
 
-# z3-sys v0.8.1 vendors a Z3 CMake project with an old minimum policy version.
+# Keep older native CMake projects, including the pinned musl Z3 source build,
+# compatible with the CMake version on the runners.
 env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
@@ -22,7 +23,7 @@ jobs:
   # binaries that report an older `mumei --version` than the tag name, or
   # leave main trailing the published release.
   check-tag-version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -70,11 +71,11 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             name: mumei-aarch64-unknown-linux-gnu
-          # Plan 7: musl static linking target
-          # Z3 is built from source via z3/static-link-z3 feature.
+          # Plan 7: musl static linking target.
+          # Z3 4.14.1 is built from the pinned source archive in the Alpine step.
           # cmake is required for the Z3 source build.
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
+            os: ubuntu-24.04
             name: mumei-x86_64-unknown-linux-musl
           # Plan 7: Windows target (LLVM prebuilt installer, Z3 prebuilt)
           - target: x86_64-pc-windows-msvc
@@ -91,8 +92,9 @@ jobs:
         if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
         run: |
           sudo apt-get update
-          # The z3 CLI binary is required at runtime by mumei verify's solver preflight.
-          sudo apt-get install -y libz3-dev z3 pkg-config libssl-dev libzstd-dev
+          # The verifier checks the linked library; the pinned CLI is used by
+          # the later certificate step's `z3 --version`.
+          sudo apt-get install -y pkg-config libssl-dev libzstd-dev
           # LLVM 17 from official apt repo
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
           codename=$(lsb_release -cs)
@@ -101,9 +103,60 @@ jobs:
           sudo apt-get install -y llvm-17-dev libclang-17-dev libpolly-17-dev
           echo "LLVM_SYS_170_PREFIX=/usr/lib/llvm-17" >> $GITHUB_ENV
           echo "LIBCLANG_PATH=/usr/lib/llvm-17/lib" >> $GITHUB_ENV
-      # Plan 7: musl static linking — build inside Alpine Docker container.
-      # apt's LLVM/Z3 are compiled against glibc and cannot be linked into a
-      # musl binary.  Alpine provides musl-native packages for both.
+      - name: Install pinned Z3 (Linux GNU / macOS)
+        if: (runner.os == 'Linux' && !contains(matrix.target, 'musl')) || runner.os == 'macOS'
+        shell: bash
+        run: |
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64)
+              z3_archive="z3-4.14.1-x64-glibc-2.35.zip"
+              z3_sha256="76f797c849ae1487ce08840321d3334720434e0eb1a23e1bd755c3818ffb7265"
+              ;;
+            Linux-ARM64)
+              z3_archive="z3-4.14.1-arm64-glibc-2.34.zip"
+              z3_sha256="63655c7b81ea54298494bc7c47d65ed5e1b7ea171fd91e78255b0cc3e214e1c2"
+              ;;
+            macOS-X64)
+              z3_archive="z3-4.14.1-x64-osx-13.7.4.zip"
+              z3_sha256="08df09e74096470742e78eb222b6b5772524b926e2d1bea8b7c6647db1cefdd5"
+              ;;
+            macOS-ARM64)
+              z3_archive="z3-4.14.1-arm64-osx-13.7.4.zip"
+              z3_sha256="fe931dc771bfe2896901b2c3031ad973040ac5606a66d0ac567e84dc1aaf5647"
+              ;;
+            *)
+              echo "::error::No pinned Z3 4.14.1 archive for ${RUNNER_OS}/${RUNNER_ARCH}"
+              exit 1
+              ;;
+          esac
+
+          z3_base="https://github.com/Z3Prover/z3/releases/download/z3-4.14.1"
+          archive_path="$RUNNER_TEMP/$z3_archive"
+          curl -fsSL "$z3_base/$z3_archive" -o "$archive_path"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha256="$(sha256sum "$archive_path" | awk '{print $1}')"
+          else
+            actual_sha256="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
+          fi
+          if [ "$actual_sha256" != "$z3_sha256" ]; then
+            echo "::error::Z3 SHA-256 mismatch: expected $z3_sha256, found $actual_sha256"
+            exit 1
+          fi
+          unzip -q "$archive_path" -d "$RUNNER_TEMP"
+
+          z3_root="$RUNNER_TEMP/${z3_archive%.zip}"
+          z3_static_lib_dir="$RUNNER_TEMP/z3-static-lib"
+          mkdir -p "$z3_static_lib_dir"
+          cp "$z3_root/bin/libz3.a" "$z3_static_lib_dir/libz3.a"
+          echo "Z3_SYS_Z3_HEADER=$z3_root/include/z3.h" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            echo "RUSTFLAGS=-L native=$z3_static_lib_dir -l static=z3 -l dylib=c++" >> "$GITHUB_ENV"
+          else
+            echo "RUSTFLAGS=-L native=$z3_static_lib_dir -l static=z3 -l dylib=stdc++" >> "$GITHUB_ENV"
+          fi
+          echo "$z3_root/bin" >> "$GITHUB_PATH"
+      # Build the musl target inside Alpine; host build scripts remain dynamic
+      # so bindgen can dlopen libclang while the final binary stays static.
       #
       # Host == target (both x86_64-unknown-linux-musl). Build scripts such as
       # the one in z3-sys use bindgen, which dlopens libclang at build time.
@@ -125,9 +178,8 @@ jobs:
               set -ex
               # Install musl-native build dependencies
               apk add --no-cache \
-                gcc g++ musl-dev make cmake pkgconf \
+                gcc g++ musl-dev make cmake coreutils pkgconf \
                 llvm17-dev llvm17-static clang17-dev clang17-static \
-                z3-dev \
                 curl bash perl linux-headers file \
                 libffi-dev zlib-dev zlib-static \
                 zstd-dev zstd-static \
@@ -146,6 +198,34 @@ jobs:
               export LLVM_SYS_170_PREFIX=/usr/lib/llvm17
               export LIBCLANG_PATH=/usr/lib/llvm17/lib
 
+              z3_archive=/tmp/z3-4.14.1-src.tar.gz
+              curl -fsSL \
+                https://github.com/Z3Prover/z3/archive/refs/tags/z3-4.14.1.tar.gz \
+                -o "$z3_archive"
+              printf "%s  %s\n" \
+                81a02c2c64c64d6c3df233f59186b95627990ada0c4c2fc901c9c25a7072672a \
+                "$z3_archive" | sha256sum --check --strict
+              mkdir -p /tmp/z3-4.14.1-src
+              tar -xzf "$z3_archive" \
+                --strip-components=1 \
+                -C /tmp/z3-4.14.1-src
+              cmake -S /tmp/z3-4.14.1-src -B /tmp/z3-4.14.1-src/build \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DZ3_BUILD_LIBZ3_SHARED=OFF \
+                -DZ3_BUILD_EXECUTABLE=ON \
+                -DZ3_BUILD_TEST_EXECUTABLES=OFF \
+                -DCMAKE_INSTALL_PREFIX=/opt/z3
+              cmake --build /tmp/z3-4.14.1-src/build -j"$(nproc)"
+              cmake --install /tmp/z3-4.14.1-src/build
+              if [ ! -f /opt/z3/lib/libz3.a ] && [ -f /opt/z3/lib64/libz3.a ]; then
+                mkdir -p /opt/z3/lib
+                cp /opt/z3/lib64/libz3.a /opt/z3/lib/libz3.a
+              fi
+              test -f /opt/z3/lib/libz3.a
+              export Z3_SYS_Z3_HEADER=/opt/z3/include/z3.h
+              mkdir -p /workspace/.z3-musl/bin
+              cp /opt/z3/bin/z3 /workspace/.z3-musl/bin/z3
+
               # Cargo config: split host (build-scripts / dynamic for dlopen)
               # from target (final binary / +crt-static).
               mkdir -p .cargo
@@ -156,7 +236,7 @@ jobs:
                 printf "[host]\n"
                 printf "rustflags = [\"-C\", \"target-feature=-crt-static\"]\n\n"
                 printf "[target.x86_64-unknown-linux-musl]\n"
-                printf "rustflags = [\"-C\", \"target-feature=+crt-static\"]\n"
+                printf "rustflags = [\"-C\", \"target-feature=+crt-static\", \"-L\", \"native=/opt/z3/lib\", \"-l\", \"static=z3\", \"-l\", \"stdc++\"]\n"
               } > .cargo/config.toml
               cat .cargo/config.toml
 
@@ -164,19 +244,16 @@ jobs:
               # ABI-compatible with stable-produced code.
               cargo +nightly build -Zhost-config -Ztarget-applies-to-host \
                 --release \
-                --target x86_64-unknown-linux-musl \
-                --features static-link-z3
+                --target x86_64-unknown-linux-musl
 
               rm -f .cargo/config.toml
             '
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install z3 llvm@17
+          brew install llvm@17
           echo "LLVM_SYS_170_PREFIX=$(brew --prefix llvm@17)" >> $GITHUB_ENV
           echo "LIBCLANG_PATH=$(brew --prefix llvm@17)/lib" >> $GITHUB_ENV
-          echo "Z3_SYS_Z3_HEADER=$(brew --prefix z3)/include/z3.h" >> $GITHUB_ENV
-          echo "Z3_SYS_Z3_LIB_DIR=$(brew --prefix z3)/lib" >> $GITHUB_ENV
       # Plan 7: Windows dependencies
       # Use the official LLVM 17 Windows installer instead of building LLVM
       # from source. The installer provides LLVM-C.dll/LLVM-C.lib for llvm-sys
@@ -185,7 +262,7 @@ jobs:
       - name: Cache LLVM 17 tools (Windows)
         if: runner.os == 'Windows'
         id: cache-llvm-win
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\LLVM17
           key: llvm-17.0.6-win64-msvc-prebuilt-tools-v1
@@ -341,12 +418,13 @@ jobs:
           echo "LLVM_SYS_170_PREFIX=$llvmDir" >> $env:GITHUB_ENV
           echo "LIBCLANG_PATH=$llvmDir\bin" >> $env:GITHUB_ENV
           echo "PATH=$llvmDir\bin;$env:PATH" >> $env:GITHUB_ENV
-          # Install Z3 pre-built release (faster than vcpkg source build)
-          $z3Version = "5.1.0"
+          # Install the pinned Z3 release (faster than a vcpkg source build)
+          $z3Version = "4.14.1"
           $z3Archive = "z3-$z3Version-x64-win"
           $z3Url = "https://github.com/Z3Prover/z3/releases/download/z3-$z3Version/$z3Archive.zip"
           $z3Dir = "$env:RUNNER_TEMP\z3"
           $z3ZipPath = "$env:RUNNER_TEMP\z3.zip"
+          $expectedSha256 = "a73cf13b6bef3b1b9902144747083651e1bf40af997732a123a86dda4e7abeb5"
           $maxAttempts = 5
           for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
             try {
@@ -367,6 +445,10 @@ jobs:
               Start-Sleep -Seconds $sleepSeconds
             }
           }
+          $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $z3ZipPath).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Z3 SHA-256 mismatch: expected $expectedSha256, found $actualSha256"
+          }
           Expand-Archive -Path $z3ZipPath -DestinationPath $z3Dir -Force
           $z3Root = Join-Path $z3Dir $z3Archive
           $z3LibDir = Join-Path $z3Root "bin"
@@ -381,6 +463,7 @@ jobs:
           }
           echo "Z3_SYS_Z3_HEADER=$z3Header" >> $env:GITHUB_ENV
           echo "Z3_SYS_Z3_LIB_DIR=$z3LibDir" >> $env:GITHUB_ENV
+          echo "$z3LibDir" >> $env:GITHUB_PATH
           # z3-sys does not emit cargo:rustc-link-search for the Z3 lib
           # directory in non-static mode; add it to the linker search path
           # so the MSVC linker can find libz3.lib. Include LLVM-C.lib too.
@@ -390,32 +473,126 @@ jobs:
           echo "Z3_ROOT=$z3Root" >> $env:GITHUB_ENV
       - name: Build release binary (Linux non-musl)
         if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
-        run: cargo build --release --target ${{ matrix.target }} --features static-link-z3
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Verify release binary (Linux GNU)
+        if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/mumei"
+          report="$RUNNER_TEMP/mumei-release-smoke.json"
+          "$bin" verify std/contracts.mm --json > "$report"
+          actual="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("z3_version", ""))' < "$report")"
+          echo "Linked Z3 version: ${actual:-missing}"
+          if [ "$actual" != "4.14.1.0" ]; then
+            echo "::error::Expected linked Z3 4.14.1.0, found '${actual:-missing}'"
+            exit 1
+          fi
+          ldd_output="$(ldd "$bin")" || {
+            echo "::error::ldd failed for $bin"
+            exit 1
+          }
+          if printf '%s\n' "$ldd_output" | grep -qi 'libz3'; then
+            echo "::error::Expected a statically linked Z3; ldd found libz3"
+            exit 1
+          fi
       - name: Build release binary (macOS)
         if: runner.os == 'macOS'
         run: cargo build --release --target ${{ matrix.target }}
+      - name: Verify release binary (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/mumei"
+          report="$RUNNER_TEMP/mumei-release-smoke.json"
+          "$bin" verify std/contracts.mm --json > "$report"
+          actual="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("z3_version", ""))' < "$report")"
+          echo "Linked Z3 version: ${actual:-missing}"
+          if [ "$actual" != "4.14.1.0" ]; then
+            echo "::error::Expected linked Z3 4.14.1.0, found '${actual:-missing}'"
+            exit 1
+          fi
+          otool_output="$(otool -L "$bin")" || {
+            echo "::error::otool failed for $bin"
+            exit 1
+          }
+          if printf '%s\n' "$otool_output" | grep -qi 'libz3'; then
+            echo "::error::Expected a statically linked Z3; otool found libz3"
+            exit 1
+          fi
       - name: Build release binary (Windows)
         if: runner.os == 'Windows'
         run: cargo build --release --target ${{ matrix.target }}
-      # Plan 7: Verify musl binary and record its dynamic dependencies.
-      #
-      # The `z3/static-link-z3` feature links libz3 statically. The musl libc
-      # itself uses `+crt-static`, so the final binary has no required
-      # dependency on the Alpine dynamic musl loader. A handful of system
-      # libraries used by LLVM (libffi, libz, libzstd) are still dynamically
-      # loaded because Alpine does not ship static variants of all of them;
-      # Alpine-based consumers have these installed by default.
-      - name: Verify musl binary
+      - name: Verify release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $z3Root = [System.IO.Path]::GetFullPath($env:Z3_ROOT).TrimEnd('\') + '\'
+          $pinnedZ3Dll = Join-Path $env:Z3_ROOT 'bin\libz3.dll'
+          if (-not (Test-Path -LiteralPath $pinnedZ3Dll -PathType Leaf)) {
+            Write-Host "::error::Expected pinned libz3.dll at $pinnedZ3Dll"
+            exit 1
+          }
+          $firstZ3DllDirectory = $null
+          foreach ($pathEntry in ($env:PATH -split ';')) {
+            $pathDirectory = $pathEntry.Trim().Trim('"')
+            if ([string]::IsNullOrWhiteSpace($pathDirectory)) {
+              continue
+            }
+            if (Test-Path -LiteralPath (Join-Path $pathDirectory 'libz3.dll') -PathType Leaf) {
+              $firstZ3DllDirectory = [System.IO.Path]::GetFullPath($pathDirectory).TrimEnd('\') + '\'
+              break
+            }
+          }
+          if ($null -eq $firstZ3DllDirectory) {
+            Write-Host "::error::No libz3.dll found in PATH"
+            exit 1
+          }
+          if (-not $firstZ3DllDirectory.StartsWith($z3Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "::error::Expected the first PATH libz3.dll under $z3Root, found $firstZ3DllDirectory"
+            exit 1
+          }
+          $bin = "target/${{ matrix.target }}/release/mumei.exe"
+          $output = & $bin verify std/contracts.mm --json
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) {
+            Write-Host "::error::Release smoke verification exited with code $exitCode"
+            exit $exitCode
+          }
+          $report = ($output -join "`n") | ConvertFrom-Json
+          $actual = $report.z3_version
+          Write-Host "Linked Z3 version: $actual"
+          if ($actual -ne "4.14.1.0") {
+            Write-Host "::error::Expected linked Z3 4.14.1.0, found '$actual'"
+            exit 1
+          }
+      # The source build produces a static libz3.a; the CLI is kept under the
+      # workspace only and is not copied into the release package.
+      - name: Verify release binary (musl)
         if: contains(matrix.target, 'musl')
         run: |
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -w /workspace \
             alpine:3.21 sh -c '
-              apk add --no-cache file libffi libzstd zlib >/dev/null
+              set -eu
+              apk add --no-cache file libffi zstd-libs zlib musl-utils python3 >/dev/null
+              export PATH="/workspace/.z3-musl/bin:$PATH"
               bin=target/x86_64-unknown-linux-musl/release/mumei
               file "$bin"
-              ldd "$bin" 2>&1 || true
+              ldd_output="$(ldd "$bin" 2>&1 || true)"
+              if printf "%s\n" "$ldd_output" | grep -qi "libz3"; then
+                echo "::error::Expected a statically linked Z3; ldd found libz3"
+                exit 1
+              fi
+              report="$("$bin" verify std/contracts.mm --json)"
+              actual="$(printf "%s\n" "$report" | python3 -c "import json,sys; print(json.load(sys.stdin).get(\"z3_version\", \"\"))")"
+              echo "Linked Z3 version: ${actual:-missing}"
+              if [ "$actual" != "4.14.1.0" ]; then
+                echo "::error::Expected linked Z3 4.14.1.0, found '${actual:-missing}'"
+                exit 1
+              fi
               "$bin" --version
             '
       # SI-5 Phase 3-C: generate per-module proof certificates so downstream
@@ -516,17 +693,17 @@ jobs:
 
   release:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Skip the GitHub Release upload on workflow_dispatch dry runs so the
     # Windows / musl build jobs can be validated without cutting a tag.
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             artifacts/**/*.tar.gz
@@ -535,7 +712,7 @@ jobs:
 
   redeploy-pages:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     permissions:
@@ -585,7 +762,7 @@ jobs:
   # --- Homebrew Formula auto-update ---
   update-homebrew:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
     steps:
@@ -616,7 +793,7 @@ jobs:
       - name: Checkout mumei (for generate_formula.py)
         if: steps.homebrew-token.outputs.should_update == 'true'
         uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.homebrew-token.outputs.should_update == 'true'
         with:
           path: artifacts

@@ -112,6 +112,7 @@ body: {
 atom rec_bump(n: i64, q: Pt) -> i64
 requires: n >= 0 && q.x == 0;
 ensures: result >= 1;
+decreases: n;
 body: {
     if n == 0 {
         q.x = q.x + 1;

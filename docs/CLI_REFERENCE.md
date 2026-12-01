@@ -28,7 +28,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence accept-list` | 16 | Normalize one declared requirement against a bounded Evidence list envelope — per-record verdicts plus an aggregate; no tool execution or proof acceptance |
 | `mumei evidence check-list` | 3 | Validate a bounded Evidence list envelope's representation — every record individually, not their truth or consistency |
 | `mumei evidence check-consistency` | 3 | Check a bounded Evidence list envelope's cross-record identity-pin agreement, not pin correctness or truth |
-| `mumei evidence check-object-acceptance` | 3 | Validate a native object-route acceptance descriptor and optionally project it into Common Evidence v1 |
+| `mumei evidence check-object-acceptance` | 3 | Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1 |
 | `mumei native-bundle` | 0 | Build/check a restricted native identity bundle (not artifact semantic proof) |
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
@@ -38,6 +38,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle recheck-llvm` | 2 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
 | `mumei native-bundle recheck-source` | 1 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
 | `mumei native-bundle build` | 1 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
+| `mumei native-bundle observe-toolchain` | 1 | Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation |
 | `mumei native-bundle check` | 1 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
 | `mumei native-bundle recheck-artifact` | 1 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
 | `mumei native-bundle recheck-object` | 2 | Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim |
@@ -50,12 +51,15 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-stderr` | 2 | Accept the pinned artifact after the stderr recheck; emits an anonymous acceptance descriptor, not reusable Evidence |
 | `mumei native-bundle recheck-observations` | 2 | Execute the reproduced executable once and compare its exit status, stdout and stderr with every record pin; no runtime/ABI semantics |
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
+| `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
-| `mumei verify` | 38 | Z3 formal verification only (no codegen) |
+| `mumei verify` | 40 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
 | `mumei proof-store prune` | 3 | Remove old and/or invalid proof-store entries |
+| `mumei execution-log` | 0 | Inspect the append-only execution log (hash-chained verify history) |
+| `mumei execution-log verify-chain` | 2 | Recompute the hash chain and detect removal, rollback, or insertion |
 | `mumei check` | 0 | Parse + resolve + monomorphize only (no Z3, fast syntax check) |
 | `mumei erosion` | 2 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
@@ -69,7 +73,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei doc` | 2 | Generate documentation from source comments |
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
-| `mumei verify-cert` | 2 | Verify a proof certificate against current source |
+| `mumei verify-cert` | 3 | Verify a proof certificate against current source |
 | `mumei claims` | 11 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
@@ -538,7 +542,7 @@ Usage: mumei evidence check-consistency [OPTIONS] [INPUT]
 
 ## `mumei evidence check-object-acceptance`
 
-Validate a native object-route acceptance descriptor and optionally project it into Common Evidence v1
+Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1
 
 Usage:
 
@@ -550,7 +554,7 @@ Usage: mumei evidence check-object-acceptance [OPTIONS] [INPUT]
 
 | Name | Required | Description |
 |---|---|---|
-| `INPUT` | No | Regular mumei.native-evidence-acceptance/v1 object-route JSON file (at most 262,144 bytes) |
+| `INPUT` | No | Regular mumei.native-evidence-acceptance/v1 or mumei.native-evidence-acceptance/v2 object-route JSON file (at most 262,144 bytes) |
 
 ### Options
 
@@ -558,7 +562,7 @@ Usage: mumei evidence check-object-acceptance [OPTIONS] [INPUT]
 |---|---|---|---|
 | `--stdin` | false | — | Read one object-route acceptance descriptor from standard input (at most 262,144 bytes) |
 | `--json` | false | — | Emit a static representation diagnostic JSON (not a recheck or acceptance receipt) |
-| `--emit-evidence` | false | — | Project the validated descriptor into a bounded mumei.verification-evidence/v1 record (no recheck or grade promotion) |
+| `--emit-evidence` | false | — | Project the validated descriptor into bounded Common Evidence v1 after the producer-Z3 gate (no recheck or grade promotion) |
 
 ## `mumei native-bundle`
 
@@ -777,6 +781,21 @@ Usage: mumei native-bundle build [OPTIONS] <INPUT>
 |---|---|---|---|
 | `-o, --output <OUTPUT>` | native-bundle | — | New bundle directory; must not exist (project config and proof cache are not loaded) |
 
+## `mumei native-bundle observe-toolchain`
+
+Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
+
+Usage:
+
+```text
+Usage: mumei native-bundle observe-toolchain [OPTIONS]
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--json` | false | — | Emit a mumei.native-toolchain-observation/v1 JSON descriptor |
+
 ## `mumei native-bundle check`
 
 Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact
@@ -869,7 +888,7 @@ Usage: mumei native-bundle recheck-machine-tv [OPTIONS] --expected-build-id <EXP
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
-| `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor on success, not reusable Evidence or a certificate |
+| `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3 |
 
 ## `mumei native-bundle recheck-exit-status`
 
@@ -1060,6 +1079,28 @@ Usage: mumei native-bundle accept-observations [OPTIONS] --expected-build-id <EX
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--json` | false | — | Emit a bounded acceptance descriptor on an accepted outcome, not reusable Evidence or a certificate |
 
+## `mumei native-bundle verify`
+
+Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict
+
+Usage:
+
+```text
+Usage: mumei native-bundle verify [OPTIONS] <MANIFEST>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `MANIFEST` | Yes | mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--json` | false | — | Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text |
+
 ## `mumei build`
 
 Verify + compile to LLVM IR (default)
@@ -1141,6 +1182,13 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | `--detect-spec-drift <DETECT_SPEC_DRIFT>` | — | — | Path to an old proof certificate for spec drift detection |
 | `--cross-spec-verify` | false | — | Enable cross-specification consistency verification across atoms and emit cross_spec.json with agent_artifact_mapping |
 | `--cross-spec-files <CROSS_SPEC_FILES>` | — | — | Additional .mm files to include in cross-specification verification; contract_consistency/global_invariant_conflicts/circular_dependencies map to mumei-agent missing_constraints/divergences/drift_issues |
+
+#### Output
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--enable-execution-log` | false | — | Enable the append-only execution log (default: enabled) |
+| `--disable-execution-log` | false | — | Disable the append-only execution log (default: enabled) |
 
 #### Property-based testing
 
@@ -1231,6 +1279,32 @@ Usage: mumei proof-store prune [OPTIONS]
 | `--dir <DIR>` | — | — | — |
 | `--older-than-days <OLDER_THAN_DAYS>` | — | — | — |
 | `--invalid` | false | — | — |
+
+## `mumei execution-log`
+
+Inspect the append-only execution log (hash-chained verify history)
+
+Usage:
+
+```text
+Usage: mumei execution-log <COMMAND>
+```
+
+## `mumei execution-log verify-chain`
+
+Recompute the hash chain and detect removal, rollback, or insertion
+
+Usage:
+
+```text
+Usage: mumei execution-log verify-chain [OPTIONS]
+```
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--log <LOG>` | — | — | Log file path (default: .mumei/execution-log.jsonl in the current directory) |
+| `--json` | false | — | — |
 
 ## `mumei check`
 
@@ -1478,6 +1552,12 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 |---|---|---|---|
 | `--allow-lean-verified` | false | — | PR 2: Accept mumei-lean-emitted certificates (`z3_check_result == "lean_verified"`) as proven. Off by default — only Z3-discharged (`unsat`) atoms are accepted |
 | `--strict` | false | — | Treat drifted certificates as failures: exit non-zero when an atom is reported `changed` or when the certificate carries no `certificate_hash` to re-derive. Intended for CI gates that distribute certificates alongside sources |
+
+#### Certificate verification
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--require-z3-match` | false | — | Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime |
 
 ## `mumei claims`
 

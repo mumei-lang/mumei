@@ -185,6 +185,7 @@ enum Flags {
     All,
     Float,
     Zero,
+    IncDec,
     Unmodeled,
     ShiftCl,
     ShiftImm(u8),
@@ -196,6 +197,10 @@ impl Flags {
             Self::All => STATUS,
             Self::Float => STATUS | PF,
             Self::Zero => ZF,
+            // inc/dec never update CF in hardware, so the modeled mask
+            // covers exactly the flags they do set: SF/ZF/OF (PF is not
+            // modeled by the production condition decoder).
+            Self::IncDec => SF | ZF | OF,
             Self::Unmodeled => 0,
             Self::ShiftCl if input.gpr[1] & 63 == 0 => STATUS,
             Self::ShiftImm(count) if count & 63 == 0 => STATUS,
@@ -215,6 +220,14 @@ fn flags_bits(flags: &FlagState<'_>, context: &Context) -> Option<(u64, u64)> {
     match flags {
         FlagState::Unknown => Some((0, 0)),
         FlagState::ZeroFlagResult { .. } => Some((ZF, bit(condition("e")?, ZF))),
+        FlagState::IncDecResult { .. } => {
+            let sign = condition("s")?;
+            let overflow = sign != condition("l")?;
+            Some((
+                SF | ZF | OF,
+                bit(condition("e")?, ZF) | bit(sign, SF) | bit(overflow, OF),
+            ))
+        }
         _ => {
             let sign = condition("s")?;
             // The production condition decoder exposes SF and SF xor OF.
@@ -553,8 +566,10 @@ fn integer() {
     form!(suite, &inputs, "reg", Flags::Unmodeled, "mulq %rsi");
     form!(suite, &inputs, "reg", Flags::All, "negq %rax");
     form!(suite, &inputs, "reg", Flags::All, "negl %eax");
-    form!(suite, &inputs, "reg", Flags::Zero, "decq %rax");
-    form!(suite, &inputs, "reg", Flags::Zero, "decl %eax");
+    form!(suite, &inputs, "reg", Flags::IncDec, "decq %rax");
+    form!(suite, &inputs, "reg", Flags::IncDec, "decl %eax");
+    form!(suite, &inputs, "reg", Flags::IncDec, "incq %rax");
+    form!(suite, &inputs, "reg", Flags::IncDec, "incl %eax");
     form!(suite, &inputs, "implicit", Flags::All, "cltd");
     form!(suite, &inputs, "implicit", Flags::All, "cqto");
     form!(
@@ -885,6 +900,1606 @@ fn division() {
         }
     }
     suite.finish();
+}
+
+/// Lift one symbolic single-instruction binary form and return its final
+/// machine state plus the symbolic initial registers, shared by the
+/// independent-semantics proofs below. Panics when the form leaves the
+/// lifter profile — an unsupported form must be excluded, never proved.
+fn lift_symbolic_binary_form<'ctx>(
+    assembly: &str,
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Vec<BV<'ctx>>) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(&[assembly]);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("independent-semantics forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("binary form reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, initial)
+}
+
+/// Z3 proof that two bit-vectors are equal over every input: asserting the
+/// negation of equality must be unsatisfiable.
+fn assert_proved_equal(context: &Context, left: &BV, right: &BV, what: &str) {
+    let solver = Solver::new(context);
+    solver.assert(&left._eq(right).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "{what} differs from the independent reference"
+    );
+}
+
+/// Z3 proof that two booleans are equal over every input.
+fn assert_proved_bool_equal(context: &Context, left: &Bool, right: &Bool, what: &str) {
+    let solver = Solver::new(context);
+    solver.assert(&left._eq(right).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "{what} differs from the independent reference"
+    );
+}
+
+/// Arithmetic flags of a lifted form, or panic — the independent proofs only
+/// run on forms whose flag modeling is arithmetic.
+fn arithmetic_flags<'ctx>(
+    state: &MachineState<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let FlagState::Arithmetic {
+        value,
+        carry,
+        overflow,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("form did not produce arithmetic flags");
+    };
+    assert_eq!(*actual, width, "unexpected arithmetic flag width");
+    (value.clone(), carry.clone(), overflow.clone())
+}
+
+/// Independent reference for the addition family over `width` bits:
+/// wrapped result, carry-out above the modulus, and signed overflow when
+/// same-signed operands produce a differently signed result.
+fn addition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let result = left.bvadd(right);
+    let wide_left = left.zero_ext(width);
+    let wide_right = right.zero_ext(width);
+    let wide_sum = wide_left.bvadd(&wide_right);
+    let carry = wide_sum
+        .extract(width, width)
+        ._eq(&BV::from_u64(context, 1, 1));
+    let one = BV::from_u64(context, 1, 1);
+    let left_sign = left.extract(width - 1, width - 1)._eq(&one);
+    let right_sign = right.extract(width - 1, width - 1)._eq(&one);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&one);
+    let same_sign = left_sign._eq(&right_sign);
+    let result_sign_changed = result_sign._eq(&left_sign).not();
+    let overflow = Bool::and(context, &[&same_sign, &result_sign_changed]);
+    (result, carry, overflow)
+}
+
+/// Independent reference for the subtraction family over `width` bits:
+/// wrapped difference, borrow when the unsigned minuend is below the
+/// subtrahend, and signed overflow when differently signed operands produce
+/// a result whose sign differs from the minuend's.
+fn subtraction_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+) -> (BV<'ctx>, Bool<'ctx>, Bool<'ctx>) {
+    let result = left.bvsub(right);
+    let carry = left.bvult(right);
+    let one = BV::from_u64(context, 1, 1);
+    let left_sign = left.extract(width - 1, width - 1)._eq(&one);
+    let right_sign = right.extract(width - 1, width - 1)._eq(&one);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&one);
+    let signs_differ = left_sign._eq(&right_sign).not();
+    let result_sign_changed = result_sign._eq(&left_sign).not();
+    let overflow = Bool::and(context, &[&signs_differ, &result_sign_changed]);
+    (result, carry, overflow)
+}
+
+/// Independent-semantics proof for `subq %rsi, %rdi` (AT&T order).
+/// Proved scope: the 64-bit destination result, the arithmetic flag value,
+/// CF and OF. Every other state item — AF, PF, memory, control flow,
+/// instruction bytes, other registers and flags, other forms — is excluded.
+#[test]
+fn subq_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("subq %rsi, %rdi", &context);
+    let left = &initial[7]; // rdi
+    let right = &initial[6]; // rsi
+    let (expected, expected_carry, expected_overflow) =
+        subtraction_reference(&context, left, right, 64);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 64);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
+/// Independent-semantics proof for the 32-bit `addl %esi, %edi` form.
+/// Proved scope: the destination result zero-extended into `%rdi`, the
+/// arithmetic flag value over 32 bits, CF and OF. The exclusion discipline
+/// matches the 64-bit forms; 32-bit operand and result bits above bit 31 of
+/// the sources are outside the reference.
+#[test]
+fn addl_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("addl %esi, %edi", &context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let (expected, expected_carry, expected_overflow) =
+        addition_reference(&context, &left, &right, 32);
+    // Writing a 32-bit result zero-extends into the 64-bit destination.
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
+/// Independent-semantics proof for the 32-bit `subl %esi, %edi` form, same
+/// scope and exclusion discipline as `addl`.
+#[test]
+fn subl_register_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_binary_form("subl %esi, %edi", &context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let (expected, expected_carry, expected_overflow) =
+        subtraction_reference(&context, &left, &right, 32);
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(&context, &value, &expected, "flag value");
+    assert_proved_bool_equal(&context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(&context, &overflow, &expected_overflow, "OF");
+}
+
+/// Bitwise operation selector for the independent references — mirror of the
+/// lifter's operand combination, written separately.
+#[derive(Clone, Copy)]
+enum BitwiseReference {
+    And,
+    Or,
+    Xor,
+}
+
+/// Independent reference for the logical family: the bitwise combination of
+/// the operands. x86 clears CF/OF for these forms; the lifter does not model
+/// flag clearing, so those bits stay excluded rather than proved.
+fn bitwise_reference<'ctx>(
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    operation: BitwiseReference,
+) -> BV<'ctx> {
+    match operation {
+        BitwiseReference::And => left.bvand(right),
+        BitwiseReference::Or => left.bvor(right),
+        BitwiseReference::Xor => left.bvxor(right),
+    }
+}
+
+/// Prove one 64-bit logical register/register form: destination result and
+/// the result-valued flag state. CF/OF clearing is unmodeled in the lifter
+/// and therefore excluded, matching the pilot's exclusion discipline.
+fn prove_logical_form64(assembly: &str, operation: BitwiseReference, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = &initial[7]; // rdi
+    let right = &initial[6]; // rsi
+    let expected = bitwise_reference(left, right, operation);
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected,
+        "destination result",
+    );
+    let FlagState::Result { value, width } = &state.flags else {
+        panic!("logical form did not produce result flags");
+    };
+    assert_eq!(*width, 64, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Prove one 32-bit logical register/register form: the destination is the
+/// zero-extended 32-bit result, the flag value is the 32-bit result.
+fn prove_logical_form32(assembly: &str, operation: BitwiseReference, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(31, 0);
+    let right = initial[6].extract(31, 0);
+    let expected = bitwise_reference(&left, &right, operation);
+    let expected_register = expected.zero_ext(32);
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::Result { value, width } = &state.flags else {
+        panic!("logical form did not produce result flags");
+    };
+    assert_eq!(*width, 32, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Independent reference for the inc/dec family over `width` bits: the
+/// wrapped step-by-one, plus overflow exactly when the input sits at the
+/// signed boundary the step crosses — sign bit clear and result sign bit
+/// set for inc, sign bit set and result sign bit clear for dec.
+fn inc_dec_reference<'ctx>(
+    context: &'ctx Context,
+    input: &BV<'ctx>,
+    width: u32,
+    decrement: bool,
+) -> (BV<'ctx>, Bool<'ctx>) {
+    let one = BV::from_u64(context, 1, width);
+    let result = if decrement {
+        input.bvsub(&one)
+    } else {
+        input.bvadd(&one)
+    };
+    let sign_bit = BV::from_u64(context, 1, 1);
+    let input_sign = input.extract(width - 1, width - 1)._eq(&sign_bit);
+    let result_sign = result.extract(width - 1, width - 1)._eq(&sign_bit);
+    let overflow = if decrement {
+        Bool::and(context, &[&input_sign, &result_sign.not()])
+    } else {
+        Bool::and(context, &[&input_sign.not(), &result_sign])
+    };
+    (result, overflow)
+}
+
+/// Prove one inc/dec form: destination result, result-valued flag state and
+/// OF. CF is unaffected by inc/dec in hardware and stays unmodeled — and
+/// therefore excluded — matching the lifter's honest scope comment.
+fn prove_inc_dec_form(assembly: &str, width: u32, decrement: bool, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let input = if width == 64 {
+        initial[7].clone()
+    } else {
+        initial[7].extract(width - 1, 0)
+    };
+    let (expected, expected_overflow) = inc_dec_reference(context, &input, width, decrement);
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::IncDecResult {
+        value,
+        overflow,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("inc/dec form did not produce inc/dec flags");
+    };
+    assert_eq!(*actual, width, "unexpected inc/dec flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+    assert_proved_bool_equal(context, overflow, &expected_overflow, "OF");
+}
+
+macro_rules! logical_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $op:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the logical register form;
+            /// scope and exclusion discipline match the add/sub proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                if $width == 64 {
+                    prove_logical_form64($assembly, $op, &context);
+                } else {
+                    prove_logical_form32($assembly, $op, &context);
+                }
+            }
+        )*
+    };
+}
+
+logical_form_tests!(
+    (
+        andq_register_form_matches_independent_reference_semantics,
+        "andq %rsi, %rdi",
+        64,
+        BitwiseReference::And
+    ),
+    (
+        orq_register_form_matches_independent_reference_semantics,
+        "orq %rsi, %rdi",
+        64,
+        BitwiseReference::Or
+    ),
+    (
+        xorq_register_form_matches_independent_reference_semantics,
+        "xorq %rsi, %rdi",
+        64,
+        BitwiseReference::Xor
+    ),
+    (
+        andl_register_form_matches_independent_reference_semantics,
+        "andl %esi, %edi",
+        32,
+        BitwiseReference::And
+    ),
+    (
+        orl_register_form_matches_independent_reference_semantics,
+        "orl %esi, %edi",
+        32,
+        BitwiseReference::Or
+    ),
+    (
+        xorl_register_form_matches_independent_reference_semantics,
+        "xorl %esi, %edi",
+        32,
+        BitwiseReference::Xor
+    ),
+);
+
+macro_rules! inc_dec_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $dec:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the inc/dec form; scope and
+            /// exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_inc_dec_form($assembly, $width, $dec, &context);
+            }
+        )*
+    };
+}
+
+inc_dec_form_tests!(
+    (
+        incq_register_form_matches_independent_reference_semantics,
+        "incq %rdi",
+        64,
+        false
+    ),
+    (
+        decq_register_form_matches_independent_reference_semantics,
+        "decq %rdi",
+        64,
+        true
+    ),
+    (
+        incl_register_form_matches_independent_reference_semantics,
+        "incl %edi",
+        32,
+        false
+    ),
+    (
+        decl_register_form_matches_independent_reference_semantics,
+        "decl %edi",
+        32,
+        true
+    ),
+);
+
+/// Prove one cmp form: cmp subtracts and discards, so the lifter keeps the
+/// operands lazily in `FlagState::Compare`. The independent reference proves
+/// (a) the captured operands are exactly the destination/source register
+/// values at the instruction width — operand order matters — and (b) no
+/// register is written. CF/OF/SF/ZF are not materialized in this flag model
+/// and stay excluded.
+fn prove_cmp_form(assembly: &str, width: u32, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let FlagState::Compare {
+        left,
+        right,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("cmp form did not produce compare flags");
+    };
+    assert_eq!(*actual, width, "unexpected cmp flag width");
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = initial[6].extract(width - 1, 0);
+    assert_proved_equal(context, left, &reference_left, "cmp left operand");
+    assert_proved_equal(context, right, &reference_right, "cmp right operand");
+    for index in [7usize, 6usize] {
+        assert_proved_equal(
+            context,
+            &state.registers[index],
+            &initial[index],
+            "cmp must not write registers",
+        );
+    }
+}
+
+/// Prove one test form: the flag value is the bitwise AND of the operands —
+/// proved against an independently written conjunction — and no register is
+/// written. As with the logical forms, CF/OF clearing is unmodeled and
+/// excluded.
+fn prove_test_form(assembly: &str, width: u32, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = initial[6].extract(width - 1, 0);
+    let expected = reference_left.bvand(&reference_right);
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("test form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected test flag width");
+    assert_proved_equal(context, value, &expected, "test flag value");
+    for index in [7usize, 6usize] {
+        assert_proved_equal(
+            context,
+            &state.registers[index],
+            &initial[index],
+            "test must not write registers",
+        );
+    }
+}
+
+macro_rules! flag_only_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the flag-only form; scope and
+            /// exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                if $cmp {
+                    prove_cmp_form($assembly, $width, &context);
+                } else {
+                    prove_test_form($assembly, $width, &context);
+                }
+            }
+        )*
+    };
+}
+
+flag_only_form_tests!(
+    (
+        cmpq_register_form_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        64,
+        true
+    ),
+    (
+        cmpl_register_form_matches_independent_reference_semantics,
+        "cmpl %esi, %edi",
+        32,
+        true
+    ),
+    (
+        testq_register_form_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        64,
+        false
+    ),
+    (
+        testl_register_form_matches_independent_reference_semantics,
+        "testl %esi, %edi",
+        32,
+        false
+    ),
+);
+
+/// Independent x86-spec condition reference for a `cmp` of width `width`:
+/// computes ZF/SF/OF/CF from the operands exactly as the architecture
+/// specifies — the difference's sign bit, the subtraction overflow and the
+/// unsigned borrow — then derives the condition from those flags. The
+/// lifter instead shortcuts `l`/`g` directly to `bvslt`/`bvult` families, so
+/// agreement is a genuine two's-complement theorem, not a tautology.
+fn cmp_condition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Bool<'ctx> {
+    let difference = left.bvsub(right);
+    let one = BV::from_u64(context, 1, 1);
+    let sign_of = |value: &BV<'ctx>| value.extract(width - 1, width - 1)._eq(&one);
+    let zero = left._eq(right);
+    let sign = sign_of(&difference);
+    let overflow = Bool::and(
+        context,
+        &[
+            &sign_of(left)._eq(&sign_of(right)).not(),
+            &sign_of(&difference)._eq(&sign_of(left)).not(),
+        ],
+    );
+    let carry = left.bvult(right);
+    let signed_less = sign._eq(&overflow).not();
+    match suffix {
+        "e" => zero,
+        "ne" => zero.not(),
+        "s" => sign,
+        "ns" => sign.not(),
+        "l" => signed_less,
+        "ge" => signed_less.not(),
+        "le" => Bool::or(context, &[&signed_less, &zero]),
+        "g" => Bool::and(context, &[&signed_less.not(), &zero.not()]),
+        "b" => carry.clone(),
+        "ae" => carry.not(),
+        "be" => Bool::or(context, &[&carry, &zero]),
+        "a" => Bool::and(context, &[&carry.not(), &zero.not()]),
+        other => panic!("unsupported condition suffix in reference: {other}"),
+    }
+}
+
+/// Independent x86-spec condition reference for a `test` of width `width`:
+/// the value is the bitwise AND, CF/OF are architecturally cleared, so only
+/// the zero/sign conditions are meaningful here.
+fn test_condition_reference<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Bool<'ctx> {
+    let value = left.bvand(right);
+    let zero = value._eq(&BV::from_u64(context, 0, width));
+    let sign = value
+        .extract(width - 1, width - 1)
+        ._eq(&BV::from_u64(context, 1, 1));
+    match suffix {
+        "e" => zero,
+        "ne" => zero.not(),
+        "s" => sign,
+        "ns" => sign.not(),
+        other => panic!("unsupported condition suffix in reference: {other}"),
+    }
+}
+
+/// Prove one cmp/test → setcc chain end to end: the byte written into `%al`
+/// is exactly the independent reference condition (upper bits of `%rax`
+/// preserved), quantified over all inputs. `assembly_pair` is the two
+/// instructions, e.g. `["cmpq %rsi, %rdi", "setl %al"]`.
+fn prove_setcc_chain(assembly_pair: [&str; 2], width: u32, is_cmp: bool, context: &Context) {
+    let suffix = assembly_pair[1]
+        .strip_prefix("set")
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("setcc mnemonic");
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(&assembly_pair);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("setcc chain forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("setcc chain reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    let left = initial[7].extract(width - 1, 0);
+    let right = initial[6].extract(width - 1, 0);
+    let condition = if is_cmp {
+        cmp_condition_reference(context, &left, &right, width, suffix)
+    } else {
+        test_condition_reference(context, &left, &right, width, suffix)
+    };
+    // `%al` is a byte write: upper 56 bits of `%rax` are preserved.
+    let byte = condition.ite(&BV::from_u64(context, 1, 8), &BV::from_u64(context, 0, 8));
+    let expected = initial[0].extract(63, 8).concat(&byte);
+    assert_proved_equal(context, &state.registers[0], &expected, "setcc byte write");
+}
+
+macro_rules! setcc_chain_tests {
+    ($(($name:ident, $pair:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the flag-consumption chain;
+            /// scope and exclusion discipline match the producer proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_setcc_chain($pair, $width, $cmp, &context);
+            }
+        )*
+    };
+}
+
+setcc_chain_tests!(
+    (
+        cmpq_sete_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "sete %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setne_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setne %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_sets_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "sets %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setns_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setns %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setl_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setl %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setge_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setge %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setle_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setle %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setg_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setg %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setb_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setb %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setae_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setae %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_setbe_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "setbe %al"],
+        64,
+        true
+    ),
+    (
+        cmpq_seta_chain_matches_independent_reference_semantics,
+        ["cmpq %rsi, %rdi", "seta %al"],
+        64,
+        true
+    ),
+    (
+        cmpl_setl_chain_matches_independent_reference_semantics,
+        ["cmpl %esi, %edi", "setl %al"],
+        32,
+        true
+    ),
+    (
+        cmpl_setle_chain_matches_independent_reference_semantics,
+        ["cmpl %esi, %edi", "setle %al"],
+        32,
+        true
+    ),
+    (
+        testq_sete_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "sete %al"],
+        64,
+        false
+    ),
+    (
+        testq_setne_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "setne %al"],
+        64,
+        false
+    ),
+    (
+        testq_sets_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "sets %al"],
+        64,
+        false
+    ),
+    (
+        testq_setns_chain_matches_independent_reference_semantics,
+        ["testq %rsi, %rdi", "setns %al"],
+        64,
+        false
+    ),
+    (
+        testl_sete_chain_matches_independent_reference_semantics,
+        ["testl %esi, %edi", "sete %al"],
+        32,
+        false
+    ),
+);
+
+/// Prove one arithmetic immediate form: same structure as the register
+/// forms, with the right operand a constant written independently into the
+/// reference. Small-magnitude immediates only — the imm32 sign-extension
+/// boundary of the encoding is an explicit exclusion documented in
+/// `MACHINE_TV_INDEPENDENT_SEMANTICS.md`.
+fn prove_immediate_arithmetic_form(
+    assembly: &str,
+    width: u32,
+    is_subtraction: bool,
+    immediate: u64,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(width - 1, 0);
+    let right = BV::from_u64(context, immediate, width);
+    let (expected, expected_carry, expected_overflow) = if is_subtraction {
+        subtraction_reference(context, &left, &right, width)
+    } else {
+        addition_reference(context, &left, &right, width)
+    };
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let (value, carry, overflow) = arithmetic_flags(&state, width);
+    assert_proved_equal(context, &value, &expected, "flag value");
+    assert_proved_bool_equal(context, &carry, &expected_carry, "CF");
+    assert_proved_bool_equal(context, &overflow, &expected_overflow, "OF");
+}
+
+/// Prove one logical immediate form against the independent bitwise
+/// reference with a constant right operand.
+fn prove_immediate_logical_form(
+    assembly: &str,
+    width: u32,
+    operation: BitwiseReference,
+    immediate: u64,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let left = initial[7].extract(width - 1, 0);
+    let right = BV::from_u64(context, immediate, width);
+    let expected = bitwise_reference(&left, &right, operation);
+    let expected_register = if width == 64 {
+        expected.clone()
+    } else {
+        expected.zero_ext(64 - width)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &expected_register,
+        "destination result",
+    );
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("logical immediate form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected logical flag width");
+    assert_proved_equal(context, value, &expected, "flag value");
+}
+
+/// Prove one cmp immediate form: operand capture with a constant source,
+/// no register writes.
+fn prove_immediate_cmp_form(assembly: &str, width: u32, immediate: u64, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let FlagState::Compare {
+        left,
+        right,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("cmp immediate form did not produce compare flags");
+    };
+    assert_eq!(*actual, width, "unexpected cmp flag width");
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = BV::from_u64(context, immediate, width);
+    assert_proved_equal(context, left, &reference_left, "cmp left operand");
+    assert_proved_equal(context, right, &reference_right, "cmp right operand");
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &initial[7],
+        "cmp must not write registers",
+    );
+}
+
+/// Prove one test immediate form: flag value is the bitwise AND with a
+/// constant source, no register writes.
+fn prove_immediate_test_form(assembly: &str, width: u32, immediate: u64, context: &Context) {
+    let (state, initial) = lift_symbolic_binary_form(assembly, context);
+    let reference_left = initial[7].extract(width - 1, 0);
+    let reference_right = BV::from_u64(context, immediate, width);
+    let expected = reference_left.bvand(&reference_right);
+    let FlagState::Result {
+        value,
+        width: actual,
+    } = &state.flags
+    else {
+        panic!("test immediate form did not produce result flags");
+    };
+    assert_eq!(*actual, width, "unexpected test flag width");
+    assert_proved_equal(context, value, &expected, "test flag value");
+    assert_proved_equal(
+        context,
+        &state.registers[7],
+        &initial[7],
+        "test must not write registers",
+    );
+}
+
+macro_rules! immediate_form_tests {
+    ($(($name:ident, $assembly:expr, $width:expr, $kind:tt, $imm:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the immediate form; scope and
+            /// exclusion discipline match the register-form proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                immediate_form_tests!(@prove $kind, $assembly, $width, $imm, &context);
+            }
+        )*
+    };
+    (@prove add, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_arithmetic_form($assembly, $width, false, $imm, $context)
+    };
+    (@prove sub, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_arithmetic_form($assembly, $width, true, $imm, $context)
+    };
+    (@prove and, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::And, $imm, $context)
+    };
+    (@prove or, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::Or, $imm, $context)
+    };
+    (@prove xor, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_logical_form($assembly, $width, BitwiseReference::Xor, $imm, $context)
+    };
+    (@prove cmp, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_cmp_form($assembly, $width, $imm, $context)
+    };
+    (@prove test, $assembly:expr, $width:expr, $imm:expr, $context:expr) => {
+        prove_immediate_test_form($assembly, $width, $imm, $context)
+    };
+}
+
+immediate_form_tests!(
+    (
+        addq_imm5_form_matches_independent_reference_semantics,
+        "addq $5, %rdi",
+        64,
+        add,
+        5
+    ),
+    (
+        addq_imm_neg1_form_matches_independent_reference_semantics,
+        "addq $-1, %rdi",
+        64,
+        add,
+        u64::MAX
+    ),
+    (
+        addq_imm_large_positive_form_matches_independent_reference_semantics,
+        "addq $0x7fffffff, %rdi",
+        64,
+        add,
+        0x7fffffff
+    ),
+    (
+        subq_imm5_form_matches_independent_reference_semantics,
+        "subq $5, %rdi",
+        64,
+        sub,
+        5
+    ),
+    (
+        subq_imm_neg1_form_matches_independent_reference_semantics,
+        "subq $-1, %rdi",
+        64,
+        sub,
+        u64::MAX
+    ),
+    (
+        addl_imm5_form_matches_independent_reference_semantics,
+        "addl $5, %edi",
+        32,
+        add,
+        5
+    ),
+    (
+        subl_imm_neg1_form_matches_independent_reference_semantics,
+        "subl $-1, %edi",
+        32,
+        sub,
+        0xffffffff
+    ),
+    (
+        andq_imm_mask_form_matches_independent_reference_semantics,
+        "andq $0xff, %rdi",
+        64,
+        and,
+        0xff
+    ),
+    (
+        orq_imm_neg1_form_matches_independent_reference_semantics,
+        "orq $-1, %rdi",
+        64,
+        or,
+        u64::MAX
+    ),
+    (
+        xorl_imm_mask_form_matches_independent_reference_semantics,
+        "xorl $0xff, %edi",
+        32,
+        xor,
+        0xff
+    ),
+    (
+        cmpq_imm5_form_matches_independent_reference_semantics,
+        "cmpq $5, %rdi",
+        64,
+        cmp,
+        5
+    ),
+    (
+        cmpl_imm_neg1_form_matches_independent_reference_semantics,
+        "cmpl $-1, %edi",
+        32,
+        cmp,
+        0xffffffff
+    ),
+    (
+        testq_imm_mask_form_matches_independent_reference_semantics,
+        "testq $0xff, %rdi",
+        64,
+        test,
+        0xff
+    ),
+    (
+        testl_imm_neg1_form_matches_independent_reference_semantics,
+        "testl $-1, %edi",
+        32,
+        test,
+        0xffffffff
+    ),
+    // Regression pin for the imm32 sign-extension fix (mumei#1532): the
+    // textual operand `$0x80000000` encodes as imm32 0x80000000, which the
+    // CPU sign-extends — the reference constant is the sign-extended value.
+    (
+        addq_imm32_sign_extension_boundary_matches_independent_reference_semantics,
+        "addq $0x80000000, %rdi",
+        64,
+        add,
+        0xffffffff80000000
+    ),
+    (
+        cmpq_imm32_sign_extension_boundary_matches_independent_reference_semantics,
+        "cmpq $0x80000000, %rdi",
+        64,
+        cmp,
+        0xffffffff80000000
+    ),
+);
+
+/// Lift a multi-instruction symbolic sequence and return the final state
+/// plus symbolic initial registers — shared by the memory-form proofs.
+fn lift_symbolic_sequence<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Vec<BV<'ctx>>) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("memory forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("sequence reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, initial)
+}
+
+/// Prove one store→load roundtrip: the independent reference is the
+/// architectural roundtrip axiom — a load of the address just stored yields
+/// the stored value — written without any of the lifter's array machinery.
+/// `expected` selects which initial register the loaded value must equal
+/// (7 = rdi, 6 = rsi); for 32-bit forms the reference is the zero-extended
+/// low half, matching the `movl` write semantics.
+fn prove_memory_roundtrip(
+    assembly: &[&str],
+    expected_source: usize,
+    width: u32,
+    context: &Context,
+) {
+    let (state, initial) = lift_symbolic_sequence(assembly, context);
+    let reference = if width == 64 {
+        initial[expected_source].clone()
+    } else {
+        initial[expected_source].extract(31, 0).zero_ext(32)
+    };
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &reference,
+        "store→load roundtrip value",
+    );
+}
+
+macro_rules! memory_roundtrip_tests {
+    ($(($name:ident, $assembly:expr, $src:expr, $width:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the memory roundtrip form;
+            /// scope and exclusion discipline match the arithmetic proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_memory_roundtrip(&$assembly, $src, $width, &context);
+            }
+        )*
+    };
+}
+
+memory_roundtrip_tests!(
+    (
+        movq_store_load_roundtrip_matches_independent_reference_semantics,
+        ["movq %rdi, -8(%rsp)", "movq -8(%rsp), %rax"],
+        7,
+        64
+    ),
+    (
+        movq_store_load_deeper_slot_matches_independent_reference_semantics,
+        ["movq %rsi, -16(%rsp)", "movq -16(%rsp), %rax"],
+        6,
+        64
+    ),
+    (
+        movq_distinct_slots_do_not_alias_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq %rsi, -16(%rsp)",
+            "movq -8(%rsp), %rax"
+        ],
+        7,
+        64
+    ),
+    (
+        movq_last_write_wins_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq %rsi, -8(%rsp)",
+            "movq -8(%rsp), %rax"
+        ],
+        6,
+        64
+    ),
+);
+
+/// Prove load-load coherence for one unwritten slot: two loads of the same
+/// address yield the same value — the independent reference is the memory
+/// coherence axiom (a memory cell has one value at a time), not any lifter
+/// array detail. The loaded value itself is unconstrained (fresh frame
+/// contents) and correctly remains so.
+fn prove_load_load_coherence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "two loads of one address must agree",
+    );
+}
+
+/// Prove a store→load chain: rdi stored to one slot, reloaded, stored to a
+/// second slot and loaded again — the final value is rdi. The independent
+/// reference is value preservation through memory copies.
+fn prove_store_load_chain(assembly: &[&str], context: &Context) {
+    let (state, initial) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[2],
+        &initial[7],
+        "store→load chain preserves the value",
+    );
+}
+
+macro_rules! memory_semantics_tests {
+    ($(($name:ident, $assembly:expr, $kind:tt)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the memory form; scope and
+            /// exclusion discipline match the roundtrip proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                memory_semantics_tests!(@prove $kind, $assembly, &context);
+            }
+        )*
+    };
+    (@prove coherence, $assembly:expr, $context:expr) => {
+        prove_load_load_coherence(&$assembly, $context)
+    };
+    (@prove chain, $assembly:expr, $context:expr) => {
+        prove_store_load_chain(&$assembly, $context)
+    };
+    (@prove roundtrip64, $assembly:expr, $context:expr) => {
+        prove_memory_roundtrip(&$assembly, 7, 64, $context)
+    };
+}
+
+memory_semantics_tests!(
+    (
+        movq_offset24_roundtrip_matches_independent_reference_semantics,
+        ["movq %rdi, -24(%rsp)", "movq -24(%rsp), %rax"],
+        roundtrip64
+    ),
+    (
+        movq_load_load_coherence_matches_independent_reference_semantics,
+        ["movq -16(%rsp), %rax", "movq -16(%rsp), %rdx"],
+        coherence
+    ),
+    (
+        movq_store_load_chain_matches_independent_reference_semantics,
+        [
+            "movq %rdi, -8(%rsp)",
+            "movq -8(%rsp), %rax",
+            "movq %rax, -16(%rsp)",
+            "movq -16(%rsp), %rdx"
+        ],
+        chain
+    ),
+);
+
+/// Prove one cmp/test → jcc two-path chain end to end: the branch splits
+/// into a taken and a not-taken path with distinguishable return values, and
+/// each path's condition must be logically equivalent to the independent
+/// architectural reference condition (taken) or its negation (not-taken).
+/// This closes the chain through control flow — `condition_for_flags` is
+/// the same formulation the setcc proofs validated, here exercised via the
+/// branch-splitting machinery itself.
+fn prove_jcc_two_path_form(
+    producer: &str,
+    suffix: &str,
+    width: u32,
+    is_cmp: bool,
+    context: &Context,
+) {
+    let suite = Suite::new(context, ReturnClass::I64);
+    let branch = format!("j{suffix} 2");
+    let owned: Vec<&str> = vec![
+        producer,
+        branch.as_str(),
+        "movq $0, %rax",
+        "jmp 1",
+        "movq $1, %rax",
+    ];
+    let instructions = instructions(&owned);
+    // The reference must range over the SAME symbolic constants the lifter
+    // seeds, so the probe is constructed manually with our own inputs. `end`
+    // is set beyond the sequence so the probe never records a final state —
+    // with two paths both reaching retq, the probe's single-final-state
+    // assertion would otherwise fire. Index-1 observation happens before the
+    // split, exactly once.
+    let inputs: Vec<BV> = (0..16)
+        .map(|index| BV::fresh_const(context, &format!("jcc_chain_input_{index}"), 64))
+        .collect();
+    let mut probe = Probe {
+        input: Snapshot::default(),
+        symbolic_registers: Some(inputs.clone()),
+        end: usize::MAX,
+        local_at: None,
+        flags_before: None,
+        final_state: None,
+        local: None,
+    };
+    let lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &suite.model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("jcc chain forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 2, "jcc chain must split into two paths");
+    let left = inputs[7].extract(width - 1, 0);
+    let right = inputs[6].extract(width - 1, 0);
+    let reference = if is_cmp {
+        cmp_condition_reference(context, &left, &right, width, suffix)
+    } else {
+        test_condition_reference(context, &left, &right, width, suffix)
+    };
+    for path in &lifted.paths {
+        assert_eq!(
+            path.path_conditions.len(),
+            1,
+            "one branch condition per path"
+        );
+        let condition = &path.path_conditions[0];
+        let return_value = &path.return_values[0];
+        match return_value.as_u64() {
+            Some(1) => assert_proved_bool_equal(
+                context,
+                condition,
+                &reference,
+                "taken path condition must be the reference condition",
+            ),
+            Some(0) => assert_proved_bool_equal(
+                context,
+                condition,
+                &reference.not(),
+                "not-taken path condition must be the negated reference",
+            ),
+            other => panic!("unexpected chain return value: {other:?}"),
+        }
+    }
+}
+
+macro_rules! jcc_chain_tests {
+    ($(($name:ident, $producer:expr, $suffix:expr, $width:expr, $cmp:expr)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the jcc two-path chain; scope
+            /// and exclusion discipline match the setcc chain proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                prove_jcc_two_path_form($producer, $suffix, $width, $cmp, &context);
+            }
+        )*
+    };
+}
+
+jcc_chain_tests!(
+    (
+        cmpq_jl_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "l",
+        64,
+        true
+    ),
+    (
+        cmpq_jle_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "le",
+        64,
+        true
+    ),
+    (
+        cmpq_jg_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "g",
+        64,
+        true
+    ),
+    (
+        cmpq_jge_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "ge",
+        64,
+        true
+    ),
+    (
+        cmpq_je_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "e",
+        64,
+        true
+    ),
+    (
+        cmpq_jne_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "ne",
+        64,
+        true
+    ),
+    (
+        cmpq_jb_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "b",
+        64,
+        true
+    ),
+    (
+        cmpq_ja_chain_matches_independent_reference_semantics,
+        "cmpq %rsi, %rdi",
+        "a",
+        64,
+        true
+    ),
+    (
+        cmpl_jl_chain_matches_independent_reference_semantics,
+        "cmpl %esi, %edi",
+        "l",
+        32,
+        true
+    ),
+    (
+        testq_je_chain_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        "e",
+        64,
+        false
+    ),
+    (
+        testq_jne_chain_matches_independent_reference_semantics,
+        "testq %rsi, %rdi",
+        "ne",
+        64,
+        false
+    ),
+);
+
+/// Prove one input-memory coherence form: two loads of the same pointer
+/// address agree — the memory coherence axiom over read-only input memory.
+fn prove_input_memory_coherence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "two loads of one input-memory address must agree",
+    );
+}
+
+/// Prove distinct-offset non-interference: loading `8(%rdi)` does not
+/// constrain what `(%rdi)` reads — the two cells are independent free
+/// memory contents. The proof obligation is the negative one: asserting
+/// the two loads are FORCED equal must be satisfiable-false, i.e. there
+/// exist inputs where they differ (memory independence), formalized as the
+/// equality of the loads NOT being a theorem. Plus each load is coherent
+/// with itself through a repeated load.
+fn prove_input_memory_independence(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    // Positive: repeated load of the same address agrees (coherence).
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[3],
+        "repeated load of one input-memory address must agree",
+    );
+    // Independence: the equality of the two distinct cells must NOT be a
+    // theorem — if it were, the cells would be aliased.
+    let solver = Solver::new(context);
+    solver.assert(&state.registers[0]._eq(&state.registers[2]).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "distinct input-memory cells must be independent, but they are aliased"
+    );
+}
+
+/// Prove the address wraparound semantics: `(%rdi)` and `8(%rdi)` coincide
+/// exactly when base + 8 wraps to base, which never happens for
+/// displacement 8 — instead prove the positive direction: a load at
+/// `(%rdi)` and at `-8+8` arithmetic agree when the same effective address
+/// is formed. Simpler honest form: loading `(%rdi)` after forming the same
+/// address as `0(%rdi)` — identity of displacement zero.
+fn prove_input_memory_zero_displacement(assembly: &[&str], context: &Context) {
+    let (state, _) = lift_symbolic_sequence(assembly, context);
+    assert_proved_equal(
+        context,
+        &state.registers[0],
+        &state.registers[2],
+        "zero-displacement and explicit-zero loads must agree",
+    );
+}
+
+macro_rules! input_memory_tests {
+    ($(($name:ident, $assembly:expr, $kind:tt)),* $(,)?) => {
+        $(
+            /// Independent-semantics proof for the input-memory form; scope
+            /// and exclusion discipline match the frame-memory proofs.
+            #[test]
+            fn $name() {
+                let context = Context::new(&Config::new());
+                input_memory_tests!(@prove $kind, $assembly, &context);
+            }
+        )*
+    };
+    (@prove coherence, $assembly:expr, $context:expr) => {
+        prove_input_memory_coherence(&$assembly, $context)
+    };
+    (@prove independence, $assembly:expr, $context:expr) => {
+        prove_input_memory_independence(&$assembly, $context)
+    };
+    (@prove zerodisp, $assembly:expr, $context:expr) => {
+        prove_input_memory_zero_displacement(&$assembly, $context)
+    };
+}
+
+input_memory_tests!(
+    (
+        input_memory_load_coherence_matches_independent_reference_semantics,
+        ["movq 8(%rdi), %rax", "movq 8(%rdi), %rdx"],
+        coherence
+    ),
+    (
+        input_memory_distinct_offsets_independent_matches_independent_reference_semantics,
+        [
+            "movq (%rdi), %rax",
+            "movq 8(%rdi), %rdx",
+            "movq (%rdi), %rbx"
+        ],
+        independence
+    ),
+    (
+        input_memory_zero_displacement_matches_independent_reference_semantics,
+        ["movq (%rdi), %rax", "movq 0(%rdi), %rdx"],
+        zerodisp
+    ),
+);
+
+/// Build the array-parameter fixture model: `parts` is the first parameter,
+/// so SysV places the length in `rdi` and the data pointer in `rsi`; `n`
+/// follows in `rdx`.
+fn array_fixture_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
+    encode_pure_i64_module(
+        "atom fixture(parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: { 0 };",
+        context,
+        true,
+        RefinedAdmission::CompositeV26,
+    )
+    .unwrap()
+    .pop()
+    .unwrap()
+}
+
+fn lift_symbolic_array_sequence<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (MachineState<'ctx>, Array<'ctx>) {
+    let model = array_fixture_model(context);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let mut lifted = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    )
+    .expect("constant-index array forms stay inside the lifter profile");
+    assert_eq!(lifted.paths.len(), 1);
+    let path = lifted.paths.pop().unwrap();
+    assert!(path.path_conditions.is_empty());
+    let state = probe.final_state.expect("sequence reaches retq");
+    let (_, store) = model.array_params[0].as_ref().expect("array fixture");
+    (state, store.clone())
+}
+
+/// The byte-scaling proof the array-parameter binding depends on: a machine
+/// load at byte displacement `8k` off the array pointer register reads
+/// element `k` of the array store — the same term the IR encoding selects —
+/// written here against an independent element-indexed reference with no
+/// lifter machinery. If the scaling were wrong (a missing or doubled
+/// division by 8) these equalities would not be theorems.
+#[test]
+fn array_parameter_load_scaling_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store) = lift_symbolic_array_sequence(
+        [
+            "movq (%rsi), %rax",
+            "movq 8(%rsi), %rdx",
+            "movq 16(%rsi), %rbx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    for (register, index) in [(0usize, 0i64), (2, 1), (3, 2)] {
+        let cell = store
+            .select(&BV::from_i64(&context, index, 64))
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        assert_proved_equal(
+            &context,
+            &state.registers[register],
+            &cell,
+            "byte displacement 8k off the array pointer must read element k",
+        );
+    }
+    let solver = Solver::new(&context);
+    let one = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .unwrap();
+    let two = store
+        .select(&BV::from_i64(&context, 2, 64))
+        .as_bv()
+        .unwrap();
+    solver.assert(&one._eq(&two).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "array elements must be independent cells"
+    );
+}
+
+/// Reads through a register that does not hold the array pointer must not
+/// observe array contents: they fall back to the disconnected input-memory
+/// array, so a dependency can only degrade the comparison to `Different` —
+/// the safe direction. Prove the disconnect by showing the fallback value
+/// is independent of the array cell at the same byte displacement.
+#[test]
+fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store) = lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
+    let cell = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "reads through non-pointer bases must be independent of array contents"
+    );
 }
 
 /// Formal pilot for one instruction against a separately written reference

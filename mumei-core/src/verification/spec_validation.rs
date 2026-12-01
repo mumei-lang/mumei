@@ -42,6 +42,14 @@ fn default_is_satisfiable() -> bool {
     true
 }
 
+fn new_spec_solver<'ctx>(ctx: &'ctx Context, nlsat_first: bool) -> Solver<'ctx> {
+    let solver = Solver::new(ctx);
+    if nlsat_first {
+        super::executor::configure_nlsat_first_params(ctx, &solver);
+    }
+    solver
+}
+
 impl SpecValidationResult {
     pub fn from_contradiction(atom: &Atom, contradiction: &SpecContradiction) -> Self {
         let trace_id = effective_trace_id(atom);
@@ -114,6 +122,100 @@ pub fn linked_z3_version() -> (u32, u32, u32, u32) {
     (major, minor, build, revision)
 }
 
+pub fn linked_z3_version_string() -> String {
+    let (major, minor, build, revision) = linked_z3_version();
+    format!("{major}.{minor}.{build}.{revision}")
+}
+
+pub const MACHINE_TV_TESTED_Z3: &[(u32, u32)] = &[(4, 14)];
+
+pub fn z3_version_is_tested_for_machine_tv(version: (u32, u32, u32)) -> bool {
+    MACHINE_TV_TESTED_Z3.contains(&(version.0, version.1))
+}
+
+pub fn allow_untested_z3_from(value: Option<&str>) -> bool {
+    matches!(value, Some("1")) || value.is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
+fn warn_untested_z3_override_once(version: &str) {
+    static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+    WARN_ONCE.call_once(|| {
+        eprintln!(
+            "warning: MUMEI_ALLOW_UNTESTED_Z3 allows machine-code TV equivalence proved with untested Z3 {version}"
+        );
+    });
+}
+
+fn apply_untested_z3_override(reason: String, version: &str) -> Option<String> {
+    if allow_untested_z3_from(std::env::var("MUMEI_ALLOW_UNTESTED_Z3").ok().as_deref()) {
+        warn_untested_z3_override_once(version);
+        None
+    } else {
+        Some(reason)
+    }
+}
+
+pub fn machine_tv_untested_z3_reason() -> Option<String> {
+    let (major, minor, build, _) = linked_z3_version();
+    if z3_version_is_tested_for_machine_tv((major, minor, build)) {
+        return None;
+    }
+
+    let linked = linked_z3_version_string();
+    apply_untested_z3_override(
+        format!(
+            "machine-code TV requires a tested Z3 (4.14.x); this verifier links Z3 {linked}. Set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
+        ),
+        &linked,
+    )
+}
+
+pub fn machine_tv_producer_z3_tested(producer: Option<&str>) -> bool {
+    producer
+        .and_then(parse_z3_version)
+        .is_some_and(z3_version_is_tested_for_machine_tv)
+}
+
+fn machine_tv_untested_producer_reason(producer: Option<&str>) -> Option<String> {
+    if machine_tv_producer_z3_tested(producer) {
+        return None;
+    }
+
+    Some(match producer {
+        None => "object acceptance descriptor has no producer Z3 provenance (schema v1); re-run accept-object to produce a v2 descriptor, or set MUMEI_ALLOW_UNTESTED_Z3=1".to_owned(),
+        Some(version) => format!(
+            "object acceptance descriptor was produced with untested Z3 {version} (machine-code TV requires 4.14.x); set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway"
+        ),
+    })
+}
+
+#[cfg(test)]
+fn machine_tv_untested_producer_reason_with_override(
+    producer: Option<&str>,
+    allow_override: bool,
+) -> Option<String> {
+    let reason = machine_tv_untested_producer_reason(producer)?;
+    (!allow_override).then_some(reason)
+}
+
+pub fn machine_tv_untested_producer_z3_reason(producer: Option<&str>) -> Option<String> {
+    let reason = machine_tv_untested_producer_reason(producer)?;
+    apply_untested_z3_override(reason, producer.unwrap_or("unknown"))
+}
+
+pub fn parse_z3_version(version: &str) -> Option<(u32, u32, u32)> {
+    let token = Regex::new(r"[0-9]+(?:\.[0-9]+){2,}")
+        .ok()?
+        .find(version)?
+        .as_str();
+    let mut parts = token.split('.').map(str::parse::<u32>);
+    Some((
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    ))
+}
+
 /// Whether the linked libz3 reliably enforces the interrupt-backed deadline.
 pub fn solver_timeout_is_hard() -> bool {
     let (major, minor, _, _) = linked_z3_version();
@@ -127,11 +229,42 @@ pub fn check_spec_satisfiability(
     check_spec_satisfiability_with_property_based(atom, module_env, None, false, false)
 }
 
-pub(crate) fn check_with_deadline(
-    solver: &Solver<'_>,
+/// Runs the original timed check and retries `unknown` only to prove `Unsat`.
+///
+/// A `Sat` result must come from the original solver so callers can read its
+/// model; a `Sat` retry has no model available on that solver.
+pub(crate) fn check_with_deadline<'ctx>(
+    solver: &Solver<'ctx>,
     ctx: &Context,
+    tracked: &[Bool<'ctx>],
     timeout_ms: u64,
 ) -> SatResult {
+    let assertions = solver.get_assertions();
+    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    if result != SatResult::Unknown {
+        return result;
+    }
+
+    let retry_budget_ms =
+        crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
+    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+        ctx,
+        &assertions,
+        tracked,
+        retry_budget_ms,
+    );
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    accept_retry_result(result, retry_result)
+}
+
+fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
+    match (original, retry) {
+        (SatResult::Unknown, SatResult::Unsat) => SatResult::Unsat,
+        (original, _) => original,
+    }
+}
+
+fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -185,6 +318,137 @@ pub fn check_spec_satisfiability_with_property_based(
     )
 }
 
+/// A param/return type name is *known* when the verifier can give it a real
+/// encoding: a primitive leaf, an array/tuple of known types, a `chan`
+/// payload, a refined type, a struct/enum (including generic instantiations
+/// whose base is declared), a type parameter of the atom, or `Self`.
+/// Anything else would silently fall through to the integer sort — a
+/// misspelled type then verifies as an integer with no error, which is the
+/// same silent-corruption class as a comment-eaten clause.
+pub(crate) fn type_name_is_known(
+    type_name: &str,
+    module_env: &ModuleEnv,
+    type_params: &[String],
+) -> bool {
+    let name = type_name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if name.starts_with('[') && name.ends_with(']') {
+        return type_name_is_known(&name[1..name.len() - 1], module_env, type_params);
+    }
+    if let Some(components) = tuple_component_types(Some(name)) {
+        return components
+            .iter()
+            .all(|component| type_name_is_known(component, module_env, type_params));
+    }
+    if let Some(payload) = crate::lowering::chan_payload_type(name) {
+        return type_name_is_known(&payload, module_env, type_params);
+    }
+    if let Some(open) = name.find('<') {
+        if name.ends_with('>') {
+            let base = name[..open].trim();
+            // The full display name matches monomorphized instances
+            // (`Pair<i64>` after generic-struct specialization); the bare
+            // base matches the unspecialized generic declaration.
+            let base_known = module_env.get_struct(name).is_some()
+                || module_env.get_enum(name).is_some()
+                || module_env.types.contains_key(name)
+                || module_env.get_struct(base).is_some()
+                || module_env.get_enum(base).is_some()
+                || module_env.types.contains_key(base);
+            if !base_known {
+                return false;
+            }
+            // Generic arguments must themselves be known: `Option<string>`
+            // would otherwise pass on the strength of `Option` alone while
+            // the element type has no encoding.
+            let inner = &name[open + 1..name.len() - 1];
+            let mut depth = 0i32;
+            let mut args = Vec::new();
+            let mut current = String::new();
+            for ch in inner.chars() {
+                match ch {
+                    '<' => {
+                        depth += 1;
+                        current.push(ch);
+                    }
+                    '>' => {
+                        depth -= 1;
+                        current.push(ch);
+                    }
+                    ',' if depth == 0 => {
+                        args.push(current.trim().to_string());
+                        current.clear();
+                    }
+                    _ => current.push(ch),
+                }
+            }
+            if !current.trim().is_empty() {
+                args.push(current.trim().to_string());
+            }
+            return args
+                .iter()
+                .all(|arg| type_name_is_known(arg, module_env, type_params));
+        }
+    }
+    if !matches!(
+        crate::lowering::lower(name),
+        crate::lowering::LoweredType::Other(_)
+    ) {
+        return true;
+    }
+    if module_env.get_struct(name).is_some()
+        || module_env.get_enum(name).is_some()
+        || module_env.get_capability(name).is_some()
+    {
+        return true;
+    }
+    // Fixed-width integer types carry real range semantics in the verifier
+    // (domain constraints in the expression translator) even though `lower()`
+    // does not mint a dedicated leaf for them. `Int` is a long-standing alias
+    // for the mathematical integer sort — the integer encoding is the correct
+    // one there, unlike `Bool`/`Float` whose capitalized spellings would
+    // silently verify at the wrong sort and therefore stay errors.
+    if matches!(name, "i8" | "i16" | "i128" | "u8" | "u16" | "u128" | "Int") {
+        return true;
+    }
+    if module_env.types.contains_key(name) {
+        // A refined type is only as real as its leaf base: `type X = Bogus`
+        // resolves to `Bogus`, which must itself be a known type or the
+        // parameter mints at the integer sort.
+        let leaf = module_env.resolve_base_type(name);
+        return leaf == name || type_name_is_known(&leaf, module_env, type_params);
+    }
+    if name == "Self" || type_params.iter().any(|param| param == name) {
+        return true;
+    }
+    // Function-typed parameters (`fn(...) -> ...`, `atom_ref(...) -> ...`) and
+    // effect-row types are accepted structurally; they never reach the integer
+    // fallthrough.
+    if name.starts_with("fn") || name.starts_with('(') || name.contains("->") {
+        return true;
+    }
+    false
+}
+
+pub(crate) fn unknown_type_error(
+    atom_name: &str,
+    what: &str,
+    type_name: &str,
+    span: crate::parser::ast::Span,
+) -> SpecContradiction {
+    SpecContradiction::new(
+        atom_name,
+        "unknown_type",
+        format!(
+            "unknown type annotation '{type_name}' on {what}: the verifier has no encoding for this type (previously it silently verified as an integer); check the spelling — the string type is `Str`"
+        ),
+        Vec::new(),
+        span,
+    )
+}
+
 /// Same as [`check_spec_satisfiability_with_property_based`], but bounds every
 /// solver call by `timeout_ms` so that `--solver-timeout` also applies to the
 /// spec-health phase instead of only to the proof phase.
@@ -207,6 +471,31 @@ pub fn check_spec_satisfiability_with_timeout(
     let bitvec_i64_global = bitvec_i64;
     let bitvec_i64 = bitvec_i64
         || super::fragment::atom_requires_bitvector_semantics_in_module(atom, module_env);
+    // Fail closed on unknown type annotations: anything without a real
+    // encoding historically fell through to the integer sort, so a misspelled
+    // type silently verified as an integer.
+    for param in &atom.params {
+        if let Some(type_name) = param.type_name.as_deref() {
+            if !type_name_is_known(type_name, module_env, &atom.type_params) {
+                return Err(unknown_type_error(
+                    &atom.name,
+                    &format!("param '{}'", param.name),
+                    type_name,
+                    atom.span.clone(),
+                ));
+            }
+        }
+    }
+    if let Some(return_type) = atom.return_type.as_deref() {
+        if !type_name_is_known(return_type, module_env, &atom.type_params) {
+            return Err(unknown_type_error(
+                &atom.name,
+                "the return type",
+                return_type,
+                atom.span.clone(),
+            ));
+        }
+    }
     let mut diagnostics = Vec::new();
     let checked_refinements = check_standalone_refinements(
         atom,
@@ -217,10 +506,13 @@ pub fn check_spec_satisfiability_with_timeout(
         bitvec_i64_global,
     )?;
 
+    let logic_fragment_tags = super::detect_logic_fragment_tags(atom, module_env);
+    let nlsat_first = super::fragment::is_nlsat_first_candidate(&logic_fragment_tags);
+
     let mut cfg = Config::new();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = super::Context::new(&cfg);
-    let solver = Solver::new(&ctx);
+    let solver = new_spec_solver(&ctx, nlsat_first);
     let vc = validation_ctx(
         &ctx,
         module_env,
@@ -243,7 +535,9 @@ pub fn check_spec_satisfiability_with_timeout(
             }
         };
 
-    if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+    if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+        == SatResult::Unsat
+    {
         return Err(SpecContradiction::new(
             &atom.name,
             "requires_unsat",
@@ -253,10 +547,7 @@ pub fn check_spec_satisfiability_with_timeout(
         ));
     }
 
-    if super::detect_logic_fragment_tags(atom, module_env)
-        .iter()
-        .any(|tag| tag == "finite_field")
-    {
+    if logic_fragment_tags.iter().any(|tag| tag == "finite_field") {
         let trace_id = effective_trace_id(atom);
         let spec_metadata = effective_spec_metadata(atom);
         return Ok(SpecValidationResult {
@@ -287,7 +578,7 @@ pub fn check_spec_satisfiability_with_timeout(
     let ensure_clauses = split_top_level_conjunctions(&atom.ensures);
     let mut checked_ensures = 0usize;
     for (index, clause) in ensure_clauses.iter().enumerate() {
-        let local_solver = Solver::new(&ctx);
+        let local_solver = new_spec_solver(&ctx, nlsat_first);
         let mut local_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -315,7 +606,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &local_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "ensures_unsat",
@@ -327,7 +624,7 @@ pub fn check_spec_satisfiability_with_timeout(
     }
 
     if !ensure_clauses.is_empty() {
-        let combined_solver = Solver::new(&ctx);
+        let combined_solver = new_spec_solver(&ctx, nlsat_first);
         let mut combined_env = seed_env(&vc, atom);
         assert_parameter_refinements(&vc, &combined_solver, atom, module_env, &mut combined_env)?;
         if let ClauseLoweringOutcome::Skipped(warning) = assert_clause(
@@ -363,7 +660,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 push_skip_warning(&mut diagnostics, warning);
             }
         }
-        if check_with_deadline(&combined_solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(
+            &combined_solver,
+            &ctx,
+            &vc.tracked_literals.borrow(),
+            timeout_ms,
+        ) == SatResult::Unsat
+        {
             let mut constraints = Vec::with_capacity(ensure_clauses.len() + 1);
             constraints.push(atom.requires.clone());
             constraints.extend(ensure_clauses.clone());
@@ -383,7 +686,7 @@ pub fn check_spec_satisfiability_with_timeout(
             if left_index == right_index {
                 continue;
             }
-            let local_solver = Solver::new(&ctx);
+            let local_solver = new_spec_solver(&ctx, nlsat_first);
             let mut local_env = seed_env(&vc, atom);
             super::support::datatype::assert_enum_value_domains(&vc, &local_solver, &local_env);
             assert_parameter_refinements(&vc, &local_solver, atom, module_env, &mut local_env)?;
@@ -414,7 +717,13 @@ pub fn check_spec_satisfiability_with_timeout(
                 continue;
             }
             implication_checks += 1;
-            if check_with_deadline(&local_solver, &ctx, timeout_ms) == SatResult::Unsat {
+            if check_with_deadline(
+                &local_solver,
+                &ctx,
+                &vc.tracked_literals.borrow(),
+                timeout_ms,
+            ) == SatResult::Unsat
+            {
                 diagnostics.push(format!(
                     "ensures clause {} implies clause {} under requires",
                     left_index + 1,
@@ -532,17 +841,22 @@ pub(crate) fn validation_ctx<'a>(
 ) -> VCtx<'a> {
     VCtx {
         ctx,
+        #[cfg(not(test))]
+        solver_timeout_ms: crate::verification::unknown_fallback::UNKNOWN_FALLBACK_MAX_TIMEOUT_MS,
         module_env,
         current_atom: Some(atom),
         linearity_ctx: None,
         inferred_invariants: None,
         cover_obligations: None,
         spec_domain_obligations: Default::default(),
+        tracked_literals: Default::default(),
         effect_ctx: None,
         constraint_count: None,
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+        suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
         acquire_counter: std::cell::RefCell::new(0),
         loop_counter: std::cell::RefCell::new(0),
@@ -564,6 +878,7 @@ pub(crate) fn validation_ctx<'a>(
         contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
         instantiation_params: std::cell::RefCell::new(Vec::new()),
         recursion: Default::default(),
+        fold_functions: Default::default(),
         quantifier_binders: Default::default(),
         call_result_symbols: Default::default(),
 
@@ -811,6 +1126,7 @@ pub(crate) fn push_skip_warning(diagnostics: &mut Vec<String>, warning: String) 
 pub(crate) fn is_unsupported_clause_error(err: &impl std::fmt::Display) -> bool {
     let message = err.to_string();
     message.contains("Unknown function:")
+        || message.contains("sum/count are only supported in the Int encoding")
         || message.contains("requires exactly 4 arguments")
         || message.contains("first argument must be a variable name")
         || message.contains("start must be integer")
@@ -1069,7 +1385,9 @@ fn check_standalone_refinements(
                 refined.span.clone(),
             )
         })?;
-        if check_with_deadline(&solver, &ctx, timeout_ms) == SatResult::Unsat {
+        if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
+            == SatResult::Unsat
+        {
             return Err(SpecContradiction::new(
                 &atom.name,
                 "refinement_unsat",
@@ -1203,6 +1521,190 @@ mod tests {
     use super::*;
     use crate::parser::parse_atom;
     use z3::ast::Int;
+
+    #[test]
+    fn parses_z3_version_strings() {
+        assert_eq!(parse_z3_version("4.14.1.0"), Some((4, 14, 1)));
+        assert_eq!(parse_z3_version("z3 4.12.2"), Some((4, 12, 2)));
+        assert_eq!(parse_z3_version("4.8.12"), Some((4, 8, 12)));
+        assert_eq!(parse_z3_version(""), None);
+        assert_eq!(parse_z3_version("garbage"), None);
+        let (major, minor, build, revision) = linked_z3_version();
+        assert_eq!(
+            linked_z3_version_string(),
+            format!("{major}.{minor}.{build}.{revision}")
+        );
+    }
+
+    #[test]
+    fn machine_tv_tested_z3_versions_match_the_tested_minor_set() {
+        for version in [(4, 14, 0), (4, 14, 1)] {
+            assert!(z3_version_is_tested_for_machine_tv(version));
+        }
+        for version in [(4, 12, 1), (4, 8, 12), (4, 15, 0), (5, 1, 0)] {
+            assert!(!z3_version_is_tested_for_machine_tv(version));
+        }
+    }
+
+    #[test]
+    fn producer_z3_gate_requires_tested_provenance_unless_overridden() {
+        assert!(machine_tv_producer_z3_tested(Some("4.14.1.0")));
+        assert!(!machine_tv_producer_z3_tested(Some("4.12.1.0")));
+        assert!(!machine_tv_producer_z3_tested(None));
+
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.14.1.0"), false),
+            None
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.12.1.0"), false),
+            Some("object acceptance descriptor was produced with untested Z3 4.12.1.0 (machine-code TV requires 4.14.x); set MUMEI_ALLOW_UNTESTED_Z3=1 to accept anyway".to_owned())
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(None, false),
+            Some("object acceptance descriptor has no producer Z3 provenance (schema v1); re-run accept-object to produce a v2 descriptor, or set MUMEI_ALLOW_UNTESTED_Z3=1".to_owned())
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(Some("4.12.1.0"), true),
+            None
+        );
+        assert_eq!(
+            machine_tv_untested_producer_reason_with_override(None, true),
+            None
+        );
+    }
+
+    #[test]
+    fn untested_z3_override_requires_an_exact_supported_value() {
+        for value in [None, Some(""), Some("0"), Some(" 1"), Some("yes")] {
+            assert!(!allow_untested_z3_from(value), "{value:?}");
+        }
+        for value in [Some("1"), Some("true"), Some("TRUE")] {
+            assert!(allow_untested_z3_from(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_param_type_fails_closed() {
+        // `string` is not the mumei string type (`Str` is): before the
+        // fail-closed validation, the parameter silently minted at the
+        // integer sort and the spec verified as an integer.
+        let atom = parse_atom(
+            r#"
+atom misspelled(name: string) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+        assert!(err.message.contains("'string'"));
+        assert!(err.message.contains("param 'name'"));
+    }
+
+    #[test]
+    fn unknown_type_without_clause_use_fails_closed() {
+        // Even when no clause mentions the parameter, the integer fallthrough
+        // must not silently verify the atom.
+        let atom = parse_atom(
+            r#"
+atom misspelled_int(n: int) -> i64
+  requires: n != 0;
+  ensures: result == n;
+  body: n;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+    }
+
+    #[test]
+    fn unknown_return_type_fails_closed() {
+        let atom = parse_atom(
+            r#"
+atom bad_return(x: i64) -> boolean
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "unknown_type");
+        assert!(err.message.contains("return type"));
+    }
+
+    #[test]
+    fn known_types_pass_validation() {
+        for ty in [
+            "i64", "i32", "u64", "u32", "usize", "isize", "f64", "f32", "bool", "Str", "String",
+        ] {
+            let atom = parse_atom(&format!(
+                r#"
+atom known(x: {ty}) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+            ));
+            let module_env = ModuleEnv::new();
+            let err = check_spec_satisfiability(&atom, &module_env);
+            assert!(
+                err.as_ref()
+                    .err()
+                    .map_or(true, |e| e.kind != "unknown_type"),
+                "{ty} must be a known type, got: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn atom_ref_function_types_pass_validation() {
+        // std/iter.mm declares higher-order params as
+        // `atom_ref(i64, i64) -> i64`; these never reach the integer
+        // fallthrough and must stay valid.
+        let atom = parse_atom(
+            r#"
+atom foldy(f: atom_ref(i64, i64) -> i64) -> i64
+  requires: true;
+  ensures: result == 1;
+  body: 1;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let err = check_spec_satisfiability(&atom, &module_env);
+        assert!(
+            err.as_ref()
+                .err()
+                .map_or(true, |e| e.kind != "unknown_type"),
+            "atom_ref function types must stay valid, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn type_params_pass_validation() {
+        let atom = parse_atom(
+            r#"
+atom identity<T>(x: T) -> T
+  requires: true;
+  ensures: result == x;
+  body: x;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        assert!(type_name_is_known("T", &module_env, &atom.type_params));
+        assert!(!type_name_is_known("T", &module_env, &[]));
+    }
+
+    #[test]
+    fn array_of_unknown_element_fails_closed() {
+        let module_env = ModuleEnv::new();
+        assert!(type_name_is_known("[i64]", &module_env, &[]));
+        assert!(!type_name_is_known("[string]", &module_env, &[]));
+    }
 
     #[test]
     fn contradictory_requires_are_rejected() {
@@ -1419,6 +1921,107 @@ atom passthrough_clean(x: i64) -> i64
     }
 
     #[test]
+    fn bounded_nonnegative_product_proves_ensures_implication() {
+        let source = include_str!("../../../benchmarks/arithmetic/nonlinear_polynomial.mm");
+        let atom = crate::parser::parse_module(source)
+            .into_iter()
+            .find_map(|item| match item {
+                crate::parser::Item::Atom(atom) if atom.name == "product_of_nonnegatives" => {
+                    Some(atom)
+                }
+                _ => None,
+            })
+            .expect("benchmark should contain product_of_nonnegatives");
+
+        let result = check_spec_satisfiability(&atom, &ModuleEnv::new()).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.ensures_implication_checks, 2);
+        assert!(
+            result
+                .diagnostics
+                .contains(&"ensures clause 1 implies clause 2 under requires".to_string()),
+            "expected the product non-negativity implication to be proved: {:?}",
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn bounded_product_spec_validation_remains_satisfiable() {
+        let atom = parse_atom(
+            r#"
+atom bounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 100 && b >= 0 && b <= 100;
+  ensures: result >= 0;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let result = check_spec_satisfiability(&atom, &module_env).unwrap();
+
+        assert!(result.is_satisfiable);
+        assert_eq!(result.status, "satisfiable");
+    }
+
+    #[test]
+    fn bounded_nonlinear_contradictory_requires_are_rejected() {
+        let atom = parse_atom(
+            r#"
+atom impossible_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && a <= 10 && b >= 0 && b <= 10 && a * b > 100;
+  ensures: true;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+        assert!(super::super::fragment::is_nlsat_first_candidate(&tags));
+
+        let err = check_spec_satisfiability(&atom, &module_env).unwrap_err();
+        assert_eq!(err.kind, "requires_unsat");
+    }
+
+    #[test]
+    fn unbounded_nonlinear_atom_does_not_select_nlsat_first_params() {
+        let atom = parse_atom(
+            r#"
+atom unbounded_product(a: i64, b: i64) -> i64
+  requires: a >= 0 && b >= 0;
+  ensures: result == a * b;
+  body: a * b;
+"#,
+        );
+        let module_env = ModuleEnv::new();
+        let tags = super::super::detect_logic_fragment_tags(&atom, &module_env);
+
+        assert!(tags.iter().any(|tag| tag == "nonlinear_arithmetic"));
+        assert!(!super::super::fragment::is_nlsat_first_candidate(&tags));
+    }
+
+    #[test]
+    fn retry_result_is_accepted_only_when_unknown_becomes_unsat() {
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unsat),
+            SatResult::Unsat
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Sat),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Unknown, SatResult::Unknown),
+            SatResult::Unknown
+        );
+        assert_eq!(
+            accept_retry_result(SatResult::Sat, SatResult::Unsat),
+            SatResult::Sat
+        );
+    }
+
+    #[test]
     fn interrupted_solver_context_remains_usable() {
         use z3::ast::Ast;
 
@@ -1444,7 +2047,7 @@ atom passthrough_clean(x: i64) -> i64
         solver.assert(&(&a * &b)._eq(&Int::from_i64(&ctx, 2_305_843_009_213_693_951)));
 
         assert_eq!(
-            check_with_deadline(&solver, &ctx, 1),
+            check_with_deadline(&solver, &ctx, &[], 1),
             SatResult::Unknown,
             "hard nonlinear check should be interrupted"
         );
@@ -1452,7 +2055,7 @@ atom passthrough_clean(x: i64) -> i64
         let recovery_solver = Solver::new(&ctx);
         recovery_solver.assert(&Int::from_i64(&ctx, 0)._eq(&Int::from_i64(&ctx, 1)));
         assert_eq!(
-            check_with_deadline(&recovery_solver, &ctx, 1000),
+            check_with_deadline(&recovery_solver, &ctx, &[], 1000),
             SatResult::Unsat,
             "the context should remain usable after an interrupt"
         );

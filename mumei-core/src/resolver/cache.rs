@@ -89,7 +89,70 @@ use std::path::Path;
 /// direct reads, so cached verdicts must be re-derived.
 /// Version 43 admits bounded, inhabited mutual-recursive enum groups as Z3 datatypes.
 /// Version 44 preserves explicit comparison grouping and rejects nested middle-chain comparisons.
-pub const VERIFIER_POLICY_VERSION: u32 = 44;
+/// Version 45 fails closed on recursive call cycles without `decreases`
+/// measures or structural-descent evidence (issues #1522/#1544): atoms that
+/// "verified" under version 44 through circular contract assumptions must be
+/// re-derived.
+/// Version 46 stops treating `forall`/`exists` in a callee body (e.g. loop
+/// invariants) as possible array writes, so callers keep the caller's array in
+/// the callee's `ensures` instead of havocing it.
+/// Version 47 retries Z3 `unknown` checks with a bounded `smt` tactic, which
+/// can turn inconclusive verdicts into proved results and affect spec-health diagnostics.
+/// Version 48 applies the nlsat-first solver parameters to spec validation of
+/// bounded low-degree nonlinear atoms; spec-validation contradictions fail verification,
+/// so solver tuning there can change verdicts.
+/// Version 49 filters inadmissible triggers from requires-side forall quantifiers, preventing null-AST panics so the verifier returns a proof/refutation instead of crashing.
+/// Version 50 lowers bounded `sum`/`count` to Z3 recursive functions (Int
+/// encoding only); clauses that were unverifiable as `Unknown function` may
+/// now verify or fail.
+/// Version 51 fails closed when a body obligation (loop invariant, termination, bounds) check returns unknown, instead of treating it as proven.
+/// Version 52 adds the compile-time workspace `std/` as a final import fallback
+/// (#1552), making prelude loading cwd-independent and changing hashes/verdicts
+/// for invocations that previously did not load the prelude.
+/// Version 53 guards loop-exit facts with the active path condition and gives
+/// each task group fresh solver symbols, preventing branch facts from leaking
+/// across sibling branches.
+///
+/// Version 54 retries machine-TV equivalence queries that return `unknown`
+/// with a hundredfold solver resource limit and escalates path-feasibility
+/// budgets; branch-merged nonlinear cases that were inconclusive may now be
+/// proved or refuted.
+/// Version 56 fails closed on unknown direct-call and `atom_ref` precondition
+/// checks, and retries struct field-constraint body obligations before
+/// propagating persistent unknown results.
+/// Version 57 adds the opt-in, default-off content-addressed SMT query cache.
+/// When enabled, only Unsat results for identical canonical queries are
+/// reused; this can make a previously timed-out atom verify depending on
+/// cache warmth, while the default-off behavior leaves default verdicts
+/// unchanged.
+/// Version 57 also restricts machine-TV equivalence to inputs admitted by
+/// `requires` (#1585).
+/// Version 58 raises the native-bundle machine-TV bounded-profile source
+/// token limit from 256 to 512 (#1588), allowing larger supported inputs to
+/// be rechecked and potentially proved or refuted.
+/// Version 59 makes the query cache bypass raw SMT text containing printer
+/// truncation markers, preventing an elided solver formula from sharing an
+/// Unsat key. The cache remains default-off, and opt-in Unsat reuse remains
+/// warmth-dependent.
+/// Version 60 re-solves machine-TV queries that remain unknown after every BV
+/// tier in an exact signed-canonical Int encoding, so native-bundle
+/// equivalence that was previously inconclusive may now be accepted or
+/// refuted.
+///
+/// Version 55 widens the native-bundle source-recheck resource limit, so
+/// pinned postconditions whose re-proof was inconclusive (nested nonlinear
+/// division) may now recheck as proven or refuted.
+/// Version 65 keys atom verification cache entries on the linked Z3 version;
+/// entries from another Z3 (or legacy entries) are re-verified.
+///
+/// MAINTAINER RULE: any change to `mumei-core/src/verification/**` that can
+/// alter a verdict (soundness fixes included) MUST bump this constant and
+/// document the reason here, or cached successes keep being replayed by the
+/// verification cache and proof store. The `cache-policy-guard` CI workflow
+/// enforces this on pull requests; use `cache-impact: none` in the PR body
+/// only when the change provably cannot alter any verdict.
+/// Version 66: machine-code TV acceptance fails closed on untested Z3 versions.
+pub const VERIFIER_POLICY_VERSION: u32 = 66;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -277,6 +340,8 @@ pub fn save_build_cache(base_dir: &Path, cache: &HashMap<String, String>) {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationCacheEntry {
     pub proof_hash: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub z3_version: String,
     pub result: String, // "verified" or "failed"
     pub dependencies: Vec<String>,
     pub type_deps: Vec<String>,
@@ -287,6 +352,13 @@ pub struct VerificationCacheEntry {
     pub inferred_invariants: Vec<crate::verification::invariant_inference::InferredInvariant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cover_results: Vec<serde_json::Value>,
+}
+
+impl VerificationCacheEntry {
+    pub fn reusable_for(&self, proof_hash: &str) -> bool {
+        self.proof_hash == proof_hash
+            && self.z3_version == crate::verification::linked_z3_version_string()
+    }
 }
 
 /// Compute a proof hash that includes transitive dependency signatures and type predicates.
@@ -1988,6 +2060,7 @@ pub fn migrate_old_cache(base_dir: &Path) {
                     name,
                     VerificationCacheEntry {
                         proof_hash: hash,
+                        z3_version: String::new(),
                         result: "verified".to_string(),
                         dependencies: Vec::new(),
                         type_deps: Vec::new(),
@@ -3374,7 +3447,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "7002005f369e9804b705fcccdb7d24d6ec1eb1151f4bd330c22b274f8a35fbdb"
+            "4b88790b6755672aae9be99d07be682e09a30d2a2e979ec2d309a5ce9a8a6278"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3387,7 +3460,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_44() {
+    fn effect_free_proof_hash_matches_policy_version_66() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3396,7 +3469,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "369e8579e33fa3311a5cba77ce270b739fcc099d2cf8d532c51970ee86dcc8fa"
+            "e949da6957e421613804149d14e689c03a2d8df1267278ecbaea4dce91939bcf"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

@@ -243,6 +243,26 @@ pub fn record_cached_atom(source_file: &str, atom: &str) {
 #[track_caller]
 pub(crate) fn check(solver: &Solver) -> SatResult {
     let query = capture(solver);
+    if !super::query_cache::enabled() {
+        let result = solver.check();
+        query.record(result);
+        return result;
+    }
+    let (result, key) = match super::query_cache::lookup_enabled(solver) {
+        super::query_cache::Lookup::Hit => (SatResult::Unsat, None),
+        super::query_cache::Lookup::Miss(key) => (solver.check(), Some(key)),
+        super::query_cache::Lookup::Bypassed => (solver.check(), None),
+    };
+    if let Some(key) = key {
+        super::query_cache::store_unsat(&key, result);
+    }
+    query.record(result);
+    result
+}
+
+#[track_caller]
+pub(crate) fn check_uncached(solver: &Solver) -> SatResult {
+    let query = capture(solver);
     let result = solver.check();
     query.record(result);
     result

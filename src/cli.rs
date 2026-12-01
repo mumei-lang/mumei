@@ -144,6 +144,16 @@ pub(crate) enum Command {
         /// Disable P8-A spurious counterexample detection
         #[arg(long, help_heading = "Diagnostics")]
         disable_spurious_detection: bool,
+        /// Enable the append-only execution log (default: enabled)
+        #[arg(
+            long,
+            conflicts_with = "disable_execution_log",
+            help_heading = "Output"
+        )]
+        enable_execution_log: bool,
+        /// Disable the append-only execution log (default: enabled)
+        #[arg(long, help_heading = "Output")]
+        disable_execution_log: bool,
         /// Enable spec vacuity checking via mutation testing
         #[arg(long, help_heading = "Diagnostics")]
         enable_vacuity_check: bool,
@@ -228,6 +238,11 @@ pub(crate) enum Command {
     ProofStore {
         #[command(subcommand)]
         command: ProofStoreCommand,
+    },
+    /// Inspect the append-only execution log (hash-chained verify history)
+    ExecutionLog {
+        #[command(subcommand)]
+        command: ExecutionLogCommand,
     },
     /// Parse + resolve + monomorphize only (no Z3, fast syntax check)
     Check {
@@ -340,6 +355,9 @@ pub(crate) enum Command {
         /// distribute certificates alongside sources.
         #[arg(long)]
         strict: bool,
+        /// Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime
+        #[arg(long, help_heading = "Certificate verification")]
+        require_z3_match: bool,
     },
     /// Summarize atom evidence and its freshness in a Claim Book
     Claims {
@@ -704,9 +722,9 @@ pub(crate) enum EvidenceCommand {
         #[arg(long)]
         expected_adapter: Option<String>,
     },
-    /// Validate a native object-route acceptance descriptor and optionally project it into Common Evidence v1
+    /// Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1
     CheckObjectAcceptance {
-        /// Regular mumei.native-evidence-acceptance/v1 object-route JSON file (at most 262,144 bytes)
+        /// Regular mumei.native-evidence-acceptance/v1 or mumei.native-evidence-acceptance/v2 object-route JSON file (at most 262,144 bytes)
         #[arg(required_unless_present = "stdin", conflicts_with = "stdin")]
         input: Option<String>,
         /// Read one object-route acceptance descriptor from standard input (at most 262,144 bytes)
@@ -715,7 +733,7 @@ pub(crate) enum EvidenceCommand {
         /// Emit a static representation diagnostic JSON (not a recheck or acceptance receipt)
         #[arg(long, conflicts_with = "emit_evidence")]
         json: bool,
-        /// Project the validated descriptor into a bounded mumei.verification-evidence/v1 record (no recheck or grade promotion)
+        /// Project the validated descriptor into bounded Common Evidence v1 after the producer-Z3 gate (no recheck or grade promotion)
         #[arg(long, conflicts_with = "json")]
         emit_evidence: bool,
     },
@@ -874,6 +892,12 @@ pub(crate) enum NativeBundleCommand {
         #[arg(short, long, default_value = "native-bundle")]
         output: String,
     },
+    /// Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
+    ObserveToolchain {
+        /// Emit a mumei.native-toolchain-observation/v1 JSON descriptor
+        #[arg(long)]
+        json: bool,
+    },
     /// Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact
     Check {
         bundle: String,
@@ -908,7 +932,7 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
-        /// Emit a mumei.machine-code-tv/v1 descriptor on success, not reusable Evidence or a certificate
+        /// Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3
         #[arg(long)]
         json: bool,
     },
@@ -988,6 +1012,26 @@ pub(crate) enum NativeBundleCommand {
         #[arg(long)]
         expected_build_id: String,
         /// Emit a bounded acceptance descriptor on an accepted outcome, not reusable Evidence or a certificate
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict
+    Verify {
+        /// mumei.bundle-verification/v1 manifest file; relative paths resolve against its directory
+        manifest: String,
+        /// Emit a mumei.bundle-verification-result/v1 JSON descriptor instead of text
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ExecutionLogCommand {
+    /// Recompute the hash chain and detect removal, rollback, or insertion
+    VerifyChain {
+        /// Log file path (default: .mumei/execution-log.jsonl in the current directory)
+        #[arg(long)]
+        log: Option<String>,
         #[arg(long)]
         json: bool,
     },

@@ -113,8 +113,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 }
 
 fn z3_version() -> String {
-    let version = mumei_core::verification::linked_z3_version();
-    format!("{}.{}.{}.{}", version.0, version.1, version.2, version.3)
+    mumei_core::verification::linked_z3_version_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -579,7 +578,7 @@ mod tests {
                 driver_target: "x86_64-linux".into(),
                 linker: "gnu-ld".into(),
                 linker_version: "1".into(),
-                arguments_sha256: "args".into(),
+                arguments_sha256: Some("args".into()),
                 runtime_source_sha256: None,
                 canonical_arguments_sha256: None,
                 expected_exit_status: None,

@@ -27,6 +27,10 @@ const SAFETY_RELAXATIONS: &[(&str, &str)] = &[
         "MUMEI_REGISTRY_ALLOW_PLAINTEXT",
         "Relaxes registry transport policy by allowing non-loopback HTTP URLs.",
     ),
+    (
+        "MUMEI_ALLOW_UNTESTED_Z3",
+        "Relaxes the machine-code TV tested-Z3 gate and static object-acceptance Evidence projection for untested or unknown producer Z3.",
+    ),
 ];
 
 const EXTERNAL: &[(&str, &str)] = &[

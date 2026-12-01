@@ -1177,6 +1177,8 @@ fn is_translated_builtin(name: &str) -> bool {
         name,
         "forall"
             | "exists"
+            | "sum"
+            | "count"
             | "len"
             | "sqrt"
             | "cast_to_int"

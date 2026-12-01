@@ -9,6 +9,7 @@ use std::{
     fs,
     path::Path,
     process::{Command, Output, Stdio},
+    time::Instant,
 };
 
 const GOOD: &str = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
@@ -195,6 +196,138 @@ fn build(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, String) {
     (source, bundle, id)
 }
 
+fn build_to(source: &Path, bundle: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ])
+}
+
+fn bundle_members(bundle: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    fn collect(root: &Path, directory: &Path, members: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                collect(root, &path, members);
+            } else {
+                members.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+
+    let mut members = BTreeMap::new();
+    collect(bundle, bundle, &mut members);
+    members
+}
+
+fn assert_reproducible_build(
+    source: &Path,
+    first_bundle: &Path,
+    second_bundle: &Path,
+    expected_scope: &str,
+    expected_schema: &str,
+) {
+    let first = build_to(source, first_bundle);
+    let second = build_to(source, second_bundle);
+    assert_success(&first);
+    assert_success(&second);
+    let first_members = bundle_members(first_bundle);
+    let second_members = bundle_members(second_bundle);
+    assert_eq!(first_members, second_members);
+    fs::remove_dir_all(first_bundle).unwrap();
+    let third = build_to(source, first_bundle);
+    assert_success(&third);
+    assert_eq!(first_members, bundle_members(first_bundle));
+
+    let outputs = [first, second, third];
+    let mut ids = Vec::new();
+    for output in &outputs {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines.len(), 5, "{stdout}");
+        assert_eq!(
+            lines[0],
+            "Native bundle built with fixed profile (project config/cache not loaded)."
+        );
+        assert!(lines[1].starts_with("Build ID: "));
+        assert_eq!(lines[2], format!("Scope: {expected_scope}"));
+        assert!(lines[3].starts_with("Build time (not in Build ID): "));
+        let raw_hash = lines[4]
+            .strip_prefix("Raw link argv sha256 (not in Build ID): ")
+            .unwrap();
+        assert_eq!(raw_hash.len(), 64);
+        assert!(raw_hash.chars().all(|ch| ch.is_ascii_hexdigit()));
+        ids.push(lines[1].strip_prefix("Build ID: ").unwrap().to_owned());
+    }
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[1], ids[2]);
+
+    let first_record: serde_json::Value =
+        serde_json::from_slice(&first_members[std::path::Path::new(RECORD_FILE)]).unwrap();
+    assert_eq!(first_record["schema"], expected_schema);
+    assert!(first_record["link_build"].get("arguments_sha256").is_none());
+    assert!(first_record["link_build"]["canonical_arguments_sha256"]
+        .as_str()
+        .is_some_and(|hash| hash.len() == 64));
+    let certificate: serde_json::Value =
+        serde_json::from_slice(&first_members[std::path::Path::new("proof-cert.json")]).unwrap();
+    assert_eq!(
+        certificate["timestamp"],
+        mumei_core::proof_cert::REPRODUCIBLE_CERTIFICATE_TIMESTAMP
+    );
+    let llvm_ir =
+        String::from_utf8(first_members[std::path::Path::new("program.ll")].clone()).unwrap();
+    assert!(llvm_ir.contains("; ModuleID = 'program.ll'"));
+    assert!(llvm_ir.contains("source_filename = \"mumei_merged\""));
+    assert_eq!(
+        native_bundle::sha256(&first_members[std::path::Path::new(RECORD_FILE)]),
+        ids[0]
+    );
+}
+
+#[test]
+fn native_bundle_builds_are_reproducible_for_all_record_families() {
+    let root = tempfile::tempdir().unwrap();
+
+    let single_source = root.path().join("single.mm");
+    fs::write(&single_source, GOOD).unwrap();
+    assert_reproducible_build(
+        &single_source,
+        &root.path().join("single-a"),
+        &root.path().join("single-b"),
+        native_bundle::SCOPE,
+        native_bundle::SCHEMA,
+    );
+
+    let module_source = root.path().join("module.mm");
+    fs::write(&module_source, MODULE).unwrap();
+    assert_reproducible_build(
+        &module_source,
+        &root.path().join("module-a"),
+        &root.path().join("module-b"),
+        native_bundle::MODULE_SCOPE,
+        native_bundle::MODULE_SCHEMA,
+    );
+
+    let multifile_source = root.path().join("app.mm");
+    fs::write(root.path().join("helpers.mm"), MF_HELPERS).unwrap();
+    fs::write(&multifile_source, MF_ROOT).unwrap();
+    assert_reproducible_build(
+        &multifile_source,
+        &root.path().join("multifile-a"),
+        &root.path().join("multifile-b"),
+        native_bundle::MODULE_SCOPE,
+        native_bundle::MULTIFILE_SCHEMA,
+    );
+}
+
 fn check(source: &Path, bundle: &Path, id: &str) -> Output {
     cli(&[
         "native-bundle",
@@ -325,7 +458,7 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
                 proof_cert::status::VERIFIED.into(),
             ),
         )]);
-        let cert = proof_cert::generate_certificate(
+        let mut cert = proof_cert::generate_certificate(
             native_bundle::SOURCE_LABEL,
             &[&atom],
             &results,
@@ -334,6 +467,7 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
             None,
             None,
         );
+        proof_cert::pin_reproducible_timestamp(&mut cert);
         fs::write(
             bundle.join("proof-cert.json"),
             serde_json::to_vec(&cert).unwrap(),
@@ -350,6 +484,287 @@ fn repin(bundle: &Path, source: Option<&str>) -> String {
     let bytes = serde_json::to_vec(&record).unwrap();
     fs::write(bundle.join(RECORD_FILE), &bytes).unwrap();
     native_bundle::sha256(&bytes)
+}
+
+fn rewrite_record(bundle: &Path, record: &serde_json::Value) -> String {
+    let bytes = serde_json::to_vec_pretty(record).unwrap();
+    fs::write(bundle.join(RECORD_FILE), &bytes).unwrap();
+    native_bundle::sha256(&bytes)
+}
+
+fn downgrade_record_to_v1(bundle: &Path, schema: &str) -> String {
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+    record["schema"] = serde_json::json!(schema);
+    record["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
+    rewrite_record(bundle, &record)
+}
+
+fn assert_legacy_commands(source: &Path, bundle: &Path, id: &str) {
+    assert_success(&check(source, bundle, id));
+    assert_success(&consume("recheck-artifact", source, bundle, id));
+    assert_success(&consume("accept-artifact --json", source, bundle, id));
+}
+
+#[test]
+fn legacy_v1_bundles_remain_accepted_for_all_record_families() {
+    let root = tempfile::tempdir().unwrap();
+
+    let single_source = root.path().join("single.mm");
+    let single_bundle = root.path().join("single-bundle");
+    fs::write(&single_source, GOOD).unwrap();
+    assert_success(&build_to(&single_source, &single_bundle));
+    let single_id = downgrade_record_to_v1(&single_bundle, native_bundle::LEGACY_SCHEMA_V1);
+    assert_legacy_commands(&single_source, &single_bundle, &single_id);
+
+    let module_source = root.path().join("module.mm");
+    let module_bundle = root.path().join("module-bundle");
+    fs::write(&module_source, MODULE).unwrap();
+    assert_success(&build_to(&module_source, &module_bundle));
+    let module_id = downgrade_record_to_v1(&module_bundle, native_bundle::LEGACY_MODULE_SCHEMA_V1);
+    assert_legacy_commands(&module_source, &module_bundle, &module_id);
+
+    let multifile_source = root.path().join("app.mm");
+    let multifile_bundle = root.path().join("multifile-bundle");
+    fs::write(root.path().join("helpers.mm"), MF_HELPERS).unwrap();
+    fs::write(&multifile_source, MF_ROOT).unwrap();
+    assert_success(&build_to(&multifile_source, &multifile_bundle));
+    let multifile_id =
+        downgrade_record_to_v1(&multifile_bundle, native_bundle::LEGACY_MULTIFILE_SCHEMA_V1);
+    assert_legacy_commands(&multifile_source, &multifile_bundle, &multifile_id);
+
+    let (source, bundle, _) = build(root.path());
+    let fresh_v2: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+
+    let mut v2_with_raw = fresh_v2.clone();
+    v2_with_raw["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
+    let id = rewrite_record(&bundle, &v2_with_raw);
+    assert!(!check(&source, &bundle, &id).status.success());
+
+    let mut v2_without_canonical = fresh_v2.clone();
+    v2_without_canonical["link_build"]
+        .as_object_mut()
+        .unwrap()
+        .remove("canonical_arguments_sha256");
+    let id = rewrite_record(&bundle, &v2_without_canonical);
+    assert!(!check(&source, &bundle, &id).status.success());
+
+    let mut v1_without_raw = fresh_v2;
+    v1_without_raw["schema"] = serde_json::json!(native_bundle::LEGACY_SCHEMA_V1);
+    v1_without_raw["link_build"]
+        .as_object_mut()
+        .unwrap()
+        .remove("arguments_sha256");
+    let id = rewrite_record(&bundle, &v1_without_raw);
+    assert!(!check(&source, &bundle, &id).status.success());
+}
+
+#[test]
+fn accept_object_proves_branch_merged_multiplication_via_escalated_budget() {
+    // Regression pin for the machine-TV resource-limit escalation: the
+    // branch-merged `hours * 60 + minutes` shape spent the fast tier's one
+    // million unit resource limit in about a second and came back
+    // `unknown` long before its wall-clock timeout (see
+    // docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md).
+    // The escalated retry tier proves it; the wall-clock assertion is a
+    // loose tripwire against cost blowup — measured at roughly ten to
+    // fifteen seconds end to end on the development fleet.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom f(hours: i64, minutes: i64) -> i64 requires: true; ensures: result >= 0; body: { if hours * 60 + minutes <= 0 { 0 } else { hours * 60 + minutes } };\natom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let started = std::time::Instant::now();
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(120),
+        "escalated machine-TV acceptance cost regression: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn accept_object_proves_magic_division_for_requires_bounded_inputs() {
+    // Regression pin for requires-aware machine-TV: division by the
+    // constant 86400 lowers to a signed magic-multiplier sequence whose
+    // full 64-bit equivalence is beyond solver reach (see
+    // docs/analysis/2026-11-30-ts02-machine-tv-magic-multiplier-hardness.md),
+    // but the contract's guarantee domain is requires-admitted inputs
+    // only — with the input bounded by `requires`, acceptance succeeds.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom directdiv(x: i64) -> i64 requires: x >= 0 && x < 1048576; ensures: result >= 0 && result <= x; body: { x / 86400 };\natom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+}
+
+#[test]
+fn accept_object_proves_guarded_division_via_escalated_feasibility_budget() {
+    // Regression pin for the escalated path-feasibility/guard budget in
+    // machine TV: this division-guard-on-a-nonlinear-determinant shape
+    // (mumei-demo RS03-D03) stayed inconclusive when only the equivalence
+    // retry was escalated — the branch feasibility and division-guard
+    // solver work needs the hundredfold resource limit because an
+    // `unknown` there corrupts which machine paths enter the comparison.
+    // Reverting `path_solver` to the fast budget while keeping the
+    // equivalence retry must fail this test.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "struct Parsed { ok: bool, value: i64 }\n\
+         atom invert2x2(a: i64, b: i64, c: i64, d: i64) -> Parsed\n\
+         requires: true;\n\
+         ensures: result.ok => a * d - b * c != 0;\n\
+         body: { if a * d - b * c == 0 { Parsed { ok: false, value: 0 } } else { Parsed { ok: true, value: d / (a * d - b * c) } } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let started = std::time::Instant::now();
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["accepted"], serde_json::json!(true));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(120),
+        "escalated machine-TV acceptance cost regression: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn recheck_source_proves_nested_division_postcondition_with_widened_resource_limit() {
+    // Regression pin for the widened recheck resource budget: the nested
+    // division shape `x / (y / c)` (mumei-demo TS02-D05) exhausted the one
+    // million unit resource limit of the independent postcondition
+    // re-proof in well under a second and rechecked inconclusive, although
+    // the same obligation completes in roughly half a second unbounded.
+    // The machine-TV equivalence is hard for BV encodings, but the policy-60
+    // Int re-encoding proves it after the BV tiers return unknown.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        &source,
+        "atom clicksPerDay(clicks: i64, created_at: i64, now: i64) -> i64\n\
+         requires: clicks >= 0 && now >= created_at;\n\
+         ensures: result >= 0 && result <= clicks;\n\
+         body: { clicks / (if (now - created_at) / 86400 < 1 { 1 } else { (now - created_at) / 86400 }) };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let source_recheck = consume("recheck-source", &source, &bundle, &id);
+    assert_success(&source_recheck);
+    let llvm_recheck = consume("recheck-llvm", &source, &bundle, &id);
+    assert_success(&llvm_recheck);
+    // This nested magic-multiplier equivalence is BV-encoding hardness, not
+    // a resource-budget artifact: after all BV tiers return unknown, the
+    // exact Int re-encoding (`machine_tv_int`, policy 60) proves it. Pin
+    // that verdict transfer here.
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let report: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        report["functions"]["clicksPerDay"]["outcome"],
+        "equivalent_within_profile"
+    );
+}
+
+#[test]
+fn observe_toolchain_json_records_linked_solver_and_toolchain_identity() {
+    let output = cli(&["native-bundle", "observe-toolchain", "--json"]);
+    assert_success(&output);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let z3 = mumei_core::verification::linked_z3_version();
+    let (llvm_version, target_triple) = mumei_emit_llvm::codegen::linked_llvm_toolchain();
+
+    assert_eq!(
+        document["schema_version"],
+        "mumei.native-toolchain-observation/v1"
+    );
+    assert_eq!(
+        document["scope"],
+        "effective_toolchain_identity_observation_only/no_environment_or_artifact_semantic_attestation"
+    );
+    assert_eq!(
+        document["host"],
+        serde_json::json!({
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "family": std::env::consts::FAMILY,
+        })
+    );
+    assert_eq!(document["target_triple"], target_triple);
+    assert_eq!(document["solvers"]["z3"]["binding"], "linked");
+    assert_eq!(
+        document["solvers"]["z3"]["version"],
+        format!("{}.{}.{}.{}", z3.0, z3.1, z3.2, z3.3)
+    );
+    assert_eq!(document["llvm"]["binding"], "linked");
+    assert_eq!(document["llvm"]["version"], llvm_version);
+    for key in [
+        "driver",
+        "driver_version",
+        "driver_target",
+        "linker",
+        "linker_version",
+    ] {
+        assert!(
+            document["link"][key]
+                .as_str()
+                .is_some_and(|value| !value.is_empty()),
+            "{key}: {document}"
+        );
+    }
+    assert!(document.get("environment").is_none());
+    assert!(document.get("path").is_none());
 }
 
 #[test]
@@ -536,7 +951,7 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert_eq!(
         descriptor["functions"],
@@ -1277,6 +1692,59 @@ fn recheck_machine_tv_checks_many_live_with_solver_fallback() {
 }
 
 #[test]
+fn go02_d01_machine_tv_is_inconclusive_within_function_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let source_text = format!(
+        "{}\natom main() -> i64 requires: true; ensures: true; body: {{ percentileAt(100, 99) }};",
+        include_str!("fixtures/go02_d01_fixed.mm")
+    );
+    let (source, bundle, id) = build_source(root.path(), &source_text);
+
+    let started = Instant::now();
+    let recheck = recheck_machine_tv(&source, &bundle, &id, true);
+    let recheck_elapsed = started.elapsed();
+    eprintln!(
+        "GO02-D01 recheck-machine-tv elapsed: {:.3}s",
+        recheck_elapsed.as_secs_f64()
+    );
+    assert_eq!(
+        recheck.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+    assert!(String::from_utf8_lossy(&recheck.stderr)
+        .to_ascii_lowercase()
+        .contains("inconclusive"));
+    assert!(String::from_utf8_lossy(&recheck.stderr)
+        .to_ascii_lowercase()
+        .contains("unknown"));
+    assert!(!String::from_utf8_lossy(&recheck.stderr).contains("conditional_call"));
+    assert!(recheck_elapsed < std::time::Duration::from_secs(90));
+
+    let started = Instant::now();
+    let acceptance = accept_object(&source, &bundle, &id, true);
+    let acceptance_elapsed = started.elapsed();
+    eprintln!(
+        "GO02-D01 accept-object elapsed: {:.3}s",
+        acceptance_elapsed.as_secs_f64()
+    );
+    assert_eq!(
+        acceptance.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&acceptance.stdout),
+        String::from_utf8_lossy(&acceptance.stderr)
+    );
+    assert!(!acceptance.status.success());
+    assert!(String::from_utf8_lossy(&acceptance.stderr)
+        .to_ascii_lowercase()
+        .contains("inconclusive"));
+    assert!(acceptance_elapsed < std::time::Duration::from_secs(90));
+}
+
+#[test]
 fn recheck_machine_tv_rejects_wrong_expected_build_id_like_recheck_object() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, _) = build(root.path());
@@ -1460,10 +1928,7 @@ fn canonical_link_arguments_are_pinned_and_reproduced() {
         .to_owned();
     assert_eq!(canonical.len(), 64);
     assert!(canonical.chars().all(|c| c.is_ascii_hexdigit()));
-    assert_ne!(
-        canonical,
-        record["link_build"]["arguments_sha256"].as_str().unwrap()
-    );
+    assert!(record["link_build"].get("arguments_sha256").is_none());
     let artifact = |source: &Path, bundle: &Path, id: &str| {
         Command::new(env!("CARGO_BIN_EXE_mumei"))
             .args([
@@ -1488,10 +1953,10 @@ fn canonical_link_arguments_are_pinned_and_reproduced() {
         .iter()
         .any(|entry| entry == "canonical_link_argument_vector_reproduction"));
 
-    // A record pinned before the field existed carries no pin — the
-    // recheck skips the comparison honestly rather than failing, and the
-    // acceptance descriptor names the check among the ones not performed
-    // rather than claiming it.
+    // V1 records retain the old raw hash while allowing the canonical pin
+    // to be absent.
+    record["schema"] = serde_json::json!(native_bundle::LEGACY_SCHEMA_V1);
+    record["link_build"]["arguments_sha256"] = serde_json::json!("a".repeat(64));
     record["link_build"]
         .as_object_mut()
         .unwrap()
@@ -4600,7 +5065,7 @@ fn recheck_machine_tv_accept_object_u64_module() {
     assert_success(&llvm);
     assert_eq!(
         machine_tv["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
 
     let accepted = accept_object(&source, &bundle, &id, true);
@@ -6105,7 +6570,7 @@ fn loop_bundle_links_and_pins_runtime_but_keeps_runtime_out_of_claims() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires_and_loops_exiting_within_bound_4"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs_and_loops_exiting_within_bound_4"
     );
     let performed = descriptor["checks_performed"].as_array().unwrap();
     assert!(performed
@@ -6325,7 +6790,11 @@ fn accept_object_emits_bounded_descriptor_and_text_for_module_bundle() {
     let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         descriptor["schema_version"],
-        "mumei.native-evidence-acceptance/v1"
+        "mumei.native-evidence-acceptance/v2"
+    );
+    assert_eq!(
+        descriptor["z3_version"],
+        mumei_core::verification::linked_z3_version_string()
     );
     assert_eq!(descriptor["acceptance"], "evaluated");
     assert_eq!(descriptor["accepted"], true);
@@ -6574,7 +7043,7 @@ fn accept_object_fingerprint_binds_multifile_record_source_digest() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());
     let record = module_record(&bundle);
-    assert_eq!(record["schema"], "mumei.native-multifile-bundle/v1");
+    assert_eq!(record["schema"], native_bundle::MULTIFILE_SCHEMA);
     let source_sha256 = record["source"]["source_sha256"].as_str().unwrap();
     assert_ne!(
         source_sha256,
@@ -6670,7 +7139,7 @@ fn accept_object_accepts_loop_bundle_with_object_link() {
     );
     assert_eq!(
         descriptor["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires_and_loops_exiting_within_bound_4"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs_and_loops_exiting_within_bound_4"
     );
     assert_eq!(
         descriptor["functions"]["loop_count"]["callee_saved_preservation"],
@@ -6806,12 +7275,30 @@ fn accept_object_accepts_loop_bundle_with_object_link() {
 }
 
 #[test]
-fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+fn accept_object_proves_constant_division_via_int_reencoding() {
     let root = tempfile::tempdir().unwrap();
     let source_text =
         "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };\n\
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };";
     let (source, bundle, id) = build_source(root.path(), source_text);
+    let output = accept_object(&source, &bundle, &id, true);
+    assert_success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["accepted"], true);
+    assert_eq!(
+        report["functions"]["quotient_seven"]["outcome"],
+        "equivalent_within_profile"
+    );
+}
+
+const INCONCLUSIVE_XOR_DIVISION_SOURCE: &str =
+    "atom quotient_xor(x: i64) -> i64 requires: true; ensures: true; body: { (x / 86400) ^ x };\n\
+atom main() -> i64 requires: true; ensures: true; body: { quotient_xor(3) };";
+
+#[test]
+fn accept_object_inconclusive_constant_division_emits_no_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), INCONCLUSIVE_XOR_DIVISION_SOURCE);
     let output = accept_object(&source, &bundle, &id, true);
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
@@ -7250,7 +7737,7 @@ fn multifile_bundle_builds_and_rechecks_with_honest_consumer_rejections() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());
     let record = module_record(&bundle);
-    assert_eq!(record["schema"], "mumei.native-multifile-bundle/v1");
+    assert_eq!(record["schema"], native_bundle::MULTIFILE_SCHEMA);
     assert_eq!(record["source_files"]["root"], "app.mm");
     assert!(record["sources"]["app.mm"]["sha256"].is_string());
     assert!(record["sources"]["helpers.mm"]["sha256"].is_string());
@@ -7378,7 +7865,7 @@ fn module_bundle_with_enum_values_rechecks_machine_tv_and_accept_object() {
     }
     assert_eq!(
         machine_tv["input_domain"],
-        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_not_restricted_by_requires"
+        "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert!(machine_tv["checks_performed"]
         .as_array()
@@ -7704,7 +8191,11 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
         machine_tv["functions"]["read_at"]["outcome"],
         "outside_profile"
     );
-    assert!(machine_tv.to_string().contains("unsupported_signature"));
+    // The array-parameter signature itself is admitted since the
+    // read-only constant-index subset landed; the symbolically indexed
+    // body stays fail-closed as an unsupported instruction form instead.
+    assert!(machine_tv.to_string().contains("unsupported_instruction"));
+    assert!(!machine_tv.to_string().contains("unsupported_signature"));
     // Design memo §7 Step 2 gate: an out-of-profile atom keeps the
     // status honest and enumerates the function it could not evaluate.
     let source_machine_tv = &machine_tv["source_machine_tv"];
@@ -7734,6 +8225,120 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
     assert!(!recheck(&source, &bundle, &native_bundle::sha256(&bytes))
         .status
         .success());
+}
+
+const ARRAY_CONST_INDEX_MODULE: &str = r#"
+atom second(parts: [i64], n: i64) -> i64
+requires: len(parts) == n && n >= 2;
+ensures: result == parts[1];
+body: parts[1];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
+#[test]
+fn array_parameter_constant_index_read_is_machine_tv_accepted() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), ARRAY_CONST_INDEX_MODULE);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["second"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+    assert_eq!(
+        machine_tv["source_machine_tv"]["status"],
+        "checked_source_machine_tv_within_profile"
+    );
+    // The separation and alignment assumptions the input-memory model
+    // carries must surface in the evidence record rather than being
+    // silently assumed.
+    let checks_not_performed = machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        checks_not_performed.contains(&"input_memory_frame_separation_validation"),
+        "{checks_not_performed:?}"
+    );
+    assert!(
+        checks_not_performed.contains(&"input_memory_base_alignment_validation"),
+        "{checks_not_performed:?}"
+    );
+    assert!(machine_tv["register_convention_assumed"]
+        .as_str()
+        .unwrap()
+        .contains("_input_memory_readonly_separated_base_aligned"));
+}
+
+#[test]
+fn array_parameter_dead_and_guarded_reads_are_machine_tv_accepted() {
+    const DEAD_AND_GUARDED: &str = r#"
+atom choose(parts: [i64], n: i64, sku: i64, has_sku: bool) -> i64
+requires: len(parts) == n && n >= 3;
+ensures: true;
+body: { if has_sku { sku } else { 0 } };
+
+atom fourth(row: [i64], n: i64) -> i64
+requires: len(row) == n && n >= 4;
+ensures: result == row[3];
+body: row[3];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), DEAD_AND_GUARDED);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    // GO01-D04 shape: the dead array parameter needs no memory modeling
+    // at all — zero reads means nothing to bind.
+    assert_eq!(
+        machine_tv["functions"]["choose"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+    // PY02-D04 shape: a deeper constant index under its length guard.
+    assert_eq!(
+        machine_tv["functions"]["fourth"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
+    );
+}
+
+#[test]
+fn multi_array_parameter_signatures_stay_outside_machine_tv_profile() {
+    // `[i64]` parameters are read-only in the source language itself, so
+    // no element-write fixture can even be written; the negative controls
+    // available are symbolic indexing (the existing v29 test) and the
+    // multi-array signature pinned here.
+    const MULTI_ARRAY: &str = r#"
+atom both(a: [i64], b: [i64], n: i64) -> i64
+requires: len(a) == n && len(b) == n && n >= 1;
+ensures: result == a[0] + b[0];
+body: a[0] + b[0];
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), MULTI_ARRAY);
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["both"]["outcome"], "outside_profile",
+        "{machine_tv}"
+    );
 }
 
 const ARRAY_RESULT_MODULE: &str = r#"
@@ -8585,7 +9190,7 @@ fn recheck_object_acceptance_rejects_tampered_pinned_inputs() {
 }
 
 #[test]
-fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+fn recheck_object_acceptance_rejects_foreign_descriptor_for_constant_division() {
     let root = tempfile::tempdir().unwrap();
     let (accepted_source, accepted_bundle, accepted_id) =
         build_source(&subdir(root.path(), "accepted"), MODULE);
@@ -8599,6 +9204,28 @@ fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result
         &subdir(root.path(), "division"),
         "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };\n\
 atom main() -> i64 requires: true; ensures: true; body: { quotient_seven(3) };",
+    );
+    let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("saved object acceptance descriptor is not bound to the fresh attempt inputs"));
+}
+
+#[test]
+fn recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (accepted_source, accepted_bundle, accepted_id) =
+        build_source(&subdir(root.path(), "accepted"), MODULE);
+    let saved = save_object_acceptance(
+        root.path(),
+        &accepted_source,
+        &accepted_bundle,
+        &accepted_id,
+    );
+    let (source, bundle, id) = build_source(
+        &subdir(root.path(), "division"),
+        INCONCLUSIVE_XOR_DIVISION_SOURCE,
     );
     let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
     assert_eq!(output.status.code(), Some(3));
@@ -8679,6 +9306,14 @@ fn recheck_object_acceptance_json_marks_unsigned_authenticity_inputs_not_supplie
         document["schema_version"],
         serde_json::json!("mumei.native-object-acceptance-recheck/v1")
     );
+    assert_eq!(
+        document["saved_producer_z3_version"],
+        mumei_core::verification::linked_z3_version_string()
+    );
+    assert_eq!(
+        document["recheck_z3_version"],
+        mumei_core::verification::linked_z3_version_string()
+    );
     assert!(document.get("producer_signature").is_none());
     for key in [
         "producer_key",
@@ -8703,4 +9338,1096 @@ fn recheck_object_acceptance_json_marks_unsigned_authenticity_inputs_not_supplie
     ] {
         assert!(not_performed.contains(&serde_json::json!(check)), "{check}");
     }
+}
+
+#[test]
+fn recheck_object_acceptance_warns_but_uses_fresh_producer_z3_provenance() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let fresh: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    let recheck_z3_version = mumei_core::verification::linked_z3_version_string();
+
+    let legacy_path = root.path().join("legacy-object-acceptance.json");
+    let mut legacy = fresh.clone();
+    legacy["schema_version"] = "mumei.native-evidence-acceptance/v1".into();
+    legacy.as_object_mut().unwrap().remove("z3_version");
+    fs::write(&legacy_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    let legacy_output = cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        legacy_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+        "--json",
+    ]);
+    assert_success(&legacy_output);
+    assert!(String::from_utf8_lossy(&legacy_output.stderr)
+        .contains("saved object acceptance descriptor has no producer Z3 provenance (schema v1)"));
+    let legacy_document: serde_json::Value = serde_json::from_slice(&legacy_output.stdout).unwrap();
+    assert!(legacy_document["saved_producer_z3_version"].is_null());
+    assert_eq!(legacy_document["recheck_z3_version"], recheck_z3_version);
+
+    let changed_path = root.path().join("changed-producer-z3.json");
+    let mut changed = fresh.clone();
+    changed["z3_version"] = "4.12.1.0".into();
+    fs::write(&changed_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+    let changed_output = cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        changed_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+        "--json",
+    ]);
+    assert_success(&changed_output);
+    let changed_stderr = String::from_utf8_lossy(&changed_output.stderr);
+    assert!(changed_stderr.contains("4.12.1.0"));
+    assert!(changed_stderr.contains(recheck_z3_version.as_str()));
+    let changed_document: serde_json::Value =
+        serde_json::from_slice(&changed_output.stdout).unwrap();
+    assert_eq!(changed_document["saved_producer_z3_version"], "4.12.1.0");
+    assert_eq!(changed_document["recheck_z3_version"], recheck_z3_version);
+
+    changed["register_convention_assumed"] = "tampered".into();
+    fs::write(&changed_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &changed_path),
+        "differs from the fresh object acceptance",
+    );
+}
+
+fn verify_bundle_cli(manifest: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "verify",
+        manifest.to_str().unwrap(),
+        "--json",
+    ])
+}
+
+fn verify_bundle_layer_status<'a>(descriptor: &'a serde_json::Value, name: &str) -> &'a str {
+    descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == name)
+        .unwrap()["status"]
+        .as_str()
+        .unwrap()
+}
+
+fn write_verify_bundle_manifest(work: &Path, id: &str, fields: &str) -> std::path::PathBuf {
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"{fields}}}"#
+        ),
+    )
+    .unwrap();
+    manifest
+}
+
+#[test]
+fn verify_bundle_accepts_a_wellformed_manifest_without_optional_layers() {
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (source, bundle, id) = build(&work);
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        descriptor["schema_version"],
+        "mumei.bundle-verification-result/v1"
+    );
+    assert_eq!(descriptor["verdict"], "accepted");
+    let layers = descriptor["layers"].as_array().unwrap();
+    let status = |name: &str| {
+        layers.iter().find(|layer| layer["layer"] == name).unwrap()["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(status("source"), "passed");
+    assert_eq!(status("llvm"), "passed");
+    assert_eq!(status("artifact"), "passed");
+    assert_eq!(status("evidence"), "not_checked");
+    assert_eq!(status("signature"), "not_checked");
+    assert_eq!(
+        descriptor["inputs"]["manifest_sha256"],
+        native_bundle::sha256(&manifest_bytes)
+    );
+    assert_eq!(descriptor["inputs"]["record_sha256"], id);
+    for file in BundleFile::ALL {
+        assert_eq!(
+            descriptor["inputs"]["components"][file.file_name()],
+            native_bundle::sha256(&fs::read(bundle.join(file.file_name())).unwrap())
+        );
+    }
+    assert_eq!(
+        descriptor["inputs"]["source_sha256"],
+        native_bundle::sha256(&fs::read(source).unwrap())
+    );
+    assert!(descriptor["inputs"].get("evidence_sha256").is_none());
+    assert!(descriptor["inputs"].get("signature").is_none());
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    assert!(not_performed.contains(&"clock_authenticity"));
+    assert!(not_performed.contains(&"evidence_acceptance"));
+    assert!(not_performed.contains(&"producer_authenticity"));
+}
+
+#[test]
+fn verify_bundle_evidence_tracks_the_llvm_snapshot() {
+    const FOREIGN: &str = "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
+    let root = tempfile::tempdir().unwrap();
+    let foreign_work = subdir(root.path(), "foreign");
+    let (foreign_source, foreign_bundle, foreign_id) = build_source(&foreign_work, FOREIGN);
+    let foreign_evidence =
+        save_evidence(&foreign_work, &foreign_source, &foreign_bundle, &foreign_id);
+
+    let work = subdir(root.path(), "matching");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let evidence_digest = native_bundle::sha256(&fs::read(&evidence).unwrap());
+    let manifest = write_verify_bundle_manifest(
+        &work,
+        &id,
+        &format!(r#", "evidence": "evidence.json", "evidence_sha256": "{evidence_digest}""#),
+    );
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(descriptor["inputs"]["evidence_sha256"], evidence_digest);
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "passed"
+    );
+    assert!(!descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("evidence_acceptance")));
+    let replay = replay_command(&source, &bundle, &id, &evidence)
+        .output()
+        .unwrap();
+    assert_success(&replay);
+
+    let work = subdir(root.path(), "substituted-llvm");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    assert_success(
+        &replay_command(&source, &bundle, &id, &evidence)
+            .output()
+            .unwrap(),
+    );
+    fs::copy(
+        foreign_bundle.join(BundleFile::LlvmIr.file_name()),
+        bundle.join(BundleFile::LlvmIr.file_name()),
+    )
+    .unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "failed");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+    let replay = replay_command(&source, &bundle, &id, &evidence)
+        .output()
+        .unwrap();
+    assert!(!replay.status.success());
+
+    let work = subdir(root.path(), "substituted-object");
+    let (source, bundle, id) = build(&work);
+    let _evidence = save_evidence(&work, &source, &bundle, &id);
+    let object = bundle.join(BundleFile::Object.file_name());
+    let mut bytes = fs::read(&object).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(object, bytes).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "artifact"),
+        "failed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "substituted-record");
+    let (source, bundle, id) = build(&work);
+    let _evidence = save_evidence(&work, &source, &bundle, &id);
+    fs::copy(foreign_bundle.join(RECORD_FILE), bundle.join(RECORD_FILE)).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "foreign-evidence");
+    let (_source, _bundle, id) = build(&work);
+    fs::copy(foreign_evidence, work.join("evidence.json")).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "passed");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "artifact"),
+        "passed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+
+    let work = subdir(root.path(), "tampered-evidence");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&evidence).unwrap()).unwrap();
+    saved["acceptance"] = serde_json::json!("tampered");
+    fs::write(&evidence, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+}
+
+#[test]
+fn verify_bundle_reports_invalid_and_missing_evidence_in_its_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, contents) in [("invalid", Some(b"not json".as_slice())), ("missing", None)] {
+        let work = subdir(root.path(), name);
+        let (_source, _bundle, id) = build(&work);
+        if let Some(contents) = contents {
+            fs::write(work.join("evidence.json"), contents).unwrap();
+        }
+        let manifest = write_verify_bundle_manifest(&work, &id, r#", "evidence": "evidence.json""#);
+        let output = verify_bundle_cli(&manifest);
+        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(1));
+        let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(descriptor["verdict"], "rejected");
+        assert_eq!(
+            verify_bundle_layer_status(&descriptor, "evidence"),
+            "failed"
+        );
+        if contents.is_none() {
+            assert!(descriptor["inputs"].get("evidence_sha256").is_some());
+            assert!(descriptor["inputs"]["evidence_sha256"].is_null());
+        }
+    }
+}
+
+#[test]
+fn verify_bundle_signature_binds_the_default_evidence_subject() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (source, bundle, id) = build(&work);
+    let evidence = save_evidence(&work, &source, &bundle, &id);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let envelope = work.join("evidence.sig.json");
+    sign_record(&evidence, &key, "bundle-producer", &envelope);
+    let public_key = public_key_of(FAKE_KEY);
+    let default_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "evidence.sig.json", "producer_key": "{public_key}"}}"#
+    );
+    let default_manifest = write_verify_bundle_manifest(&work, &id, &default_fields);
+    let output = verify_bundle_cli(&default_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "passed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+    assert_eq!(
+        descriptor["inputs"]["signature"]["envelope_sha256"],
+        native_bundle::sha256(&fs::read(&envelope).unwrap())
+    );
+    assert_eq!(
+        descriptor["inputs"]["signature"]["subject_sha256"],
+        native_bundle::sha256(&fs::read(&evidence).unwrap())
+    );
+
+    let explicit_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "evidence.sig.json", "producer_key": "{public_key}", "subject": "evidence.json"}}"#
+    );
+    let explicit_manifest = write_verify_bundle_manifest(&work, &id, &explicit_fields);
+    let output = verify_bundle_cli(&explicit_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+
+    let subject = work.join("subject.json");
+    fs::copy(&evidence, &subject).unwrap();
+    let subject_envelope = work.join("subject.sig.json");
+    sign_record(&subject, &key, "bundle-producer", &subject_envelope);
+    let independent_fields = format!(
+        r#", "evidence": "evidence.json", "signature": {{"envelope": "subject.sig.json", "producer_key": "{public_key}", "subject": "subject.json"}}"#
+    );
+    let independent_manifest = write_verify_bundle_manifest(&work, &id, &independent_fields);
+    let output = verify_bundle_cli(&independent_manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "passed"
+    );
+
+    write_verify_bundle_manifest(&work, &id, &default_fields);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&evidence).unwrap()).unwrap();
+    saved["acceptance"] = serde_json::json!("tampered");
+    fs::write(&evidence, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let output = verify_bundle_cli(&default_manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "evidence"),
+        "failed"
+    );
+    assert_eq!(
+        verify_bundle_layer_status(&descriptor, "signature"),
+        "failed"
+    );
+}
+
+#[test]
+fn verify_bundle_rejects_a_tampered_source() {
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (_source, _bundle, id) = build(&work);
+    fs::write(
+        work.join("source.mm"),
+        "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };",
+    )
+    .unwrap();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    let source_layer = descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == "source")
+        .unwrap();
+    assert_eq!(source_layer["status"], "failed");
+    assert_eq!(verify_bundle_layer_status(&descriptor, "llvm"), "failed");
+
+    fs::remove_file(work.join("source.mm")).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for field in ["record_sha256", "components", "source_sha256"] {
+        assert!(descriptor["inputs"][field].is_null(), "{field}");
+    }
+}
+
+#[test]
+fn verify_bundle_binds_a_signed_acceptance_descriptor() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (linked_source, linked_bundle, id) = build(&work);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let signature_path = work.join("descriptor.sig.json");
+    let descriptor_path = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&linked_bundle)
+        .arg(&linked_source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key)
+        .args(["--producer-key-id", "bundle-producer", "--signature-output"])
+        .arg(&signature_path)
+        .args(["--produced-at", "2026-01-02T03:04:05Z"])
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    assert!(!String::from_utf8_lossy(&accepted.stdout).contains(FAKE_KEY));
+    fs::write(&descriptor_path, &accepted.stdout).unwrap();
+    let public_key = producer_signature::decode_secret_key_bytes(FAKE_KEY.as_bytes().to_vec())
+        .unwrap()
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{public_key}", "expected_producer_key": "bundle-producer", "subject": "descriptor.json", "reference_time": "2026-01-02T04:00:00Z", "max_age_seconds": 7200}}}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    let layers = descriptor["layers"].as_array().unwrap();
+    let signature_layer = layers
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap();
+    assert_eq!(signature_layer["status"], "passed");
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    assert!(!not_performed.contains(&"key_binding"));
+    assert!(!not_performed.contains(&"envelope_freshness"));
+    assert!(not_performed.contains(&"clock_authenticity"));
+    assert!(not_performed.contains(&"key_revocation"));
+}
+
+#[test]
+fn verify_bundle_rejects_a_forged_signature() {
+    const FAKE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const OTHER_KEY: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (linked_source, linked_bundle, id) = build(&work);
+    let key = work.join("producer.key");
+    fs::write(&key, FAKE_KEY).unwrap();
+    let signature_path = work.join("descriptor.sig.json");
+    let descriptor_path = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&linked_bundle)
+        .arg(&linked_source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key)
+        .args(["--producer-key-id", "bundle-producer", "--signature-output"])
+        .arg(&signature_path)
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    fs::write(&descriptor_path, &accepted.stdout).unwrap();
+    // Verifying against the wrong public key must fail closed.
+    let wrong_public_key =
+        producer_signature::decode_secret_key_bytes(OTHER_KEY.as_bytes().to_vec())
+            .unwrap()
+            .verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{wrong_public_key}", "subject": "descriptor.json"}}}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    let signature_layer = descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap();
+    assert_eq!(signature_layer["status"], "failed");
+}
+
+struct RotationFixture {
+    work: std::path::PathBuf,
+    id: String,
+    descriptor: std::path::PathBuf,
+    producer_key_a: String,
+    producer_key_b: String,
+    root_public: String,
+}
+
+fn public_key_of(secret: &str) -> String {
+    producer_signature::decode_secret_key_bytes(secret.as_bytes().to_vec())
+        .unwrap()
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+}
+
+fn sign_record(record: &Path, secret: &Path, key_id: &str, output_path: &Path) {
+    let signed = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["evidence", "sign"])
+        .arg(record)
+        .args(["--key-file"])
+        .arg(secret)
+        .args(["--producer-key-id", key_id, "--json"])
+        .output()
+        .unwrap();
+    assert_success(&signed);
+    fs::write(output_path, signed.stdout).unwrap();
+}
+
+/// Build a bundle plus a producer-signed object-acceptance descriptor and a
+/// root-of-truth key, the shared base for registry/revocation rotation tests.
+fn rotation_fixture(root: &Path, producer_key_id: &str) -> RotationFixture {
+    const PRODUCER_A: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const PRODUCER_B: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    const ROOT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let work = subdir(root, "work");
+    let (source, bundle, id) = build(&work);
+    let key_a = work.join("producer-a.key");
+    fs::write(&key_a, PRODUCER_A).unwrap();
+    let signature = work.join("descriptor.sig.json");
+    let descriptor = work.join("descriptor.json");
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["native-bundle", "accept-object"])
+        .arg(&bundle)
+        .arg(&source)
+        .args(["--expected-build-id", &id, "--json", "--key-file"])
+        .arg(&key_a)
+        .args(["--producer-key-id", producer_key_id, "--signature-output"])
+        .arg(&signature)
+        .args(["--produced-at", "2026-01-02T03:04:05Z"])
+        .output()
+        .unwrap();
+    assert_success(&accepted);
+    fs::write(&descriptor, &accepted.stdout).unwrap();
+    let root_key = work.join("root.key");
+    fs::write(&root_key, ROOT).unwrap();
+    RotationFixture {
+        work,
+        id,
+        descriptor,
+        producer_key_a: public_key_of(PRODUCER_A),
+        producer_key_b: public_key_of(PRODUCER_B),
+        root_public: public_key_of(ROOT),
+    }
+}
+
+fn write_registry(
+    work: &Path,
+    entries: serde_json::Value,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let registry = work.join("registry.json");
+    fs::write(
+        &registry,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": "mumei.producer-key-registry/v1",
+            "registry": entries,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let signature = work.join("registry.sig.json");
+    sign_record(&registry, &work.join("root.key"), "root-key", &signature);
+    (registry, signature)
+}
+
+fn write_revocation_v2(
+    work: &Path,
+    revoked: &[&str],
+    list_version: u64,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let list = work.join("revocation.json");
+    fs::write(
+        &list,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": "mumei.key-revocation-list/v2",
+            "list_version": list_version,
+            "issued_at": "2026-01-02T00:00:00Z",
+            "revoked_keys": revoked,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let signature = work.join("revocation.sig.json");
+    sign_record(&list, &work.join("root.key"), "root-key", &signature);
+    (list, signature)
+}
+
+fn rotation_manifest(fixture: &RotationFixture, min_revocation_version: Option<u64>) -> String {
+    format!(
+        r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{}", "signature": {{"envelope": "descriptor.sig.json", "producer_key": "{}", "expected_producer_key": "bundle-producer", "subject": "descriptor.json", "reference_time": "2026-01-02T04:00:00Z", "max_age_seconds": 7200, "key_registry": "registry.json", "registry_signature": "registry.sig.json", "registry_key": "{}", "revocation_list": "revocation.json", "revocation_signature": "revocation.sig.json", "revocation_key": "{}"{}}}}}"#,
+        fixture.id,
+        fixture.producer_key_a,
+        fixture.root_public,
+        fixture.root_public,
+        min_revocation_version
+            .map(|version| format!(r#", "min_revocation_version": {version}"#))
+            .unwrap_or_default(),
+    )
+}
+
+fn rotation_manifest_with_digest_pins(fixture: &RotationFixture) -> serde_json::Value {
+    let source = fixture.work.join("source.mm");
+    let bundle = fixture.work.join("bundle");
+    save_evidence(&fixture.work, &source, &bundle, &fixture.id);
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&rotation_manifest(fixture, Some(1))).unwrap();
+    let digest = |path: &str| {
+        let bytes = fs::read(fixture.work.join(path)).unwrap();
+        native_bundle::sha256(&bytes)
+    };
+    manifest["evidence"] = serde_json::json!("evidence.json");
+    manifest["evidence_sha256"] = serde_json::json!(digest("evidence.json"));
+    for (field, path) in [
+        ("envelope_sha256", "descriptor.sig.json"),
+        ("subject_sha256", "descriptor.json"),
+        ("key_registry_sha256", "registry.json"),
+        ("registry_signature_sha256", "registry.sig.json"),
+        ("revocation_list_sha256", "revocation.json"),
+        ("revocation_signature_sha256", "revocation.sig.json"),
+    ] {
+        manifest["signature"][field] = serde_json::json!(digest(path));
+    }
+    manifest
+}
+
+fn write_verify_manifest_value(
+    work: &Path,
+    name: &str,
+    manifest: &serde_json::Value,
+) -> std::path::PathBuf {
+    let path = work.join(name);
+    fs::write(&path, serde_json::to_vec(manifest).unwrap()).unwrap();
+    path
+}
+
+fn different_digest(digest: &str) -> String {
+    let first = if digest.starts_with('0') { '1' } else { '0' };
+    format!("{first}{}", &digest[1..])
+}
+
+fn verify_layer_statuses(output: &Output) -> (String, String) {
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let layers = descriptor["layers"].as_array().unwrap();
+    let signature = layers
+        .iter()
+        .find(|layer| layer["layer"] == "signature")
+        .unwrap()["status"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (
+        descriptor["verdict"].as_str().unwrap().to_owned(),
+        signature,
+    )
+}
+
+#[test]
+fn verify_bundle_accepts_the_full_registry_revocation_chain() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &[], 1);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(1))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert_success(&output);
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "accepted");
+    assert_eq!(signature, "passed");
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let not_performed: Vec<&str> = descriptor["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    for removed in [
+        "key_binding",
+        "key_authenticity",
+        "key_revocation",
+        "registry_authenticity",
+        "revocation_list_authenticity",
+        "revocation_list_rollback",
+        "envelope_freshness",
+    ] {
+        assert!(!not_performed.contains(&removed), "{removed} still listed");
+    }
+    assert!(not_performed.contains(&"clock_authenticity"));
+    let signature_inputs = &descriptor["inputs"]["signature"];
+    for (field, path) in [
+        ("envelope_sha256", "descriptor.sig.json"),
+        ("subject_sha256", "descriptor.json"),
+        ("key_registry_sha256", "registry.json"),
+        ("registry_signature_sha256", "registry.sig.json"),
+        ("revocation_list_sha256", "revocation.json"),
+        ("revocation_signature_sha256", "revocation.sig.json"),
+    ] {
+        assert_eq!(
+            signature_inputs[field],
+            native_bundle::sha256(&fs::read(fixture.work.join(path)).unwrap()),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn verify_bundle_enforces_manifest_digest_pins() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &[], 1);
+    let manifest = rotation_manifest_with_digest_pins(&fixture);
+    let manifest_path = write_verify_manifest_value(&fixture.work, "verify-pinned.json", &manifest);
+    let output = verify_bundle_cli(&manifest_path);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+    for layer in ["source", "llvm", "artifact", "evidence", "signature"] {
+        assert_eq!(verify_bundle_layer_status(&descriptor, layer), "passed");
+    }
+
+    let mut null_pins = manifest.clone();
+    null_pins["evidence_sha256"] = serde_json::Value::Null;
+    for pin in [
+        "envelope_sha256",
+        "subject_sha256",
+        "key_registry_sha256",
+        "registry_signature_sha256",
+        "revocation_list_sha256",
+        "revocation_signature_sha256",
+    ] {
+        null_pins["signature"][pin] = serde_json::Value::Null;
+    }
+    let null_path = write_verify_manifest_value(&fixture.work, "verify-null-pins.json", &null_pins);
+    let output = verify_bundle_cli(&null_path);
+    assert_success(&output);
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "accepted");
+
+    for (pin, owning_layer) in [
+        ("evidence_sha256", "evidence"),
+        ("envelope_sha256", "signature"),
+        ("key_registry_sha256", "signature"),
+        ("registry_signature_sha256", "signature"),
+        ("revocation_list_sha256", "signature"),
+        ("revocation_signature_sha256", "signature"),
+    ] {
+        let mut wrong_pin = manifest.clone();
+        if pin == "evidence_sha256" {
+            let digest = wrong_pin[pin].as_str().unwrap();
+            wrong_pin[pin] = serde_json::json!(different_digest(digest));
+        } else {
+            let digest = wrong_pin["signature"][pin].as_str().unwrap();
+            wrong_pin["signature"][pin] = serde_json::json!(different_digest(digest));
+        }
+        let path = write_verify_manifest_value(&fixture.work, "verify-wrong-pin.json", &wrong_pin);
+        let output = verify_bundle_cli(&path);
+        assert!(!output.status.success(), "{pin}");
+        let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(descriptor["verdict"], "rejected", "{pin}");
+        for layer in ["source", "llvm", "artifact", "evidence", "signature"] {
+            assert_eq!(
+                verify_bundle_layer_status(&descriptor, layer),
+                if layer == owning_layer {
+                    "failed"
+                } else {
+                    "passed"
+                },
+                "{pin}: {layer}"
+            );
+        }
+        if pin == "evidence_sha256" {
+            assert!(descriptor["inputs"]["evidence_sha256"].is_null());
+        } else {
+            assert!(descriptor["inputs"]["signature"][pin].is_null(), "{pin}");
+        }
+    }
+
+    let mut wrong_subject_pin = manifest.clone();
+    let subject_digest = wrong_subject_pin["signature"]["subject_sha256"]
+        .as_str()
+        .unwrap();
+    wrong_subject_pin["signature"]["subject_sha256"] =
+        serde_json::json!(different_digest(subject_digest));
+    let path = write_verify_manifest_value(
+        &fixture.work,
+        "verify-wrong-subject-pin.json",
+        &wrong_subject_pin,
+    );
+    let output = verify_bundle_cli(&path);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("signature subject digest pin mismatch")
+    );
+
+    let mut non_hex = manifest.clone();
+    non_hex["evidence_sha256"] = serde_json::json!("g".repeat(64));
+    let mut uppercase = manifest.clone();
+    uppercase["signature"]["envelope_sha256"] = serde_json::json!("A".repeat(64));
+    let mut missing_evidence_path = manifest.clone();
+    missing_evidence_path
+        .as_object_mut()
+        .unwrap()
+        .remove("evidence");
+    let mut missing_registry_path = manifest.clone();
+    missing_registry_path["signature"]
+        .as_object_mut()
+        .unwrap()
+        .remove("key_registry");
+    let mut missing_subject_path = manifest.clone();
+    missing_subject_path["signature"]
+        .as_object_mut()
+        .unwrap()
+        .remove("subject");
+    for (index, (invalid, expected_error)) in [
+        (non_hex, "manifest digest pin is not a SHA-256 hex digest"),
+        (uppercase, "manifest digest pin is not a SHA-256 hex digest"),
+        (
+            missing_evidence_path,
+            "manifest digest pin without its input",
+        ),
+        (
+            missing_registry_path,
+            "manifest digest pin without its input",
+        ),
+        (
+            missing_subject_path,
+            "manifest digest pin without its input",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = write_verify_manifest_value(
+            &fixture.work,
+            &format!("verify-invalid-pin-{index}.json"),
+            &invalid,
+        );
+        let output = verify_bundle_cli(&path);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected_error));
+    }
+}
+
+#[test]
+fn verify_bundle_rejects_a_revoked_producer_key() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &["bundle-producer"], 2);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(2))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "rejected");
+    assert_eq!(signature, "failed");
+}
+
+#[test]
+fn verify_bundle_rejects_a_rolled_back_revocation_list() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "bundle-producer");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "bundle-producer": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    // The consumer pins version 3 as the minimum; a version-2 list is a
+    // rollback even though it is root-signed and otherwise well-formed.
+    write_revocation_v2(&fixture.work, &[], 2);
+    let manifest = fixture.work.join("verify.json");
+    fs::write(&manifest, rotation_manifest(&fixture, Some(3))).unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let (verdict, signature) = verify_layer_statuses(&output);
+    assert_eq!(verdict, "rejected");
+    assert_eq!(signature, "failed");
+}
+
+#[test]
+fn verify_bundle_key_rotation_flow() {
+    // Rotation drill: producer key A signs, the operator rotates to key B by
+    // registering B and revoking A in a newer list. Signatures made by A
+    // stop verifying; re-signing the same descriptor with B verifies again.
+    const PRODUCER_B: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    let root = tempfile::tempdir().unwrap();
+    let fixture = rotation_fixture(root.path(), "key-a");
+    write_registry(
+        &fixture.work,
+        serde_json::json!({
+            "key-a": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            },
+            "key-b": {
+                "principal": "fixture-principal",
+                "not_before": "2026-01-01T00:00:00Z",
+                "not_after": "2026-12-31T23:59:59Z",
+            }
+        }),
+    );
+    write_revocation_v2(&fixture.work, &["key-a"], 2);
+
+    // The pre-rotation signature (producer key id "key-a") is now rejected.
+    let manifest_a = fixture.work.join("verify-a.json");
+    fs::write(
+        &manifest_a,
+        rotation_manifest(&fixture, Some(2)).replace("bundle-producer", "key-a"),
+    )
+    .unwrap();
+    let output_a = verify_bundle_cli(&manifest_a);
+    assert!(!output_a.status.success());
+    let (verdict_a, signature_a) = verify_layer_statuses(&output_a);
+    assert_eq!(verdict_a, "rejected");
+    assert_eq!(signature_a, "failed");
+
+    // Re-sign the same descriptor with key B under the post-rotation registry.
+    let key_b = fixture.work.join("producer-b.key");
+    fs::write(&key_b, PRODUCER_B).unwrap();
+    let signed_b = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["evidence", "sign"])
+        .arg(&fixture.descriptor)
+        .args(["--key-file"])
+        .arg(&key_b)
+        .args(["--producer-key-id", "key-b", "--json"])
+        .args(["--produced-at", "2026-01-02T03:30:00Z"])
+        .output()
+        .unwrap();
+    assert_success(&signed_b);
+    fs::write(fixture.work.join("descriptor.sig.json"), signed_b.stdout).unwrap();
+    let manifest_b = fixture.work.join("verify-b.json");
+    fs::write(
+        &manifest_b,
+        rotation_manifest(&fixture, Some(2))
+            .replace("bundle-producer", "key-b")
+            .replace(&fixture.producer_key_a, &fixture.producer_key_b),
+    )
+    .unwrap();
+    let output_b = verify_bundle_cli(&manifest_b);
+    assert_success(&output_b);
+    let (verdict_b, signature_b) = verify_layer_statuses(&output_b);
+    assert_eq!(verdict_b, "accepted");
+    assert_eq!(signature_b, "passed");
+}
+
+#[test]
+fn verify_bundle_rejects_a_substituted_object_component() {
+    // The artifact layer must compare the same snapshot the LLVM layer
+    // verified: a bundle whose pinned object file is replaced after the
+    // build is rejected, not accepted.
+    let root = tempfile::tempdir().unwrap();
+    let work = subdir(root.path(), "work");
+    let (_source, bundle, id) = build(&work);
+    let object_path = bundle.join(BundleFile::Object.file_name());
+    let mut corrupted = fs::read(&object_path).unwrap();
+    let len = corrupted.len();
+    corrupted[len / 2] ^= 0xff;
+    fs::write(&object_path, corrupted).unwrap();
+    let corrupted = fs::read(&object_path).unwrap();
+    let manifest = work.join("verify.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"schema_version": "mumei.bundle-verification/v1", "bundle": "bundle", "source": "source.mm", "expected_build_id": "{id}"}}"#
+        ),
+    )
+    .unwrap();
+    let output = verify_bundle_cli(&manifest);
+    assert!(!output.status.success());
+    let descriptor: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(descriptor["verdict"], "rejected");
+    assert_eq!(descriptor["inputs"]["record_sha256"], id);
+    assert_eq!(
+        descriptor["inputs"]["components"][BundleFile::Object.file_name()],
+        native_bundle::sha256(&corrupted)
+    );
 }

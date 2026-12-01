@@ -64,7 +64,7 @@ jobs:
         uses: ./.github/actions/setup-z3
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -130,7 +130,7 @@ jobs:
           echo "OK: verification output is identical with and without a parent context"
 
   python-noop:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out mumei-agent
@@ -148,7 +148,7 @@ jobs:
           python-version: '3.12'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
 
       - name: Python-side no-op when OTEL disabled
         working-directory: mumei-agent

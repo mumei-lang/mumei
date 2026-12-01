@@ -43,6 +43,12 @@ Consumers must read `z3_check_result`, not `lean_result_metadata.status`. The br
 
 `certificate_hash` covers every field above, including the provenance. `mumei verify-cert` re-derives it and fails when a certificate written by this mumei version no longer hashes to its stored value; for a certificate written by a different version the mismatch is reported as a warning, since serialization may legitimately differ across versions.
 
+`verify-cert` also compares the certificate's parseable Z3 major, minor, and
+build version with the linked runtime. A mismatch, or a missing/unparseable
+version, is warned about without changing the default exit status.
+`--require-z3-match` makes either condition fail after the normal verification
+results are printed; it is separate from `--strict`.
+
 ## Roadmap authority and vocabulary
 
 `docs/CROSS_PROJECT_ROADMAP.md` is the single top-level roadmap for cross-repository harness work. This certificate spec is the mumei-side contract surface for that roadmap and uses these canonical fields without aliases: `harness_contract`, `intent_fidelity`, `artifact_paths`, `budget_policy_fingerprint`, and `lean_verified`. Cross-spec and no-`.mm` review artifacts use the same names as mumei-agent: `contract_consistency[]` maps to `missing_constraints[]`, `global_invariant_conflicts[]` maps to `divergences[]`, `circular_dependencies[]` maps to `drift_issues[]`, and Lean escalation remains limited to Z3 `unknown` / timeout / resource-limit obligations that cannot be closed automatically.

@@ -87,6 +87,70 @@ body: a * b;
 
 Z3 `sat` / `unsat` is final; only `unknown` / timeout demotes the atom to Lean, and the proof certificate keeps the nlsat reason in the failing atom's message (the `escalation_reason` stays `nonlinear_arithmetic` / `z3_timeout`).
 
+Spec validation (the `requires`/`ensures` satisfiability and clause-implication checks in Phase 0a) uses the same nlsat-first parameters for atoms inside this window. Every Z3 `unknown`, in spec validation and in the main checks alike, is retried once with a fresh `smt`-tactic solver bounded by `min(--solver-timeout, 5000 ms)` and a 1,000,000 resource limit before it is treated as `unknown`.
+
+#### Writing nonlinear specifications
+
+In the measured corpus ([`NONLINEAR_SOLVER_HARDNESS_ANALYSIS.md`](NONLINEAR_SOLVER_HARDNESS_ANALYSIS.md): 140 files, 35 `nonlinear_arithmetic` atoms), Z3 decided every in-window atom, and the out-of-window atoms that Z3 also proved stayed Lean escalation candidates because the window is a syntactic check. Most of the time, the change that matters is moving an atom into the window, or moving the product out of the atom. Each rule below was checked against `mumei verify --proof-cert`; the result shown is the certificate's `escalation_reason`.
+
+**1. Give every variable in a product a literal lower and upper bound at the top level of `requires`.** The window reads only the top-level `&&` conjuncts of `requires`. A one-sided bound is enough for Z3, but it keeps the atom outside the window:
+
+```mumei
+// escalation_reason: nonlinear_arithmetic (outside the window: no upper bounds)
+atom open_product(a: i64, b: i64) -> i64
+requires: a >= 0 && b >= 0;
+ensures: result >= 0;
+body: a * b;
+
+// escalation_reason: none (in the window: verified by Z3 with nlsat first)
+atom bounded_product(a: i64, b: i64) -> i64
+requires: a >= 0 && a <= 1000 && b >= 0 && b <= 1000;
+ensures: result >= 0 && result <= 1000000;
+body: a * b;
+```
+
+**2. Split degree three or more into a bounded helper atom.** `x * x * x` has total degree 3 and is outside the window even with bounds. Rewriting it as `let x2 = x * x; x2 * x` does not help, because the degree is measured after substitution. Move each degree-2 step into its own bounded atom and state the caller in terms of the helper's `ensures` (see "Relational verification via atom calls in `ensures`"). The caller then contains no multiplication and is linear:
+
+```mumei
+atom sq(x: i64) -> i64
+requires: x >= 0 && x <= 1000;
+ensures: result >= 0 && result <= 1000000;
+body: x * x;
+
+// linear: no nonlinear tag, verified by Z3
+atom sum_sq(a: i64, b: i64) -> i64
+requires: a >= 0 && a <= 1000 && b >= 0 && b <= 1000;
+ensures: result >= 0 && result <= 2000000;
+body: sq(a) + sq(b);
+```
+
+The helper must state the fact the caller needs (here the range of `result`). Calls are opaque, so the caller knows only the callee's `ensures`.
+
+**3. Keep products out of quantifier bodies.** Bounds written inside `forall(i, 0, n, ...)` are not top-level `requires` bounds, so a product of an array element in a quantifier body is outside the window:
+
+```mumei
+// escalation_reason: nonlinear_arithmetic
+atom scaled_all(arr: [i64], n: i64, k: i64) -> i64
+requires: n >= 0 && n <= 100 && k >= 0 && k <= 100 && forall(i, 0, n, arr[i] >= 0 && arr[i] <= 100);
+ensures: forall(i, 0, n, arr[i] * k >= 0);
+body: k;
+```
+
+State linear facts in the quantifier (`forall(i, 0, n, arr[i] >= 0 && arr[i] <= 100)`) and prove the element-wise product property in a scalar helper atom that has literal bounds (`scale_elem(x, k)` with `x >= 0 && x <= 100 && k >= 0 && k <= 100`, which is in the window).
+
+**4. Constant division: bracket the quotient, for non-negative dividends only.** For a positive constant divisor, `result * K <= x && x < (result + 1) * K` is linear (no `nonlinear_arithmetic` tag) and Z3 verifies it when `requires` gives `x >= 0`. Mumei's signed division rounds toward zero, so the bracket is false for negative dividends (`-1 / 86400` is `0`, but the bracket needs `-1`). Z3 then returns a counterexample:
+
+```mumei
+atom days(x: i64) -> i64
+requires: x >= 0 && x <= 1000000000;
+ensures: result * 86400 <= x && x < (result + 1) * 86400;
+body: x / 86400;
+```
+
+**5. Give a symbolic divisor a closed range that excludes zero, and avoid symbolic remainder expansions.** `a / b` with `b >= 1 && b <= 64` is inside the window; with only `b >= 1` it is outside. Fixed point `(a * b) / 1000` over bounded `a` and `b` is inside the window. A remainder expansion `a - (a / b) * b` stays outside the window even with a bounded divisor, but with a constant divisor (`a - (a / 64) * 64`) it is linear. `%` and exponentiation are always outside the window.
+
+The spec-health implication check (`ensures clause i implies clause j under requires`) is best-effort: an `unknown` there drops the diagnostic but does not fail the atom. For bounded sign facts such as `result == a * b && result >= 0`, the main cost of that check is Z3's Gröbner heuristic, and the bounded `smt` retry decides it. Keeping the derived clause is fine.
+
 ### Struct invariants (cross-field)
 
 A struct may relate several fields with `invariant: <expr>` clauses; `self.<field>` names a field of the struct being described:
@@ -562,6 +626,124 @@ body: { if x >= 0 { x } else { 0 } };
 ```
 
 Use this style instead of an existential postcondition when the returned value is the witness.
+
+### Whole-array property templates
+
+These patterns state properties of a whole array with bounded `forall` / `exists`, and every template here has been verified. Write the loop invariant with the same shape as the `ensures` and with the loop counter `i` in place of `n`. The invariant then carries the property over the prefix `[0, i)`, and at loop exit `i == n` gives the `ensures`.
+
+All elements satisfy a predicate (boolean flag result):
+
+```mumei
+atom all_gte(arr: [i64], n: i64, threshold: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result >= 0 && result <= 1 && (result == 1 => forall(k, 0, n, arr[k] >= threshold)) && (result == 0 => exists(k, 0, n, arr[k] < threshold));
+body: {
+    let all = 1;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && all >= 0 && all <= 1 && (all == 1 => forall(k, 0, i, arr[k] >= threshold)) && (all == 0 => exists(k, 0, i, arr[k] < threshold))
+    decreases: n - i
+    {
+        if arr[i] >= threshold { all = all } else { all = 0 };
+        i = i + 1;
+    };
+    all
+};
+```
+
+Maximum (minimum is symmetric): every element is bounded by the result, and some element equals it.
+
+```mumei
+atom arr_max(arr: [i64], n: i64) -> i64
+requires: len(arr) == n && n >= 1;
+ensures: forall(k, 0, n, arr[k] <= result) && exists(j, 0, n, arr[j] == result);
+body: {
+    let m = arr[0];
+    let i = 1;
+    while i < n
+    invariant: i >= 1 && i <= n && forall(k, 0, i, arr[k] <= m) && exists(j, 0, i, arr[j] == m)
+    decreases: n - i
+    {
+        if arr[i] > m { m = arr[i] } else { m = m };
+        i = i + 1;
+    };
+    m
+};
+```
+
+First matching index (`-1` when absent):
+
+```mumei
+atom find_first(arr: [i64], n: i64, t: i64) -> i64
+requires: len(arr) == n && n >= 0;
+ensures: (result == 0 - 1 && forall(k, 0, n, arr[k] != t)) || (result >= 0 && result < n && arr[result] == t && forall(k, 0, result, arr[k] != t));
+body: {
+    let r = 0 - 1;
+    let i = 0;
+    while i < n && r < 0
+    invariant: i >= 0 && i <= n && ((r == 0 - 1 && forall(k, 0, i, arr[k] != t)) || (r >= 0 && r < n && arr[r] == t && forall(k, 0, r, arr[k] != t)))
+    decreases: n - i
+    {
+        if arr[i] == t { r = i } else { r = r };
+        i = i + 1;
+    };
+    r
+};
+```
+
+Bounds on an aggregate. The sum itself cannot be named (see below), but bounds derived from per-element bounds can be stated:
+
+```mumei
+atom total_bounded(arr: [i64], n: i64, cap: i64) -> i64
+requires: len(arr) == n && n >= 0 && cap >= 0 && forall(i, 0, n, arr[i] >= 0 && arr[i] <= cap);
+ensures: result >= 0 && result <= n * cap && forall(k, 0, n, arr[k] <= result);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc >= 0 && acc <= i * cap && forall(k, 0, i, arr[k] <= acc)
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+```
+
+Counts can be pinned at the extremes with positive `exists` witnesses, as in `result == n || exists(k, 0, n, arr[k] < threshold)` (see `fold_count_gte` in `std/list.mm`). Prefer this witness form over `forall(...) => result == n`. A quantifier in the antecedent of an implication becomes a negated `forall` that Z3 must skolemize, and that is harder to prove.
+
+### Bounded `sum` and `count`
+
+`sum(k, lo, hi, e)` sums the integer expression `e` over the half-open range `[lo, hi)` and is zero when `hi <= lo`. `count(k, lo, hi, p)` counts the indices where the Boolean predicate `p` holds; it is equivalent to summing `if p { 1 } else { 0 }`.
+
+```mumei
+atom total(arr: [i64], n: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result == sum(k, 0, n, arr[k]);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc == sum(k, 0, i, arr[k])
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+```
+
+These folds are supported only with the Int encoding; under `--bitvec-i64`, clauses using them are unverifiable. A fold body must not depend on an enclosing binder, and calls inside it cannot have arguments that depend on the fold binder. The recursive-function encoding unfolds the definition but does not prove induction over the range, so properties such as nonnegativity or monotonicity must be carried in the loop invariant when needed. A ghost prefix array with a bounded `forall` remains an alternative when callers need additional prefix facts.
+
+Current limitations:
+
+- Callers can use a callee `ensures` that quantifies over an array argument. For example, once `n >= 1`, a caller of `all_gte` can conclude `arr[0] >= threshold` from `result == 1`.
+- Calls inside a bounded quantifier or fold body whose arguments depend on the bound variable are rejected (unverifiable).
+- Run `mumei verify --enable-vacuity-check` on such contracts. A range-only postcondition, such as `0 <= result <= n`, lets body mutants survive. That surfaces as `Specification is vacuous`.
+
+See [`ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md`](ARRAY_FOLD_SPEC_EXPRESSIVENESS_ANALYSIS.md) for the analysis behind these templates.
 
 ### Finite temporal effect template
 

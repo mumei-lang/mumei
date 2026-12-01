@@ -21,6 +21,59 @@ pub(crate) struct CallResultArray<'a> {
     pub(crate) struct_element_type: Option<String>,
 }
 
+pub(crate) fn check_body_obligation(
+    vc: &VCtx<'_>,
+    solver: &Solver<'_>,
+    label: &str,
+) -> Result<SatResult, MumeiError> {
+    let result = crate::verification::phase_artifacts::check(solver);
+    let result = if result == SatResult::Unknown {
+        let assertions = solver.get_assertions();
+        let tracked_literals = vc.tracked_literals.borrow();
+        #[cfg(not(test))]
+        let timeout_ms = vc.solver_timeout_ms;
+        #[cfg(test)]
+        let timeout_ms = crate::verification::unknown_fallback::UNKNOWN_FALLBACK_MAX_TIMEOUT_MS;
+        crate::verification::unknown_fallback::recheck_unknown_with_smt_tactic(
+            vc.ctx,
+            &assertions,
+            &tracked_literals,
+            timeout_ms,
+        )
+    } else {
+        result
+    };
+    match result {
+        SatResult::Unknown => Err(MumeiError::verification(format!(
+            "{label} could not be proven: solver returned unknown (timeout or incompleteness)"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)),
+        result => Ok(result),
+    }
+}
+
+/// P3-S2: record a body-obligation failure and assume the obligation's
+/// goal, so translation continues and later obligations still produce
+/// (conditional) diagnostics. Sound because the failure stays recorded
+/// and the executor never verifies an atom with a non-empty record.
+pub(crate) fn record_body_obligation_failure(
+    vc: &VCtx<'_>,
+    solver: &Solver<'_>,
+    goal: &Bool<'_>,
+    err: MumeiError,
+) {
+    vc.body_obligation_failures.borrow_mut().push(err);
+    if vc.suppress_obligation_assume.get() {
+        return;
+    }
+    // The obligation was checked under the current branch path
+    // conditions, which are not asserted on the persistent solver.
+    // Assume it only where it was checked — `path_cond -> goal` — so the
+    // assumption never leaks into sibling branches.
+    let path_cond = vc.path_cond_conj();
+    solver.assert(&Bool::or(vc.ctx, &[&path_cond.not(), goal]));
+}
+
 /// Cached `rec_fn#` UF plus the signature it was declared with, so a
 /// re-registration with a different domain/range can be caught.
 pub(crate) type RecFnEntry<'a> = (
@@ -119,6 +172,8 @@ impl<'a> Default for RecursionCtx<'a> {
 /// 検証時に共有するコンテキスト（ctx, module_env を束ねて引数を削減）
 pub(crate) struct VCtx<'a> {
     pub(crate) ctx: &'a Context,
+    #[cfg(not(test))]
+    pub(crate) solver_timeout_ms: u64,
     pub(crate) module_env: &'a ModuleEnv,
     /// Phase B call_with_contract: 現在検証中の atom への参照。
     /// CallRef の動的ケース（パラメトリック関数型）で、呼び出し先の関数パラメータに
@@ -133,6 +188,7 @@ pub(crate) struct VCtx<'a> {
     >,
     pub(crate) cover_obligations: Option<std::cell::RefCell<Vec<Bool<'a>>>>,
     pub(crate) spec_domain_obligations: std::cell::RefCell<Vec<Vec<Bool<'a>>>>,
+    pub(crate) tracked_literals: std::cell::RefCell<Vec<Bool<'a>>>,
     /// EffectCtx for tracking allowed vs used effects during body evaluation.
     pub(crate) effect_ctx: Option<&'a std::cell::RefCell<EffectCtx>>,
     /// Per-atom constraint budget: tracks the number of solver.assert() calls.
@@ -153,6 +209,19 @@ pub(crate) struct VCtx<'a> {
     /// implied by being in the `else` of `if n <= 1`) participate in the
     /// satisfiability query without leaking into sibling branches.
     pub(crate) path_cond_stack: std::cell::RefCell<Vec<Bool<'a>>>,
+    /// P3-S2: body-obligation failures recorded under assert-then-assume
+    /// continuation. Translation records each failure here instead of
+    /// aborting, assumes the obligation goal, and continues so later
+    /// obligations still produce diagnostics. The executor surfaces the
+    /// first recorded failure exactly where the aborting error used to
+    /// surface, so atom verdicts are unchanged.
+    pub(crate) body_obligation_failures: std::cell::RefCell<Vec<MumeiError>>,
+    /// When set (speculative invariant-trial evaluation), obligation
+    /// failures are still recorded — so the trial can reject the candidate —
+    /// but the goal is NOT assumed on the solver. Trial contexts havoc
+    /// variables, so a leaked assumption could constrain the main proof
+    /// with facts about speculative states.
+    pub(crate) suppress_obligation_assume: std::cell::Cell<bool>,
     pub(crate) held_resources: std::cell::RefCell<std::collections::HashMap<String, usize>>,
     pub(crate) acquire_counter: std::cell::RefCell<usize>,
     /// Monotonic per-context ID used to namespace loop snapshots during
@@ -285,16 +354,28 @@ pub(crate) struct VCtx<'a> {
     /// Congruent recursive-contract state (see `RecursionCtx`). Disabled
     /// everywhere except `verify_inner`'s main VCtx.
     pub(crate) recursion: RecursionCtx<'a>,
-    /// Variables bound by the `forall` / `exists` quantifiers currently being
-    /// lowered (innermost last), with their Z3 bound constants. A call lowers
-    /// to one result constant per call site, which a quantifier would share
-    /// across every instance of its binder, so a call whose arguments mention
-    /// one of these is rejected (see `reject_quantifier_dependent_call`).
+    pub(crate) fold_functions: std::cell::RefCell<Vec<(Dynamic<'a>, z3::RecFuncDecl<'a>)>>,
+    /// Variables bound by `forall` / `exists` quantifiers and `sum` / `count`
+    /// folds currently being lowered (innermost last), with their Z3 constants.
+    /// A call lowers to one result constant per call site, which would be shared
+    /// across every instance of its binder, so dependent calls are rejected.
     pub(crate) quantifier_binders: std::cell::RefCell<Vec<(String, Dynamic<'a>)>>,
     pub(crate) call_result_symbols: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl<'a> VCtx<'a> {
+    /// Every tracked assertion must go through this method so unknown-fallback
+    /// retries can re-assume its label.
+    pub(crate) fn assert_and_track(
+        &self,
+        solver: &Solver<'a>,
+        formula: &Bool<'a>,
+        label: &Bool<'a>,
+    ) {
+        solver.assert_and_track(formula, label);
+        self.tracked_literals.borrow_mut().push(label.clone());
+    }
+
     pub(crate) fn begin_spec_domain_clause(&self) {
         self.spec_domain_obligations.borrow_mut().push(Vec::new());
     }
@@ -339,9 +420,8 @@ impl<'a> VCtx<'a> {
         None
     }
 
-    /// Fail closed on a call whose arguments depend on a quantifier-bound
-    /// variable: the error is classified as an unsupported clause, so the
-    /// enclosing clause (or atom) is reported as unverifiable.
+    /// Fail closed on a call whose arguments depend on a quantifier- or
+    /// fold-bound variable: the error is classified as an unsupported clause.
     pub(crate) fn reject_quantifier_dependent_call(
         &self,
         callee: &str,
@@ -352,7 +432,7 @@ impl<'a> VCtx<'a> {
             Some(binder) => Err(MumeiError::verification(format!(
                 "{QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED}: the call to '{callee}' has an \
                  argument that depends on '{binder}', which is bound by an enclosing \
-                 forall/exists. Sound per-instance encoding of such calls is planned with \
+                 forall/exists/sum/count. Sound per-instance encoding of such calls is planned with \
                  the lemma-export work; until then the enclosing clause is unverifiable."
             ))),
         }

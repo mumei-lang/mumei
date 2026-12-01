@@ -72,6 +72,16 @@ fn verify_cert(
     allow_lean_verified: bool,
     strict: bool,
 ) -> Output {
+    verify_cert_with_z3_match(cert_path, source_path, allow_lean_verified, strict, false)
+}
+
+fn verify_cert_with_z3_match(
+    cert_path: &Path,
+    source_path: &Path,
+    allow_lean_verified: bool,
+    strict: bool,
+    require_z3_match: bool,
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
     command
         .arg("verify-cert")
@@ -84,7 +94,26 @@ fn verify_cert(
     if strict {
         command.arg("--strict");
     }
+    if require_z3_match {
+        command.arg("--require-z3-match");
+    }
     command.output().expect("run mumei verify-cert")
+}
+
+fn patch_z3_version(cert_path: &Path, z3_version: &str) {
+    let raw = std::fs::read_to_string(cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.z3_version = z3_version.to_string();
+    refresh_certificate_integrity(&mut cert);
+    assert_eq!(
+        mumei_core::proof_cert::check_certificate_hash(&cert),
+        mumei_core::proof_cert::CertificateHashCheck::Match
+    );
+    std::fs::write(
+        cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write certificate");
 }
 
 fn patch_lean_verified(
@@ -163,6 +192,92 @@ fn strict_accepts_a_certificate_that_still_matches_its_source() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn verify_cert_matching_z3_version_is_warning_free_with_or_without_requirement() {
+    let dir = fixture_dir("z3_match");
+    let source = dir.join("main.mm");
+    let cert = dir.join("main.proof.json");
+    std::fs::write(&source, SOURCE).expect("write source");
+    certify(&source, &cert);
+
+    for require_z3_match in [false, true] {
+        let output = verify_cert_with_z3_match(&cert, &source, false, false, require_z3_match);
+        assert!(
+            output.status.success(),
+            "matching Z3 certificate should pass\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("certificate was produced with Z3"));
+        assert!(!stderr.contains("certificate does not record a parseable Z3 version"));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn verify_cert_z3_mismatch_warns_by_default_and_fails_only_when_required() {
+    let dir = fixture_dir("z3_mismatch");
+    let source = dir.join("main.mm");
+    let cert = dir.join("main.proof.json");
+    std::fs::write(&source, SOURCE).expect("write source");
+    certify(&source, &cert);
+    patch_z3_version(&cert, "1.2.3.0");
+    let expected_warning = format!(
+        "⚠️  certificate was produced with Z3 1.2.3.0 but this verifier links Z3 {}; verdicts on solver-sensitive obligations may differ",
+        verification::linked_z3_version_string()
+    );
+
+    for strict in [false, true] {
+        let output = verify_cert(&cert, &source, false, strict);
+        assert!(
+            output.status.success(),
+            "a Z3 mismatch must not change default or --strict exit behavior\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&expected_warning),
+            "expected mismatch warning\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("All verified: true"));
+    }
+
+    let required = verify_cert_with_z3_match(&cert, &source, false, false, true);
+    assert!(!required.status.success());
+    assert!(
+        String::from_utf8_lossy(&required.stderr).contains(&expected_warning),
+        "expected mismatch warning\nstderr:\n{}",
+        String::from_utf8_lossy(&required.stderr)
+    );
+    assert!(String::from_utf8_lossy(&required.stdout).contains("All verified: true"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn verify_cert_unparseable_z3_version_warns_and_fails_when_required() {
+    let dir = fixture_dir("z3_unparseable");
+    let source = dir.join("main.mm");
+    let cert = dir.join("main.proof.json");
+    std::fs::write(&source, SOURCE).expect("write source");
+    certify(&source, &cert);
+    patch_z3_version(&cert, "");
+
+    let output = verify_cert(&cert, &source, false, false);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("⚠️  certificate does not record a parseable Z3 version"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("All verified: true"));
+
+    let required = verify_cert_with_z3_match(&cert, &source, false, false, true);
+    assert!(!required.status.success());
+    assert!(String::from_utf8_lossy(&required.stderr)
+        .contains("⚠️  certificate does not record a parseable Z3 version"));
+    assert!(String::from_utf8_lossy(&required.stdout).contains("All verified: true"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

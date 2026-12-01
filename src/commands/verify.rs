@@ -227,6 +227,7 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
         };
         let payload = serde_json::json!({
             "status": outcome.json_status(),
+            "z3_version": verification::linked_z3_version_string(),
             "verified": 0,
             "failed": 0,
             "unverifiable": 0,
@@ -334,6 +335,7 @@ fn warn_phase_artifact_write_failures() {
 }
 
 pub(crate) fn cmd_verify_command(command: Command) {
+    verification::query_cache::reset_stats();
     // Attach parent OTel context from TRACEPARENT/TRACESTATE env vars so that
     // all spans created within this command are children of the caller's trace.
     #[cfg(feature = "otel")]
@@ -356,6 +358,8 @@ pub(crate) fn cmd_verify_command(command: Command) {
         strict_imports,
         allow_lean_verified,
         proof_store,
+        enable_execution_log: _,
+        disable_execution_log,
         cross_spec_verify,
         cross_spec_files,
         enable_spurious_detection,
@@ -555,6 +559,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                     input: &file_str,
                     manifest_config: manifest_config.clone(),
                     proof_store,
+                    disable_execution_log,
                     task_id: task_id.as_deref(),
                     solver_timeout,
                     cache_scope: &cache_scope,
@@ -638,6 +643,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
                 input: &input,
                 manifest_config: manifest_config.clone(),
                 proof_store,
+                disable_execution_log,
                 task_id: task_id.as_deref(),
                 solver_timeout,
                 cache_scope: &cache_scope,
@@ -779,6 +785,7 @@ pub(crate) struct VerifyOptions<'a> {
     pub(crate) input: &'a str,
     pub(crate) manifest_config: Option<(PathBuf, manifest::Manifest)>,
     pub(crate) proof_store: bool,
+    pub(crate) disable_execution_log: bool,
     pub(crate) task_id: Option<&'a str>,
     pub(crate) solver_timeout: Option<u64>,
     pub(crate) cache_scope: &'a str,
@@ -941,6 +948,7 @@ fn write_cached_success_report(
     let mut report = serde_json::json!({
         "status": "success",
         "atom": &atom.name,
+        "z3_version": verification::linked_z3_version_string(),
         "input_a": "N/A",
         "input_b": "N/A",
         "reason": "Verified (cached, unchanged)",
@@ -1106,7 +1114,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| entry.proof_hash == proof_hash)
+        .filter(|entry| entry.reusable_for(&proof_hash))
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
         if matches!(
@@ -1272,6 +1280,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 name.to_string(),
                 resolver::VerificationCacheEntry {
                     proof_hash: proof_hash.clone(),
+                    z3_version: verification::linked_z3_version_string(),
                     result: "verified".to_string(),
                     dependencies: deps,
                     type_deps,
@@ -1773,6 +1782,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         input,
         manifest_config,
         proof_store: proof_store_flag,
+        disable_execution_log,
         task_id,
         solver_timeout,
         cache_scope,
@@ -1870,6 +1880,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             );
         }
     }
+    // Capture the input digest before verification starts: hashing the file
+    // after the pass would bind the verdict to whatever content an editor
+    // saved mid-run instead of the content that was actually verified.
+    let execution_log_input_digest = std::fs::read(input)
+        .ok()
+        .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
         match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
@@ -2659,7 +2675,35 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
         }
     }
+    // Phase A execution log (issue #1556): append one chain entry per
+    // completed verification pass, before the output branches diverge into
+    // early returns. Best-effort substrate — a log write failure must never
+    // fail or alter verification, so errors surface as a stderr note only.
+    // Input-error early exits do not reach this point (documented v1
+    // limitation).
+    if !disable_execution_log {
+        record_execution_log(
+            execution_log_input_digest.as_deref(),
+            outcome,
+            OutcomeCounts {
+                verified,
+                failed,
+                unverifiable,
+                skipped,
+                escalated,
+            },
+        );
+    }
     if json_output {
+        let query_cache_metrics = verification::query_cache::enabled().then(|| {
+            let stats = verification::query_cache::stats();
+            serde_json::json!({
+                "hits": stats.hits,
+                "misses": stats.misses,
+                "stores": stats.stores,
+                "bypassed": stats.bypassed,
+            })
+        });
         let report_path = atom_report_dir.join("report.json");
         // When the module contains a mix of passing and failing/unverifiable atoms,
         // report.json only reflects the last atom. Emitting a per-atom report in that
@@ -2686,6 +2730,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             };
             let mut payload = serde_json::json!({
                 "status": status,
+                "z3_version": verification::linked_z3_version_string(),
                 "verified": verified,
                 "failed": failed,
                 "unverifiable": unverifiable,
@@ -2698,6 +2743,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
             });
+            if let Some(metrics) = &query_cache_metrics {
+                payload["query_cache"] = metrics.clone();
+            }
             if let Some(failure_type) =
                 common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
                     diagnostic.failure_type.as_deref()
@@ -2738,6 +2786,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             &diagnostics,
                             &loop_suggestions,
                         );
+                        payload["z3_version"] =
+                            serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);
                         payload["exit_code"] = serde_json::json!(outcome.exit_code());
                         let atom_name = payload["atom"].as_str().unwrap_or_default();
@@ -2745,6 +2795,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             .get(atom_name)
                             .cloned()
                             .unwrap_or_default());
+                        if let Some(metrics) = &query_cache_metrics {
+                            payload["query_cache"] = metrics.clone();
+                        }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);
                         }
@@ -2803,6 +2856,41 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
     outcome
+}
+
+/// Append one entry to the local append-only execution log. See
+/// `mumei_core::execution_log` for the chain semantics and the witnessless
+/// limit. Never fails the caller.
+struct OutcomeCounts {
+    verified: usize,
+    failed: usize,
+    unverifiable: usize,
+    skipped: usize,
+    escalated: usize,
+}
+
+fn record_execution_log(input_digest: Option<&str>, outcome: VerifyOutcome, counts: OutcomeCounts) {
+    use mumei_core::execution_log as xlog;
+    let Some(input_digest) = input_digest else {
+        return;
+    };
+    let verdict_digest = xlog::verdict_digest_of(
+        outcome.exit_code(),
+        counts.verified,
+        counts.failed,
+        counts.unverifiable,
+        counts.skipped,
+        counts.escalated,
+    );
+    let declared_at = xlog::rfc3339_now();
+    // The log lives in the working directory's `.mumei/` regardless of where
+    // the source file sits: executions are ordered per project, and the
+    // `execution-log verify-chain` default must see them.
+    if let Err(error) =
+        xlog::append_execution(Path::new("."), input_digest, &verdict_digest, &declared_at)
+    {
+        eprintln!("  note: execution log append failed (verification unaffected): {error}");
+    }
 }
 
 pub(crate) fn proof_certificate_path(input: &str, output: Option<&str>) -> std::path::PathBuf {

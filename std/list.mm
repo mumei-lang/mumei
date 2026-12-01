@@ -193,22 +193,17 @@ body: {
 };
 
 // --- FoldSum: リスト（配列）の全要素の合計 ---
-// 配列の要素を左から右に加算する。
-// n: 配列の長さ
-// requires: 全要素が非負（acc >= 0 の不変量維持に必要）
-// ensures: 停止性 + 不変量の帰納的証明
-//
-// requires の `forall(i, 0, n, arr[i] >= 0)` は Z3 に E-matching パターン付き
-// で assert され、ループ body 内の `acc + arr[i]` で自動インスタンス化される。
+// 各要素は合計以下で、result は非負。
+// n == 0 なら result == 0、n == 1 なら result == arr[0]。
 atom fold_sum(arr: [i64], n: i64)
 requires: n >= 0 && forall(i, 0, n, arr[i] >= 0);
-ensures: result >= 0;
+ensures: result >= 0 && forall(k, 0, n, arr[k] <= result) && (n == 0 => result == 0) && (n == 1 => result == arr[0]);
 max_unroll: 5;
 body: {
     let acc = 0;
     let i = 0;
     while i < n
-    invariant: i >= 0 && i <= n && acc >= 0
+    invariant: i >= 0 && i <= n && acc >= 0 && forall(k, 0, i, arr[k] <= acc) && (i == 0 => acc == 0) && (i == 1 => acc == arr[0])
     decreases: n - i
     {
         acc = acc + arr[i];
@@ -218,20 +213,17 @@ body: {
 };
 
 // --- FoldCount: 条件を満たす要素の個数 ---
-// 配列の各要素が threshold 以上かどうかをカウントする。
-// ensures: result >= 0 && result <= n（カウントは要素数以下）
-//
-// requires の `len(arr) >= n` は body 内の `arr[i]`（0 <= i < n）の境界安全性を
-// Z3 に直接伝える（forall-by-arr パターン経由の自動境界よりも軽い代替手段）。
+// 結果は 0..n。result == n でない場合は threshold 未満の要素が存在し、
+// result == 0 でない場合は threshold 以上の要素が存在する。
 atom fold_count_gte(arr: [i64], n: i64, threshold: i64)
 requires: n >= 0 && len(arr) >= n;
-ensures: result >= 0 && result <= n;
+ensures: result >= 0 && result <= n && (result == n || exists(k, 0, n, arr[k] < threshold)) && (result == 0 || exists(k, 0, n, arr[k] >= threshold));
 max_unroll: 5;
 body: {
     let count = 0;
     let i = 0;
     while i < n
-    invariant: i >= 0 && i <= n && count >= 0 && count <= i
+    invariant: i >= 0 && i <= n && count >= 0 && count <= i && (count == i || exists(k, 0, i, arr[k] < threshold)) && (count == 0 || exists(k, 0, i, arr[k] >= threshold))
     decreases: n - i
     {
         if arr[i] >= threshold { count = count + 1 } else { count = count };
@@ -240,50 +232,48 @@ body: {
     count
 };
 
-// --- FoldMin: 配列の最小値のインデックス ---
+// --- FoldMin: 配列の最小値の最初のインデックス ---
 // 空配列の場合は -1 を返す。
-// ensures: result >= -1 && result < n
 //
 // early-return 分岐 (`n == 0` -> -1 / else -> valid index) も
 // Z3 path 条件と MIR move 解析で `trusted` 不要に検証できる。
-atom fold_min_index(n: i64)
-requires: n >= 0;
-ensures: result >= 0 - 1 && result < n;
+atom fold_min_index(arr: [i64], n: i64)
+requires: n >= 0 && len(arr) >= n;
+ensures: (n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] <= arr[k]) && forall(k, 0, result, arr[k] > arr[result]));
 body: {
     if n == 0 { 0 - 1 }
     else {
         let min_idx = 0;
         let i = 1;
         while i < n
-        invariant: i >= 1 && i <= n && min_idx >= 0 && min_idx < n
+        invariant: i >= 1 && i <= n && min_idx >= 0 && min_idx < i && forall(k, 0, i, arr[min_idx] <= arr[k]) && forall(k, 0, min_idx, arr[k] > arr[min_idx])
         decreases: n - i
         {
-            min_idx = min_idx;
+            if arr[i] < arr[min_idx] { min_idx = i } else { min_idx = min_idx };
             i = i + 1;
         };
         min_idx
     }
 };
 
-// --- FoldMax: 配列の最大値のインデックス ---
+// --- FoldMax: 配列の最大値の最初のインデックス ---
 // 空配列の場合は -1 を返す。
-// ensures: result >= -1 && result < n
 //
 // early-return 分岐 (`n == 0` -> -1 / else -> valid index) も
 // Z3 path 条件と MIR move 解析で `trusted` 不要に検証できる。
-atom fold_max_index(n: i64)
-requires: n >= 0;
-ensures: result >= 0 - 1 && result < n;
+atom fold_max_index(arr: [i64], n: i64)
+requires: n >= 0 && len(arr) >= n;
+ensures: (n == 0 => result == 0 - 1) && (n > 0 => result >= 0 && result < n && forall(k, 0, n, arr[result] >= arr[k]) && forall(k, 0, result, arr[k] < arr[result]));
 body: {
     if n == 0 { 0 - 1 }
     else {
         let max_idx = 0;
         let i = 1;
         while i < n
-        invariant: i >= 1 && i <= n && max_idx >= 0 && max_idx < n
+        invariant: i >= 1 && i <= n && max_idx >= 0 && max_idx < i && forall(k, 0, i, arr[max_idx] >= arr[k]) && forall(k, 0, max_idx, arr[k] < arr[max_idx])
         decreases: n - i
         {
-            max_idx = max_idx;
+            if arr[i] > arr[max_idx] { max_idx = i } else { max_idx = max_idx };
             i = i + 1;
         };
         max_idx
@@ -291,19 +281,16 @@ body: {
 };
 
 // --- FoldAll: 全要素が条件を満たすか（forall の実行時版）---
-// 配列の全要素が threshold 以上なら 1（true）、そうでなければ 0（false）。
-// Z3 の forall 量化子と同等の実行時チェック。
-//
-// requires の `len(arr) >= n` が body 内の `arr[i]` 境界を保証する。
+// 結果は 0/1。1 なら全要素が threshold 以上、0 なら threshold 未満の要素が存在する。
 atom fold_all_gte(arr: [i64], n: i64, threshold: i64)
 requires: n >= 0 && len(arr) >= n;
-ensures: result >= 0 && result <= 1;
+ensures: result >= 0 && result <= 1 && (result == 1 => forall(k, 0, n, arr[k] >= threshold)) && (result == 0 => exists(k, 0, n, arr[k] < threshold));
 max_unroll: 5;
 body: {
     let all = 1;
     let i = 0;
     while i < n
-    invariant: i >= 0 && i <= n && all >= 0 && all <= 1
+    invariant: i >= 0 && i <= n && all >= 0 && all <= 1 && (all == 1 => forall(k, 0, i, arr[k] >= threshold)) && (all == 0 => exists(k, 0, i, arr[k] < threshold))
     decreases: n - i
     {
         if arr[i] >= threshold { all = all } else { all = 0 };
@@ -313,18 +300,16 @@ body: {
 };
 
 // --- FoldAny: いずれかの要素が条件を満たすか（exists の実行時版）---
-// 配列のいずれかの要素が threshold 以上なら 1（true）、そうでなければ 0（false）。
-//
-// requires の `len(arr) >= n` が body 内の `arr[i]` 境界を保証する。
+// 結果は 0/1。1 なら threshold 以上の要素が存在し、0 なら全要素が threshold 未満。
 atom fold_any_gte(arr: [i64], n: i64, threshold: i64)
 requires: n >= 0 && len(arr) >= n;
-ensures: result >= 0 && result <= 1;
+ensures: result >= 0 && result <= 1 && (result == 1 => exists(k, 0, n, arr[k] >= threshold)) && (result == 0 => forall(k, 0, n, arr[k] < threshold));
 max_unroll: 5;
 body: {
     let any = 0;
     let i = 0;
     while i < n
-    invariant: i >= 0 && i <= n && any >= 0 && any <= 1
+    invariant: i >= 0 && i <= n && any >= 0 && any <= 1 && (any == 1 => exists(k, 0, i, arr[k] >= threshold)) && (any == 0 => forall(k, 0, i, arr[k] < threshold))
     decreases: n - i
     {
         if arr[i] >= threshold { any = 1 } else { any = any };
@@ -375,15 +360,21 @@ body: {
 };
 
 // --- マージソート ---
-// 再帰的 async atom + invariant による帰納的証明
+// 再帰 atom + invariant による帰納的証明
 // 証明する性質:
 //   1. 出力の長さ == 入力の長さ（要素数保存: result == n）
 //   2. 再帰の安全性（invariant + Compositional Verification）
-async atom merge_sort(n: i64)
+//
+// もともと async + max_unroll の再帰だったが、bounded unrolling であっても
+// cycle-internal call の契約仮定は循環し任意の事後条件を検証できてしまう
+// （issue #1522 の probe で実証: 同引数 self-call が `result > 1000000` を
+// pass）。停止性証拠のない再帰は検証できないため、congruent recursive
+// contracts が適用できる非 async 形に直し `decreases: n` を宣言する。
+atom merge_sort(n: i64)
 invariant: n >= 0;
 requires: n >= 0;
 ensures: result == n;
-max_unroll: 3;
+decreases: n;
 body: {
     if n <= 1 { n }
     else {
@@ -500,6 +491,7 @@ body: n;
 atom verified_merge_sort(n: i64)
 requires: n >= 0;
 ensures: result == n;
+decreases: n;
 body: {
     if n <= 1 { n }
     else {

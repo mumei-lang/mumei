@@ -700,6 +700,23 @@ fn collect_until_semicolon(ctx: &mut ParseContext) -> String {
             Token::RBracket => depth_bracket -= 1,
             _ => {}
         }
+        // A clause is a single expression terminated by `;`, so its token
+        // stream is always balanced: a negative depth means the collector
+        // just consumed a closer that belongs to the *enclosing* grammar —
+        // typically the atom's own closing brace — because the terminating
+        // semicolon never arrived. The common cause is a `//` line comment
+        // inside the clause (mumei has no `//` division operator): it eats
+        // the rest of the line, semicolon included. Without this check the
+        // collector silently absorbs following atoms' clause text into the
+        // corrupted clause, which then verifies — and misattributes any
+        // lowering failure — under the wrong atom.
+        if depth_brace < 0 || depth_paren < 0 || depth_bracket < 0 {
+            ctx.syntax_failure(
+                "clause is missing its terminating `;` before the end of the enclosing block — a `//` line comment inside the clause may have consumed it (mumei has no `//` division operator; use `/` for division)"
+                    .to_string(),
+            );
+            break;
+        }
         append_token(&mut text, &tok.token);
     }
     text
@@ -1066,7 +1083,7 @@ fn collect_predicate_binders(expr: &Expr, bound: &mut HashSet<String>) {
             collect_stmt_binders(else_branch, bound);
         }
         Expr::Call(name, args) => {
-            if matches!(name.as_str(), "forall" | "exists") && args.len() == 4 {
+            if matches!(name.as_str(), "forall" | "exists" | "sum" | "count") && args.len() == 4 {
                 if let Some(Expr::Variable(var)) = args.first() {
                     bound.insert(var.clone());
                 }

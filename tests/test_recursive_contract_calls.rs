@@ -378,7 +378,15 @@ fn quantified_recursive_requires_and_caller_fail_closed_without_crashing() {
     let source = format!(
         "{QUANTIFIED_RECURSIVE_REQUIRES}\natom use_q(n: i64)\n    requires: n >= 0;\n    ensures: result >= 0;\n    body: q(n);\n"
     );
-    assert_case(verify("q_quantified_requires", &source, "q"), "unknown");
+    // Contract-edge-only cycles (the recursive call appears in a quantified
+    // requires clause, not the body) are the same circular-reasoning gap as
+    // issue #1522: they must fail closed. Since the soundness gate, the
+    // verdict is a hard failure explaining the missing `decreases` measure
+    // rather than an inconclusive unknown.
+    assert_case(verify("q_quantified_requires", &source, "q"), "failed");
+    // use_q itself is not on the cycle: its verification fails closed through
+    // the callee's unsupported quantified-contract encoding, which stays
+    // inconclusive rather than a hard failure.
     assert_case(
         verify("use_q_quantified_requires", &source, "use_q"),
         "unknown",

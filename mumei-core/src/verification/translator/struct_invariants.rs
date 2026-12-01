@@ -372,7 +372,7 @@ pub(crate) fn assume_struct_contract<'a>(
             }
         };
         let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
-        solver.assert_and_track(&fact, &track_bool);
+        vc.assert_and_track(solver, &fact, &track_bool);
         profile_solver_assertion(vc, &track_label, span.clone());
         Ok(())
     })
@@ -392,7 +392,7 @@ pub(crate) fn assume_struct_invariants<'a>(
         let invariant = lower_struct_invariant(vc, sdef, invariant_raw, fields, env, Some(solver))?;
         let track_label = format!("track_struct_invariant_{}::{}", binding, index);
         let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
-        solver.assert_and_track(&invariant, &track_bool);
+        vc.assert_and_track(solver, &invariant, &track_bool);
         profile_solver_assertion(vc, &track_label, span.clone());
     }
     Ok(())
@@ -414,7 +414,7 @@ pub(crate) fn check_struct_invariants<'a>(
         solver.assert(&vc.path_cond_conj());
         solver.assert(&invariant.not());
         let checkpoint = profiler_checkpoint(vc);
-        let verdict = crate::verification::phase_artifacts::check(solver);
+        let verdict = crate::verification::phase_artifacts::check_uncached(solver);
         profile_solver_check(vc, checkpoint);
         solver.pop(1);
         match verdict {

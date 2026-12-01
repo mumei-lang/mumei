@@ -1,12 +1,13 @@
-//! Closed decoding of a saved `accept-object --json` descriptor for the
-//! consumer-side replay in `recheck-object-acceptance`.
+//! Closed decoding of a saved v1 or v2 `accept-object --json` descriptor for
+//! the consumer-side replay in `recheck-object-acceptance`.
 
 use mumei_core::native_bundle::{is_digest, BundleError};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
 
-const SCHEMA_VERSION: &str = "mumei.native-evidence-acceptance/v1";
+const SCHEMA_VERSION_V1: &str = "mumei.native-evidence-acceptance/v1";
+const SCHEMA_VERSION_V2: &str = "mumei.native-evidence-acceptance/v2";
 pub(super) const SCOPES: [&str; 2] = [
     "native_bundle_object_translation_correspondence",
     "native_bundle_object_translation_correspondence_without_object_link",
@@ -88,7 +89,20 @@ impl<'de> Visitor<'de> for UniqueKeysVisitor {
 pub(super) fn decode(bytes: &[u8]) -> Result<Value, BundleError> {
     const MALFORMED: BundleError = BundleError("malformed native object acceptance descriptor");
     let UniqueKeys(value) = serde_json::from_slice(bytes).map_err(|_| MALFORMED)?;
-    let envelope_valid = value["schema_version"] == SCHEMA_VERSION
+    let schema_version = value["schema_version"].as_str();
+    let provenance_valid = if schema_version == Some(SCHEMA_VERSION_V1) {
+        value
+            .as_object()
+            .is_some_and(|object| !object.contains_key("z3_version"))
+    } else if schema_version == Some(SCHEMA_VERSION_V2) {
+        value
+            .get("z3_version")
+            .and_then(Value::as_str)
+            .is_some_and(is_valid_z3_version_string)
+    } else {
+        false
+    };
+    let envelope_valid = provenance_valid
         && value["acceptance"] == "evaluated"
         && value["accepted"] == true
         && value["scope"]
@@ -104,13 +118,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Value, BundleError> {
     }
 }
 
+fn is_valid_z3_version_string(version: &str) -> bool {
+    let mut components = version.split('.');
+    (0..4).all(|_| {
+        components.next().is_some_and(|component| {
+            !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit())
+        })
+    }) && components.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn envelope() -> Value {
         serde_json::json!({
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION_V1,
             "acceptance": "evaluated",
             "accepted": true,
             "scope": SCOPES[0],
@@ -122,6 +145,30 @@ mod tests {
     fn decode_accepts_object_acceptance_envelope() {
         let bytes = serde_json::to_vec(&envelope()).unwrap();
         assert_eq!(decode(&bytes).unwrap(), envelope());
+    }
+
+    #[test]
+    fn decode_accepts_v2_object_acceptance_envelope() {
+        let mut v2 = envelope();
+        v2["schema_version"] = Value::from(SCHEMA_VERSION_V2);
+        v2["z3_version"] = Value::from("4.14.1.0");
+        let bytes = serde_json::to_vec(&v2).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), v2);
+    }
+
+    #[test]
+    fn decode_rejects_invalid_z3_provenance_shapes() {
+        let mut missing_v2_version = envelope();
+        missing_v2_version["schema_version"] = Value::from(SCHEMA_VERSION_V2);
+        assert!(decode(&serde_json::to_vec(&missing_v2_version).unwrap()).is_err());
+
+        let mut invalid_v2_version = missing_v2_version.clone();
+        invalid_v2_version["z3_version"] = Value::from("4.14.1");
+        assert!(decode(&serde_json::to_vec(&invalid_v2_version).unwrap()).is_err());
+
+        let mut v1_with_version = envelope();
+        v1_with_version["z3_version"] = Value::from("4.14.1.0");
+        assert!(decode(&serde_json::to_vec(&v1_with_version).unwrap()).is_err());
     }
 
     #[test]

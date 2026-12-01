@@ -7,7 +7,82 @@ This pilot is separate evidence from the Machine-TV CPU differential tests.
 
 ## Current proved slice
 
-Instruction form: `addq %rsi, %rdi` (AT&T source, destination order).
+Instruction forms (AT&T source, destination order):
+
+- `addq %rsi, %rdi`
+- `subq %rsi, %rdi`
+- `addl %esi, %edi`
+- `subl %esi, %edi`
+- `andq %rsi, %rdi`, `orq %rsi, %rdi`, `xorq %rsi, %rdi`
+- `andl %esi, %edi`, `orl %esi, %edi`, `xorl %esi, %edi`
+- `incq %rdi`, `decq %rdi`, `incl %edi`, `decl %edi`
+- `cmpq %rsi, %rdi`, `cmpl %esi, %edi`
+- `testq %rsi, %rdi`, `testl %esi, %edi`
+
+For the flag-only forms the proved items are the operand capture (cmp keeps
+left/right lazily in the flag state — operand order matters) or the
+independently written bitwise AND (test), plus the property that no register
+is written. cmp does not materialize CF/OF/SF/ZF in this flag model, so those
+bits are excluded rather than proved.
+
+The flag-consumption side is proved end to end through setcc chains:
+`cmpq`/`cmpl`/`testq`/`testl` followed by `set<cc> %al` for the twelve
+signed/unsigned/zero/sign condition suffixes (cmp) and the zero/sign
+suffixes (test). The independent reference derives each condition from the
+architectural flags — difference sign bit, subtraction overflow and unsigned
+borrow — while the lifter shortcuts signed comparisons straight to `bvslt`/
+`bvult`, so agreement is a genuine two's-complement theorem. The byte-write
+semantics (`%al` preserves the upper 56 bits of `%rax`) are part of the
+proved reference. jcc conditional branches are proved end to end through two-path chains:
+`cmpq`/`cmpl`/`testq` producers followed by `j<cc>` splitting into taken
+(movq $1) and not-taken (movq $0) paths. Each path's accumulated condition
+must be logically equivalent to the independent architectural reference
+(taken) or its negation (not-taken) — closing the chain through control
+flow, exercising the same `condition_for_flags` formulation the setcc
+proofs validate, via the branch-splitting machinery itself. Coverage: eight
+cmpq suffixes (l/le/g/ge/e/ne/b/a), one cmpl width spot, testq e/ne.
+Excluded honestly: nested/multi-branch path combinations, loop-carried
+paths, and backward branches — path-composition proofs are future work.
+
+Immediate forms are proved for the ALU family with small-magnitude
+constants: `addq/addl/subq/subl` (positive, negative and large-positive
+immediates), `andq/orq/xorl`, `cmpq/cmpl`, `testq/testl`. The independent
+reference writes the immediate as a constant of the arithmetic value.
+Memory roundtrip forms are proved for `movq` store→load sequences over
+red-zone frame slots: same-slot roundtrip, deeper-slot roundtrip, distinct
+slots not aliasing, and last-write-wins overwrite ordering. The independent
+reference is the architectural roundtrip axiom written without any of the
+lifter's array machinery. Memory coherence and propagation are proved as well: two loads of one
+unwritten slot agree (coherence axiom), and a store→load→store→load chain
+preserves the value end to end.
+
+Excluded honestly — probe-inventoried lifter profile boundaries: `movl`/
+`movb` memory forms, indexed or unaligned or overlapping accesses,
+positive displacements and memory-source ALU/cmp forms are all outside the
+lifter profile (fail-closed `unsupported_instruction`). The unaligned/
+overlap rejection is semantically meaningful: the lifter's aligned-qword
+memory model cannot represent byte-granular aliasing, so it rejects rather
+than mis-modeling. Width-variant and memory-source-arithmetic forms stay
+unproved for the same reason. **Downstream impact**: array-parameter
+acceptance in machine-TV (positive displacement / indexed addressing over
+argument memory) presupposes a lifter-profile expansion first — the current
+profile deliberately covers only aligned negative-displacement frame slots,
+so array modeling work is blocked on that expansion decision, not on
+independent-semantics coverage.
+
+**Resolved boundary divergence**: the lifter originally parsed immediate
+text as a full-width literal where the x86-64 encoding sign-extends imm32
+(mumei#1532). The lifter now interprets 64-bit-operand immediates as imm32
+sign-extended — with fail-closed rejection of values no imm32 encoding can
+represent — matching hardware. `movabsq` keeps its full imm64 semantics.
+The boundary cases (`addq`/`cmpq` with `$0x80000000`) are regression-pinned
+proofs: the reference constant is the sign-extended value.
+
+For the logical forms the proved items are the destination result and the
+result-valued flag state; x86 clears CF/OF for logical forms but the lifter
+does not model flag clearing, so those bits are excluded rather than proved.
+For the inc/dec forms the proved items add OF; CF is unaffected by inc/dec
+in hardware and stays unmodeled, so it is excluded as well.
 
 Proved state items:
 
@@ -24,8 +99,10 @@ Explicitly excluded state items:
 - x86-64 forms other than the single register/register form;
 - correctness of the CPU, assembler, disassembler, LLVM or Z3 itself.
 
-The pilot lives in `mumei-emit-llvm/src/machine_tv_cpu_differential.rs` as
-`addq_register_form_matches_independent_reference_semantics`. Although the proof
+The proofs live in `mumei-emit-llvm/src/machine_tv_cpu_differential.rs` as the
+`*_register_form_matches_independent_reference_semantics` tests. For the 32-bit
+forms the proved destination item is the result zero-extended into the 64-bit
+register, matching the x86-64 write semantics. Although the proof
 itself is symbolic Z3 reasoning, the test currently shares the CPU-differential
 probe harness and therefore compiles only on x86-64 hosts. On another host it is
 not executed and must not be reported as proved. An unsupported instruction or

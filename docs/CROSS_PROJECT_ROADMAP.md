@@ -4168,7 +4168,7 @@ adds it. No
 
 Core's new `mumei native-bundle accept-object` producer reruns artifact
 reproduction, object symbol/call-edge checks and bounded machine-TV. It emits
-the `mumei.native-evidence-acceptance/v1` descriptor only when at least one
+the `mumei.native-evidence-acceptance/v2` descriptor only when at least one
 source-atom function exists, all such functions are equivalent within the
 machine-TV profile, the supported C `main` entry wrapper is equivalent when
 applicable, and every remaining non-source function is exactly outside the
@@ -4176,20 +4176,25 @@ source-atom set. The wrapper check compares the low 32 bits returned by one
 unconditional call to `__mumei_user_main`; `argc` and `argv` are unused. The
 descriptor binds the expected
 build ID and reproduced LLVM/object hashes, performs the Core-owned
-`object_source_machine_code_correspondence` check, and carries machine-TV's
+`object_source_machine_code_correspondence` check, records the linked producer
+Z3 as four-part `z3_version`, and carries machine-TV's
 dynamic coverage names. When linked object correspondence is uncheckable, the
 scope explicitly uses `_without_object_link` and leaves that check
 not performed. Different exits 1; inconclusive outcomes emit no descriptor and
 exit 3. This does not validate the register convention, CRT/loader semantics,
 OS exit-status semantics, ABI/runtime behavior, authenticity or historical
-execution.
+execution. Schema v1 remains readable as legacy input; static Evidence
+projection is gated on the recorded tested Z3 unless explicitly overridden.
 
 Core's `mumei native-bundle recheck-object-acceptance` is the consumer side of
 that descriptor. It rejects malformed, duplicate-key, foreign or non-accepted
 saved descriptors, then reruns `accept-object` on the pinned inputs. It
 recomputes `evidence_fingerprint` and requires the saved descriptor to equal
-the fresh one field for field. A stale descriptor from other attempt inputs is
-rejected as unbound, and a tampered field is rejected as different. The
+the fresh one except for `schema_version` and `z3_version`. A saved v1
+descriptor warns that producer Z3 is unknown; a differing v2 version warns
+with both versions, while the fresh gated recheck remains authoritative. A
+stale descriptor from other attempt inputs is rejected as unbound, and any
+other tampered field is rejected as different. The
 agent's `native-object-acceptance-recheck` route and MCP tool
 (mumei-agent#1344) run it as a declared attempt. Flat `{f64,i64}` and
 `{i64,f64}` return pairs admitted by C09 (#1470) replay the same way. This is
@@ -4197,10 +4202,12 @@ partial C10 delivery, not C10 completion. Descriptor and producer
 authenticity, historical execution, dependency or toolchain closure, and
 register-convention, ABI/runtime/OS or final-artifact assurance remain open.
 
-The future mumei-agent `native-object-accept` route maps the Core check
+The mumei-agent#1452 `native-object-accept` consumer accepts both v1 and v2 and
+must merge before this Core schema change. The route maps the Core check
 `object_source_machine_code_correspondence` to its agent-owned
 `object_translation_correspondence` vocabulary. The Core descriptor does not
-emit the agent-owned name, and no mumei-agent code is changed in this slice.
+emit the agent-owned name, and no mumei-agent code is changed in this Core
+slice.
 The following Core C10 Option B slice re-derives module and multifile machine-TV
 models under the record's pinned admission, as the LLVM recheck does; the
 single-file path retains `RefinedAdmission::Reject`. Refined scalar parameter

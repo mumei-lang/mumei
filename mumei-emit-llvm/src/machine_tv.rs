@@ -4,20 +4,186 @@ use llvm_sys::disassembler::{
 };
 use mumei_core::semantic_contract::{CallSite, CallValueShape, PureI64Body, LOOP_BOUND};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString},
     os::raw::c_char,
     ptr,
     sync::Once,
+    time::{Duration, Instant},
 };
 use z3::{
     ast::{Array, Ast, Bool, BV},
     Context, Params, SatResult, Solver, Sort, Tactic,
 };
 
-pub const TIMEOUT_MS: u32 = 5_000;
+/// Wall-clock solver timeouts are hang-prevention backstops only: the
+/// deterministic z3 `rlimit` caps are the binding constraint in every
+/// realistic scenario, so verification verdicts do not depend on machine
+/// load. The backstops are set at roughly ten times the wall-clock the
+/// corresponding rlimit cap needs on commodity hardware; if a backstop
+/// ever fires the outcome is a fail-closed unknown, which is documented
+/// as a pathological-hang safety valve rather than a budget mechanism.
+pub const TIMEOUT_MS: u32 = 50_000;
 pub const RESOURCE_LIMIT: u32 = 1_000_000;
+/// Per-query wall-clock backstop for escalated machine-TV solver work.
+/// Escalation is only attempted after the fast and simplify+smt fast
+/// tiers return unknown.
+/// `docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md` has
+/// the measurements behind the rlimit values.
+pub const ESCALATED_TIMEOUT_MS: u32 = 300_000;
+pub const ESCALATED_RESOURCE_LIMIT: u32 = 10_000_000;
+/// Cumulative escalated-tier budget per checked function, in z3 rlimit
+/// units charged per solver outcome: an inconclusive query is charged its
+/// full rlimit cap, a completed query nothing (it terminates the
+/// escalation chain for its path). This makes budget consumption a pure
+/// function of deterministic solver results — unlike wall-clock it does
+/// not vary with machine load. Once it is spent, further escalation
+/// returns unknown and any non-equivalent outcome of that function is
+/// reported as inconclusive (fail-closed).
+pub const ESCALATED_FUNCTION_RLIMIT_BUDGET: u64 = 10_000_000;
+pub const INT_REENCODING_TIMEOUT_MS: u32 = 300_000;
+/// Per-query rlimit cap for Int re-encoding lane solver runs, decoupled
+/// from the escalated BV cap: re-encoded arithmetic queries routinely
+/// need more rlimit than the BV probe cap that routes them here.
+pub const INT_REENCODING_RESOURCE_LIMIT: u32 = 100_000_000;
+pub const INT_REENCODING_FUNCTION_RLIMIT_BUDGET: u64 = 200_000_000;
+pub const INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS: u32 = 20_000;
+/// Sweep-pair equality probes are small local rewrites: they get a
+/// fast-tier-sized rlimit cap so a hard pair cannot consume the lane's
+/// budget the way a full escalated query can.
+pub const INT_REENCODING_SWEEP_PAIR_RLIMIT: u32 = 1_000_000;
 pub const MAX_ARGUMENT_COUNT: usize = 16;
+
+#[derive(Clone, Copy)]
+struct EscalationBudget {
+    remaining_rlimit: u64,
+    int_remaining_rlimit: u64,
+    exhausted: bool,
+}
+
+thread_local! {
+    static ESCALATION_BUDGET: RefCell<Option<EscalationBudget>> = const { RefCell::new(None) };
+}
+
+struct EscalationScope {
+    outermost: bool,
+}
+
+impl EscalationScope {
+    fn new() -> Self {
+        let outermost = ESCALATION_BUDGET.with(|budget| {
+            let mut budget = budget.borrow_mut();
+            if budget.is_some() {
+                false
+            } else {
+                *budget = Some(EscalationBudget {
+                    remaining_rlimit: ESCALATED_FUNCTION_RLIMIT_BUDGET,
+                    int_remaining_rlimit: INT_REENCODING_FUNCTION_RLIMIT_BUDGET,
+                    exhausted: false,
+                });
+                true
+            }
+        });
+        Self { outermost }
+    }
+
+    fn exhausted(&self) -> bool {
+        ESCALATION_BUDGET.with(|budget| {
+            budget
+                .borrow()
+                .as_ref()
+                .is_some_and(|budget| budget.exhausted)
+        })
+    }
+}
+
+impl Drop for EscalationScope {
+    fn drop(&mut self) {
+        if self.outermost {
+            ESCALATION_BUDGET.with(|budget| *budget.borrow_mut() = None);
+        }
+    }
+}
+
+fn next_escalated_timeout_ms() -> Option<u32> {
+    next_escalated_rlimit().map(|_| ESCALATED_TIMEOUT_MS)
+}
+
+/// The rlimit cap for the next escalated query, clamped to the remaining
+/// per-function budget so cumulative consumption never exceeds it. `None`
+/// means the budget is spent and escalation must not be attempted.
+fn next_escalated_rlimit() -> Option<u32> {
+    ESCALATION_BUDGET.with(|budget| {
+        let mut budget = budget.borrow_mut();
+        let Some(budget) = budget.as_mut() else {
+            return Some(ESCALATED_RESOURCE_LIMIT);
+        };
+        if budget.remaining_rlimit == 0 {
+            budget.exhausted = true;
+            return None;
+        }
+        Some((budget.remaining_rlimit).min(u64::from(ESCALATED_RESOURCE_LIMIT)) as u32)
+    })
+}
+
+fn charge_escalation_budget(consumed_rlimit: u64) {
+    ESCALATION_BUDGET.with(|budget| {
+        if let Some(budget) = budget.borrow_mut().as_mut() {
+            budget.remaining_rlimit = budget.remaining_rlimit.saturating_sub(consumed_rlimit);
+            if budget.remaining_rlimit == 0 {
+                budget.exhausted = true;
+            }
+        }
+    });
+}
+
+fn next_int_reencoding_rlimit() -> Option<u32> {
+    ESCALATION_BUDGET.with(|budget| {
+        let budget = budget.borrow();
+        let Some(budget) = budget.as_ref() else {
+            return Some(INT_REENCODING_RESOURCE_LIMIT);
+        };
+        if budget.int_remaining_rlimit == 0 {
+            return None;
+        }
+        Some(
+            budget
+                .int_remaining_rlimit
+                .min(u64::from(INT_REENCODING_RESOURCE_LIMIT)) as u32,
+        )
+    })
+}
+
+fn charge_int_reencoding_budget(consumed_rlimit: u64) {
+    ESCALATION_BUDGET.with(|budget| {
+        if let Some(budget) = budget.borrow_mut().as_mut() {
+            budget.int_remaining_rlimit =
+                budget.int_remaining_rlimit.saturating_sub(consumed_rlimit);
+        }
+    });
+}
+
+/// Budget charge for one solver run, a deterministic function of its
+/// outcome: an inconclusive run nearly always exhausted its rlimit cap and
+/// is charged the full cap, while a completed run terminates the
+/// escalation chain for its path and is charged nothing. Charging outcomes
+/// rather than measured consumption keeps the budget a pure function of
+/// the solver results — which are themselves deterministic for a fixed z3
+/// version because rlimit caps, not wall-clock, bind first — so verdicts
+/// depend neither on machine load nor on z3-internal accounting details.
+fn solver_charge(result: SatResult, rlimit_cap: u32) -> u64 {
+    match result {
+        SatResult::Unknown => u64::from(rlimit_cap),
+        SatResult::Sat | SatResult::Unsat => 0,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ESCALATED_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INT_REENCODING_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 static INITIALIZE_X86: Once = Once::new();
 
@@ -246,6 +412,10 @@ pub fn check_function_with_preservation<'ctx>(
 pub struct FrameMemoryUse {
     pub red_zone: bool,
     pub allocated: bool,
+    /// Read-only input memory (`C(%rreg)` loads through pointer registers)
+    /// was used — the acceptance layer must surface the separation and
+    /// alignment assumptions this model carries.
+    pub input: bool,
 }
 
 /// Borrowed LLVM-IR encoding used as the expected value in the
@@ -263,6 +433,34 @@ pub enum IrObjectEquivalence {
     /// Outside the comparison's narrower subset, or inconclusive — the
     /// caller records the function as not liftable (fail-closed).
     NotLiftable(&'static str),
+}
+
+/// Whether a model carries at most one read-only array parameter and, when
+/// it does, the parameter's `{i64 len, ptr}` register pair fits in the SysV
+/// integer argument registers alongside the preceding integer leaves.
+/// Admission is read-only by construction: the machine side has no store
+/// path into input memory at all, and element writes or symbolic indexing
+/// fail closed in the lifter or the comparison rather than being silently
+/// dropped.
+fn array_param_register_layout_fits(model: &PureI64Body<'_>) -> bool {
+    let array_positions = model
+        .array_params
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.as_ref().map(|_| index))
+        .collect::<Vec<_>>();
+    let [position] = array_positions.as_slice() else {
+        return array_positions.is_empty();
+    };
+    let sret_shift = usize::from(sret_result_leaf_count(model).is_some());
+    let preceding_integer_leaves = model.param_leaf_doubles[..*position]
+        .iter()
+        .flatten()
+        .filter(|is_double| !**is_double)
+        .count();
+    // The length occupies one integer register and the data pointer the
+    // next; both must be registers rather than stack spills.
+    sret_shift + preceding_integer_leaves + 2 <= ARGUMENT_REGISTERS.len()
 }
 
 /// Whether a source model's signature is inside the direct
@@ -335,7 +533,8 @@ pub fn ir_object_signature_liftable(model: &PureI64Body) -> bool {
                 || (model.has_wide_scalar_features && leaves.as_slice() == [false, false])
         })
         && model.param_shapes.iter().all(Option::is_none)
-        && model.array_params.iter().all(Option::is_none)
+        && array_param_register_layout_fits(model)
+        && model.array_result.is_none()
         && model.call_sites.iter().all(scalar_i64_call_site)
         && model.loop_bound_exits.is_none()
     // Bounded memory (local `let a = [...]` cells) stays inside:
@@ -399,90 +598,97 @@ pub fn check_function_against_ir<'ctx>(
     call_targets: &BTreeMap<u64, CallTarget>,
     context: &'ctx Context,
 ) -> IrObjectEquivalence {
-    if !ir_object_signature_liftable(model) {
-        return IrObjectEquivalence::NotLiftable("unsupported_signature");
-    }
-    let result_leaf_count = model.result_shape.unwrap_or(1);
-    // A scalar i128 returns as one `rdx:rax` bit-vector edge, not a
-    // 64-bit leaf count — size the IR edge off the declared shape or
-    // the scalar value width.
-    let result_bits = model
-        .result_shape
-        .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
-    if ir_returns.is_empty()
-        || ir_returns
-            .iter()
-            .any(|(_, value)| value.get_size() != result_bits)
-    {
-        return IrObjectEquivalence::NotLiftable("unsupported_ir");
-    }
-    let instructions = match disassemble(bytes, address) {
-        Ok(instructions) => instructions,
-        Err(_) => return IrObjectEquivalence::NotLiftable("unsupported_instruction"),
-    };
-    let function_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let lifted = match lift(&instructions, function_size, model, call_targets, context) {
-        Ok(lifted) => lifted,
-        Err(FunctionOutcome::Unknown) => return IrObjectEquivalence::NotLiftable("solver_unknown"),
-        Err(FunctionOutcome::OutsideProfile(reason)) => {
-            return IrObjectEquivalence::NotLiftable(reason);
-        }
-        Err(_) => return IrObjectEquivalence::NotLiftable("lift_failed"),
-    };
-    if lifted.paths.is_empty() {
-        return IrObjectEquivalence::NotLiftable("no_liftable_path");
-    }
-    let substitutions = input_substitutions(model, &lifted.arguments);
-    for path in &lifted.paths {
-        if path.return_values.len() != result_leaf_count {
+    let scope = EscalationScope::new();
+    let result = (|| {
+        if !ir_object_signature_liftable(model) {
             return IrObjectEquivalence::NotLiftable("unsupported_signature");
         }
-        let machine_return = aggregate_return_value(&path.return_values).substitute(&substitutions);
-        let coverage: Vec<Bool> = ir_returns
-            .iter()
-            .map(|(condition, _)| condition.substitute(&substitutions))
-            .collect();
-        let coverage_refs = coverage.iter().collect::<Vec<_>>();
-        let mut mismatches = vec![Bool::or(context, &coverage_refs).not()];
-        for (condition, value) in ir_returns {
-            let condition = condition.substitute(&substitutions);
-            let value = value.substitute(&substitutions);
-            mismatches.push(Bool::and(
-                context,
-                &[&condition, &machine_return._eq(&value).not()],
-            ));
-        }
-        for (condition, defined) in ir_definedness {
-            let condition = condition.substitute(&substitutions);
-            let defined = defined.substitute(&substitutions);
-            mismatches.push(Bool::and(context, &[&condition, &defined.not()]));
-        }
-        // A machine call whose actual arguments do not match the
-        // source call site's expected ones is a mismatch — the
-        // arg-match obligation (design memo §3.1). Scalar-i64 paths
-        // carry no sret or exact-f64 obligations, but they are
-        // asserted for completeness.
-        mismatches.extend(
-            path.call_argument_obligations
+        let result_leaf_count = model.result_shape.unwrap_or(1);
+        // A scalar i128 returns as one `rdx:rax` bit-vector edge, not a
+        // 64-bit leaf count — size the IR edge off the declared shape or
+        // the scalar value width.
+        let result_bits = model
+            .result_shape
+            .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
+        if ir_returns.is_empty()
+            || ir_returns
                 .iter()
-                .chain(&path.exact_f64_call_argument_obligations)
-                .map(|obligation| obligation.substitute(&substitutions).not()),
-        );
-        if let Some(obligation) = &path.sret_pointer_obligation {
-            mismatches.push(obligation.substitute(&substitutions).not());
+                .any(|(_, value)| value.get_size() != result_bits)
+        {
+            return IrObjectEquivalence::NotLiftable("unsupported_ir");
         }
-        let mismatches_refs = mismatches.iter().collect::<Vec<_>>();
-        let result = check_query_with_simplify_fallback(context, |solver| {
-            assert_path_assumptions(solver, model, &lifted.arguments, path);
-            solver.assert(&Bool::or(context, &mismatches_refs));
-        });
-        match result {
-            SatResult::Unsat => {}
-            SatResult::Sat => return IrObjectEquivalence::Different,
-            SatResult::Unknown => return IrObjectEquivalence::NotLiftable("solver_unknown"),
+        let instructions = match disassemble(bytes, address) {
+            Ok(instructions) => instructions,
+            Err(_) => return IrObjectEquivalence::NotLiftable("unsupported_instruction"),
+        };
+        let function_size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let lifted = match lift(&instructions, function_size, model, call_targets, context) {
+            Ok(lifted) => lifted,
+            Err(FunctionOutcome::Unknown) => {
+                return IrObjectEquivalence::NotLiftable("solver_unknown")
+            }
+            Err(FunctionOutcome::OutsideProfile(reason)) => {
+                return IrObjectEquivalence::NotLiftable(reason);
+            }
+            Err(_) => return IrObjectEquivalence::NotLiftable("lift_failed"),
+        };
+        if lifted.paths.is_empty() {
+            return IrObjectEquivalence::NotLiftable("no_liftable_path");
         }
-    }
-    IrObjectEquivalence::Equivalent
+        let substitutions = input_substitutions(model, &lifted.arguments);
+        for path in &lifted.paths {
+            if path.return_values.len() != result_leaf_count {
+                return IrObjectEquivalence::NotLiftable("unsupported_signature");
+            }
+            let machine_return =
+                aggregate_return_value(&path.return_values).substitute(&substitutions);
+            let coverage: Vec<Bool> = ir_returns
+                .iter()
+                .map(|(condition, _)| condition.substitute(&substitutions))
+                .collect();
+            let coverage_refs = coverage.iter().collect::<Vec<_>>();
+            let mut mismatches = vec![Bool::or(context, &coverage_refs).not()];
+            for (condition, value) in ir_returns {
+                let condition = condition.substitute(&substitutions);
+                let value = value.substitute(&substitutions);
+                mismatches.push(Bool::and(
+                    context,
+                    &[&condition, &machine_return._eq(&value).not()],
+                ));
+            }
+            for (condition, defined) in ir_definedness {
+                let condition = condition.substitute(&substitutions);
+                let defined = defined.substitute(&substitutions);
+                mismatches.push(Bool::and(context, &[&condition, &defined.not()]));
+            }
+            // A machine call whose actual arguments do not match the
+            // source call site's expected ones is a mismatch — the
+            // arg-match obligation (design memo §3.1). Scalar-i64 paths
+            // carry no sret or exact-f64 obligations, but they are
+            // asserted for completeness.
+            mismatches.extend(
+                path.call_argument_obligations
+                    .iter()
+                    .chain(&path.exact_f64_call_argument_obligations)
+                    .map(|obligation| obligation.substitute(&substitutions).not()),
+            );
+            if let Some(obligation) = &path.sret_pointer_obligation {
+                mismatches.push(obligation.substitute(&substitutions).not());
+            }
+            let mismatches_refs = mismatches.iter().collect::<Vec<_>>();
+            let result = check_query_with_escalated_fallback(context, |solver| {
+                assert_path_assumptions(solver, model, &lifted.arguments, path);
+                solver.assert(&Bool::or(context, &mismatches_refs));
+            });
+            match result {
+                SatResult::Unsat => {}
+                SatResult::Sat => return IrObjectEquivalence::Different,
+                SatResult::Unknown => return IrObjectEquivalence::NotLiftable("solver_unknown"),
+            }
+        }
+        IrObjectEquivalence::Equivalent
+    })();
+    fail_closed_ir_object_equivalence(result, scope.exhausted())
 }
 
 pub fn check_function_with_frame_memory<'ctx>(
@@ -496,7 +702,8 @@ pub fn check_function_with_frame_memory<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
-    check_function_with_result_width(
+    let scope = EscalationScope::new();
+    let (outcome, preservation, frame_memory) = check_function_with_result_width(
         bytes,
         address,
         model,
@@ -504,6 +711,11 @@ pub fn check_function_with_frame_memory<'ctx>(
         context,
         ResultWidth::I64,
         None,
+    );
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+        frame_memory,
     )
 }
 
@@ -530,35 +742,43 @@ pub fn check_function_with_frame_memory_against_ir<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
-    if !ir_object_signature_liftable(model) {
-        return (
-            FunctionOutcome::OutsideProfile("unsupported_signature"),
-            None,
-            FrameMemoryUse::default(),
-        );
-    }
-    let result_bits = model
-        .result_shape
-        .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
-    if ir_returns.is_empty()
-        || ir_returns
-            .iter()
-            .any(|(_, value)| value.get_size() != result_bits)
-    {
-        return (
-            FunctionOutcome::OutsideProfile("unsupported_ir"),
-            None,
-            FrameMemoryUse::default(),
-        );
-    }
-    check_function_with_result_width(
-        bytes,
-        address,
-        model,
-        call_targets,
-        context,
-        ResultWidth::I64,
-        Some((ir_returns, ir_definedness)),
+    let scope = EscalationScope::new();
+    let (outcome, preservation, frame_memory) = (|| {
+        if !ir_object_signature_liftable(model) {
+            return (
+                FunctionOutcome::OutsideProfile("unsupported_signature"),
+                None,
+                FrameMemoryUse::default(),
+            );
+        }
+        let result_bits = model
+            .result_shape
+            .map_or_else(|| model.value.get_size(), |count| 64 * count as u32);
+        if ir_returns.is_empty()
+            || ir_returns
+                .iter()
+                .any(|(_, value)| value.get_size() != result_bits)
+        {
+            return (
+                FunctionOutcome::OutsideProfile("unsupported_ir"),
+                None,
+                FrameMemoryUse::default(),
+            );
+        }
+        check_function_with_result_width(
+            bytes,
+            address,
+            model,
+            call_targets,
+            context,
+            ResultWidth::I64,
+            Some((ir_returns, ir_definedness)),
+        )
+    })();
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+        frame_memory,
     )
 }
 
@@ -571,6 +791,7 @@ pub fn check_entry_wrapper_with_preservation(
     call_targets: &BTreeMap<u64, CallTarget>,
     context: &Context,
 ) -> (FunctionOutcome, Option<CalleeSavedPreservation>) {
+    let scope = EscalationScope::new();
     let value = BV::fresh_const(context, "entry_wrapper_user_main_result", 64);
     let mut model = PureI64Body::synthetic_scalar("main", value.clone());
     model.result_leaf_doubles = vec![false];
@@ -597,7 +818,42 @@ pub fn check_entry_wrapper_with_preservation(
         ResultWidth::I32,
         None,
     );
-    (outcome, preservation)
+    (
+        fail_closed_function_outcome(outcome, scope.exhausted()),
+        fail_closed_preservation(preservation, scope.exhausted()),
+    )
+}
+
+fn fail_closed_function_outcome(outcome: FunctionOutcome, exhausted: bool) -> FunctionOutcome {
+    // Exhaustion cannot preserve refutations or profile exclusions, but a
+    // completed equivalence proof needs no further solver budget.
+    if exhausted && outcome != FunctionOutcome::Equivalent {
+        FunctionOutcome::Unknown
+    } else {
+        outcome
+    }
+}
+
+fn fail_closed_preservation(
+    preservation: Option<CalleeSavedPreservation>,
+    exhausted: bool,
+) -> Option<CalleeSavedPreservation> {
+    if exhausted && preservation == Some(CalleeSavedPreservation::Violated) {
+        Some(CalleeSavedPreservation::Unknown)
+    } else {
+        preservation
+    }
+}
+
+fn fail_closed_ir_object_equivalence(
+    outcome: IrObjectEquivalence,
+    exhausted: bool,
+) -> IrObjectEquivalence {
+    if exhausted && outcome != IrObjectEquivalence::Equivalent {
+        IrObjectEquivalence::NotLiftable("solver_unknown")
+    } else {
+        outcome
+    }
 }
 
 fn check_function_with_result_width<'ctx>(
@@ -703,7 +959,7 @@ fn check_function_with_result_width<'ctx>(
                 FrameMemoryUse::default(),
             );
         }
-        let result = check_query_with_simplify_fallback(context, |solver| {
+        let result = check_query_with_escalated_fallback(context, |solver| {
             assert_path_equivalence_query(
                 solver,
                 model,
@@ -717,7 +973,7 @@ fn check_function_with_result_width<'ctx>(
         match result {
             SatResult::Unsat => {
                 if !path.exact_f64_call_argument_obligations.is_empty() {
-                    let exact_arguments = check_query_with_simplify_fallback(context, |solver| {
+                    let exact_arguments = check_query_with_escalated_fallback(context, |solver| {
                         assert_path_exact_f64_call_arguments_query(
                             solver,
                             model,
@@ -749,7 +1005,7 @@ fn check_function_with_result_width<'ctx>(
     let mut preservation_violated = false;
     let mut preservation_unknown = false;
     for path in &lifted.paths {
-        let result = check_query_with_simplify_fallback(context, |solver| {
+        let result = check_query_with_escalated_fallback(context, |solver| {
             assert_path_callee_saved_preservation_query(
                 solver,
                 model,
@@ -794,15 +1050,24 @@ pub fn function_has_reachable_cycle(
 }
 
 pub fn supports_signature(model: &PureI64Body<'_>) -> bool {
-    if model.array_params.iter().any(Option::is_some) || model.array_result.is_some() {
+    if !array_param_register_layout_fits(model) || model.array_result.is_some() {
         return false;
     }
+    // Array parameters consume no input slots — the length is shared
+    // through the array parameter entry and the pointer is the machine
+    // ABI's base register — so their leaves do not count toward the
+    // input leaf total the substitution zip depends on.
     let parameter_leaf_count = model
         .param_shapes
         .iter()
         .zip(&model.param_leaf_doubles)
-        .fold(0usize, |count, (shape, leaves)| {
-            count.saturating_add(shape.unwrap_or(leaves.len()))
+        .enumerate()
+        .fold(0usize, |count, (index, (shape, leaves))| {
+            if model.array_params.get(index).is_some_and(Option::is_some) {
+                count
+            } else {
+                count.saturating_add(shape.unwrap_or(leaves.len()))
+            }
         });
     let parameter_shapes_supported = model.param_shapes.len() == model.param_leaf_doubles.len()
         && model
@@ -1244,6 +1509,8 @@ fn assert_path_assumptions<'ctx>(
     for assumption in model
         .param_domain
         .iter()
+        .chain(&model.requires_domain)
+        .chain(&model.array_len_domain)
         .chain(&model.definedness)
         .chain(&model.call_result_bounds)
         .chain(model.loop_bound_exits.iter())
@@ -1280,25 +1547,149 @@ fn assert_path_callee_saved_preservation_query<'ctx>(
     solver.assert(&Bool::or(context, &changed_registers));
 }
 
-fn check_query_with_simplify_fallback<'ctx>(
+fn check_query_with_escalated_fallback<'ctx>(
     context: &'ctx Context,
     assert_query: impl Fn(&Solver<'ctx>),
 ) -> SatResult {
-    let default_result = {
+    let fast_result = {
         let solver = Solver::new(context);
         set_solver_budget(&solver, context);
         assert_query(&solver);
         solver.check()
     };
-    if default_result == SatResult::Unknown {
-        let simplify = Tactic::new(context, "simplify");
-        let smt = Tactic::new(context, "smt");
-        let fallback_solver = simplify.and_then(&smt).solver();
-        set_solver_budget(&fallback_solver, context);
-        assert_query(&fallback_solver);
-        fallback_solver.check()
+    if fast_result != SatResult::Unknown {
+        return fast_result;
+    }
+    // Simplify-then-smt tactic pipeline at the fast budget: for some
+    // shapes (scalar floating-point in particular) the preprocessing
+    // pipeline answers what the default solver leaves unknown, cheaply.
+    let simplify = Tactic::new(context, "simplify");
+    let smt = Tactic::new(context, "smt");
+    let simplify_solver = simplify.and_then(&smt).solver();
+    set_solver_budget(&simplify_solver, context);
+    assert_query(&simplify_solver);
+    let simplify_result = simplify_solver.check();
+    if simplify_result != SatResult::Unknown {
+        return simplify_result;
+    }
+    let escalated_result = check_escalated_query(context, &assert_query);
+    check_int_after_escalated_result(context, assert_query, escalated_result)
+}
+
+fn check_int_after_escalated_result<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+    escalated_result: SatResult,
+) -> SatResult {
+    if escalated_result != SatResult::Unknown {
+        return escalated_result;
+    }
+    check_int_reencoded_query(context, assert_query)
+}
+
+fn check_int_reencoded_query<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+) -> SatResult {
+    let Some(rlimit_cap) = next_int_reencoding_rlimit() else {
+        return SatResult::Unknown;
+    };
+    let started = Instant::now();
+    // The lane deadline is a wall-clock hang backstop only; rlimit caps are
+    // the binding deterministic constraint.
+    let deadline = started + Duration::from_millis(u64::from(INT_REENCODING_TIMEOUT_MS) * 2);
+    let solver = Solver::new(context);
+    assert_query(&solver);
+    let assertions = solver.get_assertions();
+    #[cfg(test)]
+    INT_REENCODING_CHECK_COUNT.with(|count| count.set(count.get() + 1));
+    let (result, consumed_rlimit) = crate::machine_tv_int::check_int_reencoded(
+        context,
+        &assertions,
+        INT_REENCODING_TIMEOUT_MS,
+        INT_REENCODING_SWEEP_PAIR_TIMEOUT_MS,
+        deadline,
+        rlimit_cap,
+    );
+    trace_int_lane(result);
+    charge_int_reencoding_budget(consumed_rlimit);
+    result
+}
+
+fn trace_int_lane(result: SatResult) {
+    if std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_none() {
+        return;
+    }
+    eprintln!("machine-tv-trace: tier=int-reencoding result={result:?}");
+}
+
+fn check_escalated_query<'ctx>(
+    context: &'ctx Context,
+    assert_query: impl Fn(&Solver<'ctx>),
+) -> SatResult {
+    let Some(timeout_ms) = next_escalated_timeout_ms() else {
+        return SatResult::Unknown;
+    };
+    let rlimit_cap = next_escalated_rlimit().unwrap_or(ESCALATED_RESOURCE_LIMIT);
+    let escalated_solver = Solver::new(context);
+    let mut params = Params::new(context);
+    params.set_u32("timeout", timeout_ms);
+    params.set_u32("rlimit", rlimit_cap);
+    escalated_solver.set_params(&params);
+    assert_query(&escalated_solver);
+    #[cfg(test)]
+    ESCALATED_CHECK_COUNT.with(|count| count.set(count.get() + 1));
+    let trace_enabled = std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_some();
+    let rlimit_before = trace_enabled.then(|| extract_statistics_rlimit(&escalated_solver));
+    let result = escalated_solver.check();
+    let consumed_rlimit = rlimit_before.map_or(0, |before| {
+        extract_statistics_rlimit(&escalated_solver).saturating_sub(before)
+    });
+    trace_solver_run(&escalated_solver, "escalated", result, consumed_rlimit);
+    let consumed = solver_charge(result, rlimit_cap);
+    charge_escalation_budget(consumed);
+    result
+}
+
+/// One stderr line per budgeted solver run when `MUMEI_MACHINE_TV_TRACE`
+/// is set: tier, result, and — for inconclusive runs — z3's reason. The
+/// reason distinguishes rlimit exhaustion (deterministic, expected) from
+/// wall-clock backstop firing (`timeout` — the load-sensitive safety
+/// valve), so a load-induced verdict flip is visible in logs instead of
+/// passing silently.
+fn extract_statistics_rlimit(solver: &Solver) -> u64 {
+    let stats = solver.get_statistics();
+    let direct = ["rlimit count", ":rlimit-count", "rlimit-count", "rlimit"]
+        .into_iter()
+        .find_map(|key| stats.value(key).map(statistics_value_as_u64));
+    direct.unwrap_or_else(|| {
+        stats
+            .entries()
+            .find(|entry| entry.key.contains("rlimit"))
+            .map(|entry| statistics_value_as_u64(entry.value))
+            .unwrap_or(0)
+    })
+}
+
+fn statistics_value_as_u64(value: z3::StatisticsValue) -> u64 {
+    match value {
+        z3::StatisticsValue::UInt(value) => u64::from(value),
+        z3::StatisticsValue::Double(value) if value.is_finite() && value >= 0.0 => value as u64,
+        z3::StatisticsValue::Double(_) => 0,
+    }
+}
+
+fn trace_solver_run(solver: &Solver, tier: &str, result: SatResult, consumed_rlimit: u64) {
+    if std::env::var_os("MUMEI_MACHINE_TV_TRACE").is_none() {
+        return;
+    }
+    if result == SatResult::Unknown {
+        let reason = solver.get_reason_unknown().unwrap_or_default();
+        eprintln!(
+            "machine-tv-trace: tier={tier} result={result:?} reason={reason} rlimit={consumed_rlimit}"
+        );
     } else {
-        default_result
+        eprintln!("machine-tv-trace: tier={tier} result={result:?} rlimit={consumed_rlimit}");
     }
 }
 
@@ -1326,6 +1717,7 @@ struct LiftedPath<'ctx> {
     used_call_targets: BTreeSet<u64>,
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
+    used_input_memory: bool,
 }
 
 #[derive(Clone)]
@@ -1362,6 +1754,11 @@ enum FlagState<'ctx> {
         value: BV<'ctx>,
         width: u32,
     },
+    IncDecResult {
+        value: BV<'ctx>,
+        overflow: Bool<'ctx>,
+        width: u32,
+    },
 }
 
 #[derive(Clone)]
@@ -1373,8 +1770,12 @@ struct MachineState<'ctx> {
     known_upper_32_zero: [bool; 16],
     stack: Vec<(i64, BV<'ctx>)>,
     frame_memory: Array<'ctx>,
+    input_memory: Array<'ctx>,
+    array_base: Option<BV<'ctx>>,
+    array_store: Option<Array<'ctx>>,
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
+    used_input_memory: bool,
     frame_region: Option<(i64, i64)>,
     frame_region_closed: bool,
     outgoing_cleanup_slots: BTreeSet<i64>,
@@ -1468,6 +1869,8 @@ fn lift_inner<'ctx>(
         &memory_sort,
         &memory_sort,
     );
+    let input_memory =
+        Array::fresh_const(context, "machine_input_memory", &memory_sort, &memory_sort);
     let registers = (0..16)
         .map(|_| BV::fresh_const(context, "machine_initial_register", 64))
         .collect::<Vec<_>>();
@@ -1502,7 +1905,34 @@ fn lift_inner<'ctx>(
     let mut float_argument_index = 0usize;
     let mut arguments = Vec::with_capacity(model.inputs.len());
     let mut input_index = 0usize;
-    for leaves in model.param_leaf_doubles.iter() {
+    // Read-only array parameters bind two consecutive SysV integer
+    // registers — the length leaf in the first, the data pointer in the
+    // second (the `{i64, ptr}` literal struct layout) — and consume no
+    // input slot, since the length is shared through the model's array
+    // parameter entry rather than `model.inputs`.
+    let array_param_position = model.array_params.iter().position(Option::is_some);
+    let mut array_base_register: Option<BV<'ctx>> = None;
+    // The array length register is seeded with the model's shared length
+    // constant itself — the ABI truth is that the caller passes the length
+    // in that register, so the machine and IR sides read the same term
+    // with no substitution wiring at all. Argument registers are never
+    // callee-saved, so no preservation obligation is affected.
+    let mut registers = registers;
+    for (param_index, leaves) in model.param_leaf_doubles.iter().enumerate() {
+        if Some(param_index) == array_param_position {
+            let len_slot = integer_argument_index;
+            let ptr_slot = integer_argument_index + 1;
+            if ptr_slot >= ARGUMENT_REGISTERS.len() {
+                return Err(FunctionOutcome::OutsideProfile("unsupported_signature"));
+            }
+            let Some((len, _)) = model.array_params[param_index].as_ref() else {
+                return Err(FunctionOutcome::OutsideProfile("unsupported_signature"));
+            };
+            array_base_register = Some(registers[ARGUMENT_REGISTERS[ptr_slot]].clone());
+            registers[ARGUMENT_REGISTERS[len_slot]] = len.clone();
+            integer_argument_index += 2;
+            continue;
+        }
         for is_double in leaves {
             if *is_double {
                 // xmm0-xmm7 carry `f64` arguments; the ninth and later
@@ -1540,8 +1970,14 @@ fn lift_inner<'ctx>(
         known_upper_32_zero: [false; 16],
         stack: Vec::new(),
         frame_memory,
+        input_memory,
+        array_base: array_base_register.clone(),
+        array_store: array_param_position
+            .and_then(|position| model.array_params[position].as_ref())
+            .map(|(_, store)| store.clone()),
         used_frame_memory: false,
         used_allocated_frame_memory: false,
+        used_input_memory: false,
         frame_region: None,
         frame_region_closed: false,
         outgoing_cleanup_slots: BTreeSet::new(),
@@ -1710,8 +2146,12 @@ fn lift_inner<'ctx>(
                 instruction.mnemonic.as_str(),
                 "incl" | "incq" | "decl" | "decq"
             ) {
-                let (value, width) = lift_inc_dec(instruction, &mut state, context)?;
-                state.flags = FlagState::ZeroFlagResult { value, width };
+                let (value, width, overflow) = lift_inc_dec(instruction, &mut state, context)?;
+                state.flags = FlagState::IncDecResult {
+                    value,
+                    overflow,
+                    width,
+                };
             } else if matches!(instruction.mnemonic.as_str(), "negl" | "negq") {
                 let width = instruction_width(&instruction.mnemonic)?;
                 let operands = split_operands(&instruction.operands);
@@ -1863,7 +2303,9 @@ fn lift_inner<'ctx>(
                 let source = operands
                     .first()
                     .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-                if sret_memory_offset(source, &state).is_some_and(|offset| {
+                if parse_input_memory_operand(source).is_some() {
+                    lift_input_memory_load(instruction, &mut state, context)?;
+                } else if sret_memory_offset(source, &state).is_some_and(|offset| {
                     sret_leaf_count.is_some_and(|leaf_count| offset < 8 * leaf_count as i64)
                 }) {
                     lift_sret_load(instruction, &mut state, context)?;
@@ -2244,6 +2686,7 @@ fn lift_inner<'ctx>(
     let frame_memory_use = FrameMemoryUse {
         red_zone: paths.iter().any(|path| path.used_frame_memory),
         allocated: paths.iter().any(|path| path.used_allocated_frame_memory),
+        input: paths.iter().any(|path| path.used_input_memory),
     };
     Ok(LiftedFunction {
         arguments,
@@ -2514,6 +2957,29 @@ fn condition_for_flags<'ctx>(
                 _ => Err(FunctionOutcome::OutsideProfile("unsupported_flags")),
             };
         }
+        FlagState::IncDecResult {
+            value,
+            overflow,
+            width,
+        } => {
+            // inc/dec set SF/ZF/OF exactly but never update CF, so every
+            // carry-consuming condition stays fail-closed rather than
+            // borrowing a fabricated carry.
+            let zero = value._eq(&BV::from_u64(context, 0, *width));
+            let sign = most_significant_bit(value, *width, context);
+            let signed_less = sign._eq(overflow).not();
+            return Ok(match suffix {
+                "e" | "z" => zero.clone(),
+                "ne" | "nz" => zero.not(),
+                "s" => sign.clone(),
+                "ns" => sign.not(),
+                "l" | "nge" => signed_less.clone(),
+                "le" | "ng" => Bool::or(context, &[&signed_less, &zero]),
+                "g" | "nle" => Bool::and(context, &[&signed_less.not(), &zero.not()]),
+                "ge" | "nl" => signed_less.not(),
+                _ => return Err(FunctionOutcome::OutsideProfile("unsupported_flags")),
+            });
+        }
     };
     let not_zero = zero.not();
     let not_signed_less = signed_less.not();
@@ -2704,6 +3170,7 @@ fn finish_path<'ctx>(
         used_call_targets: state.call_state.used_call_targets,
         used_frame_memory: state.used_frame_memory,
         used_allocated_frame_memory: state.used_allocated_frame_memory,
+        used_input_memory: state.used_input_memory,
     })
 }
 
@@ -3848,6 +4315,100 @@ fn allocated_frame_memory_offset<'ctx>(
     Ok(offset)
 }
 
+/// Parse a `C(%rreg)` input-memory operand: non-negative aligned constant
+/// displacement off any 64-bit base register except `%rsp` (which the frame
+/// memory model owns). Indexed, scaled, negative-displacement and
+/// `%rsp`-based forms return `None` so they keep their existing rejections.
+fn parse_input_memory_operand(operand: &str) -> Option<(i64, usize)> {
+    let open = operand.find('(')?;
+    let close = operand.rfind(')')?;
+    if close + 1 != operand.len() {
+        return None;
+    }
+    let displacement_text = operand[..open].trim();
+    let displacement = if displacement_text.is_empty() {
+        0
+    } else {
+        if displacement_text.starts_with('-') {
+            return None;
+        }
+        i64::try_from(parse_integer(displacement_text)?).ok()?
+    };
+    if displacement % 8 != 0 {
+        return None;
+    }
+    let address_parts = operand[open + 1..close]
+        .split(',')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    let [base] = address_parts.as_slice() else {
+        return None;
+    };
+    let (register, width) = parse_register(base)?;
+    if width != 64 || register == 4 {
+        return None;
+    }
+    Some((displacement, register))
+}
+
+/// Load through a pointer base register from read-only input memory: the
+/// effective address is the wrapping sum of base and constant displacement,
+/// the value comes from the constant `input_memory` array — read-only by
+/// construction, disjoint from frame memory by the documented separation
+/// assumption, base alignment delegated to the caller contract.
+fn lift_input_memory_load<'ctx>(
+    instruction: &Instruction,
+    state: &mut MachineState<'ctx>,
+    context: &'ctx Context,
+) -> Result<(), FunctionOutcome> {
+    let operands = split_operands(&instruction.operands);
+    let [source, destination] = operands.as_slice() else {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    };
+    let (displacement, base) = parse_input_memory_operand(source)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    let (register, width) = parse_register(destination)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    if width != 64 || register == 4 {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    }
+    let address = state.registers[base].bvadd(&BV::from_i64(context, displacement, 64));
+    // A load whose base is exactly the array-parameter pointer register's
+    // initial value reads the array store directly — element-indexed, the
+    // same term the IR encoding selects — so machine and IR reads of one
+    // logical cell are literally the same Z3 term and need no congruence
+    // constraints. Any other base falls back to the free input-memory
+    // array, which is disconnected from the array store: a divergence in
+    // the safe (`Different`) direction.
+    let value = if let (Some(array_base), Some(array_store)) =
+        (state.array_base.as_ref(), state.array_store.as_ref())
+    {
+        if state.registers[base].get_z3_ast() == array_base.get_z3_ast() {
+            array_store
+                .select(&BV::from_i64(context, displacement / 8, 64))
+                .as_bv()
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+        } else {
+            state
+                .input_memory
+                .select(&address)
+                .as_bv()
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+        }
+    } else {
+        state
+            .input_memory
+            .select(&address)
+            .as_bv()
+            .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+    };
+    if !write_register(&mut state.registers, register, value, 64) {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    }
+    state.used_input_memory = true;
+    Ok(())
+}
+
 fn lift_frame_memory_store<'ctx>(
     instruction: &Instruction,
     state: &mut MachineState<'ctx>,
@@ -4901,14 +5462,12 @@ fn apply_sret_call_result_and_clobbers<'ctx>(
     Ok(())
 }
 
-fn path_solver<'ctx>(
+fn assert_path_context<'ctx>(
+    solver: &Solver<'ctx>,
     model: &PureI64Body<'ctx>,
     path_conditions: &[Bool<'ctx>],
     arguments: &[BV<'ctx>],
-    context: &'ctx Context,
-) -> Solver<'ctx> {
-    let solver = Solver::new(context);
-    set_solver_budget(&solver, context);
+) {
     let substitutions = input_substitutions(model, arguments);
     for assumption in model
         .param_domain
@@ -4922,7 +5481,6 @@ fn path_solver<'ctx>(
     for path_condition in path_conditions {
         solver.assert(&path_condition.substitute(&substitutions));
     }
-    solver
 }
 
 fn path_feasibility_status<'ctx>(
@@ -4931,7 +5489,9 @@ fn path_feasibility_status<'ctx>(
     arguments: &[BV<'ctx>],
     context: &'ctx Context,
 ) -> SatResult {
-    path_solver(model, path_conditions, arguments, context).check()
+    check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+    })
 }
 
 fn call_guard_status<'ctx>(
@@ -4941,27 +5501,29 @@ fn call_guard_status<'ctx>(
     arguments: &[BV<'ctx>],
     context: &'ctx Context,
 ) -> Option<bool> {
-    let solver = path_solver(model, path_conditions, arguments, context);
-    if solver.check() != SatResult::Sat {
+    let feasible = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+    });
+    if feasible != SatResult::Sat {
         return None;
     }
     // The guard is a model-side term — fold its input constants onto the
     // same variables as the machine terms before asserting it.
     let substitutions = input_substitutions(model, arguments);
     let guard = guard.substitute(&substitutions);
-    solver.push();
-    solver.assert(&guard.not());
-    let guard_true = solver.check();
-    solver.pop(1);
+    let guard_true = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&guard.not());
+    });
     match guard_true {
         SatResult::Unsat => return Some(true),
         SatResult::Unknown => return None,
         SatResult::Sat => {}
     }
-    solver.push();
-    solver.assert(&guard);
-    let guard_false = solver.check();
-    solver.pop(1);
+    let guard_false = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&guard);
+    });
     match guard_false {
         SatResult::Unsat => Some(false),
         SatResult::Sat | SatResult::Unknown => None,
@@ -4983,10 +5545,12 @@ fn prove_division_safe<'ctx>(
     safety: &Bool<'ctx>,
     context: &'ctx Context,
 ) -> Result<(), FunctionOutcome> {
-    let solver = path_solver(model, path_conditions, arguments, context);
     let substitutions = input_substitutions(model, arguments);
-    solver.assert(&safety.substitute(&substitutions).not());
-    division_safety_outcome(solver.check())
+    let counterexample_status = check_query_with_escalated_fallback(context, |solver| {
+        assert_path_context(solver, model, path_conditions, arguments);
+        solver.assert(&safety.substitute(&substitutions).not());
+    });
+    division_safety_outcome(counterexample_status)
 }
 
 fn lift_division<'ctx>(
@@ -5366,10 +5930,17 @@ fn lift_instruction<'ctx>(
     }
     let operands = split_operands(&instruction.operands);
     match instruction.mnemonic.as_str() {
-        "movb" => lift_move(&operands, registers, context, 8, false),
-        "movl" => lift_move(&operands, registers, context, 32, source_upper_32_zero),
-        "movq" => lift_move(&operands, registers, context, 64, false),
-        "movabsq" => lift_move(&operands, registers, context, 64, false),
+        "movb" => lift_move(&operands, registers, context, 8, false, false),
+        "movl" => lift_move(
+            &operands,
+            registers,
+            context,
+            32,
+            source_upper_32_zero,
+            false,
+        ),
+        "movq" => lift_move(&operands, registers, context, 64, false, false),
+        "movabsq" => lift_move(&operands, registers, context, 64, false, true),
         "movzbl" => lift_move_extend(&operands, registers, false, 32),
         "movzbq" => lift_move_extend(&operands, registers, false, 64),
         "movsbl" => lift_move_extend(&operands, registers, true, 32),
@@ -5549,6 +6120,7 @@ fn lift_move<'ctx>(
     context: &'ctx Context,
     width: u32,
     source_upper_32_zero: bool,
+    imm64: bool,
 ) -> bool {
     let [source, destination] = operands else {
         return false;
@@ -5565,7 +6137,8 @@ fn lift_move<'ctx>(
             return true;
         }
     }
-    let Some(source) = operand_value(source, registers, context, width) else {
+    let Some(source) = operand_value_with_immediate_width(source, registers, context, width, imm64)
+    else {
         return false;
     };
     write_register(registers, index, source, width)
@@ -5682,7 +6255,7 @@ fn lift_inc_dec<'ctx>(
     instruction: &Instruction,
     state: &mut MachineState<'ctx>,
     context: &'ctx Context,
-) -> Result<(BV<'ctx>, u32), FunctionOutcome> {
+) -> Result<(BV<'ctx>, u32, Bool<'ctx>), FunctionOutcome> {
     let width = instruction_width(&instruction.mnemonic)?;
     let operands = split_operands(&instruction.operands);
     let [destination] = operands.as_slice() else {
@@ -5705,6 +6278,15 @@ fn lift_inc_dec<'ctx>(
     } else {
         previous.bvadd(&one)
     };
+    // inc overflows only at signed max, dec only at signed min; both are
+    // exact constant comparisons because the step is exactly one. CF is
+    // unaffected by inc/dec in hardware and stays unmodeled here.
+    let boundary = if is_decrement {
+        BV::from_u64(context, 1u64 << (width - 1), width)
+    } else {
+        BV::from_u64(context, (1u64 << (width - 1)) - 1, width)
+    };
+    let overflow = previous._eq(&boundary);
     if index == 4 {
         if !state.rsp_is_known || state.rsp_offset % 8 != 0 {
             return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
@@ -5722,7 +6304,7 @@ fn lift_inc_dec<'ctx>(
     } else if !write_register(&mut state.registers, index, value.clone(), width) {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     }
-    Ok((value, width))
+    Ok((value, width, overflow))
 }
 
 fn lift_not<'ctx>(operands: &[&str], registers: &mut [BV<'ctx>], width: u32) -> bool {
@@ -5762,8 +6344,35 @@ fn operand_value<'ctx>(
     context: &'ctx Context,
     width: u32,
 ) -> Option<BV<'ctx>> {
+    operand_value_with_immediate_width(operand, registers, context, width, false)
+}
+
+/// Read one operand — register or immediate. Immediates on 64-bit operands
+/// are interpreted the way the x86-64 encoding does: every immediate form
+/// the lifter supports is imm32 sign-extended (`movq`, arithmetic, logical,
+/// cmp/test, memory stores), so the parsed text is truncated to 32 bits and
+/// sign-extended. Values no imm32 encoding can represent — beyond the
+/// unsigned 32-bit range yet not already in canonical sign-extended form —
+/// are rejected fail-closed rather than silently truncated. `imm64` is for
+/// `movabsq` alone, the one encoding carrying a full 64-bit immediate.
+fn operand_value_with_immediate_width<'ctx>(
+    operand: &str,
+    registers: &[BV<'ctx>],
+    context: &'ctx Context,
+    width: u32,
+    imm64: bool,
+) -> Option<BV<'ctx>> {
     if let Some(immediate) = operand.strip_prefix('$') {
-        Some(BV::from_u64(context, parse_integer(immediate)?, width))
+        let parsed = parse_integer(immediate)?;
+        if width == 64 && !imm64 {
+            let low32 = parsed as u32;
+            let sign_extended = (low32 as i32) as i64 as u64;
+            if parsed <= u64::from(u32::MAX) || parsed == sign_extended {
+                return Some(BV::from_u64(context, sign_extended, 64));
+            }
+            return None;
+        }
+        Some(BV::from_u64(context, parsed, width))
     } else {
         register_value(operand, registers, width)
     }
@@ -5997,7 +6606,7 @@ mod tests {
     }
 
     #[test]
-    fn array_parameter_signatures_are_outside_machine_tv() {
+    fn single_array_parameter_signatures_are_inside_and_multi_array_outside_machine_tv() {
         let config = Config::new();
         let context = Context::new(&config);
         let model = source_model_with_admission(
@@ -6006,7 +6615,25 @@ mod tests {
             RefinedAdmission::CompositeV26,
         );
         assert!(model.array_params[0].is_some());
-        assert!(!supports_signature(&model));
+        // The read-only constant-index subset admits exactly one array
+        // parameter whose `{len, ptr}` register pair fits.
+        assert!(supports_signature(&model));
+        assert!(ir_object_signature_liftable(&model));
+        let multi = source_model_with_admission(
+            "atom both(a: [i64], b: [i64]) -> i64 requires: true; ensures: result >= 0; body: len(a);",
+            &context,
+            RefinedAdmission::CompositeV26,
+        );
+        assert!(
+            multi
+                .array_params
+                .iter()
+                .filter(|entry| entry.is_some())
+                .count()
+                == 2
+        );
+        assert!(!supports_signature(&multi));
+        assert!(!ir_object_signature_liftable(&multi));
     }
 
     fn helper_call_targets(offsets: &[u64]) -> BTreeMap<u64, CallTarget> {
@@ -8253,7 +8880,8 @@ merge:
             frame_memory_use,
             FrameMemoryUse {
                 red_zone: false,
-                allocated: true
+                allocated: true,
+                input: false,
             }
         );
 
@@ -12444,7 +13072,7 @@ entry:
         config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
         let context = Context::new(&config);
         let half_model = source_model(
-            "atom half(x: i64) -> i64 requires: x >= 0 && x <= 1000; ensures: result >= 0; body: { x / 2 };",
+            "atom half(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: { x / 2 };",
             &context,
         );
         let half_bytes = [
@@ -13083,18 +13711,102 @@ entry:
     }
 
     #[test]
-    fn survey_quotient_seven_bytes_remain_inconclusive() {
+    fn power_of_two_division_and_multiplication_are_machine_tv_controls() {
         let mut config = Config::new();
         config.set_timeout_msec(u64::from(TIMEOUT_MS));
         config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
         let context = Context::new(&config);
-        let model = source_model(
-            "atom quotient_seven(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };",
+
+        let div2_model = source_model(
+            "atom div2(x: i64) -> i64 requires: true; ensures: true; body: { x / 2 };",
             &context,
         );
-        let bytes = [
+        let div2_bytes = [
             0x48, 0x89, 0xf8, // movq %rdi, %rax
-            0x48, 0xb9, 0x25, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0x49, // movabsq magic, %rcx
+            0x48, 0xc1, 0xe8, 0x3f, // shrq $63, %rax
+            0x48, 0x01, 0xf8, // addq %rdi, %rax
+            0x48, 0xd1, 0xf8, // sarq %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&div2_bytes, 0, &div2_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let div4_model = source_model(
+            "atom div4(x: i64) -> i64 requires: true; ensures: true; body: { x / 4 };",
+            &context,
+        );
+        let div4_bytes = [
+            0x48, 0x8d, 0x47, 0x03, // leaq 3(%rdi), %rax
+            0x48, 0x85, 0xff, // testq %rdi, %rdi
+            0x48, 0x0f, 0x49, 0xc7, // cmovnsq %rdi, %rax
+            0x48, 0xc1, 0xf8, 0x02, // sarq $2, %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&div4_bytes, 0, &div4_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let multiply_model = source_model(
+            "atom multiply(n: i64, pct: i64) -> i64 requires: true; ensures: true; body: { n * pct };",
+            &context,
+        );
+        let multiply_bytes = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0x0f, 0xaf, 0xc6, // imulq %rsi, %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(
+                &multiply_bytes,
+                0,
+                &multiply_model,
+                &BTreeMap::new(),
+                &context
+            ),
+            FunctionOutcome::Equivalent
+        );
+    }
+
+    #[test]
+    fn non_power_of_two_magic_division_is_proven_by_int_reencoding() {
+        // These magic-division implementations are equivalent to their source models.
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        let div3_model = source_model(
+            "atom div3(x: i64) -> i64 requires: true; ensures: true; body: { x / 3 };",
+            &context,
+        );
+        let div3_bytes = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xb9, 0x56, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+            0x55, // movabsq magic3, %rcx
+            0x48, 0xf7, 0xe9, // imulq %rcx
+            0x48, 0x89, 0xd0, // movq %rdx, %rax
+            0x48, 0xc1, 0xe8, 0x3f, // shrq $63, %rax
+            0x48, 0x01, 0xd0, // addq %rdx, %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&div3_bytes, 0, &div3_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        // The older hand-written `/7` survey fixture is folded into this
+        // characterization test so the magic-division Unknown cases stay in one place.
+        let div7_model = source_model(
+            "atom div7(x: i64) -> i64 requires: true; ensures: true; body: { x / 7 };",
+            &context,
+        );
+        let div7_bytes = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xb9, 0x25, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24,
+            0x49, // movabsq magic7, %rcx
             0x48, 0xf7, 0xe9, // imulq %rcx
             0x48, 0x89, 0xd0, // movq %rdx, %rax
             0x48, 0xc1, 0xe8, 0x3f, // shrq $63, %rax
@@ -13103,8 +13815,110 @@ entry:
             0xc3, // retq
         ];
         assert_eq!(
-            check_function(&bytes, 0, &model, &BTreeMap::new(), &context),
-            FunctionOutcome::Unknown
+            check_function(&div7_bytes, 0, &div7_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let div10_model = source_model(
+            "atom div10(x: i64) -> i64 requires: true; ensures: true; body: { x / 10 };",
+            &context,
+        );
+        let div10_bytes = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xb9, 0x67, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+            0x66, // movabsq magic10, %rcx
+            0x48, 0xf7, 0xe9, // imulq %rcx
+            0x48, 0x89, 0xd0, // movq %rdx, %rax
+            0x48, 0xc1, 0xe8, 0x3f, // shrq $63, %rax
+            0x48, 0xc1, 0xfa, 0x02, // sarq $2, %rdx
+            0x48, 0x01, 0xd0, // addq %rdx, %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&div10_bytes, 0, &div10_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let div100_model = source_model(
+            "atom div100(x: i64) -> i64 requires: true; ensures: true; body: { x / 100 };",
+            &context,
+        );
+        let div100_bytes = [
+            0x48, 0xb9, 0x0b, 0xd7, 0xa3, 0x70, 0x3d, 0x0a, 0xd7,
+            0xa3, // movabsq magic100, %rcx
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xf7, 0xe9, // imulq %rcx
+            0x48, 0x8d, 0x04, 0x3a, // leaq (%rdx,%rdi), %rax
+            0x48, 0x89, 0xc1, // movq %rax, %rcx
+            0x48, 0xc1, 0xe9, 0x3f, // shrq $63, %rcx
+            0x48, 0xc1, 0xf8, 0x06, // sarq $6, %rax
+            0x48, 0x01, 0xc8, // addq %rcx, %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&div100_bytes, 0, &div100_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let plus99_model = source_model(
+            "atom plus99(x: i64) -> i64 requires: true; ensures: true; body: { (x + 99) / 100 - 1 };",
+            &context,
+        );
+        let plus99_bytes = [
+            0x48, 0x8d, 0x47, 0x63, // leaq 99(%rdi), %rax
+            0x48, 0xb9, 0x0b, 0xd7, 0xa3, 0x70, 0x3d, 0x0a, 0xd7,
+            0xa3, // movabsq magic100, %rcx
+            0x48, 0xf7, 0xe9, // imulq %rcx
+            0x48, 0x8d, 0x04, 0x3a, // leaq (%rdx,%rdi), %rax
+            0x48, 0x83, 0xc0, 0x63, // addq $99, %rax
+            0x48, 0x89, 0xc1, // movq %rax, %rcx
+            0x48, 0xc1, 0xe9, 0x3f, // shrq $63, %rcx
+            0x48, 0xc1, 0xf8, 0x06, // sarq $6, %rax
+            0x48, 0x01, 0xc8, // addq %rcx, %rax
+            0x48, 0xff, 0xc8, // decq %rax
+            0xc3, // retq
+        ];
+        assert_eq!(
+            check_function(&plus99_bytes, 0, &plus99_model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+    }
+
+    #[test]
+    fn mutated_magic_division_bytes_are_never_equivalent() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = source_model(
+            "atom div100(x: i64) -> i64 requires: true; ensures: true; body: { x / 100 };",
+            &context,
+        );
+        let div100_bytes = [
+            0x48, 0xb9, 0x0b, 0xd7, 0xa3, 0x70, 0x3d, 0x0a, 0xd7,
+            0xa3, // movabsq magic100, %rcx
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xf7, 0xe9, // imulq %rcx
+            0x48, 0x8d, 0x04, 0x3a, // leaq (%rdx,%rdi), %rax
+            0x48, 0x89, 0xc1, // movq %rax, %rcx
+            0x48, 0xc1, 0xe9, 0x3f, // shrq $63, %rcx
+            0x48, 0xc1, 0xf8, 0x06, // sarq $6, %rax
+            0x48, 0x01, 0xc8, // addq %rcx, %rax
+            0xc3, // retq
+        ];
+
+        let mut wrong_magic = div100_bytes;
+        wrong_magic[9] ^= 0x01;
+        assert_ne!(
+            check_function(&wrong_magic, 0, &model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
+        );
+
+        let mut wrong_shift = div100_bytes;
+        wrong_shift[30] = 0x05;
+        assert_ne!(
+            check_function(&wrong_shift, 0, &model, &BTreeMap::new(), &context),
+            FunctionOutcome::Equivalent
         );
     }
 
@@ -13163,7 +13977,7 @@ entry:
             0x7c, 0x01, // jl
             0xc3, 0xc3,
         ];
-        assert_eq!(
+        assert_ne!(
             check_function(
                 &increment_then_jl,
                 0,
@@ -13196,6 +14010,149 @@ entry:
         }
     }
 
+    #[test]
+    fn decrement_then_jns_uses_exact_sign_and_overflow_flags() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        // The division-by-constant idiom: decrement, then branch on the
+        // sign of the decremented value. Real hardware dec sets SF/ZF/OF
+        // exactly, so the sign condition is liftable.
+        let clamp_model = source_model(
+            "atom clamp(x: i64) -> i64 requires: true; ensures: true; body: { if x - 1 < 0 { 0 } else { x - 1 } };",
+            &context,
+        );
+        let decrement_then_jns = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xff, 0xc8, // decq %rax
+            0x79, 0x02, // jns past the zeroing
+            0x31, 0xc0, // xorl %eax, %eax
+            0xc3, 0xc3,
+        ];
+        assert_eq!(
+            check_function(
+                &decrement_then_jns,
+                0,
+                &clamp_model,
+                &BTreeMap::new(),
+                &context
+            ),
+            FunctionOutcome::Equivalent
+        );
+    }
+
+    #[test]
+    fn increment_then_js_and_jl_use_exact_sign_and_overflow_flags() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        // Bounded away from the signed-maximum overflow edge: below the
+        // boundary the inc result cannot wrap, so the SF/OF-blended jl and
+        // the SF-only js both agree with the source-level signed comparison.
+        let sign_model = source_model(
+            "atom signstep(x: i64) -> i64 requires: true; ensures: true; body: { if x + 1 < 0 { 1 } else { 0 } };",
+            &context,
+        );
+        // js consumes only SF; the SF/OF blend must agree with the signed
+        // comparison semantics across the inc overflow boundary.
+        let increment_then_js = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xff, 0xc0, // incq %rax
+            0x78, 0x06, // js to result 1
+            0xb8, 0x00, 0x00, 0x00, 0x00, // movl $0, %eax
+            0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, // movl $1, %eax
+            0xc3,
+        ];
+        let js_outcome = check_function(
+            &increment_then_js,
+            0,
+            &sign_model,
+            &BTreeMap::new(),
+            &context,
+        );
+        assert_ne!(
+            js_outcome,
+            FunctionOutcome::OutsideProfile("unsupported_flags"),
+            "js after inc must be lifted rather than rejected"
+        );
+
+        let increment_then_jl = [
+            0x48, 0x89, 0xf8, // movq %rdi, %rax
+            0x48, 0xff, 0xc0, // incq %rax
+            0x7c, 0x06, // jl to result 1
+            0xb8, 0x00, 0x00, 0x00, 0x00, // movl $0, %eax
+            0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, // movl $1, %eax
+            0xc3,
+        ];
+        let jl_outcome = check_function(
+            &increment_then_jl,
+            0,
+            &sign_model,
+            &BTreeMap::new(),
+            &context,
+        );
+        assert_ne!(
+            jl_outcome,
+            FunctionOutcome::OutsideProfile("unsupported_flags"),
+            "jl after inc must be lifted rather than rejected"
+        );
+    }
+
+    #[test]
+    fn carry_consuming_conditions_after_inc_dec_remain_outside_profile() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = source_model(
+            "atom helper(x: i64) -> i64 requires: true; ensures: true; body: { x + 1 };",
+            &context,
+        );
+        // inc/dec never update CF in hardware; a carry-consuming jb must
+        // fail closed instead of borrowing a fabricated carry.
+        for jump in [0x72u8, 0x73, 0x76, 0x77] {
+            let bytes = [
+                0x48, 0xff, 0xc8, // decq %rax
+                jump, 0x01, // jb/jae/jbe/ja +1
+                0xc3, 0xc3,
+            ];
+            assert_eq!(
+                check_function(&bytes, 0, &model, &BTreeMap::new(), &context),
+                FunctionOutcome::OutsideProfile("unsupported_flags"),
+                "carry-consuming condition {jump:#x} after dec must stay outside the profile"
+            );
+        }
+    }
+
+    #[test]
+    fn decrement_then_jns_32_bit_width_is_modeled() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = source_model(
+            "atom signstep32(x: i64) -> i64 requires: true; ensures: true; body: { if x - 1 < 0 { 1 } else { 0 } };",
+            &context,
+        );
+        let decrement_32_then_js = [
+            0x89, 0xf8, // movl %edi, %eax
+            0xff, 0xc8, // decl %eax
+            0x78, 0x06, // js to result 1
+            0xb8, 0x00, 0x00, 0x00, 0x00, // movl $0, %eax
+            0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, // movl $1, %eax
+            0xc3,
+        ];
+        let outcome = check_function(&decrement_32_then_js, 0, &model, &BTreeMap::new(), &context);
+        assert_ne!(
+            outcome,
+            FunctionOutcome::OutsideProfile("unsupported_flags"),
+            "32-bit js after dec must be lifted rather than rejected"
+        );
+    }
     #[test]
     fn neg_condition_codes_match_subtract_from_zero_including_minimum() {
         let mut config = Config::new();
@@ -14006,6 +14963,10 @@ entry:
             "atom constant_seven(x: i64) -> i64 requires: x >= -1000 && x <= 1000; ensures: true; body: { x / 7 };",
             &context,
         );
+        // This legacy probe intentionally remains weaker than the
+        // characterization fixture: it guards that the correct hand-written `/7`
+        // sequence is never classified as a mismatch, while solver capability may
+        // decide whether equivalence is proved. It is not an input-domain fixture.
         let constant_seven = [
             0x48, 0x89, 0xf8, // movq %rdi, %rax
             0x48, 0xb9, 0x25, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0x49, // movabs magic, %rcx
@@ -14990,5 +15951,125 @@ entry:
             check_function(&call_ret, 0, &model, &target, &context),
             FunctionOutcome::Equivalent
         );
+    }
+
+    #[test]
+    fn exhausted_escalation_budget_returns_unknown_without_solving() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 0;
+        });
+        ESCALATED_CHECK_COUNT.with(|count| count.set(0));
+
+        assert_eq!(check_escalated_query(&context, |_| {}), SatResult::Unknown);
+        assert!(scope.exhausted());
+        ESCALATED_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn escalation_budget_charges_rlimit_and_clamps_the_next_query_cap() {
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 9_000_000;
+        });
+
+        assert_eq!(next_escalated_rlimit(), Some(9_000_000));
+        assert_eq!(next_escalated_timeout_ms(), Some(ESCALATED_TIMEOUT_MS));
+        charge_escalation_budget(2_500_000);
+        assert_eq!(next_escalated_rlimit(), Some(6_500_000));
+        assert!(!scope.exhausted());
+    }
+
+    #[test]
+    fn exhausted_escalation_fails_closed_without_replacing_equivalence() {
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::Different, true),
+            FunctionOutcome::Unknown
+        );
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::OutsideProfile("conditional_call"), true),
+            FunctionOutcome::Unknown
+        );
+        assert_eq!(
+            fail_closed_function_outcome(FunctionOutcome::Equivalent, true),
+            FunctionOutcome::Equivalent
+        );
+        assert_eq!(
+            fail_closed_preservation(Some(CalleeSavedPreservation::Violated), true),
+            Some(CalleeSavedPreservation::Unknown)
+        );
+        assert_eq!(
+            fail_closed_ir_object_equivalence(IrObjectEquivalence::Different, true),
+            IrObjectEquivalence::NotLiftable("solver_unknown")
+        );
+        assert_eq!(
+            fail_closed_ir_object_equivalence(IrObjectEquivalence::Equivalent, true),
+            IrObjectEquivalence::Equivalent
+        );
+    }
+
+    #[test]
+    fn fast_decidable_query_does_not_enter_the_escalated_tier() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let value = BV::new_const(&context, "fast_decidable_value", 64);
+        ESCALATED_CHECK_COUNT.with(|count| count.set(0));
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
+
+        assert_eq!(
+            check_query_with_escalated_fallback(&context, |solver| {
+                solver.assert(&value._eq(&value));
+            }),
+            SatResult::Sat
+        );
+        ESCALATED_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn zero_int_reencoding_budget_skips_building_and_solving() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().int_remaining_rlimit = 0;
+        });
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
+        let assertion_built = std::cell::Cell::new(false);
+
+        assert_eq!(
+            check_int_reencoded_query(&context, |_| assertion_built.set(true)),
+            SatResult::Unknown
+        );
+        assert!(!assertion_built.get());
+        assert!(!scope.exhausted());
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn int_reencoding_runs_when_escalation_was_skipped_for_exhaustion() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let scope = EscalationScope::new();
+        ESCALATION_BUDGET.with(|budget| {
+            budget.borrow_mut().as_mut().unwrap().remaining_rlimit = 0;
+        });
+        INT_REENCODING_CHECK_COUNT.with(|count| count.set(0));
+        let escalated_result = check_escalated_query(&context, |_| {});
+        assert_eq!(escalated_result, SatResult::Unknown);
+        assert!(scope.exhausted());
+
+        let truth = Bool::from_bool(&context, true);
+        assert_eq!(
+            check_int_after_escalated_result(
+                &context,
+                |solver| solver.assert(&truth),
+                escalated_result,
+            ),
+            SatResult::Sat
+        );
+        INT_REENCODING_CHECK_COUNT.with(|count| assert_eq!(count.get(), 1));
     }
 }

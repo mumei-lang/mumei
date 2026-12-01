@@ -442,6 +442,7 @@ fn check_while_invariant<'a>(
     let string_constraints_snapshot = vc.has_string_constraints.map(|cell| cell.get());
     let path_cond_snapshot = vc.path_cond_stack.borrow().clone();
     let inferred_len_snapshot = vc.inferred_invariants.map(|cell| cell.borrow().len());
+    let body_failures_len_snapshot = vc.body_obligation_failures.borrow().len();
     let bv_shift_snapshot = vc.bv_shift_obligations.borrow().clone();
     let bv_div_snapshot = vc.bv_div_obligations.borrow().clone();
     let clause_context_snapshot = vc.clause_context.borrow().clone();
@@ -468,6 +469,9 @@ fn check_while_invariant<'a>(
         if let (Some(cell), Some(length)) = (vc.inferred_invariants, inferred_len_snapshot) {
             cell.borrow_mut().truncate(length);
         }
+        vc.body_obligation_failures
+            .borrow_mut()
+            .truncate(body_failures_len_snapshot);
         *vc.bv_shift_obligations.borrow_mut() = bv_shift_snapshot.clone();
         *vc.bv_div_obligations.borrow_mut() = bv_div_snapshot.clone();
         *vc.clause_context.borrow_mut() = clause_context_snapshot.clone();
@@ -479,6 +483,13 @@ fn check_while_invariant<'a>(
         *vc.call_result_lens.borrow_mut() = call_result_lens_snapshot.clone();
     };
     let mut loop_shared_markers = std::collections::HashMap::new();
+    // Invariant trials evaluate candidates speculatively: an obligation
+    // failure recorded under assert-then-assume continuation means the
+    // candidate is not verified under exact semantics, so the trial must
+    // fail rather than adopt the candidate on assumed facts. The restore
+    // closure truncates the recorder either way, so nothing leaks.
+    let recorder_len_at_trial_start = vc.body_obligation_failures.borrow().len();
+    vc.suppress_obligation_assume.set(true);
     let result = (|| -> MumeiResult<bool> {
         let inv =
             with_array_shared_markers_restored(env, |env| expr_to_z3(vc, invariant, env, None))?
@@ -509,6 +520,9 @@ fn check_while_invariant<'a>(
                 solver.assert(&inv_h);
                 solver.assert(&c_h);
                 stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                if vc.body_obligation_failures.borrow().len() > recorder_len_at_trial_start {
+                    return Ok(SatResult::Sat);
+                }
                 loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                 let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
                     expr_to_z3(vc, invariant, env, None)
@@ -523,6 +537,7 @@ fn check_while_invariant<'a>(
         })()?;
         Ok(step == SatResult::Unsat)
     })();
+    vc.suppress_obligation_assume.set(false);
     restore();
     *env = env_snapshot;
     env.extend(loop_shared_markers);
@@ -1670,9 +1685,15 @@ fn struct_field_assign<'a>(
                 solver.push();
                 solver.assert(&vc.path_cond_conj());
                 solver.assert(&constraint_bool.not());
-                let verdict = crate::verification::phase_artifacts::check(solver);
+                let verdict = super::context::check_body_obligation(
+                    vc,
+                    solver,
+                    &format!(
+                        "Struct '{type_name}' field '{field}' constraint violated: {constraint_raw}"
+                    ),
+                );
                 solver.pop(1);
-                if verdict == SatResult::Sat {
+                if verdict? == SatResult::Sat {
                     return Err(MumeiError::verification(format!(
                         "Struct '{type_name}' field '{field}' constraint violated: {constraint_raw}",
                     ))
@@ -2633,18 +2654,33 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&safe.not());
-                if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                    solver.pop(1);
-                    return Err(MumeiError::verification(format!(
-                        "Potential Out-of-Bounds store on '{}' (index may be < 0 or >= len_{})",
-                        array, array
-                    ))
-                    .with_help(
-                        "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
-                    )
-                    .with_verdict(crate::verification::VerdictKind::Rejected));
-                }
+                let message = format!(
+                    "Potential Out-of-Bounds store on '{}' (index may be < 0 or >= len_{})",
+                    array, array
+                );
+                let check = super::context::check_body_obligation(vc, solver, &message);
                 solver.pop(1);
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &safe,
+                            MumeiError::verification(message)
+                                .with_help(
+                                    "requires にストアインデックスの範囲制約 (0 <= idx < len) を追加してください",
+                                )
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Ok(SatResult::Unsat) => {}
+                    Ok(SatResult::Unknown) => {
+                        unreachable!("unknown body obligations return an inconclusive error")
+                    }
+                    Err(error) => {
+                        super::context::record_body_obligation_failure(vc, solver, &safe, error);
+                    }
+                }
             }
 
             if field_path.is_none() {
@@ -2785,35 +2821,55 @@ pub(crate) fn stmt_to_z3<'a>(
                         }
                     }
                     let candidates = generate_candidates(cond, body, &modified_btree, &init_prefix);
-                    for candidate in &candidates {
-                        let combined = if inferred_adopted.is_empty() {
-                            candidate.clone()
-                        } else {
-                            inferred_adopted.iter().cloned().fold(
-                                candidate.clone(),
-                                |acc, adopted| {
-                                    Expr::BinaryOp(
-                                        Box::new(adopted),
-                                        crate::parser::Op::And,
-                                        Box::new(acc),
-                                    )
-                                },
-                            )
-                        };
-                        if matches!(
-                            check_while_invariant(
-                                vc,
-                                &combined,
-                                cond,
-                                body,
-                                env,
-                                solver,
-                                &modified_btree,
-                            ),
-                            Ok(true)
-                        ) {
-                            inferred_adopted.push(candidate.clone());
+                    // Fixpoint retry: a candidate can depend on another
+                    // candidate being adopted first (e.g. an upper bound
+                    // whose induction step needs the lower bound). Rejected
+                    // candidates are retried in later passes once more
+                    // conjuncts are adopted. Soundness is unaffected: each
+                    // adoption still requires check_while_invariant on the
+                    // full conjunction, which verifies the combined
+                    // invariant as a whole.
+                    let mut remaining: Vec<Expr> = candidates.clone();
+                    loop {
+                        let mut progress = false;
+                        let mut still_remaining = Vec::new();
+                        for candidate in remaining {
+                            let combined = if inferred_adopted.is_empty() {
+                                candidate.clone()
+                            } else {
+                                inferred_adopted.iter().cloned().fold(
+                                    candidate.clone(),
+                                    |acc, adopted| {
+                                        Expr::BinaryOp(
+                                            Box::new(adopted),
+                                            crate::parser::Op::And,
+                                            Box::new(acc),
+                                        )
+                                    },
+                                )
+                            };
+                            if matches!(
+                                check_while_invariant(
+                                    vc,
+                                    &combined,
+                                    cond,
+                                    body,
+                                    env,
+                                    solver,
+                                    &modified_btree,
+                                ),
+                                Ok(true)
+                            ) {
+                                inferred_adopted.push(candidate);
+                                progress = true;
+                            } else {
+                                still_remaining.push(candidate);
+                            }
                         }
+                        if !progress || still_remaining.is_empty() {
+                            break;
+                        }
+                        remaining = still_remaining;
                     }
                     if inferred_adopted.is_empty() {
                         return Err(MumeiError::verification(format!(
@@ -2857,12 +2913,24 @@ pub(crate) fn stmt_to_z3<'a>(
                 let path_cond = vc.path_cond_conj();
                 solver.push();
                 solver.assert(&Bool::and(ctx, &[&path_cond, &inv.not()]));
-                if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                    solver.pop(1);
-                    return Err(MumeiError::verification("Invariant fails initially")
-                        .with_verdict(crate::verification::VerdictKind::Rejected));
-                }
+                let check =
+                    super::context::check_body_obligation(vc, solver, "Invariant fails initially");
                 solver.pop(1);
+                match check {
+                    Ok(SatResult::Sat) => {
+                        super::context::record_body_obligation_failure(
+                            vc,
+                            solver,
+                            &inv,
+                            MumeiError::verification("Invariant fails initially")
+                                .with_verdict(crate::verification::VerdictKind::Rejected),
+                        );
+                    }
+                    Err(err) => {
+                        super::context::record_body_obligation_failure(vc, solver, &inv, err);
+                    }
+                    _ => {}
+                }
 
                 // Inductive step — on a havoced env: the invariant must be
                 // preserved from ANY state satisfying it, not just the concrete
@@ -2889,7 +2957,16 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.push();
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
+                    // The inductive-step re-translation is a hypothetical
+                    // sub-verification context: obligation failures inside
+                    // it belong to the loop check itself, not to the main
+                    // translation pass, so they must not duplicate into the
+                    // recorder.
+                    let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
                     stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                    vc.body_obligation_failures
+                        .borrow_mut()
+                        .truncate(recorder_len_before_step);
                     loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                     let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
                         expr_to_z3(vc, &effective_invariant, env, None)
@@ -2897,12 +2974,24 @@ pub(crate) fn stmt_to_z3<'a>(
                     .as_bool()
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     solver.assert(&inv_after.not());
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
-                        solver.pop(1);
-                        return Err(MumeiError::verification("Invariant not preserved")
-                            .with_verdict(crate::verification::VerdictKind::Rejected));
-                    }
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Invariant not preserved",
+                    );
                     solver.pop(1);
+                    match check {
+                        Ok(SatResult::Sat) => {
+                            vc.body_obligation_failures.borrow_mut().push(
+                                MumeiError::verification("Invariant not preserved")
+                                    .with_verdict(crate::verification::VerdictKind::Rejected),
+                            );
+                        }
+                        Err(err) => {
+                            vc.body_obligation_failures.borrow_mut().push(err);
+                        }
+                        _ => {}
+                    }
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot;
                     *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
@@ -2943,7 +3032,12 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     solver.assert(&v_before.lt(&Int::from_i64(ctx, 0)));
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Termination check failed: decreases expression may be negative",
+                    );
+                    if matches!(&check, Ok(SatResult::Sat)) {
                         solver.pop(1);
                         *env = env_snapshot;
                         *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
@@ -2955,10 +3049,22 @@ pub(crate) fn stmt_to_z3<'a>(
                         .with_verdict(crate::verification::VerdictKind::Rejected));
                     }
                     solver.pop(1);
+                    if let Err(error) = check {
+                        *env = env_snapshot;
+                        *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
+                        *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
+                        *vc.local_lambdas.borrow_mut() = lambdas_snapshot.clone();
+                        return Err(error);
+                    }
                     solver.push();
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
+                    // Same isolation for the termination-step re-translation.
+                    let recorder_len_before_term = vc.body_obligation_failures.borrow().len();
                     stmt_to_z3(vc, body, &mut term_env, Some(solver))?;
+                    vc.body_obligation_failures
+                        .borrow_mut()
+                        .truncate(recorder_len_before_term);
                     loop_shared_markers.extend(collect_array_shared_markers(&term_env));
                     let v_after =
                         as_int_like(&with_array_shared_markers_restored(&mut term_env, |env| {
@@ -2968,7 +3074,12 @@ pub(crate) fn stmt_to_z3<'a>(
                             "decreases expression must be integer",
                         ))?;
                     solver.assert(&v_after.ge(&v_before));
-                    if crate::verification::phase_artifacts::check(solver) == SatResult::Sat {
+                    let check = super::context::check_body_obligation(
+                        vc,
+                        solver,
+                        "Termination check failed: decreases expression does not strictly decrease",
+                    );
+                    if matches!(&check, Ok(SatResult::Sat)) {
                         solver.pop(1);
                         *env = env_snapshot;
                         *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
@@ -2980,6 +3091,13 @@ pub(crate) fn stmt_to_z3<'a>(
                         .with_verdict(crate::verification::VerdictKind::Rejected));
                     }
                     solver.pop(1);
+                    if let Err(error) = check {
+                        *env = env_snapshot;
+                        *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
+                        *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
+                        *vc.local_lambdas.borrow_mut() = lambdas_snapshot.clone();
+                        return Err(error);
+                    }
                     *env = env_snapshot;
                     *vc.local_enum_types.borrow_mut() = types_snapshot.clone();
                     *vc.local_int_types.borrow_mut() = int_types_snapshot.clone();
@@ -3005,7 +3123,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("While condition must be boolean"))?
                     .not();
                 rebind_deferred_obligations(vc, marks, &inv_post);
-                solver.assert(&Bool::and(ctx, &[&inv_post, &c_not_post]));
+                let path_cond = vc.path_cond_conj();
+                solver.assert(&path_cond.implies(&Bool::and(ctx, &[&inv_post, &c_not_post])));
                 post_env.extend(loop_shared_markers);
                 *env = post_env;
                 return Ok(Bool::and(ctx, &[&inv_post, &c_not_post]).into());
@@ -3139,12 +3258,17 @@ pub(crate) fn stmt_to_z3<'a>(
             join_semantics,
             ..
         } => {
+            static TASK_GROUP_COUNTER: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let task_group_uid =
+                TASK_GROUP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let task_group_id = format!("__task_group_{task_group_uid}");
             let mut child_results = Vec::new();
             let mut child_done_vars = Vec::new();
             let mut child_cancelled_vars = Vec::new();
             let mut child_resource_released_vars = Vec::new();
             for (i, child) in children.iter().enumerate() {
-                let child_id = format!("__task_group_child_{}", i);
+                let child_id = format!("{task_group_id}_child_{i}");
                 let child_alive = Bool::new_const(ctx, format!("{}_alive", child_id).as_str());
                 env.insert(format!("{}_alive", child_id), child_alive.clone().into());
                 let result = stmt_to_z3(vc, child, env, solver_opt)?;
@@ -3175,7 +3299,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     }
                 }
             }
-            let parent_done = Bool::new_const(ctx, "__task_group_parent_done");
+            let parent_done_name = format!("{task_group_id}_parent_done");
+            let parent_done = Bool::new_const(ctx, parent_done_name.as_str());
             if let Some(solver) = solver_opt {
                 // Structured concurrency: the group only completes once every
                 // child released the resources it acquired — whether the child
@@ -3204,7 +3329,8 @@ pub(crate) fn stmt_to_z3<'a>(
                     }
                 }
                 JoinSemantics::Any => {
-                    let any_result = Int::new_const(ctx, "__task_group_any_result");
+                    let any_result_name = format!("{task_group_id}_any_result");
+                    let any_result = Int::new_const(ctx, any_result_name.as_str());
                     if let Some(solver) = solver_opt {
                         if child_done_vars.is_empty() {
                             solver.assert(&parent_done.not());

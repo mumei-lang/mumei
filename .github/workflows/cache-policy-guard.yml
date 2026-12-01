@@ -1,0 +1,50 @@
+name: cache-policy-guard
+
+on:
+  # `edited` included so that adding the `cache-impact: none` waiver to the
+  # PR body retriggers the check without a manual rerun.
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - "mumei-core/src/verification/**"
+      - "mumei-core/src/resolver/cache.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  policy-bump-required:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require verifier policy bump or explicit cache-impact waiver
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          # Diff from the merge base, not the base-branch tip: a stale branch
+          # otherwise shows the base's own bump in reverse and passes without
+          # bumping anything.
+          merge_base="$(git merge-base "$base" "$head")"
+          if ! git diff --name-only "$merge_base" "$head" -- mumei-core/src/verification/ | grep -q .; then
+            echo "no verification-semantics changes; nothing to enforce"
+            exit 0
+          fi
+          if git diff "$merge_base" "$head" -- mumei-core/src/resolver/cache.rs | grep -q "^[+-]pub const VERIFIER_POLICY_VERSION"; then
+            echo "VERIFIER_POLICY_VERSION bumped; cache invalidation covered"
+            exit 0
+          fi
+          if printf '%s' "$PR_BODY" | grep -qi '^cache-impact: none'; then
+            echo "PR body carries 'cache-impact: none' waiver; accepting"
+            exit 0
+          fi
+          echo "::error::This PR changes mumei-core/src/verification/** without bumping VERIFIER_POLICY_VERSION."
+          echo "::error::Cached verification successes keyed by the old policy version would keep being replayed (issue #1544)."
+          echo "::error::Either bump VERIFIER_POLICY_VERSION in mumei-core/src/resolver/cache.rs with a reason comment,"
+          echo "::error::or add a line 'cache-impact: none' to the PR body if the change provably cannot alter any verdict."
+          exit 1

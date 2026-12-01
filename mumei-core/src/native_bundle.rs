@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const SCHEMA: &str = "mumei.native-bundle/v1";
+pub const SCHEMA: &str = "mumei.native-bundle/v2";
+pub const LEGACY_SCHEMA_V1: &str = "mumei.native-bundle/v1";
 pub const PROFILE: &str = "mumei.native-pure-i64-main-linux-x86_64/v1";
 pub const SOURCE_LABEL: &str = "native-source.mm";
 pub const RECORD_FILE: &str = "native-bundle.json";
@@ -15,13 +16,24 @@ pub const SYSTEM_SCOPE: &str = "system_crt_libraries_environment_and_tool_execut
 pub const RECHECK_SCOPE: &str =
     "source_postcondition_and_identity_only/no_translation_authenticity_or_binary_semantic_proof";
 pub const RECHECK_PROFILE: &str = "mumei.native-source-recheck/v1";
-pub const RECHECK_RESOURCE_LIMIT: u32 = 1_000_000;
+/// Resource budget for the independent re-proof of pinned source
+/// postconditions. The one million unit default is exhausted by nested
+/// nonlinear division shapes in well under a second — before the
+/// wall-clock timeout — producing `unknown` and an inconclusive recheck
+/// for proofs the solver completes in half a second unbounded (same
+/// failure mechanism as the machine-TV budgets; see
+/// docs/analysis/2026-11-30-machine-tv-inconclusive-root-causes.md).
+/// The wall-clock timeout already bounds worst-case cost on genuinely
+/// undecidable residue, so widening the resource limit is nearly
+/// cost-free while recovering honest verdicts.
+pub const RECHECK_RESOURCE_LIMIT: u32 = 100_000_000;
 
 /// Multi-atom module bundle profile: one zero-argument `main` plus sibling
 /// atoms admitted under `mumei.pure-i64-wrapping-scalar/v1` as call targets.
 /// The fragment inherits wrapping i64 add/sub/mul — a semantic widening
 /// beyond strict C03, pinned in the record's `profile`.
-pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v1";
+pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v2";
+pub const LEGACY_MODULE_SCHEMA_V1: &str = "mumei.native-module-bundle/v1";
 pub const MODULE_PROFILE: &str = "mumei.native-pure-i64-module-linux-x86_64/v1";
 /// v2 profile: the module gate additionally admits refined scalar type
 /// declarations (`type Port = i64 where ...`) and signature members
@@ -216,7 +228,8 @@ pub fn module_refined_admission(profile: &str) -> Result<RefinedAdmission, Bundl
 /// declaration-order-insensitive). The merged text is what gets compiled
 /// and verified; the original members are pinned under `sources/` and
 /// the file-level import graph in `source_files`.
-pub const MULTIFILE_SCHEMA: &str = "mumei.native-multifile-bundle/v1";
+pub const MULTIFILE_SCHEMA: &str = "mumei.native-multifile-bundle/v2";
+pub const LEGACY_MULTIFILE_SCHEMA_V1: &str = "mumei.native-multifile-bundle/v1";
 pub const MULTIFILE_PROFILE: &str = "mumei.native-pure-i64-multifile-linux-x86_64/v1";
 /// Multifile v2: the same refined-scalar widening as `MODULE_PROFILE_V2`
 /// over the import-closure merge.
@@ -537,7 +550,8 @@ pub struct LinkBuild {
     pub driver_target: String,
     pub linker: String,
     pub linker_version: String,
-    pub arguments_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_sha256: Option<String>,
     /// SHA-256 of the embedded runtime C source when it was linked.
     /// Optional so records that did not link the runtime remain unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -805,6 +819,39 @@ pub struct NativeBundleRecord {
     pub files: BTreeMap<BundleFile, ContentIdentity>,
 }
 
+fn link_build_matches_schema(
+    schema: &str,
+    legacy_schema: &str,
+    current_schema: &str,
+    link_build: &LinkBuild,
+) -> bool {
+    let canonical_is_digest = link_build
+        .canonical_arguments_sha256
+        .as_deref()
+        .is_some_and(is_digest);
+    match schema {
+        schema if schema == legacy_schema => {
+            link_build
+                .arguments_sha256
+                .as_deref()
+                .is_some_and(is_digest)
+                && link_build
+                    .canonical_arguments_sha256
+                    .as_deref()
+                    .is_none_or(is_digest)
+        }
+        schema if schema == current_schema => {
+            link_build.arguments_sha256.is_none() && canonical_is_digest
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn certificate_timestamp_matches_schema(schema: &str, timestamp: &str) -> bool {
+    ![SCHEMA, MODULE_SCHEMA, MULTIFILE_SCHEMA].contains(&schema)
+        || timestamp == proof_cert::REPRODUCIBLE_CERTIFICATE_TIMESTAMP
+}
+
 pub fn load_pinned_record(
     bytes: &[u8],
     expected_id: &str,
@@ -814,7 +861,7 @@ pub fn load_pinned_record(
     }
     let record: NativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != SCHEMA
+    if (record.schema != SCHEMA && record.schema != LEGACY_SCHEMA_V1)
         || record.profile != PROFILE
         || record.scope != SCOPE
         || record.system_scope != SYSTEM_SCOPE
@@ -826,6 +873,9 @@ pub fn load_pinned_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(&record.schema, LEGACY_SCHEMA_V1, SCHEMA, &record.link_build) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if !record.object_build.target_triple.starts_with("x86_64-")
         || !record.object_build.target_triple.contains("linux")
         || record.object_build.data_layout.is_empty()
@@ -834,12 +884,6 @@ pub fn load_pinned_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -884,10 +928,12 @@ pub fn check_identity(
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;
-    if !matches!(
-        proof_cert::check_certificate_hash(&cert),
-        proof_cert::CertificateHashCheck::Match
-    ) || cert.atoms.len() != 1
+    if !certificate_timestamp_matches_schema(&record.schema, &cert.timestamp)
+        || !matches!(
+            proof_cert::check_certificate_hash(&cert),
+            proof_cert::CertificateHashCheck::Match
+        )
+        || cert.atoms.len() != 1
         || cert.mumei_version != binding.compiler_version
         || proof_cert::validate_certificate_translator_versions(&cert).is_err()
         || cert.atoms[0].name != "main"
@@ -1397,7 +1443,7 @@ pub fn load_pinned_module_record(
     }
     let record: ModuleNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != MODULE_SCHEMA
+    if (record.schema != MODULE_SCHEMA && record.schema != LEGACY_MODULE_SCHEMA_V1)
         || ![
             MODULE_PROFILE,
             MODULE_PROFILE_V2,
@@ -1441,6 +1487,14 @@ pub fn load_pinned_module_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(
+        &record.schema,
+        LEGACY_MODULE_SCHEMA_V1,
+        MODULE_SCHEMA,
+        &record.link_build,
+    ) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if !record.object_build.target_triple.starts_with("x86_64-")
         || !record.object_build.target_triple.contains("linux")
         || record.object_build.data_layout.is_empty()
@@ -1449,12 +1503,6 @@ pub fn load_pinned_module_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -1481,7 +1529,7 @@ pub fn load_pinned_multifile_record(
     }
     let record: MultifileNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
-    if record.schema != MULTIFILE_SCHEMA
+    if (record.schema != MULTIFILE_SCHEMA && record.schema != LEGACY_MULTIFILE_SCHEMA_V1)
         || ![
             MULTIFILE_PROFILE,
             MULTIFILE_PROFILE_V2,
@@ -1525,6 +1573,14 @@ pub fn load_pinned_multifile_record(
     {
         return Err(BundleError("unsupported schema, scope or settings"));
     }
+    if !link_build_matches_schema(
+        &record.schema,
+        LEGACY_MULTIFILE_SCHEMA_V1,
+        MULTIFILE_SCHEMA,
+        &record.link_build,
+    ) {
+        return Err(BundleError("unsupported schema, scope or settings"));
+    }
     if record.sources.is_empty()
         || record.sources.len() > MAX_SOURCE_FILES
         || record
@@ -1545,12 +1601,6 @@ pub fn load_pinned_multifile_record(
         || !record.link_build.driver_target.contains("linux")
         || !["cc", "gcc", "clang", "clang-17"].contains(&record.link_build.driver.as_str())
         || !["gnu-ld", "lld"].contains(&record.link_build.linker.as_str())
-        || !is_digest(&record.link_build.arguments_sha256)
-        || record
-            .link_build
-            .canonical_arguments_sha256
-            .as_deref()
-            .is_some_and(|pin| !is_digest(pin))
         || [
             &record.object_build.llvm_version,
             &record.link_build.driver_version,
@@ -1579,7 +1629,7 @@ pub fn check_module_identity(
         return Err(BundleError("source or compiler identity mismatch"));
     }
     check_leaf_widths(&record.leaf_widths, source, admission, &record.profile)?;
-    check_module_members(&record.files, &binding, &atoms, files)
+    check_module_members(&record.schema, &record.files, &binding, &atoms, files)
 }
 
 /// A v24+ record must pin the two-slot pairing it describes; every
@@ -1663,13 +1713,20 @@ pub fn check_multifile_identity(
         admission,
         &record.profile,
     )?;
-    check_module_members(&record.files, &prepared.binding, &prepared.atoms, files)
+    check_module_members(
+        &record.schema,
+        &record.files,
+        &prepared.binding,
+        &prepared.atoms,
+        files,
+    )
 }
 
 /// The member/certificate half of module-family identity — shared by the
 /// module and multifile paths once the record's `files` pins, the merged
 /// source binding and the atoms are established.
 fn check_module_members(
+    schema: &str,
     record_files: &BTreeMap<BundleFile, ContentIdentity>,
     binding: &ModuleSourceBinding,
     atoms: &[parser::Atom],
@@ -1687,10 +1744,12 @@ fn check_module_members(
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;
-    if !matches!(
-        proof_cert::check_certificate_hash(&cert),
-        proof_cert::CertificateHashCheck::Match
-    ) || cert.atoms.len() != atoms.len()
+    if !certificate_timestamp_matches_schema(schema, &cert.timestamp)
+        || !matches!(
+            proof_cert::check_certificate_hash(&cert),
+            proof_cert::CertificateHashCheck::Match
+        )
+        || cert.atoms.len() != atoms.len()
         || cert.mumei_version != binding.compiler_version
         || proof_cert::validate_certificate_translator_versions(&cert).is_err()
     {
@@ -1797,39 +1856,108 @@ pub fn recheck_multifile_source(
     solve_module_obligations(&atoms, &solver)
 }
 
+/// One source-recheck query whose result stayed unknown after the
+/// fallback solver attempt. Diagnostics only: it carries no acceptance
+/// or proof meaning beyond the enclosing `SourceRecheck`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleRecheckUnknown {
+    pub atom: String,
+    pub query: ModuleRecheckQueryKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleRecheckQueryKind {
+    Domain,
+    LoopExitDomain,
+    LoopExitPostconditionHypotheses,
+    Obligation(usize),
+}
+
+/// Check one recheck query with a fresh solver, so learned-state and
+/// resource consumption cannot carry across atoms or obligations. If
+/// that query is unknown, the SMT tactic solver gets one equivalent
+/// retry. The retry preserves the exact SAT/UNSAT/Unknown meaning —
+/// only a conclusive sound solver result can replace the initial unknown.
+fn check_recheck_query<'ctx>(
+    solver: &z3::Solver<'ctx>,
+    formulas: &[&z3::ast::Bool<'ctx>],
+) -> z3::SatResult {
+    let context = solver.get_context();
+    let fresh = z3::Solver::new(context);
+    for formula in formulas {
+        fresh.assert(formula);
+    }
+    let initial = fresh.check();
+    if initial != z3::SatResult::Unknown {
+        return initial;
+    }
+    let timeout_ms = BuildSettings::default().solver_timeout_ms;
+    let tactic =
+        z3::Tactic::new(context, "smt").try_for(std::time::Duration::from_millis(timeout_ms));
+    let tactic_solver = tactic.solver();
+    let mut params = z3::Params::new(context);
+    params.set_u32("timeout", u32::try_from(timeout_ms).unwrap_or(u32::MAX));
+    params.set_u32("rlimit", RECHECK_RESOURCE_LIMIT);
+    tactic_solver.set_params(&params);
+    for formula in formulas {
+        tactic_solver.assert(formula);
+    }
+    tactic_solver.check()
+}
+
 /// The per-atom obligation sweep shared by the module and multifile
 /// source rechecks.
-fn check_atom_loop_exit_domain(
+fn check_atom_loop_exit_domain_diagnostic(
     atom: &semantic_contract::ModuleAtomObligations<'_>,
     solver: &z3::Solver,
-) -> Result<bool, BundleError> {
+) -> Result<(bool, Vec<ModuleRecheckUnknown>), BundleError> {
     if atom.loop_exits.as_bool() == Some(true) {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
     let mut inconclusive = false;
-    solver.reset();
-    solver.assert(&atom.domain);
-    solver.assert(&atom.loop_exits);
-    match solver.check() {
+    let mut unknowns = Vec::new();
+    match check_recheck_query(solver, &[&atom.domain, &atom.loop_exits]) {
         z3::SatResult::Sat => (),
         z3::SatResult::Unsat => {
             return Err(BundleError(
                 "source domain and loop exits empty on all inputs",
             ))
         }
-        z3::SatResult::Unknown => inconclusive = true,
+        z3::SatResult::Unknown => {
+            inconclusive = true;
+            unknowns.push(ModuleRecheckUnknown {
+                atom: atom.atom.clone(),
+                query: ModuleRecheckQueryKind::LoopExitDomain,
+            });
+        }
     }
-    solver.reset();
-    solver.assert(&atom.domain);
-    solver.assert(&atom.postcondition_hypotheses);
-    solver.assert(&atom.loop_exits);
-    match solver.check() {
-        z3::SatResult::Sat => Ok(inconclusive),
+    match check_recheck_query(
+        solver,
+        &[
+            &atom.domain,
+            &atom.postcondition_hypotheses,
+            &atom.loop_exits,
+        ],
+    ) {
+        z3::SatResult::Sat => Ok((inconclusive, unknowns)),
         z3::SatResult::Unsat => Err(BundleError(
             "postcondition hypotheses and loop exits empty on all inputs",
         )),
-        z3::SatResult::Unknown => Ok(true),
+        z3::SatResult::Unknown => {
+            unknowns.push(ModuleRecheckUnknown {
+                atom: atom.atom.clone(),
+                query: ModuleRecheckQueryKind::LoopExitPostconditionHypotheses,
+            });
+            Ok((true, unknowns))
+        }
     }
+}
+
+fn check_atom_loop_exit_domain(
+    atom: &semantic_contract::ModuleAtomObligations<'_>,
+    solver: &z3::Solver,
+) -> Result<bool, BundleError> {
+    check_atom_loop_exit_domain_diagnostic(atom, solver).map(|(inconclusive, _)| inconclusive)
 }
 
 /// Check whether each atom's input domain intersects the bounded-loop
@@ -1846,39 +1974,66 @@ pub fn check_module_loop_exit_domains(
     Ok(inconclusive)
 }
 
-pub fn solve_module_obligations(
+/// Solve module obligations and report which queries remain unknown.
+/// The diagnostic list is additive evidence metadata only; it does not
+/// change the fail-closed meaning of `SourceRecheck::Inconclusive`.
+pub fn solve_module_obligations_with_diagnostics(
     atoms: &[semantic_contract::ModuleAtomObligations<'_>],
     solver: &z3::Solver,
-) -> Result<SourceRecheck, BundleError> {
+) -> Result<(SourceRecheck, Vec<ModuleRecheckUnknown>), BundleError> {
     let mut inconclusive = false;
+    let mut unknowns = Vec::new();
     for atom in atoms {
         // An atom whose declared domain is empty — every guarded
         // operator poisoned or no input inside its signature bounds —
         // is outside the profile: its obligations would be vacuous,
         // matching the LLVM side's empty-domain rejection.
-        solver.reset();
-        solver.assert(&atom.domain);
-        match solver.check() {
+        match check_recheck_query(solver, &[&atom.domain]) {
             z3::SatResult::Sat => (),
             z3::SatResult::Unsat => return Err(BundleError("empty source domain")),
-            z3::SatResult::Unknown => inconclusive = true,
+            z3::SatResult::Unknown => {
+                inconclusive = true;
+                unknowns.push(ModuleRecheckUnknown {
+                    atom: atom.atom.clone(),
+                    query: ModuleRecheckQueryKind::Domain,
+                });
+            }
         }
-        inconclusive |= check_atom_loop_exit_domain(atom, solver)?;
-        for obligation in &atom.obligations {
-            solver.reset();
-            solver.assert(obligation);
-            match solver.check() {
+        let (loop_inconclusive, loop_unknowns) =
+            check_atom_loop_exit_domain_diagnostic(atom, solver)?;
+        inconclusive |= loop_inconclusive;
+        unknowns.extend(loop_unknowns);
+        for (index, obligation) in atom.obligations.iter().enumerate() {
+            match check_recheck_query(solver, &[obligation]) {
                 z3::SatResult::Unsat => (),
-                z3::SatResult::Sat => return Ok(SourceRecheck::Refuted),
-                z3::SatResult::Unknown => inconclusive = true,
+                z3::SatResult::Sat => {
+                    return Ok((SourceRecheck::Refuted, unknowns));
+                }
+                z3::SatResult::Unknown => {
+                    inconclusive = true;
+                    unknowns.push(ModuleRecheckUnknown {
+                        atom: atom.atom.clone(),
+                        query: ModuleRecheckQueryKind::Obligation(index),
+                    });
+                }
             }
         }
     }
-    Ok(if inconclusive {
-        SourceRecheck::Inconclusive
-    } else {
-        SourceRecheck::RecheckedWithinProfile
-    })
+    Ok((
+        if inconclusive {
+            SourceRecheck::Inconclusive
+        } else {
+            SourceRecheck::RecheckedWithinProfile
+        },
+        unknowns,
+    ))
+}
+
+pub fn solve_module_obligations(
+    atoms: &[semantic_contract::ModuleAtomObligations<'_>],
+    solver: &z3::Solver,
+) -> Result<SourceRecheck, BundleError> {
+    solve_module_obligations_with_diagnostics(atoms, solver).map(|(result, _)| result)
 }
 
 #[cfg(test)]
@@ -2377,6 +2532,66 @@ mod source_recheck_tests {
             check_module_source(exits_on_some_inputs).unwrap(),
             SourceRecheck::RecheckedWithinProfile
         );
+    }
+
+    fn check_module_source_diagnostic(
+        source: &str,
+    ) -> Result<(SourceRecheck, Vec<ModuleRecheckUnknown>), BundleError> {
+        let mut config = Config::new();
+        config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
+        config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let atoms = semantic_contract::encode_pure_i64_module_obligations(
+            source,
+            &context,
+            RefinedAdmission::CompositeV26,
+        )
+        .unwrap();
+        let solver = Solver::new(&context);
+        solve_module_obligations_with_diagnostics(&atoms, &solver)
+    }
+
+    #[test]
+    fn module_recheck_fallback_proves_bounded_nonlinear_multiplication() {
+        let source = "atom restock(stock: i64, packs: i64, per_pack: i64) -> i64\n\
+            requires: stock >= 0 && stock <= 2147483647 && packs >= (0 - 2147483648) && packs <= 2147483647 && per_pack >= (0 - 2147483648) && per_pack <= 2147483647;\n\
+            ensures: result >= stock && result <= 2147483647;\n\
+            body: { if packs <= 0 || per_pack <= 0 { stock } else { if stock + packs * per_pack > 2147483647 { stock } else { stock + packs * per_pack } } };";
+        let (result, unknowns) = check_module_source_diagnostic(source).unwrap();
+        assert_eq!(result, SourceRecheck::RecheckedWithinProfile);
+        assert!(unknowns.is_empty());
+    }
+
+    #[test]
+    fn module_recheck_fallback_finds_nonlinear_wrapping_counterexample() {
+        let source = "atom pick(n: i64, i: i64) -> i64\n\
+            requires: 0 <= i && i < n;\n\
+            ensures: result == i;\n\
+            body: { i }\n\
+            atom at(rows: i64, cols: i64, row: i64, col: i64) -> i64\n\
+            requires: rows >= 1 && cols >= 1 && row >= 0 && row < rows && col >= 0 && col < cols;\n\
+            ensures: result == row * cols + col;\n\
+            body: { pick(rows * cols, row * cols + col) };";
+        let (result, _) = check_module_source_diagnostic(source).unwrap();
+        assert_eq!(result, SourceRecheck::Refuted);
+    }
+
+    #[test]
+    fn module_recheck_proves_nested_division_within_the_widened_budget() {
+        // Since version 55 widened the recheck resource limit, the nested
+        // division shape (mumei-demo TS02-D05) re-proves instead of
+        // rechecking inconclusive. The unknown-reporting path this test
+        // previously pinned became unreachable for cheap deterministic
+        // fixtures: encoding evolution made the shape inexpensive in this
+        // diagnostic path at every resource limit, so the pin now guards
+        // the positive verdict directly.
+        let source = "atom clicks_per_day(clicks: i64, created_at: i64, now: i64) -> i64\n\
+            requires: clicks >= 0 && now >= created_at;\n\
+            ensures: result >= 0 && result <= clicks;\n\
+            body: { clicks / (if (now - created_at) / 86400 < 1 { 1 } else { (now - created_at) / 86400 }) };";
+        let (result, unknowns) = check_module_source_diagnostic(source).unwrap();
+        assert_eq!(result, SourceRecheck::RecheckedWithinProfile);
+        assert!(unknowns.is_empty());
     }
 
     #[test]

@@ -13,6 +13,9 @@ mod review;
 pub mod status;
 mod validation;
 
+/// Native-bundle certificates carry this fixed value; it is not a generation time.
+pub const REPRODUCIBLE_CERTIFICATE_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
+
 pub use crate::verification::{EscalationReason, LogicFragment};
 
 pub(crate) use bundle_io::load_certificate_unvalidated;
@@ -40,6 +43,15 @@ pub use models::{
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
+
+pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
+    let original_timestamp = std::mem::replace(
+        &mut cert.timestamp,
+        REPRODUCIBLE_CERTIFICATE_TIMESTAMP.to_owned(),
+    );
+    cert.certificate_hash = validation::compute_certificate_hash(cert);
+    original_timestamp
+}
 
 pub use validation::{
     check_certificate_hash, get_required_lowering_rules, lean_axiom_audit,
@@ -105,6 +117,43 @@ mod tests {
             effect_pre: HashMap::new(),
             effect_post: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn native_bundle_v2_timestamp_gate_rejects_rehashed_wall_clock_time() {
+        let atom = make_test_atom("main", "true", "true", "7");
+        let mut env = ModuleEnv::new();
+        env.register_atom(&atom);
+        let results = HashMap::from([(
+            "main".to_owned(),
+            (status::Z3_UNSAT.to_owned(), status::VERIFIED.to_owned()),
+        )]);
+        let mut cert = generate_certificate(
+            "native-source.mm",
+            &[&atom],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        let original_timestamp = pin_reproducible_timestamp(&mut cert);
+        assert_eq!(cert.timestamp, REPRODUCIBLE_CERTIFICATE_TIMESTAMP);
+
+        cert.timestamp = original_timestamp;
+        cert.certificate_hash = validation::compute_certificate_hash(&cert);
+        assert_eq!(
+            check_certificate_hash(&cert),
+            validation::CertificateHashCheck::Match
+        );
+        assert!(!crate::native_bundle::certificate_timestamp_matches_schema(
+            crate::native_bundle::SCHEMA,
+            &cert.timestamp,
+        ));
+        assert!(crate::native_bundle::certificate_timestamp_matches_schema(
+            crate::native_bundle::LEGACY_SCHEMA_V1,
+            &cert.timestamp,
+        ));
     }
 
     fn current_lean_metadata() -> LeanResultMetadata {
@@ -725,7 +774,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "e9bec41c0fb54c53024a512f8f8fd0bfd3c2c394338ec993a6029b8d159f8603"
+            "609da0ce93e4909173d6f2a9070026b1a30955b40950d7d710d6206dd27c334a"
         );
     }
 
@@ -2436,5 +2485,90 @@ mod tests {
             CertificateHashCheck::Mismatch { comparable, .. } => assert!(!comparable),
             other => panic!("expected an inconclusive mismatch, got {other:?}"),
         }
+    }
+    /// T4 malicious-plugin substitution matrix (VERIFIER_PLUGIN_CONTRACT.md chapter 5):
+    /// a producer of forged evidence must not be able to upgrade an unproven atom
+    /// to `proven` without regenerating the certificate through the trusted host
+    /// generator. Every corruption of a host-generated certificate that is *not*
+    /// followed by re-running the trusted integrity chain must be detectable.
+    #[test]
+    fn test_malicious_evidence_substitution_matrix() {
+        let atom = make_test_atom("victim", "true", "result >= 0", "0");
+        let atoms: Vec<&parser::Atom> = vec![&atom];
+        let mut results = HashMap::new();
+        // Reality: the atom never verified.
+        results.insert(
+            "victim".to_string(),
+            ("unknown".to_string(), "failed".to_string()),
+        );
+        let module_env = ModuleEnv::new();
+        let honest =
+            generate_certificate("test.mm", &atoms, &results, &module_env, None, None, None);
+
+        // Baseline: the honest certificate does not claim the atom is proven.
+        let baseline = verify_certificate(&honest, &atoms, true);
+        assert_ne!(baseline[0].1, status::CERTIFICATE_PROVEN);
+
+        let corruption_cases: Vec<(&str, fn(&mut ProofCertificate))> = vec![
+            ("flip z3 result to unsat", |c: &mut ProofCertificate| {
+                c.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+            }),
+            ("flip status to verified", |c: &mut ProofCertificate| {
+                c.atoms[0].status = status::VERIFIED.to_string();
+            }),
+            (
+                "flip z3 result and status together",
+                |c: &mut ProofCertificate| {
+                    c.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+                    c.atoms[0].status = status::VERIFIED.to_string();
+                },
+            ),
+            (
+                "claim lean-verified without evidence",
+                |c: &mut ProofCertificate| {
+                    c.atoms[0].z3_check_result = status::Z3_LEAN_VERIFIED.to_string();
+                },
+            ),
+            ("strip provenance hash", |c: &mut ProofCertificate| {
+                c.atoms[0].content_hash = String::new();
+            }),
+        ];
+
+        for (label, corrupt) in corruption_cases {
+            let mut forged = honest.clone();
+            corrupt(&mut forged);
+            // The integrity chain must detect every forgery the attacker did not
+            // regenerate through the trusted generator.
+            assert!(
+                matches!(
+                    check_certificate_hash(&forged),
+                    CertificateHashCheck::Mismatch { .. } | CertificateHashCheck::Absent
+                ),
+                "{label}: corruption must break the integrity chain"
+            );
+            // Even if a consumer skipped the hash check, forged provenance must
+            // not survive content-hash binding for the strip case.
+            if label == "strip provenance hash" {
+                let outcome = verify_certificate(&forged, &atoms, true);
+                assert_ne!(
+                    outcome[0].1,
+                    status::CERTIFICATE_PROVEN,
+                    "{label}: stripped provenance must not verify as proven"
+                );
+            }
+        }
+
+        // Boundary documentation: the *only* way to pass the integrity chain is to
+        // regenerate it, which is exactly the trusted-generation path. Pin that
+        // refreshing integrity after tampering re-seals the file — meaning trust
+        // in a certificate is trust in its generator, never in the file alone.
+        let mut resealed = honest.clone();
+        resealed.atoms[0].z3_check_result = status::Z3_UNSAT.to_string();
+        refresh_certificate_integrity(&mut resealed);
+        assert_eq!(
+            check_certificate_hash(&resealed),
+            CertificateHashCheck::Match,
+            "integrity refresh re-seals; consumers must trust the generator, not the file"
+        );
     }
 }

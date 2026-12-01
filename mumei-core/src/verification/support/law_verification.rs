@@ -330,17 +330,22 @@ pub fn verify_impl_with_options(
         // シンボリック変数で law を検証
         let vc = VCtx {
             ctx: &ctx,
+            #[cfg(not(test))]
+            solver_timeout_ms: 5_000,
             module_env,
             current_atom: None,
             linearity_ctx: None,
             inferred_invariants: None,
             cover_obligations: None,
             spec_domain_obligations: Default::default(),
+            tracked_literals: Default::default(),
             effect_ctx: None,
             constraint_count: None,
             constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
             has_string_constraints: None,
             path_cond_stack: std::cell::RefCell::new(Vec::new()),
+            body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+            suppress_obligation_assume: std::cell::Cell::new(false),
             held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
             acquire_counter: std::cell::RefCell::new(0),
             loop_counter: std::cell::RefCell::new(0),
@@ -362,6 +367,7 @@ pub fn verify_impl_with_options(
             contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
             instantiation_params: std::cell::RefCell::new(Vec::new()),
             recursion: Default::default(),
+            fold_functions: Default::default(),
             quantifier_binders: Default::default(),
             call_result_symbols: Default::default(),
 

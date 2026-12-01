@@ -29,12 +29,14 @@ pub mod phase_artifacts;
 pub mod phase_contract;
 pub mod profiler;
 pub mod property_based;
+pub mod query_cache;
 pub mod raising;
 pub mod spec_validation;
 pub mod spurious_detection;
 pub(crate) mod support;
 pub mod translator;
 pub mod types;
+pub(crate) mod unknown_fallback;
 pub mod vacuity;
 pub mod vc_outcome;
 
