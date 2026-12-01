@@ -12,6 +12,7 @@ pub mod controls;
 pub mod cross_spec;
 pub mod emitter;
 pub mod erosion;
+pub mod escalation;
 pub mod evidence_acceptance;
 pub mod evidence_check_acceptance;
 pub mod execution_log;

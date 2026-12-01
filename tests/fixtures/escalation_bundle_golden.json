@@ -1,0 +1,104 @@
+{
+ "bundle_schema_version": 2,
+ "candidates": [
+  {
+   "binder_mapping": {
+    "result": "result",
+    "x": "x",
+    "y": "y",
+    "z": "z"
+   },
+   "body_expr": "{ 0 }",
+   "body_summary": "{ 0 }",
+   "bridge_lemma_hash": "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9",
+   "content_hash": "b2453fc8f7232e99ddb714b5d5d7a278fa01577cc0f57f33d8ebf8bfd1d0d32f",
+   "dependencies": [],
+   "effects": [],
+   "ensures": "x * x * x + y * y * y != z * z * z",
+   "escalation_reason": "nonlinear_arithmetic",
+   "logic_fragment_tag": "nonlinear_arithmetic",
+   "logic_fragment_tags": [
+    "nonlinear_arithmetic"
+   ],
+   "name": "fermat3",
+   "obligation_kind": "postcondition",
+   "proof_hash": "7a20e20ca9483392cafc2eb7f8babcbc4c3d74976230d379684229e37677a189",
+   "requires": "x > 0 && y > 0 && z > 0",
+   "status": "escalation_candidate",
+   "translator_ir": {
+    "binders": [
+     {
+      "lean_name": "x",
+      "lean_type": "Int",
+      "mumei_name": "x",
+      "mumei_type": "i64",
+      "role": "param"
+     },
+     {
+      "lean_name": "y",
+      "lean_type": "Int",
+      "mumei_name": "y",
+      "mumei_type": "i64",
+      "role": "param"
+     },
+     {
+      "lean_name": "z",
+      "lean_type": "Int",
+      "mumei_name": "z",
+      "mumei_type": "i64",
+      "role": "param"
+     },
+     {
+      "lean_name": "result",
+      "lean_type": "Int",
+      "mumei_name": "result",
+      "mumei_type": "i64",
+      "role": "result"
+     }
+    ],
+    "lowering_rules": [
+     "contract_lowering",
+     "integer_overflow_bridge",
+     "type_system_mapping"
+    ],
+    "proof_trace_hints": [
+     "assert mumei_i64_in_range hypotheses before applying arithmetic lemmas"
+    ],
+    "provenance_span": {
+     "col": 1,
+     "file": "golden.mm",
+     "len": 4,
+     "line": 1
+    },
+    "requires_bridge_lemmas": [
+     "mumei_i64_overflow_bridge",
+     "mumei_i64_add_overflow_bridge",
+     "mumei_div_by_zero_bridge"
+    ],
+    "semantic_gap_notes": [
+     "integer_overflow_bridge: Mumei uses 2's complement wrap semantics, Lean 4 Int is unbounded. Bridge lemma required for overflow behavior."
+    ],
+    "sort": "contract_obligation",
+    "theorem_goal": "(x > 0 && y > 0 && z > 0) -> (x * x * x + y * y * y != z * z * z)"
+   },
+   "translator_version": "mumei-lean-translator-ir-v2",
+   "z3_check_result": "unknown",
+   "z3_result_class": "unknown"
+  }
+ ],
+ "mumei_version": "0.7.3",
+ "summary": {
+  "by_logic_fragment": {
+   "nonlinear_arithmetic": 1
+  },
+  "by_reason": {
+   "nonlinear_arithmetic": 1
+  },
+  "by_z3_result_class": {
+   "unknown": 1
+  },
+  "candidate_count": 1,
+  "total_atoms": 2
+ },
+ "version": "1.0"
+}

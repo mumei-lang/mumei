@@ -398,6 +398,26 @@ pub fn compile_llvm_ir_to_object_recorded(
     compile_native_object(ir_path, object_path, true)
 }
 
+/// Object emission triple. On x86_64-linux hosts this is pinned to the
+/// canonical gnu triple so native-bundle evidence is platform-deterministic:
+/// objects emitted for the pure-i64 profile are libc-independent (the machine
+/// code is byte-identical across gnu/musl hosts), while the bounded machine-TV
+/// profile admits only gnu triples. Without the pin, musl-built binaries —
+/// including the published release artifacts — emit `*-linux-musl` objects
+/// whose metadata then fails machine-TV acceptance even though the generated
+/// code is identical. Non-Linux hosts keep their native triple because the
+/// bounded profile is linux-x86_64-scoped and cross-compilation correctness
+/// for real executables depends on the host target there.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn emission_triple() -> inkwell::targets::TargetTriple {
+    inkwell::targets::TargetTriple::create(crate::translation_validation::NATIVE_TARGET)
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn emission_triple() -> inkwell::targets::TargetTriple {
+    TargetMachine::get_default_triple()
+}
+
 fn compile_native_object(
     ir_path: &Path,
     object_path: &Path,
@@ -407,7 +427,7 @@ fn compile_native_object(
         MumeiError::codegen(format!("Failed to initialize native LLVM target: {e}"))
     })?;
 
-    let triple = TargetMachine::get_default_triple();
+    let triple = emission_triple();
     let target = Target::from_triple(&triple)
         .map_err(|e| MumeiError::codegen(format!("Failed to create LLVM target: {e}")))?;
     let machine = target
@@ -532,4 +552,19 @@ pub fn compile(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod emission_triple_tests {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn emission_triple_is_pinned_to_canonical_gnu_on_linux_x86_64() {
+        // Release artifacts built on musl hosts must emit objects the
+        // bounded machine-TV profile accepts: the pin keeps evidence
+        // platform-deterministic regardless of the build host libc.
+        assert_eq!(
+            super::emission_triple().as_str().to_string_lossy(),
+            crate::translation_validation::NATIVE_TARGET
+        );
+    }
 }

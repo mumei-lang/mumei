@@ -691,8 +691,48 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}.zip
 
-  release:
+
+  # Gate: the packaged linux artifacts must reproduce machine-TV acceptance
+  # evidence before any of them is published. A trivially provable pure-i64
+  # probe is bundled and object-accepted with each artifact binary; acceptance
+  # must evaluate to accepted=true. This catches artifact defects like the
+  # v0.7.2 musl target-triple misclassification (mumei-lang/mumei#1614) that
+  # source-built CI binaries never see.
+  artifact-smoke:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Smoke-test machine-TV acceptance on packaged linux artifacts
+        run: |
+          set -euo pipefail
+          mkdir smoke && cd smoke
+          cat > probe.mm <<'PROBE'
+          atom main() -> i64
+              requires: true;
+              ensures: result == 0;
+              body: { 0 };
+          PROBE
+          for pkg in mumei-x86_64-unknown-linux-gnu mumei-x86_64-unknown-linux-musl; do
+            mkdir -p "$pkg" && tar -xzf "../artifacts/$pkg/$pkg.tar.gz" -C "$pkg"
+            bin=$(find "$pkg" -name mumei -type f | head -1)
+            [ -x "$bin" ] || { echo "::error::no mumei binary in $pkg"; exit 1; }
+            rm -rf bundle && "$bin" native-bundle build probe.mm -o bundle
+            build_id=$(sha256sum bundle/native-bundle.json | awk '{print $1}')
+            "$bin" native-bundle accept-object --expected-build-id "$build_id" --json bundle probe.mm > acceptance.json
+            if ! jq -e '.acceptance == "evaluated" and .accepted == true' acceptance.json >/dev/null; then
+              echo "::error::$pkg artifact failed machine-TV acceptance smoke"
+              cat acceptance.json
+              exit 1
+            fi
+            echo "$pkg: machine-TV acceptance smoke passed"
+          done
+
+  release:
+    needs: [build, artifact-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Skip the GitHub Release upload on workflow_dispatch dry runs so the

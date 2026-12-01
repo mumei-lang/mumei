@@ -1,6 +1,6 @@
 [package]
 name = "mumei-emit-llvm"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 description = "LLVM IR emitter for the Mumei compiler"
 license = "Apache-2.0"
