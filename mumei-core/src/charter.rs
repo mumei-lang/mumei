@@ -1097,8 +1097,7 @@ mod tests {
             schema: LOCK_SCHEMA.to_string(),
             charters: vec![CharterLockEntry {
                 path: paths[0].clone(),
-                sha256: format!(
-                    "{:x}",
+                sha256: hex::encode(
                     Sha256::digest(fs::read(&outside_path).expect("read outside charter"))
                 ),
             }],
