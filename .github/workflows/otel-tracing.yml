@@ -42,7 +42,7 @@ jobs:
     # 6-hour budget.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -134,7 +134,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out mumei-agent
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: mumei-lang/mumei-agent
           ref: develop
