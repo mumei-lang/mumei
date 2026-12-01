@@ -377,9 +377,7 @@ fn valid_full_chain_binds_signature_freshness_registry_and_revocation() {
     );
     assert_eq!(
         binding["revocation_digest"],
-        hex::encode(Sha256::digest(
-            fs::read(&fixture.revocation_list).unwrap()
-        ))
+        hex::encode(Sha256::digest(fs::read(&fixture.revocation_list).unwrap()))
     );
     assert_eq!(
         binding["checks_not_performed"],

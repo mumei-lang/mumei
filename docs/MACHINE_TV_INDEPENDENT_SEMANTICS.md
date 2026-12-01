@@ -44,6 +44,23 @@ cmpq suffixes (l/le/g/ge/e/ne/b/a), one cmpl width spot, testq e/ne.
 Excluded honestly: nested/multi-branch path combinations, loop-carried
 paths, and backward branches — path-composition proofs are future work.
 
+Shift forms are proved for `shlq`/`shll`/`shrq`/`shrl`/`sarq`/`sarl` with
+the architectural count-masking rule as the independent content: immediate
+counts including wrap-around values (65&63=1, 33&31=1), the `%cl` variable
+count quantified over the full 0..=255 range of the byte (masking equality
+over the wrap region), count-mask-zero leaving both value and flags
+untouched, and arithmetic-right-shift sign replication. CF/OF for shifts
+are unmodeled by the lifter and excluded; the proved flag item is the
+zero-flag result value. Width-conversion forms `movzbq`/`movsbq` are proved with
+the extension rules as independent content (upper bits always zero;
+bit 8 replicating source bit 7). `negq` is proved for result and overflow
+(overflow exactly at two's complement INT_MIN); `notq` is proved through
+the arithmetic formulation of complement (subtraction from all-ones).
+Multiplication result forms `imulq`/`imull` are proved for the destination
+wiring (truncated product, 32-bit zero-extending write); multiplication
+flags are unmodeled by the lifter — x86 CF/OF for imul depend on the upper
+product half, which the lifter does not represent — and are excluded.
+
 Immediate forms are proved for the ALU family with small-magnitude
 constants: `addq/addl/subq/subl` (positive, negative and large-positive
 immediates), `andq/orq/xorl`, `cmpq/cmpl`, `testq/testl`. The independent
