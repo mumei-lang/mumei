@@ -418,10 +418,9 @@ fn requirement_list_all_accepted_emits_aggregate_accepted() {
         .any(|c| c == "conjunctive_requirement_fold"));
     assert_eq!(
         doc["requirement_list_fingerprint"],
-        json!(format!(
-            "{:x}",
-            Sha256::digest(fs::read(&requirement_list).unwrap())
-        ))
+        json!(hex::encode(Sha256::digest(
+            fs::read(&requirement_list).unwrap()
+        )))
     );
 }
 
