@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, process::Command};
 
 use mumei_core::proof_cert::{
     AtomCertificate, EscalationCandidate, EscalationReason, LeanResultMetadata, LogicFragment,
+    ProofEncoding,
 };
 use mumei_core::resolver::LeanEscalationMetrics;
 use mumei_core::verification::TranslatorIRMetadata;
@@ -26,6 +27,7 @@ fn candidate(
         ensures: "result >= 0".to_string(),
         body_expr: "{ 0 }".to_string(),
         body_summary: "0".to_string(),
+        encoding: ProofEncoding::Int,
         escalation_reason: reason,
         logic_fragment_tag: Some(LogicFragment::NonlinearArithmetic),
         logic_fragment_tags: tags.iter().map(|tag| tag.to_string()).collect(),
@@ -65,6 +67,7 @@ fn lean_verified_atom(
         forall_constraints: Vec::new(),
         body_expr: "0".to_string(),
         body_summary: "0".to_string(),
+        encoding: ProofEncoding::Int,
         z3_result_class: "unknown".to_string(),
         escalation_reason: reason,
         logic_fragment_tag: Some(LogicFragment::NonlinearArithmetic),

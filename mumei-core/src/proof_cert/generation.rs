@@ -409,6 +409,13 @@ pub fn generate_certificate_with_reconstruction_losses(
                 body_expr: atom.body_expr.clone(),
                 body_summary: atom.body_expr.clone(),
                 z3_result_class: classification.z3_result_class,
+                encoding: if verification::atom_requires_bitvector_semantics_in_module(
+                    atom, module_env,
+                ) {
+                    super::models::ProofEncoding::Bv64
+                } else {
+                    super::models::ProofEncoding::Int
+                },
                 escalation_reason: classification.escalation_reason,
                 logic_fragment_tag: classification.logic_fragment_tag,
                 logic_fragment_tags: classification.logic_fragment_tags,

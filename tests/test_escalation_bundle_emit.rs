@@ -265,3 +265,103 @@ Path(args.lean_cert_out).write_text(json.dumps(payload))
 
     std::fs::remove_dir_all(dir).expect("remove temp dir");
 }
+
+fn write_bitvec_unknown_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let fixture = dir.join("bv.mm");
+    std::fs::write(
+        &fixture,
+        r#"
+atom bv_fermat3(x: i64, y: i64, z: i64) -> i64
+semantics: bitvec;
+requires: x > 0 && y > 0 && z > 0;
+ensures: x * x * x + y * y * y != z * z * z;
+body: { (x ^ y) & z };
+"#,
+    )
+    .expect("write bitvec unknown fixture");
+    fixture
+}
+
+#[test]
+fn verify_emit_escalation_bundle_marks_bitvec_candidates_bv64() {
+    let bin = env!("CARGO_BIN_EXE_mumei");
+    let dir = temp_dir("escalation_bundle_bv_encoding");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let fixture = write_bitvec_unknown_fixture(&dir);
+    let bundle_path = fixture.with_extension("escalation-bundle.json");
+
+    let output = Command::new(bin)
+        .arg("verify")
+        .arg("--solver-timeout")
+        .arg("50")
+        .arg("--emit")
+        .arg("escalation-bundle")
+        .arg(&fixture)
+        .current_dir(&dir)
+        .output()
+        .unwrap_or_else(|err| panic!("failed to run mumei verify: {err}"));
+
+    assert!(
+        bundle_path.exists(),
+        "expected bundle at {}\nstdout:\n{}\nstderr:\n{}",
+        bundle_path.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let payload: Value =
+        serde_json::from_str(&std::fs::read_to_string(&bundle_path).expect("read bundle json"))
+            .expect("parse bundle json");
+    let candidates = payload["candidates"].as_array().expect("candidates array");
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["encoding"] == "bv64"),
+        "every bitvec candidate must carry encoding bv64: {payload:#}"
+    );
+    assert!(
+        !candidates.is_empty(),
+        "expected at least one escalation candidate: {payload:#}"
+    );
+    assert_eq!(
+        payload["summary"]["by_encoding"]["bv64"],
+        serde_json::json!(candidates.len()),
+        "summary must count bv64 candidates: {payload:#}"
+    );
+
+    // The escalation bundle is generated from the proof certificate, so the
+    // per-candidate encoding being bv64 already proves the certificate atom
+    // carried it upstream.
+}
+
+#[test]
+fn verify_emit_escalation_bundle_marks_int_candidates_int() {
+    let bin = env!("CARGO_BIN_EXE_mumei");
+    let dir = temp_dir("escalation_bundle_int_encoding");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let fixture = write_unknown_fixture(&dir);
+    let bundle_path = fixture.with_extension("escalation-bundle.json");
+
+    let output = Command::new(bin)
+        .arg("verify")
+        .arg("--solver-timeout")
+        .arg("50")
+        .arg("--emit")
+        .arg("escalation-bundle")
+        .arg(&fixture)
+        .current_dir(&dir)
+        .output()
+        .unwrap_or_else(|err| panic!("failed to run mumei verify: {err}"));
+    assert!(bundle_path.exists());
+
+    let payload: Value =
+        serde_json::from_str(&std::fs::read_to_string(&bundle_path).expect("read bundle json"))
+            .expect("parse bundle json");
+    let candidates = payload["candidates"].as_array().expect("candidates array");
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["encoding"] == "int"),
+        "int-mode candidates must carry encoding int: {payload:#}"
+    );
+    let _ = output;
+}
