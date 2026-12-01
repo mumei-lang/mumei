@@ -1,6 +1,7 @@
 use super::models::{
     AtomCertificate, EscalationBundle, EscalationBundleSummary, EscalationCandidate,
     HumanReviewEntry, HumanReviewPriority, HumanReviewQueue, ProofCertificate,
+    ESCALATION_BUNDLE_SCHEMA_VERSION,
 };
 use super::status;
 use crate::verification::EscalationReason;
@@ -35,6 +36,8 @@ pub fn generate_escalation_bundle(cert: &ProofCertificate) -> EscalationBundle {
                 translator_ir: atom.translator_ir.clone(),
                 lean_metadata: atom.lean_metadata.clone(),
                 lean_result_metadata: atom.lean_result_metadata.clone(),
+                obligation_kind: "postcondition".to_string(),
+                escalation_evidence: atom.escalation_evidence.clone(),
             })
         })
         .collect();
@@ -60,6 +63,7 @@ pub fn generate_escalation_bundle(cert: &ProofCertificate) -> EscalationBundle {
 
     EscalationBundle {
         version: "1.0".to_string(),
+        bundle_schema_version: ESCALATION_BUNDLE_SCHEMA_VERSION,
         timestamp: cert.timestamp.clone(),
         file: cert.file.clone(),
         mumei_version: cert.mumei_version.clone(),

@@ -419,6 +419,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 translator_ir,
                 lean_metadata: None,
                 lean_result_metadata: None,
+                escalation_evidence: Default::default(),
                 lean_dual_check: None,
                 counterexample_validation,
                 reconstruction_loss,

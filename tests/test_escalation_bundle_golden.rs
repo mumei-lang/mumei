@@ -2,6 +2,13 @@
 //! output shape must stay bit-identical (modulo volatile `file`/`timestamp`
 //! fields) while the lane is generalized behind a backend registry. If this
 //! test fails after the refactor, the refactor changed observable behavior.
+//!
+//! Schema evolution note: the golden was regenerated exactly once, for the
+//! W3 schema-versioning workstream, and the regeneration diff was verified
+//! to be exactly the two additive fields (`bundle_schema_version: 2` on the
+//! bundle, `obligation_kind: "postcondition"` on each candidate) with zero
+//! removals and zero changed values. Any further regeneration needs the
+//! same scrutiny.
 
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -196,6 +203,15 @@ fn apply_flow_current_evidence_flips_atom_to_lean_verified() {
         meta["bridge_lemma_hash"],
         "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9"
     );
+    // W2 dual-write pin: the same evidence must also appear under the
+    // generic per-backend key so consumers can iterate escalation evidence
+    // without knowing backend names.
+    let generic = atom["escalation_evidence"]["lean"].clone();
+    assert_eq!(
+        generic["status"], "lean_verified",
+        "dual-written generic evidence must mirror the legacy metadata"
+    );
+    assert_eq!(generic["theorem_name"], "fermat3_theorem");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -234,5 +250,11 @@ fn apply_flow_stale_translator_evidence_does_not_flip_verdict() {
         "stale evidence must not be applied"
     );
     assert_eq!(atom["status"], "escalation_candidate");
+    // Evidence is recorded as provenance even when freshness gates reject
+    // it: dual-write is unconditional, application is gated.
+    assert_eq!(
+        atom["escalation_evidence"]["lean"]["status"], "lean_verified",
+        "rejected evidence must still be recorded under the generic key"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -1,4 +1,5 @@
 {
+ "bundle_schema_version": 2,
  "candidates": [
   {
    "binder_mapping": {
@@ -20,6 +21,7 @@
     "nonlinear_arithmetic"
    ],
    "name": "fermat3",
+   "obligation_kind": "postcondition",
    "proof_hash": "7a20e20ca9483392cafc2eb7f8babcbc4c3d74976230d379684229e37677a189",
    "requires": "x > 0 && y > 0 && z > 0",
    "status": "escalation_candidate",
