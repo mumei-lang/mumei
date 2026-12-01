@@ -2502,6 +2502,272 @@ fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
     );
 }
 
+/// Shift-form pilots: the independent reference is the architectural count
+/// masking rule — the x86-64 shift count is masked to 6 bits (64-bit forms)
+/// or 5 bits (32-bit forms) before the shift — written without any lifter
+/// machinery. A missing or wrong mask in the lifter breaks these equalities
+/// for the wrap-around counts. CF/OF for shifts are unmodeled by the lifter
+/// and honestly excluded; the proved flag item is the ZeroFlagResult value.
+#[test]
+fn shlq_immediate_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // Wrap-around counts: 65 & 63 = 1 and 3 unmasked — if the lifter dropped
+    // the mask the two results would differ.
+    for (assembly, effective) in [("shlq $3, %rdi", 3u64), ("shlq $65, %rdi", 1)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let left = &initial[7]; // rdi
+        let expected = left.bvshl(&BV::from_u64(&context, effective, 64));
+        assert_proved_equal(
+            &context,
+            &state.registers[7],
+            &expected,
+            "shlq destination result",
+        );
+        let FlagState::ZeroFlagResult { value, width: 64 } = &state.flags else {
+            panic!("shlq with nonzero count must produce zero-flag result state");
+        };
+        assert_proved_equal(&context, value, &expected, "shlq zero-flag result value");
+    }
+}
+
+#[test]
+fn shrq_sarq_immediate_forms_match_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // 70 & 63 = 6 exercises the mask on both right-shift directions.
+    let (logical_state, initial) = lift_symbolic_sequence(&["shrq $70, %rdi"], &context);
+    let left = &initial[7];
+    let expected_logical = left.bvlshr(&BV::from_u64(&context, 6, 64));
+    assert_proved_equal(
+        &context,
+        &logical_state.registers[7],
+        &expected_logical,
+        "shrq destination result",
+    );
+    let (arith_state, initial2) = lift_symbolic_sequence(&["sarq $70, %rdi"], &context);
+    let left2 = &initial2[7];
+    let expected_arith = left2.bvashr(&BV::from_u64(&context, 6, 64));
+    assert_proved_equal(
+        &context,
+        &arith_state.registers[7],
+        &expected_arith,
+        "sarq destination result",
+    );
+    // The arithmetic right shift reference is genuinely independent content:
+    // sign bits replicate, so a negative input never becomes small positive.
+    let solver = Solver::new(&context);
+    let one = BV::from_u64(&context, 1, 1);
+    solver.assert(&left2.extract(63, 63)._eq(&one));
+    solver.assert(&expected_arith.extract(63, 63)._eq(&one).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "sarq must replicate the sign bit (independent architectural content)"
+    );
+}
+
+#[test]
+fn shll_immediate_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // 32-bit forms mask to 5 bits: 33 & 31 = 1. The write zero-extends into
+    // the 64-bit register, matching the x86-64 write semantics.
+    let (state, initial) = lift_symbolic_sequence(&["shll $33, %edi"], &context);
+    let left = initial[7].extract(31, 0);
+    let expected = left.bvshl(&BV::from_u64(&context, 1, 32)).zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "shll destination result (zero-extended 32-bit write)",
+    );
+}
+
+#[test]
+fn shift_count_mask_zero_preserves_value_and_flags_shape() {
+    let context = Context::new(&Config::new());
+    // 64 & 63 = 0: the hardware executes no shift and leaves flags untouched.
+    let (state, initial) = lift_symbolic_sequence(&["shlq $64, %rdi"], &context);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &initial[7],
+        "shlq with count masked to zero must leave the destination unchanged",
+    );
+    assert!(
+        !matches!(state.flags, FlagState::ZeroFlagResult { .. }),
+        "a zero masked count must not overwrite the flag state"
+    );
+}
+
+#[test]
+fn shlq_variable_count_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // `%cl` count: the lifter reads rcx[7:0] and masks to 6 bits. The
+    // independent reference writes the same architectural rule from scratch:
+    // count = (rcx & 0xff) & 63, then shift by exactly that amount. rcx is
+    // fully symbolic, so the masking equality is quantified over every
+    // possible count including the 64..=255 wrap-around region.
+    let (state, initial) = lift_symbolic_sequence(&["shlq %cl, %rdi"], &context);
+    let left = &initial[7]; // rdi
+    let rcx = &initial[1]; // rcx
+    let count = rcx
+        .extract(7, 0)
+        .bvand(&BV::from_u64(&context, 0x3f, 8))
+        .zero_ext(56);
+    let expected = left.bvshl(&count);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "shlq %cl destination result under the architectural count mask",
+    );
+}
+
+#[test]
+fn negq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["negq %rdi"], &context);
+    let operand = &initial[7];
+    let zero = BV::from_u64(&context, 0, 64);
+    let expected = zero.bvsub(operand);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "negq destination result",
+    );
+    // Independent overflow content: neg overflows exactly on the most
+    // negative input (two's complement INT_MIN has no positive).
+    let FlagState::Arithmetic {
+        carry: _,
+        overflow,
+        value,
+        width: 64,
+    } = &state.flags
+    else {
+        panic!("negq did not produce arithmetic flags");
+    };
+    assert_proved_equal(&context, value, &expected, "negq flag value");
+    let int_min = BV::from_u64(&context, 1u64 << 63, 64);
+    let expected_overflow = operand._eq(&int_min);
+    assert_proved_bool_equal(&context, overflow, &expected_overflow, "negq overflow flag");
+}
+
+#[test]
+fn notq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["notq %rdi"], &context);
+    // Independent reference: bitwise complement — every result bit is the
+    // negation of the input bit. Written as subtraction from all-ones, an
+    // arithmetic formulation disjoint from any lifter bitwise machinery.
+    let all_ones = BV::from_u64(&context, u64::MAX, 64);
+    let expected = all_ones.bvsub(&initial[7]);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "notq destination result (complement via all-ones subtraction)",
+    );
+}
+
+/// Width-conversion pilots: the independent reference is the architectural
+/// extension rule written directly against the source byte slice —
+/// zero-extension replicates no bits, sign-extension replicates bit 7 into
+/// every higher position.
+#[test]
+fn movzbq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["movzbq %dil, %rax"], &context);
+    let byte = initial[7].extract(7, 0);
+    let expected = byte.zero_ext(56);
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &expected,
+        "movzbq destination result (zero-extended byte)",
+    );
+    // Independent content: bits 8..63 of the result are always zero —
+    // quantified over every input byte.
+    let solver = Solver::new(&context);
+    solver.assert(
+        &state.registers[0]
+            .extract(63, 8)
+            ._eq(&BV::from_u64(&context, 0, 56))
+            .not(),
+    );
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "movzbq upper bits must always be zero (independent architectural content)"
+    );
+}
+
+#[test]
+fn movsbq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["movsbq %dil, %rax"], &context);
+    let byte = initial[7].extract(7, 0);
+    let expected = byte.sign_ext(56);
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &expected,
+        "movsbq destination result (sign-extended byte)",
+    );
+    // Independent content: result bit 8 always equals source bit 7 — the
+    // defining property of sign extension, written without lifter machinery.
+    let solver = Solver::new(&context);
+    solver.assert(
+        &state.registers[0]
+            .extract(8, 8)
+            ._eq(&initial[7].extract(7, 7))
+            .not(),
+    );
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "movsbq bit 8 must replicate source bit 7 (independent architectural content)"
+    );
+}
+
+/// imul result pilot. The lifter deliberately leaves multiplication flags
+/// unmodeled (`FlagState::Unknown` — x86 CF/OF for imul depend on the
+/// upper half of the full product, which the lifter does not represent), so
+/// flags are honestly excluded here. The proved content is the destination
+/// wiring: the low-width truncated product written back, with the 32-bit
+/// form zero-extended into the 64-bit register.
+#[test]
+fn imulq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["imulq %rsi, %rdi"], &context);
+    let expected = initial[7].bvmul(&initial[6]);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "imulq destination result (truncated product)",
+    );
+    assert!(
+        matches!(state.flags, FlagState::Unknown),
+        "imulq flags are documented as unmodeled — this test must be revisited if they ever become modeled"
+    );
+}
+
+#[test]
+fn imull_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["imull %esi, %edi"], &context);
+    let expected = initial[7]
+        .extract(31, 0)
+        .bvmul(&initial[6].extract(31, 0))
+        .zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "imull destination result (32-bit product zero-extended into 64 bits)",
+    );
+}
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.
