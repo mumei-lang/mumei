@@ -134,13 +134,13 @@ jobs:
           archive_path="$RUNNER_TEMP/$z3_archive"
           curl -fsSL "$z3_base/$z3_archive" -o "$archive_path"
           if command -v sha256sum >/dev/null 2>&1; then
-            printf '%s  %s\n' "$z3_sha256" "$archive_path" | sha256sum --check --strict
+            actual_sha256="$(sha256sum "$archive_path" | awk '{print $1}')"
           else
             actual_sha256="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
-            if [ "$actual_sha256" != "$z3_sha256" ]; then
-              echo "::error::Z3 SHA-256 mismatch: expected $z3_sha256, found $actual_sha256"
-              exit 1
-            fi
+          fi
+          if [ "$actual_sha256" != "$z3_sha256" ]; then
+            echo "::error::Z3 SHA-256 mismatch: expected $z3_sha256, found $actual_sha256"
+            exit 1
           fi
           unzip -q "$archive_path" -d "$RUNNER_TEMP"
 
