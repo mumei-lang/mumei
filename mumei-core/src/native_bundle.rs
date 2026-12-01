@@ -398,7 +398,7 @@ fn source_recheck_result(result: z3::SatResult) -> SourceRecheck {
 pub struct BundleError(pub &'static str);
 
 pub fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub fn is_digest(value: &str) -> bool {

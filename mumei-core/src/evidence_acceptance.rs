@@ -439,7 +439,7 @@ pub fn promotable_failures(
         failures.push("acceptance descriptor declares the wrong requirement schema".to_string());
     }
     if descriptor.requirement_list_fingerprint
-        != format!("{:x}", Sha256::digest(requirement_list_bytes))
+        != hex::encode(Sha256::digest(requirement_list_bytes))
     {
         failures
             .push("acceptance descriptor does not pin the declared requirement list".to_string());
@@ -453,7 +453,7 @@ pub fn promotable_failures(
                 failures
                     .push("acceptance descriptor declares the wrong evidence schema".to_string());
             }
-            if *pin != format!("{:x}", Sha256::digest(evidence_bytes)) {
+            if *pin != hex::encode(Sha256::digest(evidence_bytes)) {
                 failures.push(
                     "acceptance descriptor does not pin the declared evidence record".to_string(),
                 );
@@ -469,7 +469,7 @@ pub fn promotable_failures(
                 failures
                     .push("acceptance descriptor declares the wrong evidence schema".to_string());
             }
-            if *pin != format!("{:x}", Sha256::digest(evidence_bytes)) {
+            if *pin != hex::encode(Sha256::digest(evidence_bytes)) {
                 failures.push(
                     "acceptance descriptor does not pin the declared evidence list".to_string(),
                 );

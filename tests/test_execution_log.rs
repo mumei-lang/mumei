@@ -169,7 +169,7 @@ fn unwritable_log_location_does_not_affect_verification() {
 }
 fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 /// Recompute the chain digests of a parsed log after mutating fields —

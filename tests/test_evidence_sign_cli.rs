@@ -44,7 +44,7 @@ fn assert_signed_subject(output: &Output, subject: &[u8]) -> Value {
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         envelope["subject_digest"],
-        format!("{:x}", Sha256::digest(subject))
+        hex::encode(Sha256::digest(subject))
     );
     envelope
 }
@@ -92,7 +92,7 @@ fn signed_envelope_binds_record_bytes_and_declared_key_id() {
     assert_eq!(envelope["producer_key_id"], "producer-a");
     assert_eq!(
         envelope["subject_digest"],
-        format!("{:x}", Sha256::digest(b"{\"claim\":1}"))
+        hex::encode(Sha256::digest(b"{\"claim\":1}"))
     );
     let signature = envelope["signature"].as_str().unwrap();
     assert_eq!(signature.len(), 128);
@@ -147,7 +147,7 @@ fn signed_envelope_binds_record_bytes_and_declared_key_id() {
     let opaque: Value = serde_json::from_slice(&opaque.stdout).unwrap();
     assert_eq!(
         opaque["subject_digest"],
-        format!("{:x}", Sha256::digest(b"\x00\xff not utf8 \xfe"))
+        hex::encode(Sha256::digest(b"\x00\xff not utf8 \xfe"))
     );
 }
 
@@ -170,7 +170,7 @@ fn non_json_output_is_a_static_scope_summary_without_key_material() {
     });
     assert!(output.status.success());
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&format!("{:x}", Sha256::digest(b"data"))));
+    assert!(text.contains(&hex::encode(Sha256::digest(b"data"))));
     assert!(text.contains("producer key id"));
     assert!(!text.contains(SECRET));
     assert!(!text.contains("signature\":"));

@@ -8125,7 +8125,7 @@ fn expression_kind(
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn json_digest(value: &impl Serialize) -> Result<String, SemanticContractError> {

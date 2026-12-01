@@ -348,7 +348,7 @@ fn accept_list_no_flags_and_full_chain_bind_the_raw_list_not_record_stamps() {
     assert_eq!(descriptor["verdict"], "accepted");
     assert_eq!(
         descriptor["list_fingerprint"],
-        format!("{:x}", Sha256::digest(fs::read(&list).unwrap()))
+        hex::encode(Sha256::digest(fs::read(&list).unwrap()))
     );
     assert!(contains_check(
         &descriptor["checks_performed"],

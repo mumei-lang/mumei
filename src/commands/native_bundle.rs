@@ -2624,8 +2624,7 @@ fn write_native_acceptance(
         // Artifact acceptance has no record input, so the key stays absent.
         if let Some(bytes) = evidence_bytes {
             use sha2::{Digest, Sha256};
-            value["evidence_fingerprint"] =
-                serde_json::json!(format!("{:x}", Sha256::digest(bytes)));
+            value["evidence_fingerprint"] = serde_json::json!(hex::encode(Sha256::digest(bytes)));
         }
         let mut bytes = serde_json::to_vec_pretty(&value)
             .map_err(|_| BundleError("cannot encode native acceptance descriptor"))?;
@@ -7379,11 +7378,11 @@ fn object_translation_json(
 ) -> serde_json::Value {
     let object_sha256 = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&data.object_bytes))
+        hex::encode(Sha256::digest(&data.object_bytes))
     };
     let executable_sha256 = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&data.executable_bytes))
+        hex::encode(Sha256::digest(&data.executable_bytes))
     };
     let link_validation = if data.object_link_correspondence {
         "checked_object_link_correspondence"
