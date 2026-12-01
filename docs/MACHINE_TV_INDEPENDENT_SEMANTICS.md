@@ -73,6 +73,23 @@ lifter's array machinery. Memory coherence and propagation are proved as well: t
 unwritten slot agree (coherence axiom), and a store→load→store→load chain
 preserves the value end to end.
 
+Read-only input memory is proved for coherence (two loads of one address
+agree), independence (distinct offsets are not aliased — proved as the
+equality NOT being a theorem) and zero-displacement identity. Array-parameter
+element reads are proved for the byte-scaling rule: displacement `8k` off the
+array pointer register reads element `k` — the same term the IR encoding
+selects — plus element independence and the non-pointer-base disconnect
+(reads through other registers fall back to disconnected input memory, the
+safe direction). Scaled-index (SIB) forms `disp(%base,%index,scale)` are
+proved for scale 8: the element index is `index + displacement/8`, justified
+by a standalone modular-ring distributivity theorem (byte-address composition
+equals element-index composition in wrapping arithmetic, no division
+involved), quantified over the fully symbolic index register including the
+wrap-around region. Register-materialized constant indexes are proved
+interchangeable with constant-displacement forms, and non-8 scales are proved
+disconnected from array contents (they fall back to free input memory because
+they are not element-aligned for every index value — the safe direction).
+
 Excluded honestly — probe-inventoried lifter profile boundaries: `movl`/
 `movb` memory forms, indexed or unaligned or overlapping accesses,
 positive displacements and memory-source ALU/cmp forms are all outside the
@@ -81,11 +98,10 @@ overlap rejection is semantically meaningful: the lifter's aligned-qword
 memory model cannot represent byte-granular aliasing, so it rejects rather
 than mis-modeling. Width-variant and memory-source-arithmetic forms stay
 unproved for the same reason. **Downstream impact**: array-parameter
-acceptance in machine-TV (positive displacement / indexed addressing over
-argument memory) presupposes a lifter-profile expansion first — the current
-profile deliberately covers only aligned negative-displacement frame slots,
-so array modeling work is blocked on that expansion decision, not on
-independent-semantics coverage.
+acceptance in machine-TV is in place for read-only element reads — constant
+and scaled-index addressing over the array pointer register, with the
+element-indexed store binding proved above. Element writes, byte-granular
+scales and multi-array modules remain outside the profile by design.
 
 **Resolved boundary divergence**: the lifter originally parsed immediate
 text as a full-width literal where the x86-64 encoding sign-extends imm32

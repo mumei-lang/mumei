@@ -8131,7 +8131,7 @@ fn single_atom_effect_module_routes_to_v28_and_rechecks() {
 }
 
 #[test]
-fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
+fn array_parameter_module_builds_as_v29_and_machine_tv_is_accepted() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_source(root.path(), ARRAY_PARAM_MODULE);
     let record = module_record(&bundle);
@@ -8187,36 +8187,20 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
     let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
     assert_success(&machine_tv);
     let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    // The symbolically indexed body compiles to scaled-index (SIB)
+    // addressing, which the lifter now supports: scale-8 array-pointer
+    // reads bind to the element-indexed array store.
     assert_eq!(
-        machine_tv["functions"]["read_at"]["outcome"],
-        "outside_profile"
+        machine_tv["functions"]["read_at"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
     );
-    // The array-parameter signature itself is admitted since the
-    // read-only constant-index subset landed; the symbolically indexed
-    // body stays fail-closed as an unsupported instruction form instead.
-    assert!(machine_tv.to_string().contains("unsupported_instruction"));
-    assert!(!machine_tv.to_string().contains("unsupported_signature"));
-    // Design memo §7 Step 2 gate: an out-of-profile atom keeps the
-    // status honest and enumerates the function it could not evaluate.
     let source_machine_tv = &machine_tv["source_machine_tv"];
     assert_eq!(
         source_machine_tv["status"],
-        "unchecked_not_translation_validated"
-    );
-    let non_equivalent = source_machine_tv["non_equivalent_functions"]
-        .as_array()
-        .unwrap();
-    assert!(non_equivalent
-        .iter()
-        .any(|entry| { entry["name"] == "read_at" && entry["outcome"] == "outside_profile" }));
-    assert_eq!(
-        source_machine_tv["unchecked_domains"],
-        machine_tv["checks_not_performed"]
+        "checked_source_machine_tv_within_profile"
     );
     let accepted = accept_object(&source, &bundle, &id, true);
-    assert_eq!(accepted.status.code(), Some(3));
-    assert!(accepted.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&accepted.stderr).contains("object not accepted"));
+    assert_success(&accepted);
 
     let mut downgraded = module_record(&bundle);
     downgraded["profile"] = serde_json::Value::String(native_bundle::MODULE_PROFILE_V28.into());

@@ -2411,7 +2411,7 @@ fn array_fixture_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
 fn lift_symbolic_array_sequence<'ctx>(
     assembly: &[&str],
     context: &'ctx Context,
-) -> (MachineState<'ctx>, Array<'ctx>) {
+) -> (MachineState<'ctx>, Array<'ctx>, Vec<BV<'ctx>>) {
     let model = array_fixture_model(context);
     let instructions = instructions(assembly);
     let end = instructions.len() - 1;
@@ -2429,8 +2429,9 @@ fn lift_symbolic_array_sequence<'ctx>(
     let path = lifted.paths.pop().unwrap();
     assert!(path.path_conditions.is_empty());
     let state = probe.final_state.expect("sequence reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
     let (_, store) = model.array_params[0].as_ref().expect("array fixture");
-    (state, store.clone())
+    (state, store.clone(), initial)
 }
 
 /// The byte-scaling proof the array-parameter binding depends on: a machine
@@ -2442,7 +2443,7 @@ fn lift_symbolic_array_sequence<'ctx>(
 #[test]
 fn array_parameter_load_scaling_matches_independent_reference_semantics() {
     let context = Context::new(&Config::new());
-    let (state, store) = lift_symbolic_array_sequence(
+    let (state, store, _) = lift_symbolic_array_sequence(
         [
             "movq (%rsi), %rax",
             "movq 8(%rsi), %rdx",
@@ -2488,7 +2489,8 @@ fn array_parameter_load_scaling_matches_independent_reference_semantics() {
 #[test]
 fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
     let context = Context::new(&Config::new());
-    let (state, store) = lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
+    let (state, store, _) =
+        lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
     let cell = store
         .select(&BV::from_i64(&context, 1, 64))
         .as_bv()
@@ -2499,6 +2501,151 @@ fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
         solver.check(),
         z3::SatResult::Sat,
         "reads through non-pointer bases must be independent of array contents"
+    );
+}
+
+/// Scaled-index (SIB) array forms: the independent reference is the
+/// architectural effective-address composition — byte address = base +
+/// index * scale + displacement in wrapping arithmetic — together with the
+/// element geometry fact that scale 8 spans exactly one element per index
+/// step, so the element index is `index + displacement/8`. Written here
+/// with no lifter machinery; the quantification over the symbolic index
+/// register covers every index value including the wrap-around region.
+#[test]
+fn array_parameter_sib_load_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "scaled-index load at scale 8 must read the element at the index register",
+    );
+}
+
+#[test]
+fn array_parameter_sib_displacement_composition_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 16(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let element = index.bvadd(&BV::from_i64(&context, 2, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "byte displacement 16 at scale 8 must read element index + 2",
+    );
+}
+
+/// The arithmetic justification the element-index composition rests on:
+/// byte address `base + index*8 + disp` equals `base + (index + disp/8)*8`
+/// in wrapping 64-bit arithmetic — distributivity of multiplication over
+/// addition in the modular ring, valid exactly because no division or
+/// truncation is involved. Proved as a standalone theorem over fully
+/// symbolic values so the lifter's composition rule is pinned independently
+/// of any instruction form.
+#[test]
+fn scaled_index_element_composition_is_wrapping_ring_distributivity() {
+    let context = Context::new(&Config::new());
+    let base = BV::fresh_const(&context, "composition_base", 64);
+    let index = BV::fresh_const(&context, "composition_index", 64);
+    for disp in [0i64, 8, 16, 64] {
+        let eight = BV::from_u64(&context, 8, 64);
+        let byte_address = base
+            .bvadd(&index.bvmul(&eight))
+            .bvadd(&BV::from_i64(&context, disp, 64));
+        let composed = base.bvadd(
+            &index
+                .bvadd(&BV::from_i64(&context, disp / 8, 64))
+                .bvmul(&eight),
+        );
+        assert_proved_equal(
+            &context,
+            &byte_address,
+            &composed,
+            "element-index composition must match byte-address arithmetic in the modular ring",
+        );
+    }
+}
+
+#[test]
+fn array_parameter_sib_non8_scale_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,4), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    // Scale 4 is not element-aligned for every index value, so the load
+    // falls back to the free input memory: equality with the array cell at
+    // the same index must NOT be a theorem.
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "scale-4 indexed loads must be independent of array contents"
+    );
+}
+
+#[test]
+fn array_parameter_sib_and_constant_index_forms_agree() {
+    let context = Context::new(&Config::new());
+    // A materialized constant index through a register must read the same
+    // element as the constant-displacement form — the two addressing paths
+    // are interchangeable when the index value coincides.
+    let (state, store, _) = lift_symbolic_array_sequence(
+        [
+            "movq $1, %rbx",
+            "movq (%rsi,%rbx,8), %rax",
+            "movq 8(%rsi), %rdx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let cell = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "register-indexed load of a materialized constant must read element 1",
+    );
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &state.registers[2],
+        "scaled-index and constant-displacement forms of the same element must agree",
+    );
+}
+
+#[test]
+fn array_parameter_sib_load_coherence_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, _, _) = lift_symbolic_array_sequence(
+        ["movq (%rsi,%rcx,8), %rax", "movq (%rsi,%rcx,8), %rdx"].as_slice(),
+        &context,
+    );
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &state.registers[2],
+        "two scaled-index loads of one address must agree",
     );
 }
 
