@@ -1501,13 +1501,16 @@ fn print_escalation_bundle_summary(bundle: &proof_cert::EscalationBundle) {
     );
 }
 
-fn resolve_mumei_lean_bridge() -> Result<(PathBuf, PathBuf), String> {
-    if let Ok(raw) = std::env::var("MUMEI_LEAN_PATH") {
+fn resolve_escalation_bridge(
+    backend: &mumei_core::escalation::EscalationBackend,
+) -> Result<(PathBuf, PathBuf), String> {
+    let script_relpath: PathBuf = backend.bridge_script_relpath.split('/').collect();
+    if let Ok(raw) = std::env::var(backend.discovery_env_var) {
         let configured = PathBuf::from(raw);
         let script = if configured.is_file() {
             configured.clone()
         } else {
-            configured.join("scripts").join("bridge.py")
+            configured.join(&script_relpath)
         };
         if script.exists() {
             let repo_dir = script
@@ -1518,7 +1521,9 @@ fn resolve_mumei_lean_bridge() -> Result<(PathBuf, PathBuf), String> {
             return Ok((repo_dir, script));
         }
         return Err(format!(
-            "MUMEI_LEAN_PATH is set but scripts/bridge.py was not found at {}",
+            "{} is set but {} was not found at {}",
+            backend.discovery_env_var,
+            backend.bridge_script_relpath,
             script.display()
         ));
     }
@@ -1526,27 +1531,36 @@ fn resolve_mumei_lean_bridge() -> Result<(PathBuf, PathBuf), String> {
     let mut candidates = Vec::new();
     if let Ok(current_dir) = std::env::current_dir() {
         if let Some(parent) = current_dir.parent() {
-            candidates.push(parent.join("mumei-lean"));
+            candidates.push(parent.join(backend.discovery_sibling_dir));
         }
-        candidates.push(current_dir.join("mumei-lean"));
+        candidates.push(current_dir.join(backend.discovery_sibling_dir));
     }
-    candidates.push(PathBuf::from("../mumei-lean"));
+    candidates.push(PathBuf::from(
+        "../".to_string() + backend.discovery_sibling_dir,
+    ));
     // Sibling checkout under ~/repos (the common multi-repo layout).
     if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join("repos").join("mumei-lean"));
+        candidates.push(home.join("repos").join(backend.discovery_sibling_dir));
     }
 
     for repo_dir in candidates {
-        let script = repo_dir.join("scripts").join("bridge.py");
+        let script = repo_dir.join(&script_relpath);
         if script.exists() {
             return Ok((repo_dir, script));
         }
     }
 
-    Err(
-        "mumei-lean bridge.py not found. Set MUMEI_LEAN_PATH to the mumei-lean repository."
-            .to_string(),
-    )
+    Err(format!(
+        "{} {} not found. Set {} to the {} repository.",
+        backend.discovery_sibling_dir,
+        backend
+            .bridge_script_relpath
+            .rsplit('/')
+            .next()
+            .unwrap_or(backend.bridge_script_relpath),
+        backend.discovery_env_var,
+        backend.discovery_sibling_dir,
+    ))
 }
 
 fn lean_escalation_temp_path(prefix: &str, extension: &str) -> PathBuf {
@@ -1560,7 +1574,8 @@ fn lean_escalation_temp_path(prefix: &str, extension: &str) -> PathBuf {
     ))
 }
 
-fn apply_lean_cert_to_proof_certificate(
+fn apply_escalation_cert_to_proof_certificate(
+    backend: &mumei_core::escalation::EscalationBackend,
     cert: &mut proof_cert::ProofCertificate,
     lean_bundle: &proof_cert::EscalationBundle,
 ) -> LeanBridgeApplyStats {
@@ -1580,15 +1595,15 @@ fn apply_lean_cert_to_proof_certificate(
             .or_else(|| candidate.lean_metadata.clone());
         atom.lean_metadata = lean_metadata.clone();
         atom.lean_result_metadata = lean_metadata;
-        if candidate.z3_check_result == "lean_verified"
-            && lean_candidate_metadata_is_current(candidate)
+        if candidate.z3_check_result == backend.verdict_marker
+            && backend_candidate_metadata_is_current(backend, candidate)
         {
             match proof_cert::lean_axiom_audit(atom) {
                 proof_cert::LeanAxiomAudit::Passed { .. }
                 | proof_cert::LeanAxiomAudit::Unaudited => {
                     let was_already_proven =
                         atom.z3_check_result == "unsat" && atom.status == "verified";
-                    atom.z3_check_result = "lean_verified".to_string();
+                    atom.z3_check_result = backend.verdict_marker.to_string();
                     atom.status = "verified".to_string();
                     atom.translator_version = candidate.translator_version.clone();
                     atom.bridge_lemma_hash = candidate.bridge_lemma_hash.clone();
@@ -1613,10 +1628,13 @@ fn apply_lean_cert_to_proof_certificate(
     stats
 }
 
-fn lean_candidate_metadata_is_current(candidate: &proof_cert::EscalationCandidate) -> bool {
-    // `lean_verified` is accepted only under the current mumei-lean translator contract.
-    if candidate.translator_version != verification::LEAN_TRANSLATOR_VERSION
-        || candidate.bridge_lemma_hash != verification::LEAN_BRIDGE_LEMMA_HASH
+fn backend_candidate_metadata_is_current(
+    backend: &mumei_core::escalation::EscalationBackend,
+    candidate: &proof_cert::EscalationCandidate,
+) -> bool {
+    // Evidence is accepted only under the backend's current translator contract.
+    if candidate.translator_version != backend.translator_version
+        || candidate.bridge_lemma_hash != backend.bridge_lemma_hash
     {
         return false;
     }
@@ -1627,13 +1645,14 @@ fn lean_candidate_metadata_is_current(candidate: &proof_cert::EscalationCandidat
     else {
         return false;
     };
-    metadata.status == "lean_verified"
+    metadata.status == backend.verdict_marker
         && !metadata.theorem_name.is_empty()
-        && metadata.translator_version == verification::LEAN_TRANSLATOR_VERSION
-        && metadata.bridge_lemma_hash == verification::LEAN_BRIDGE_LEMMA_HASH
+        && metadata.translator_version == backend.translator_version
+        && metadata.bridge_lemma_hash == backend.bridge_lemma_hash
 }
 
-fn run_lean_bridge(
+fn run_escalation_bridge(
+    backend: &mumei_core::escalation::EscalationBackend,
     bundle: &proof_cert::EscalationBundle,
     bundle_path: &Path,
     quiet_output: bool,
@@ -1645,10 +1664,10 @@ fn run_lean_bridge(
         return Err("no Lean escalation candidates".to_string());
     }
 
-    let (repo_dir, bridge_script) = resolve_mumei_lean_bridge()?;
+    let (repo_dir, bridge_script) = resolve_escalation_bridge(backend)?;
     let lean_cert_path = lean_escalation_temp_path("lean-cert", "json");
     let generated_dir = lean_escalation_temp_path("lean-generated", "dir");
-    let status = ProcessCommand::new("python3")
+    let status = ProcessCommand::new(backend.interpreter)
         .arg(&bridge_script)
         .arg("--escalation-bundle")
         .arg(bundle_path)
@@ -2401,12 +2420,24 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     }
                 } else {
                     let temp_bundle_path = lean_escalation_temp_path("escalation-bundle", "json");
-                    match proof_cert::save_escalation_bundle(&bundle, &temp_bundle_path)
-                        .and_then(|_| run_lean_bridge(&bundle, &temp_bundle_path, quiet_output))
-                    {
+                    match proof_cert::save_escalation_bundle(&bundle, &temp_bundle_path).and_then(
+                        |_| {
+                            run_escalation_bridge(
+                                mumei_core::escalation::escalation_backend("lean")
+                                    .expect("lean backend registered"),
+                                &bundle,
+                                &temp_bundle_path,
+                                quiet_output,
+                            )
+                        },
+                    ) {
                         Ok((lean_cert_path, lean_bundle)) => {
-                            let stats =
-                                apply_lean_cert_to_proof_certificate(&mut cert, &lean_bundle);
+                            let stats = apply_escalation_cert_to_proof_certificate(
+                                mumei_core::escalation::escalation_backend("lean")
+                                    .expect("lean backend registered"),
+                                &mut cert,
+                                &lean_bundle,
+                            );
                             verified += stats.newly_proven;
                             escalated = escalated.saturating_sub(stats.lean_verified);
                             lean_verified_atoms.extend(stats.lean_verified_atoms.iter().cloned());
@@ -3398,7 +3429,11 @@ impl S {
             Some(vec!["propext", "Classical.choice", "Quot.sound"]),
         );
 
-        let stats = apply_lean_cert_to_proof_certificate(&mut cert, &bundle);
+        let stats = apply_escalation_cert_to_proof_certificate(
+            mumei_core::escalation::escalation_backend("lean").expect("lean backend registered"),
+            &mut cert,
+            &bundle,
+        );
 
         assert_eq!(cert.atoms[0].z3_check_result, "lean_verified");
         assert_eq!(stats.lean_verified, 1);
@@ -3410,7 +3445,11 @@ impl S {
         let mut cert = test_certificate("atom");
         let bundle = test_bundle("atom", Some("passed"), Some(vec!["sorryAx"]));
 
-        let stats = apply_lean_cert_to_proof_certificate(&mut cert, &bundle);
+        let stats = apply_escalation_cert_to_proof_certificate(
+            mumei_core::escalation::escalation_backend("lean").expect("lean backend registered"),
+            &mut cert,
+            &bundle,
+        );
 
         assert_eq!(cert.atoms[0].z3_check_result, "unknown");
         assert_eq!(cert.atoms[0].status, "unverified");
@@ -3435,7 +3474,11 @@ impl S {
         let mut cert = test_certificate("atom");
         let bundle = test_bundle("atom", Some("error"), None);
 
-        let stats = apply_lean_cert_to_proof_certificate(&mut cert, &bundle);
+        let stats = apply_escalation_cert_to_proof_certificate(
+            mumei_core::escalation::escalation_backend("lean").expect("lean backend registered"),
+            &mut cert,
+            &bundle,
+        );
 
         assert_eq!(cert.atoms[0].z3_check_result, "unknown");
         assert_eq!(cert.atoms[0].status, "unverified");
@@ -3449,7 +3492,11 @@ impl S {
         let mut cert = test_certificate("atom");
         let bundle = test_bundle("atom", None, None);
 
-        let stats = apply_lean_cert_to_proof_certificate(&mut cert, &bundle);
+        let stats = apply_escalation_cert_to_proof_certificate(
+            mumei_core::escalation::escalation_backend("lean").expect("lean backend registered"),
+            &mut cert,
+            &bundle,
+        );
 
         assert_eq!(cert.atoms[0].z3_check_result, "lean_verified");
         assert_eq!(stats.lean_verified, 1);
