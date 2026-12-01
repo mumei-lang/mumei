@@ -52,6 +52,14 @@ pub(crate) fn cmd_execution_log(command: ExecutionLogCommand) {
                                 if entry.link_valid { "ok" } else { "BROKEN" },
                             );
                         }
+                        if report.time_monotonicity_valid {
+                            println!("  declared times: consistent with chain order");
+                        } else {
+                            println!(
+                                "  declared times: INCONSISTENT ({} inversion(s), {} unparseable)",
+                                report.time_inversions, report.time_unparseable
+                            );
+                        }
                         println!("  limit: {}", report.witnessless_limit);
                     }
                     if !report.chain_valid {

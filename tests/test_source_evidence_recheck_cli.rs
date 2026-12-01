@@ -68,7 +68,7 @@ fn successful_diagnostics_are_static_not_evidence_or_acceptance_receipts() {
             use sha2::{Digest, Sha256};
             assert_eq!(
                 value["evidence_fingerprint"],
-                format!("{:x}", Sha256::digest(&saved_bytes))
+                hex::encode(Sha256::digest(&saved_bytes))
             );
             assert!(verification_evidence::decode(&first.stdout).is_err());
         } else {
@@ -99,7 +99,7 @@ fn successful_diagnostics_are_static_not_evidence_or_acceptance_receipts() {
             use sha2::{Digest, Sha256};
             assert_eq!(
                 second_value["evidence_fingerprint"],
-                format!("{:x}", Sha256::digest(&saved_bytes))
+                hex::encode(Sha256::digest(&saved_bytes))
             );
             assert_ne!(
                 first_value["evidence_fingerprint"],

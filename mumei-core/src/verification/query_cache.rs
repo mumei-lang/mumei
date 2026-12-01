@@ -249,7 +249,7 @@ fn query_key(canonical_smt2: &str) -> String {
     // Timeout and tactic parameters are intentionally excluded: an Unsat result
     // remains valid for the identical formula regardless of the search strategy.
     hasher.update(canonical_smt2.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn canonicalize_smt2(input: &str) -> Option<CanonicalQuery> {

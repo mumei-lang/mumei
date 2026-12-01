@@ -71,7 +71,7 @@ fn accepted_descriptor_is_static_anonymous_and_not_reusable_evidence() {
             use sha2::{Digest, Sha256};
             assert_eq!(
                 value["evidence_fingerprint"],
-                format!("{:x}", Sha256::digest(&saved_bytes))
+                hex::encode(Sha256::digest(&saved_bytes))
             );
             assert_eq!(
                 value["checks_performed"],

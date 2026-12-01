@@ -491,7 +491,7 @@ fn sanitize(value: &str) -> String {
 }
 
 fn path_component(value: &str) -> String {
-    let hash = format!("{:x}", Sha256::digest(value.as_bytes()));
+    let hash = hex::encode(Sha256::digest(value.as_bytes()));
     format!("{}-{}", sanitize(value), &hash[..8])
 }
 

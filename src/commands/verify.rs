@@ -1593,6 +1593,16 @@ fn apply_escalation_cert_to_proof_certificate(
             .lean_result_metadata
             .clone()
             .or_else(|| candidate.lean_metadata.clone());
+        // W2 dual-write: record the same evidence under the generic
+        // per-backend key so consumers can iterate escalation evidence
+        // without knowing backend names. Legacy fields stay authoritative
+        // for freshness gates in this step.
+        if let Some(metadata) = &lean_metadata {
+            if let Ok(value) = serde_json::to_value(metadata) {
+                atom.escalation_evidence
+                    .insert(backend.id.to_string(), value);
+            }
+        }
         atom.lean_metadata = lean_metadata.clone();
         atom.lean_result_metadata = lean_metadata;
         if candidate.z3_check_result == backend.verdict_marker
@@ -3397,6 +3407,7 @@ impl S {
         };
         proof_cert::EscalationBundle {
             version: "1.0".to_string(),
+            bundle_schema_version: proof_cert::ESCALATION_BUNDLE_SCHEMA_VERSION,
             timestamp: "2025-01-01T00:00:00Z".to_string(),
             file: "test.mm".to_string(),
             mumei_version: String::new(),
@@ -3427,6 +3438,8 @@ impl S {
                 translator_ir: verification::TranslatorIRMetadata::default(),
                 lean_metadata: None,
                 lean_result_metadata: Some(metadata),
+                obligation_kind: "postcondition".to_string(),
+                escalation_evidence: Default::default(),
             }],
         }
     }

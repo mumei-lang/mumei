@@ -167,3 +167,124 @@ fn unwritable_log_location_does_not_affect_verification() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Recompute the chain digests of a parsed log after mutating fields —
+/// exactly what a consistent forger does. Returns the rewritten log text.
+fn rechain(entries: &mut [Value]) -> String {
+    let mut prev = "genesis".to_string();
+    for entry in entries.iter_mut() {
+        entry["prev_chain_digest"] = Value::String(prev.clone());
+        let payload = serde_json::json!([
+            entry["schema"],
+            entry["prev_chain_digest"],
+            entry["input_digest"],
+            entry["verdict_digest"],
+            entry["verifier_build"],
+            entry["declared_at"],
+        ]);
+        let digest = sha256_hex(serde_json::to_vec(&payload).expect("payload serializes"));
+        entry["chain_digest"] = Value::String(digest.clone());
+        prev = digest;
+    }
+    entries
+        .iter()
+        .map(|entry| serde_json::to_string(entry).expect("entry serializes"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+/// Honest chains record non-decreasing declared times.
+#[test]
+fn honest_chain_reports_consistent_declared_times() {
+    let dir = fixture_dir("mono_ok");
+    write_and_verify(&dir, "one.mm", PASSING);
+    write_and_verify(&dir, "two.mm", PASSING_OTHER);
+    let check = run(&dir, &["execution-log", "verify-chain", "--json"]);
+    assert!(check.status.success(), "chain must verify: {:?}", check);
+    let report: Value =
+        serde_json::from_str(&String::from_utf8_lossy(&check.stdout)).expect("report parses");
+    assert_eq!(report["time_monotonicity_valid"], true);
+    assert_eq!(report["time_inversions"], 0);
+    assert_eq!(report["time_unparseable"], 0);
+    let entries = report["entries"].as_array().expect("entries array");
+    assert_eq!(
+        entries[0]["time_monotonic"],
+        Value::Null,
+        "first entry has no predecessor"
+    );
+    assert_eq!(entries[1]["time_monotonic"], true);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A consistently re-chained history with inverted declared times keeps
+/// `chain_valid` (the hash chain cannot detect it — that is the witnessless
+/// limit) but the monotonicity dimension must flag it. The two dimensions
+/// are independent on purpose.
+#[test]
+fn inverted_declared_times_flagged_without_breaking_chain_validity() {
+    let dir = fixture_dir("mono_inv");
+    write_and_verify(&dir, "one.mm", PASSING);
+    write_and_verify(&dir, "two.mm", PASSING_OTHER);
+    let log = dir.join(".mumei").join("execution-log.jsonl");
+    let content = std::fs::read_to_string(&log).expect("log exists");
+    let mut entries: Vec<Value> = content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("entry parses"))
+        .collect();
+    // Move the second entry's declared time before the first.
+    entries[1]["declared_at"] = Value::String("2020-01-01T00:00:00Z".to_string());
+    std::fs::write(&log, rechain(&mut entries)).expect("write rechained log");
+    let check = run(&dir, &["execution-log", "verify-chain", "--json"]);
+    assert!(
+        check.status.success(),
+        "hash-chain integrity still holds — the inversion is not a chain break: {:?}",
+        check
+    );
+    let report: Value =
+        serde_json::from_str(&String::from_utf8_lossy(&check.stdout)).expect("report parses");
+    assert_eq!(
+        report["chain_valid"], true,
+        "hash chain is intact by construction"
+    );
+    assert_eq!(report["time_inversions"], 1);
+    assert_eq!(report["time_monotonicity_valid"], false);
+    let entries = report["entries"].as_array().expect("entries array");
+    assert_eq!(entries[1]["time_monotonic"], false);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Unparseable timestamps are their own defect class: never counted as an
+/// inversion, never ordering evidence.
+#[test]
+fn unparseable_declared_times_are_a_distinct_defect_class() {
+    let dir = fixture_dir("mono_bad");
+    write_and_verify(&dir, "one.mm", PASSING);
+    write_and_verify(&dir, "two.mm", PASSING_OTHER);
+    let log = dir.join(".mumei").join("execution-log.jsonl");
+    let content = std::fs::read_to_string(&log).expect("log exists");
+    let mut entries: Vec<Value> = content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("entry parses"))
+        .collect();
+    entries[1]["declared_at"] = Value::String("not-a-timestamp".to_string());
+    std::fs::write(&log, rechain(&mut entries)).expect("write rechained log");
+    let check = run(&dir, &["execution-log", "verify-chain", "--json"]);
+    let report: Value =
+        serde_json::from_str(&String::from_utf8_lossy(&check.stdout)).expect("report parses");
+    assert_eq!(
+        report["time_inversions"], 0,
+        "unparseable is never an inversion"
+    );
+    assert_eq!(report["time_unparseable"], 1);
+    assert_eq!(report["time_monotonicity_valid"], false);
+    let entries = report["entries"].as_array().expect("entries array");
+    assert_eq!(entries[1]["time_monotonic"], Value::Null);
+    let _ = std::fs::remove_dir_all(dir);
+}

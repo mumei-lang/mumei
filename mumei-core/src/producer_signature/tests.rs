@@ -47,10 +47,7 @@ fn signed_envelope_verifies_against_the_public_key() {
 #[test]
 fn digest_matches_sha256_of_the_raw_record_bytes() {
     let record = b"raw bytes \x00\xff not utf8";
-    assert_eq!(
-        subject_digest(record),
-        format!("{:x}", Sha256::digest(record))
-    );
+    assert_eq!(subject_digest(record), hex::encode(Sha256::digest(record)));
     // whitespace-sensitive: a byte difference changes the digest
     assert_ne!(subject_digest(b"a {}"), subject_digest(b"a{}"));
 }

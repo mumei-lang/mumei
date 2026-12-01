@@ -39,7 +39,7 @@ pub use models::{
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
     LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
     SelfCorrectionMetadata, SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata,
-    UnusedHypothesisMetadata,
+    UnusedHypothesisMetadata, ESCALATION_BUNDLE_SCHEMA_VERSION,
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};

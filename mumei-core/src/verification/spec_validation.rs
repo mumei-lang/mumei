@@ -97,7 +97,7 @@ pub fn calculate_traceability_hash(atom: &Atom) -> String {
 
     hasher.update(atom.requires.as_bytes());
     hasher.update(atom.ensures.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Default per-solver-call budget for spec validation when the caller does not

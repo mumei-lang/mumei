@@ -228,7 +228,7 @@ fn write_sidecar_fixture_with_admission(
         "artifact": {
             "kind": "llvm-ir",
             "file_name": artifact_name,
-            "sha256": format!("{:x}", Sha256::digest(artifact_bytes)),
+            "sha256": hex::encode(Sha256::digest(artifact_bytes)),
         },
         "artifact_binding": "sha256_of_emitted_file_not_correspondence",
         "correspondence": "unchecked",
@@ -285,8 +285,8 @@ fn assert_sidecar_recheck_json(
     let expected = serde_json::json!({
         "schema_version": "mumei.semantic-contract-sidecar-recheck/v1",
         "sidecar_schema_version": "mumei.semantic-contract-sidecar/v1",
-        "sidecar_fingerprint": format!("{:x}", Sha256::digest(sidecar_bytes)),
-        "artifact_sha256": format!("{:x}", Sha256::digest(artifact_bytes)),
+        "sidecar_fingerprint": hex::encode(Sha256::digest(sidecar_bytes)),
+        "artifact_sha256": hex::encode(Sha256::digest(artifact_bytes)),
         "atoms": contracts.iter().map(|contract| contract.atom.clone()).collect::<Vec<_>>(),
         "recheck": "consistent",
         "checks_performed": [
@@ -393,7 +393,7 @@ fn llvm_build_writes_hash_bound_semantic_contract_sidecar() {
         "artifact": {
             "kind": "llvm-ir",
             "file_name": artifact_file_name,
-            "sha256": format!("{:x}", Sha256::digest(&llvm_bytes)),
+            "sha256": hex::encode(Sha256::digest(&llvm_bytes)),
         },
         "artifact_binding": "sha256_of_emitted_file_not_correspondence",
         "correspondence": "unchecked",
@@ -403,7 +403,7 @@ fn llvm_build_writes_hash_bound_semantic_contract_sidecar() {
     assert_eq!(sidecar_bytes, develop_sidecar_bytes);
     assert_eq!(
         sidecar["artifact"]["sha256"],
-        format!("{:x}", Sha256::digest(&llvm_bytes))
+        hex::encode(Sha256::digest(&llvm_bytes))
     );
     assert_eq!(
         sidecar["contracts"],
@@ -855,7 +855,7 @@ fn recheck_refutes_a_freshly_extracted_but_false_module_obligation() {
         "artifact": {
             "kind": "llvm-ir",
             "file_name": "some-other-name.ll",
-            "sha256": format!("{:x}", Sha256::digest(&artifact_bytes)),
+            "sha256": hex::encode(Sha256::digest(&artifact_bytes)),
         },
         "artifact_binding": "sha256_of_emitted_file_not_correspondence",
         "correspondence": "unchecked",
@@ -1068,11 +1068,11 @@ fn accept_sidecar_emits_exact_unsigned_json_and_text_descriptors() {
     );
     assert_eq!(
         descriptor["sidecar_fingerprint"],
-        format!("{:x}", Sha256::digest(&sidecar_bytes))
+        hex::encode(Sha256::digest(&sidecar_bytes))
     );
     assert_eq!(
         descriptor["artifact_sha256"],
-        format!("{:x}", Sha256::digest(&artifact_bytes))
+        hex::encode(Sha256::digest(&artifact_bytes))
     );
     assert_eq!(
         descriptor["atoms"],
@@ -1258,7 +1258,7 @@ fn accept_sidecar_refutes_a_freshly_extracted_false_postcondition() {
         "artifact": {
             "kind": "llvm-ir",
             "file_name": "unrelated-artifact.ll",
-            "sha256": format!("{:x}", Sha256::digest(&artifact_bytes)),
+            "sha256": hex::encode(Sha256::digest(&artifact_bytes)),
         },
         "artifact_binding": "sha256_of_emitted_file_not_correspondence",
         "correspondence": "unchecked",

@@ -41,6 +41,8 @@ fn candidate(
             ..LeanResultMetadata::default()
         }),
         lean_result_metadata: None,
+        obligation_kind: "postcondition".to_string(),
+        escalation_evidence: BTreeMap::new(),
     }
 }
 
@@ -80,6 +82,7 @@ fn lean_verified_atom(
             ..LeanResultMetadata::default()
         }),
         lean_result_metadata: None,
+        escalation_evidence: BTreeMap::new(),
         lean_dual_check: None,
         counterexample_validation: None,
         reconstruction_loss: None,

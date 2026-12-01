@@ -160,6 +160,11 @@ pub struct AtomCertificate {
     /// Structured Lean-side result metadata populated by mumei-lean.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lean_result_metadata: Option<LeanResultMetadata>,
+    /// Generic per-backend escalation evidence, keyed by backend id.
+    /// Dual-written alongside `lean_result_metadata`; see the matching
+    /// field on `EscalationCandidate`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub escalation_evidence: BTreeMap<String, serde_json::Value>,
     /// Independent Lean re-proof of an obligation Z3 already discharged.
     /// Recorded beside `z3_check_result`; never changes proof status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,6 +461,20 @@ pub struct EscalationCandidate {
     pub lean_metadata: Option<LeanResultMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lean_result_metadata: Option<LeanResultMetadata>,
+    /// What kind of proof obligation this candidate represents. Today every
+    /// escalation candidate is a postcondition obligation; the discriminator
+    /// exists so future obligation kinds (frame conditions, invariant
+    /// preservation, ...) can share the bundle format without a breaking
+    /// schema change.
+    #[serde(default = "default_obligation_kind")]
+    pub obligation_kind: String,
+    /// Generic per-backend escalation evidence, keyed by backend id
+    /// (`mumei_core::escalation::EscalationBackend::id`). Dual-written
+    /// alongside the legacy backend-named metadata fields so existing
+    /// certificates stay valid; new backends record their evidence here
+    /// without schema changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub escalation_evidence: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -470,9 +489,27 @@ pub struct EscalationBundleSummary {
     pub by_encoding: BTreeMap<String, usize>,
 }
 
+/// Schema version written for new escalation bundles. Version 1 is every
+/// bundle emitted before the field existed; version 2 adds
+/// `bundle_schema_version` itself plus the per-candidate `obligation_kind`
+/// discriminator. Kept separate from the legacy free-form `version` string
+/// so existing consumers reading `"1.0"` are undisturbed.
+pub const ESCALATION_BUNDLE_SCHEMA_VERSION: u32 = 2;
+
+fn default_bundle_schema_version() -> u32 {
+    // Bundles written before the field existed are schema version 1.
+    1
+}
+
+fn default_obligation_kind() -> String {
+    "postcondition".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EscalationBundle {
     pub version: String,
+    #[serde(default = "default_bundle_schema_version")]
+    pub bundle_schema_version: u32,
     pub timestamp: String,
     pub file: String,
     #[serde(default)]

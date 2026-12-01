@@ -1285,7 +1285,7 @@ fn emit_semantic_contract_sidecars(input: &str, source: &str, llvm_paths: &[Path
                 "artifact": {
                     "kind": "llvm-ir",
                     "file_name": file_name,
-                    "sha256": format!("{:x}", Sha256::digest(&llvm_bytes)),
+                    "sha256": hex::encode(Sha256::digest(&llvm_bytes)),
                 },
                 "artifact_binding": "sha256_of_emitted_file_not_correspondence",
                 "correspondence": "unchecked",
