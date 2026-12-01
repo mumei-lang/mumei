@@ -13,6 +13,7 @@
    "content_hash": "b2453fc8f7232e99ddb714b5d5d7a278fa01577cc0f57f33d8ebf8bfd1d0d32f",
    "dependencies": [],
    "effects": [],
+   "encoding": "int",
    "ensures": "x * x * x + y * y * y != z * z * z",
    "escalation_reason": "nonlinear_arithmetic",
    "logic_fragment_tag": "nonlinear_arithmetic",
@@ -86,6 +87,9 @@
  ],
  "mumei_version": "0.7.2",
  "summary": {
+  "by_encoding": {
+   "int": 1
+  },
   "by_logic_fragment": {
    "nonlinear_arithmetic": 1
   },

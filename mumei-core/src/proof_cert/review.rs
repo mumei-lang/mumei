@@ -25,6 +25,7 @@ pub fn generate_escalation_bundle(cert: &ProofCertificate) -> EscalationBundle {
                 ensures: atom.ensures.clone(),
                 body_expr: atom.body_expr.clone(),
                 body_summary: atom.body_summary.clone(),
+                encoding: atom.encoding,
                 escalation_reason,
                 logic_fragment_tag: atom.logic_fragment_tag,
                 logic_fragment_tags: atom.logic_fragment_tags.clone(),
@@ -56,6 +57,10 @@ pub fn generate_escalation_bundle(cert: &ProofCertificate) -> EscalationBundle {
         for tag in &candidate.logic_fragment_tags {
             *summary.by_logic_fragment.entry(tag.clone()).or_insert(0) += 1;
         }
+        *summary
+            .by_encoding
+            .entry(candidate.encoding.as_str().to_string())
+            .or_insert(0) += 1;
     }
 
     EscalationBundle {

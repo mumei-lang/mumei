@@ -127,6 +127,9 @@ pub struct AtomCertificate {
     /// Deterministic Z3 outcome class used by Lean escalation routing.
     #[serde(default)]
     pub z3_result_class: String,
+    /// SMT encoding this obligation was verified under; see [`ProofEncoding`].
+    #[serde(default)]
+    pub encoding: ProofEncoding,
     /// Reason this atom should be escalated to Lean, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation_reason: Option<EscalationReason>,
@@ -389,6 +392,31 @@ pub struct TacticSearchMetadata {
     pub supersedes_manual_lemma_reason: Option<String>,
 }
 
+/// SMT encoding of a proof obligation. The default unbounded-integer
+/// encoding (`int`) cannot express bitwise contracts; atoms using bitwise
+/// operators or opting in with `semantics: bitvec;` are verified in the
+/// fixed-width `BV(64)` encoding (`bv64`). The encoding is part of the
+/// obligation's semantics: the Lean bridge must lower `bv64` obligations to
+/// `BitVec 64` theorems, and evidence produced under one encoding never
+/// applies to the other. Absent in serialized form means `int`, so the field
+/// is additive and backwards compatible.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofEncoding {
+    #[default]
+    Int,
+    Bv64,
+}
+
+impl ProofEncoding {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProofEncoding::Int => "int",
+            ProofEncoding::Bv64 => "bv64",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EscalationCandidate {
     pub name: String,
@@ -408,6 +436,8 @@ pub struct EscalationCandidate {
     pub body_expr: String,
     #[serde(default)]
     pub body_summary: String,
+    #[serde(default)]
+    pub encoding: ProofEncoding,
     pub escalation_reason: EscalationReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logic_fragment_tag: Option<LogicFragment>,
@@ -436,6 +466,8 @@ pub struct EscalationBundleSummary {
     pub by_logic_fragment: BTreeMap<String, usize>,
     #[serde(default)]
     pub by_z3_result_class: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub by_encoding: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
