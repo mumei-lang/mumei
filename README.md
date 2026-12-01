@@ -108,6 +108,8 @@ curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version 
 
 See [Releases](https://github.com/mumei-lang/mumei/releases) for older versions. No Rust toolchain is required; OS/arch is detected automatically.
 
+Prebuilt Linux binaries: the `x86_64-unknown-linux-gnu` artifact requires **glibc 2.36 or newer** (it imports symbols up to `GLIBC_2.39`), so Ubuntu 22.04 LTS and older glibc hosts cannot run it. On those hosts use the `x86_64-unknown-linux-musl` artifact (statically linked, no glibc requirement) or build from source. See [mumei#1614](https://github.com/mumei-lang/mumei/issues/1614) for the ongoing platform-support work.
+
 <details>
 <summary>Build from source</summary>
 
