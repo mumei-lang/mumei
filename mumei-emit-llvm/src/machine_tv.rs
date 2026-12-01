@@ -4315,11 +4315,19 @@ fn allocated_frame_memory_offset<'ctx>(
     Ok(offset)
 }
 
-/// Parse a `C(%rreg)` input-memory operand: non-negative aligned constant
+/// One parsed input-memory operand: non-negative aligned constant
 /// displacement off any 64-bit base register except `%rsp` (which the frame
-/// memory model owns). Indexed, scaled, negative-displacement and
-/// `%rsp`-based forms return `None` so they keep their existing rejections.
-fn parse_input_memory_operand(operand: &str) -> Option<(i64, usize)> {
+/// memory model owns), plus an optional scaled index register in the
+/// architectural `displacement(%base,%index,scale)` form. Negative
+/// displacements, `%rsp` bases, `%rsp` indexes, scales outside {1,2,4,8} and
+/// 32-bit registers return `None` so they keep their existing rejections.
+struct InputMemoryOperand {
+    displacement: i64,
+    base: usize,
+    index: Option<(usize, u64)>,
+}
+
+fn parse_input_memory_operand(operand: &str) -> Option<InputMemoryOperand> {
     let open = operand.find('(')?;
     let close = operand.rfind(')')?;
     if close + 1 != operand.len() {
@@ -4341,14 +4349,30 @@ fn parse_input_memory_operand(operand: &str) -> Option<(i64, usize)> {
         .split(',')
         .map(str::trim)
         .collect::<Vec<_>>();
-    let [base] = address_parts.as_slice() else {
-        return None;
+    let (base_text, index) = match address_parts.as_slice() {
+        [base] => (*base, None),
+        [base, index, scale] => {
+            let (index_register, width) = parse_register(index)?;
+            if width != 64 || index_register == 4 {
+                return None;
+            }
+            let scale = match scale.parse::<u64>().ok()? {
+                scale @ (1 | 2 | 4 | 8) => scale,
+                _ => return None,
+            };
+            (*base, Some((index_register, scale)))
+        }
+        _ => return None,
     };
-    let (register, width) = parse_register(base)?;
+    let (register, width) = parse_register(base_text)?;
     if width != 64 || register == 4 {
         return None;
     }
-    Some((displacement, register))
+    Some(InputMemoryOperand {
+        displacement,
+        base: register,
+        index,
+    })
 }
 
 /// Load through a pointer base register from read-only input memory: the
@@ -4365,35 +4389,70 @@ fn lift_input_memory_load<'ctx>(
     let [source, destination] = operands.as_slice() else {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     };
-    let (displacement, base) = parse_input_memory_operand(source)
+    let operand = parse_input_memory_operand(source)
         .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
     let (register, width) = parse_register(destination)
         .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
     if width != 64 || register == 4 {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     }
-    let address = state.registers[base].bvadd(&BV::from_i64(context, displacement, 64));
+    // Architectural effective-address computation: the wrapping sum of base,
+    // scaled index and displacement — the same wrapping arithmetic the
+    // hardware performs, composed with bit-vector addition and multiplication
+    // so no approximation is introduced.
+    let mut address = state.registers[operand.base].clone();
+    if let Some((index_register, scale)) = operand.index {
+        let scaled = state.registers[index_register].bvmul(&BV::from_u64(context, scale, 64));
+        address = address.bvadd(&scaled);
+    }
+    address = address.bvadd(&BV::from_i64(context, operand.displacement, 64));
     // A load whose base is exactly the array-parameter pointer register's
     // initial value reads the array store directly — element-indexed, the
     // same term the IR encoding selects — so machine and IR reads of one
     // logical cell are literally the same Z3 term and need no congruence
-    // constraints. Any other base falls back to the free input-memory
-    // array, which is disconnected from the array store: a divergence in
-    // the safe (`Different`) direction.
+    // constraints. The element index is the scaled-index composition: with
+    // scale 8 every element spans exactly one index step, so the element
+    // index is `index + displacement/8` — wrapping addition, matching the
+    // byte-address composition modulo the element size. Non-8 scales are not
+    // element-aligned for every index value and fall back to the free
+    // byte-indexed input memory, as does any other base register: both are
+    // disconnected from the array store, so a divergence can only degrade
+    // the comparison to `Different` — the safe direction.
+    let array_element_index = operand.index.and_then(|(index_register, scale)| {
+        if scale == 8 {
+            Some(state.registers[index_register].bvadd(&BV::from_i64(
+                context,
+                operand.displacement / 8,
+                64,
+            )))
+        } else {
+            None
+        }
+    });
     let value = if let (Some(array_base), Some(array_store)) =
         (state.array_base.as_ref(), state.array_store.as_ref())
     {
-        if state.registers[base].get_z3_ast() == array_base.get_z3_ast() {
-            array_store
-                .select(&BV::from_i64(context, displacement / 8, 64))
-                .as_bv()
-                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
-        } else {
-            state
+        let element_index = match &array_element_index {
+            Some(index) => Some(index.clone()),
+            None if operand.index.is_none() => {
+                Some(BV::from_i64(context, operand.displacement / 8, 64))
+            }
+            None => None,
+        };
+        match element_index {
+            Some(element_index)
+                if state.registers[operand.base].get_z3_ast() == array_base.get_z3_ast() =>
+            {
+                array_store
+                    .select(&element_index)
+                    .as_bv()
+                    .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+            }
+            _ => state
                 .input_memory
                 .select(&address)
                 .as_bv()
-                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?,
         }
     } else {
         state
