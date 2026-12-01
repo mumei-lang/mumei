@@ -107,7 +107,7 @@ p.add_argument("--out-dir")
 a = p.parse_args()
 payload = json.loads(Path(a.escalation_bundle).read_text())
 TV = "mumei-lean-translator-ir-v2"
-LH = "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9"
+LH = "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136"
 for cand in payload.get("candidates", []):
     cand["z3_check_result"] = "lean_verified"
     meta = {
@@ -201,7 +201,7 @@ fn apply_flow_current_evidence_flips_atom_to_lean_verified() {
     assert_eq!(meta["translator_version"], "mumei-lean-translator-ir-v2");
     assert_eq!(
         meta["bridge_lemma_hash"],
-        "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9"
+        "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136"
     );
     // W2 dual-write pin: the same evidence must also appear under the
     // generic per-backend key so consumers can iterate escalation evidence
