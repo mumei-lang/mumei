@@ -1,9 +1,12 @@
 # Verifier Plugin Contract
 
 Status: contract design (step 1 of the Wave 5 scoping in
-`docs/analysis/2026-11-30-verifier-plugin-scoping.md`). This document is
-normative for any future verifier plugin integration. Nothing here is
-implemented yet; chapters 2 and 5 are the binding core.
+`docs/analysis/2026-11-30-verifier-plugin-scoping.md`), now partly
+implemented. Step 2 (the escalation backend generalization) implemented
+the registry, the bundle schema versioning, and the evidence dual-write;
+chapter 9 documents the invocation contract as implemented. This document
+is normative for any future verifier plugin integration; chapters 2 and 5
+are the binding core.
 
 Conventions: "must" is a hard requirement — an integration violating it is
 not a verifier plugin under this contract. "Host" is the mumei verification
@@ -189,12 +192,61 @@ every clause has a working example:
 | trusted-base invariants (5) | T2/T3 trust rules already named in `VERIFICATION_NATIVE.md`; the kernel is the only trusted addition, the proof search is untrusted |
 | class O separation (2.3) | proof *search* (including any AI-assisted lemma search) is outside the evidence path entirely |
 
-Deviations the contract tightening implies for the Lean lane, to be
-resolved when step 2 is approved: explicit obligation-kind tagging and
-bundle version fields (currently implicit), and the malicious-plugin
-substitution test of invariant T4.
+Deviations the contract tightening implied for the Lean lane, resolved
+in step 2: obligation-kind tagging and bundle schema versioning are now
+explicit (`obligation_kind` per candidate, `bundle_schema_version` on the
+bundle; schema version 2), and the malicious-plugin substitution test of
+invariant T4 exists as the certificate-forgery substitution matrix
+(`tests/test_proof_cert_tamper.rs`).
 
-## 8. Non-goals
+## 8. Invocation contract (implemented in step 2)
+
+This chapter documents the implemented invocation contract every
+registered escalation backend satisfies. The normative shape is the
+`EscalationBackend` descriptor in `mumei-core/src/escalation.rs`; a
+backend is added by registering a descriptor, never by editing the
+generic driver.
+
+1. **Registration.** Backends are a compiled-in static registry
+   (`escalation_backends()`). There is no dynamic discovery: an
+   unregistered prover cannot be reached by the host at all. The
+   descriptor names: backend id, evidence class (chapter 2), discovery
+   env var and sibling-directory fallback, bridge script path relative
+   to the backend repository, interpreter, the freshness pins
+   (`translator_version`, `bridge_lemma_hash`), and the verdict marker
+   the backend's evidence may produce.
+2. **Discovery.** The host resolves the bridge in order: the backend's
+   env var (for Lean: `MUMEI_LEAN_PATH`), then a sibling checkout of the
+   host repository. A configured-but-missing script is a hard error;
+   absence of both paths means the backend is unavailable and its lane
+   is inert — never a verdict influence either way.
+3. **Invocation.** The host invokes the bridge as a subprocess:
+   `<interpreter> <bridge.py> --escalation-bundle <path> --lean-cert-out
+   <path> --out-dir <dir>`, with the backend repository as working
+   directory. Input is exactly the escalation bundle file (chapter 3) —
+   self-contained, prover-neutral, provenance-carrying. Output is
+   exactly one evidence file. No other channel exists (chapter 4).
+4. **Evidence admission.** Returned evidence is applied only when every
+   freshness gate passes: the candidate's `translator_version` and
+   `bridge_lemma_hash` must match the backend's current pins, the
+   evidence status must be the backend's verdict marker, and the
+   backend-specific audit hook (for Lean: the kernel-axiom audit) must
+   pass. Failed gates leave the verdict untouched — but the evidence is
+   still recorded under the generic per-backend key
+   (`escalation_evidence`) as provenance, dual-written with the legacy
+   backend-named fields. Recording is unconditional; application is
+   gated.
+5. **Evidence shape.** Per-backend evidence lives in
+   `escalation_evidence[<backend-id>]` on both atoms and candidates.
+   Consumers iterate evidence without knowing backend names; the legacy
+   fields remain authoritative for freshness in this step, so existing
+   certificates stay valid unchanged.
+6. **Failure modes.** Any subprocess failure — non-zero exit, missing or
+   unparseable evidence, timeout — reduces to "no evidence" (chapter
+   4.3). The run's verdicts are then exactly what the host chain alone
+   produces.
+
+## 9. Non-goals
 
 - No WASM or in-process plugin execution.
 - No answer-trusting plugins under any flag, even opt-in — an opt-in
