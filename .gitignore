@@ -10,8 +10,10 @@ __pycache__/
 .pytest_cache/
 
 # Rust ビルド成果物
+# Cargo.lock is committed deliberately: this is a verification toolchain
+# binary, and pinning exact dependency resolution per commit is part of
+# the evidence story (CI green must mean the same dependency graph ships).
 /target
-Cargo.lock
 
 # Mumei 生成物
 visualizer/report.json
