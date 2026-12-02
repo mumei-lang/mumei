@@ -473,7 +473,7 @@ jobs:
           echo "Z3_ROOT=$z3Root" >> $env:GITHUB_ENV
       - name: Build release binary (Linux non-musl)
         if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Verify release binary (Linux GNU)
         if: runner.os == 'Linux' && !contains(matrix.target, 'musl')
         shell: bash
@@ -498,7 +498,7 @@ jobs:
           fi
       - name: Build release binary (macOS)
         if: runner.os == 'macOS'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Verify release binary (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -523,7 +523,7 @@ jobs:
           fi
       - name: Build release binary (Windows)
         if: runner.os == 'Windows'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Verify release binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
