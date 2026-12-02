@@ -53,6 +53,16 @@ pub struct ProofCertificate {
     /// Fingerprint of the retry/budget policy used by the harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_policy_fingerprint: Option<String>,
+    /// Verifier policy version that produced this certificate
+    /// (`resolver::VERIFIER_POLICY_VERSION` at generation time). The policy
+    /// version is mixed into every proof hash, so a bumped version already
+    /// invalidates cache reuse — but without recording it here, a consumer
+    /// cannot tell which policy generation a certificate belongs to, and
+    /// "which published certificates predate the current verifier semantics"
+    /// is not mechanically answerable. `0` means the certificate predates
+    /// this field (legacy; treated as unknown, never as a match).
+    #[serde(default)]
+    pub verifier_policy_version: u32,
 }
 
 /// A single `forall`/`exists` quantifier constraint as serialized into an
