@@ -3387,6 +3387,7 @@ impl S {
             intent_fidelity: None,
             artifact_paths: None,
             budget_policy_fingerprint: None,
+            verifier_policy_version: 0,
         }
     }
 
