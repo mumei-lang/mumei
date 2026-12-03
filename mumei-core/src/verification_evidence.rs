@@ -41,6 +41,46 @@ pub struct Evidence {
         deserialize_with = "required_when_present"
     )]
     pub produced_at: Option<String>,
+    /// Producer-declared per-edge classification metadata. Additive and
+    /// optional: absent means `not_established` and changes nothing about the
+    /// verdict, the hashes, or any consumer that ignores it. Every value is a
+    /// claim in the consumer-pinned evidence-edge vocabulary (a dependency this
+    /// crate tracks, not owns); the metadata itself is `producer_declared`
+    /// input and can never establish or upgrade an edge. Unknown vocabulary is
+    /// passed through structurally — consumers fail closed on it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present_edge_classification"
+    )]
+    pub edge_classification: Option<EdgeClassification>,
+}
+
+/// Producer-declared classifications for edges already described by this
+/// descriptor. Only edges the descriptor itself represents may appear here;
+/// nothing may be inferred about semantic equivalence, business adequacy,
+/// vacuity, host fidelity or approval.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeClassification {
+    /// Taxonomy the producer emits against, as a dependency-to-track reference.
+    /// The consumer-pinned vocabulary in mumei-demo's evidence_edges module
+    /// remains the owner; this string names the dependency, not a competing
+    /// taxonomy.
+    pub taxonomy: String,
+    /// Edge binding the subject identity (source digest) to the verified input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_identity: Option<String>,
+    /// Edge binding the specification identity (postcondition digest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specification_identity: Option<String>,
+    /// The model-correspondence edge, which the descriptor itself already
+    /// classifies as assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correspondence: Option<String>,
+    /// The verification verdict edge: always the producer's own declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -310,6 +350,20 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i128 {
 /// An explicit `null` is not "absent": the standalone schema admits
 /// `produced_at` only as a string, so a null must fail shape here too
 /// instead of decoding to `None`.
+fn required_when_present_edge_classification<'de, D>(
+    deserializer: D,
+) -> Result<Option<EdgeClassification>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // An explicit null is malformed metadata, not absence: omit the field instead.
+    Option::<EdgeClassification>::deserialize(deserializer)?
+        .ok_or_else(|| {
+            serde::de::Error::custom("edge_classification must be an object or omitted, not null")
+        })
+        .map(Some)
+}
+
 fn required_when_present<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,

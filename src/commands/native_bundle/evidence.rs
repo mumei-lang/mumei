@@ -168,6 +168,11 @@ fn make_evidence(
         // The native consumer emits no declared timestamp yet — the
         // `--produced-at` opt-in currently covers `verify-source`.
         produced_at: None,
+        // Native-bundle evidence records span several distinct methods and
+        // correspondence shapes; per the design contract the bundle family is
+        // evaluated separately (sequence step 5), so these records emit no
+        // classification yet. Absence means not_established, never failure.
+        edge_classification: None,
     }
 }
 
