@@ -595,6 +595,7 @@ mod tests {
             settings: BuildSettings::default(),
             leaf_widths: BTreeMap::new(),
             files,
+            composition: None,
         }
     }
 
