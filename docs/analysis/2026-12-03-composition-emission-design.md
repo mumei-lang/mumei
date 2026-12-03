@@ -132,6 +132,17 @@ bundles.
 Until then the honest state is: decode validation and consumer semantics
 are pinned and waiting; emission would add labels, not evidence.
 
+## Correction: #1677 was premature
+
+#1676/#1677 implemented opt-in emission of the two zero-marginal-evidence
+edges before the go conditions above existed. That execution contradicted
+this design decision even though the implementation was explicit opt-in and
+documented its zero marginal value. The emission surface is therefore
+removed in #1678 while decode validation and consumer evaluation semantics
+are preserved. This correction does not rewrite the history of #1677 and
+does not decide multifile member-source byte retention; emission remains
+deferred until both go conditions are honestly satisfied.
+
 ## Non-goals restated
 
 No default hash/build-id change, no schema bump, no verdict/proof/
