@@ -90,6 +90,54 @@ interchangeable with constant-displacement forms, and non-8 scales are proved
 disconnected from array contents (they fall back to free input memory because
 they are not element-aligned for every index value — the safe direction).
 
+## Admitted SIB forms inventory
+
+The input-memory operand parser admits exactly these forms; anything else is
+fail-closed `unsupported_instruction`:
+
+- displacement: a non-negative integer with `displacement % 8 == 0`
+  (misaligned or negative displacements are rejected, not truncated);
+- base: a 64-bit register other than `%rsp`;
+- index (optional): a 64-bit register other than `%rsp` — the hardware SIB
+  encoding uses the `%rsp` index slot to mean *no index*, so admitting it
+  would misread the machine code;
+- scale: one of 1, 2, 4, 8 — the only encodable values;
+- array binding: scale 8 *and* a base term identical to the array-parameter
+  pointer term. Everything else — non-8 scales, other base registers —
+  reads the free byte-indexed input memory, disconnected from array
+  contents (the safe direction: divergence can only degrade the comparison
+  to `Different`, never to a wrong acceptance).
+
+## Negative controls
+
+The `sib_*` tests pin both directions of the boundary, so the positive
+proofs cannot be vacuous and the admission boundary cannot silently widen:
+
+- *misaligned displacement is fail-closed* — `movq 4(%rsi,%rcx,8)` and
+  sibling forms reject rather than truncate the element index. This is the
+  property the exactness of `index + displacement/8` relies on;
+- *negative displacement is fail-closed* — underflowing element indexes
+  are outside what the caller contract can bound;
+- *`%rsp` index and unencodable scales (3, 16) are fail-closed*;
+- *wrong-scale-interpretation is refuted* — the scale-8 read provably can
+  differ from the byte-scaled misreading `select(index*8)`, and the
+  displaced read can differ from the undivided-displacement misreading
+  `select(index + 16)`. If the division or scaling were wrong, the
+  positive equalities would not be theorems and these inequalities would
+  lose their models;
+- *byte-memory fallback is not confused with array contents* — scale
+  1/2/4 reads are independent of the array store, and two fallback reads
+  at distinct byte addresses are independent of each other;
+- *base confusion is impossible by construction* — the array pointer in
+  the *index* position does not bind the array (the base register carries
+  the pointer);
+- *the base binding is syntactic and pinned in both directions* — copying
+  the pointer term into another register binds (sound: term identity
+  implies value equality, pinned positively), while a merely value-equal
+  term computed through an add/sub roundtrip does not bind (pinned as the
+  conservative direction). Widening the binding beyond term identity would
+  need aliasing analysis the lifter does not have.
+
 Excluded honestly — probe-inventoried lifter profile boundaries: `movl`/
 `movb` memory forms, indexed or unaligned or overlapping accesses,
 positive displacements and memory-source ALU/cmp forms are all outside the
@@ -102,6 +150,23 @@ acceptance in machine-TV is in place for read-only element reads — constant
 and scaled-index addressing over the array pointer register, with the
 element-indexed store binding proved above. Element writes, byte-granular
 scales and multi-array modules remain outside the profile by design.
+
+**Array memory modeling go/no-go evidence** (mumei#1652): the admitted SIB
+forms are now pinned by independent semantics in both directions — positive
+composition proofs and negative controls against scale/displacement/base
+misreadings. What this establishes for the go/no-go decision: the lifter's
+admission boundary is exact (fail-closed at misalignment, negative
+displacement, unencodable forms) and the array binding is sound but
+syntactic. The remaining gaps a caller-memory modeling decision must still
+weigh: (a) the syntactic base binding means any value-equal recomputation
+of the pointer — common in real codegen — silently degrades to `Different`
+(safe but incomplete); (b) element *writes* to arrays are entirely outside
+the profile, so any function mutating its array input is unverifiable by
+machine-TV today; (c) Gap B of PY02-D05 (`sum` quantifier admission) still
+blocks the array bench fixtures upstream of the lifter entirely. None of
+these is a soundness hole; all are completeness ceilings. The evidence here
+supports proceeding with caller-memory modeling scoping, not with widening
+the admission boundary.
 
 **Resolved boundary divergence**: the lifter originally parsed immediate
 text as a full-width literal where the x86-64 encoding sign-extends imm32
