@@ -248,6 +248,7 @@ fn record(contract: &SemanticContract, options: Options) -> Result<Evidence, Sou
             correspondence: Some("assumed_correspondence".into()),
             verdict: Some("producer_declared".into()),
         }),
+        external_witnesses: None,
     };
     evidence
         .validate()

@@ -475,6 +475,7 @@ impl ObjectAcceptanceDescriptor {
                 correspondence: Some("translation_validation".into()),
                 verdict: Some("producer_declared".into()),
             }),
+            external_witnesses: None,
         };
         evidence.validate()?;
         Ok(evidence)
