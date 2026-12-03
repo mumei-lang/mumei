@@ -898,6 +898,113 @@ const COMPOSITION_INADMISSIBLE_CLASSES: [&str; 6] = [
     "unsupported",
 ];
 
+/// Edge-local consumer verdict for one composition edge. `Established`
+/// exists only for `content_identity` edges whose referenced part bytes
+/// were available and hash to the pinned digest — a digest binding the
+/// consumer re-checked itself. Everything else is `NotEstablished`:
+/// missing bytes, digest mismatch, unavailable artifact, unsupported
+/// part role, `producer_declared` claims (never upgraded, even when the
+/// digest happens to match), and unknown classes. Degradation is
+/// edge-local by construction: one edge's failure never invalidates
+/// unrelated evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompositionEdgeVerdict {
+    Established,
+    NotEstablished,
+}
+
+/// Consumer evaluation of one composition edge, echoing the claim and
+/// the verdict reached independently of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompositionEdgeEvaluation {
+    pub whole: String,
+    pub part: String,
+    pub declared_class: String,
+    pub verdict: CompositionEdgeVerdict,
+    pub detail: &'static str,
+}
+
+/// Consumer evaluation of a decoded composition block. This is not an
+/// acceptance gate: it upgrades no proof verdict, no semantic
+/// correspondence, no ABI or runtime semantics, and it never claims
+/// semantic equality. It answers exactly one question per edge — can the
+/// consumer independently re-check this digest binding right now?
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompositionEvaluation {
+    pub edges: Vec<CompositionEdgeEvaluation>,
+}
+
+impl CompositionEvaluation {
+    pub fn established_count(&self) -> usize {
+        self.edges
+            .iter()
+            .filter(|edge| edge.verdict == CompositionEdgeVerdict::Established)
+            .count()
+    }
+}
+
+/// Evaluates composition edges edge-locally against the part bytes the
+/// consumer can supply. `part_bytes` returns the bytes for a part name
+/// when they are available under the consumer's bounded artifact model,
+/// or `None` when they are missing, unavailable, oversized, or the role
+/// is unsupported — the distinction is the caller's trust decision and
+/// deliberately invisible here, because every one of those cases degrades
+/// to the same `not_established`.
+///
+/// The evaluation never trusts the declaration:
+///
+/// - `content_identity` is established only when bytes are available AND
+///   they hash to the pinned digest. A mismatch is not evidence of
+///   anything either way — the claim simply fails to establish.
+/// - `producer_declared` is never upgraded, even when the bytes happen
+///   to match: the producer did not declare a checkable binding, and the
+///   consumer does not reclassify upward.
+/// - unknown classes pass through as never-established, preserving
+///   fail-closed forward compatibility.
+pub fn evaluate_composition(
+    composition: &Composition,
+    part_bytes: impl Fn(&str) -> Option<&[u8]>,
+) -> CompositionEvaluation {
+    let edges = composition
+        .edges
+        .iter()
+        .map(|edge| {
+            let evaluation = match edge.edge_class.as_str() {
+                "content_identity" => match part_bytes(&edge.part) {
+                    Some(bytes) if sha256(bytes) == edge.digest => (
+                        CompositionEdgeVerdict::Established,
+                        "digest binding re-checked",
+                    ),
+                    Some(_) => (
+                        CompositionEdgeVerdict::NotEstablished,
+                        "part bytes do not hash to the pinned digest",
+                    ),
+                    None => (
+                        CompositionEdgeVerdict::NotEstablished,
+                        "part bytes unavailable",
+                    ),
+                },
+                "producer_declared" => (
+                    CompositionEdgeVerdict::NotEstablished,
+                    "assembly claim only; never upgraded to evidence",
+                ),
+                _ => (
+                    CompositionEdgeVerdict::NotEstablished,
+                    "unknown edge class; untrusted and never established",
+                ),
+            };
+            CompositionEdgeEvaluation {
+                whole: edge.whole.clone(),
+                part: edge.part.clone(),
+                declared_class: edge.edge_class.clone(),
+                verdict: evaluation.0,
+                detail: evaluation.1,
+            }
+        })
+        .collect();
+    CompositionEvaluation { edges }
+}
+
 fn validate_composition(composition: &Composition) -> Result<(), BundleError> {
     for edge in &composition.edges {
         if edge.whole.is_empty() || edge.part.is_empty() {
@@ -3184,6 +3291,151 @@ mod composition_tests {
     fn empty_edges_array_is_accepted_but_establishes_nothing() {
         let composition = decode_composition(json!({"edges": []})).unwrap();
         assert!(composition.edges.is_empty());
+    }
+
+    fn composition_with(edges: Vec<Value>) -> Composition {
+        decode_composition(json!({"edges": edges})).unwrap()
+    }
+
+    #[test]
+    fn content_identity_established_when_bytes_hash_to_digest() {
+        let part_bytes_value = b"object-bytes";
+        let mut e = edge("executable", "object", "content_identity");
+        e["digest"] = json!(sha256(part_bytes_value));
+        let composition = composition_with(vec![e]);
+        let evaluation = evaluate_composition(&composition, |part| {
+            (part == "object").then_some(part_bytes_value.as_slice())
+        });
+        assert_eq!(evaluation.established_count(), 1);
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::Established
+        );
+    }
+
+    #[test]
+    fn content_identity_digest_mismatch_is_not_established_not_invalidating() {
+        let mut e = edge("executable", "object", "content_identity");
+        e["digest"] = json!(sha256(b"original"));
+        let composition = composition_with(vec![e]);
+        let evaluation = evaluate_composition(&composition, |_| Some(b"tampered"));
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(
+            evaluation.edges[0].detail,
+            "part bytes do not hash to the pinned digest"
+        );
+    }
+
+    #[test]
+    fn content_identity_missing_bytes_is_not_established() {
+        let composition = composition_with(vec![edge("executable", "object", "content_identity")]);
+        let evaluation = evaluate_composition(&composition, |_| None);
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(evaluation.edges[0].detail, "part bytes unavailable");
+    }
+
+    #[test]
+    fn producer_declared_is_never_upgraded_even_when_digest_matches() {
+        // Even with genuinely available, correctly-hashing bytes, a
+        // producer_declared edge stays a claim: the producer did not declare
+        // a checkable binding and the consumer does not reclassify upward.
+        let part_bytes_value = b"assembly-part";
+        let mut e = edge("bundle", "executable", "producer_declared");
+        e["digest"] = json!(sha256(part_bytes_value));
+        let composition = composition_with(vec![e]);
+        let evaluation = evaluate_composition(&composition, |_| Some(part_bytes_value));
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(
+            evaluation.edges[0].detail,
+            "assembly claim only; never upgraded to evidence"
+        );
+    }
+
+    #[test]
+    fn unknown_class_passes_through_never_established() {
+        let composition = composition_with(vec![edge("a", "b", "future-composition-class")]);
+        let evaluation = evaluate_composition(&composition, |_| Some(b"bytes"));
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(
+            evaluation.edges[0].detail,
+            "unknown edge class; untrusted and never established"
+        );
+        assert_eq!(
+            evaluation.edges[0].declared_class,
+            "future-composition-class"
+        );
+    }
+
+    #[test]
+    fn degradation_is_edge_local_and_does_not_invalidate_unrelated_edges() {
+        // One failing edge must not affect a sibling edge's independent
+        // establishment — this is the core isolation property.
+        let good_bytes = b"good-part";
+        let mut good = edge("executable", "good", "content_identity");
+        good["digest"] = json!(sha256(good_bytes));
+        let mut bad = edge("executable", "bad", "content_identity");
+        bad["digest"] = json!(sha256(b"other-bytes"));
+        let claim = edge("bundle", "executable", "producer_declared");
+        let composition = composition_with(vec![bad, good.clone(), claim]);
+        let evaluation = evaluate_composition(&composition, |part| {
+            if part == "good" {
+                Some(good_bytes.as_slice())
+            } else {
+                Some(b"bad")
+            }
+        });
+        assert_eq!(evaluation.edges.len(), 3);
+        assert_eq!(
+            evaluation.edges[0].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(
+            evaluation.edges[1].verdict,
+            CompositionEdgeVerdict::Established
+        );
+        assert_eq!(
+            evaluation.edges[2].verdict,
+            CompositionEdgeVerdict::NotEstablished
+        );
+        assert_eq!(evaluation.established_count(), 1);
+    }
+
+    #[test]
+    fn evaluation_carries_no_overclaim_vocabulary() {
+        // The evaluation shape has no verdict/proof/correspondence semantics:
+        // pin the exact detail vocabulary so a future edit cannot silently
+        // start claiming more than a digest re-check.
+        let part_bytes_value = b"x";
+        let mut e = edge("executable", "object", "content_identity");
+        e["digest"] = json!(sha256(part_bytes_value));
+        let composition = composition_with(vec![e]);
+        let evaluation = evaluate_composition(&composition, |_| Some(part_bytes_value));
+        for edge in &evaluation.edges {
+            assert!(!edge.detail.contains("verified"));
+            assert!(!edge.detail.contains("proof"));
+            assert!(!edge.detail.contains("semantic"));
+            assert!(!edge.detail.contains("correspondence"));
+        }
+    }
+
+    #[test]
+    fn evaluation_of_empty_composition_establishes_nothing() {
+        let composition = composition_with(vec![]);
+        let evaluation = evaluate_composition(&composition, |_| unreachable!());
+        assert!(evaluation.edges.is_empty());
+        assert_eq!(evaluation.established_count(), 0);
     }
 
     #[test]
