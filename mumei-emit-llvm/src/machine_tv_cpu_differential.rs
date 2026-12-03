@@ -2649,6 +2649,315 @@ fn array_parameter_sib_load_coherence_matches_independent_reference_semantics() 
     );
 }
 
+/// Run one array-fixture sequence expecting the lifter to reject it
+/// fail-closed. Rejection pinning is the negative-control counterpart of
+/// the positive semantics proofs: an admitted-form boundary that silently
+/// widened would turn these into lifts, so the test fails loudly instead.
+fn assert_array_sequence_outside_profile(assembly: &[&str], context: &Context, what: &str) {
+    let model = array_fixture_model(context);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let result = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    );
+    assert!(
+        matches!(result, Err(FunctionOutcome::OutsideProfile(_))),
+        "{what}: expected fail-closed outside-profile rejection, got {}",
+        match &result {
+            Err(outcome) => format!("unexpected outcome {outcome:?}"),
+            Ok(_) => "a successful lift".to_string(),
+        }
+    );
+}
+
+/// Misaligned displacements cannot denote whole elements in a qword-array
+/// model, so the lifter rejects them rather than truncate the index. This
+/// is the central fail-closed property the scale-8 binding relies on: the
+/// element-index composition `index + displacement/8` is exact precisely
+/// because no misaligned displacement ever reaches it.
+#[test]
+fn sib_misaligned_displacement_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq 4(%rsi,%rcx,8), %rax",
+        "movq 12(%rsi,%rcx,8), %rax",
+        "movq 1(%rsi,%rcx,8), %rax",
+        "movq 4(%rsi), %rax",
+        "movq 7(%rsi), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "misaligned displacement",
+        );
+    }
+}
+
+/// Negative displacements index before the array base. They are outside
+/// what the caller contract can bound, so the lifter rejects them rather
+/// than model an underflowing element index.
+#[test]
+fn sib_negative_displacement_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq -8(%rsi,%rcx,8), %rax",
+        "movq -64(%rsi,%rcx,8), %rax",
+        "movq -8(%rsi), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "negative displacement",
+        );
+    }
+}
+
+/// The stack pointer is not a valid index register in the admitted forms
+/// (its encoding means no-index in the hardware SIB byte, so admitting it
+/// would misread the machine code), and scales other than 1/2/4/8 have no
+/// encoding at all. Both stay fail-closed.
+#[test]
+fn sib_rsp_index_and_unencodable_scale_are_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq (%rsi,%rsp,8), %rax",
+        "movq 8(%rsi,%rsp,8), %rax",
+        "movq (%rsi,%rcx,3), %rax",
+        "movq (%rsi,%rcx,16), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "unencodable index register or scale",
+        );
+    }
+}
+
+/// Wrong-scale-interpretation control: the scale-8 read must NOT coincide
+/// with the array cell at the byte-scaled index `index*8` — the
+/// misreading a lifter would produce if it forgot that the byte address
+/// divides back down to an element index. Satisfiability of the
+/// inequality proves the two terms are genuinely different, so the
+/// positive proofs are not vacuously equating everything.
+#[test]
+fn sib_byte_index_misread_as_element_index_is_refuted() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let byte_scaled = index.bvmul(&BV::from_i64(&context, 8, 64));
+    let wrong_cell = store
+        .select(&byte_scaled)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&wrong_cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "the scale-8 read must be able to differ from the byte-scaled misreading"
+    );
+}
+
+/// Companion control for the displacement division: at displacement 16
+/// the element index is `index + 2`, not `index + 16` — the misreading a
+/// lifter would produce if it added the byte displacement straight onto
+/// the element index without dividing by the element size.
+#[test]
+fn sib_undivided_displacement_misread_is_refuted() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 16(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let wrong_index = index.bvadd(&BV::from_i64(&context, 16, 64));
+    let wrong_cell = store
+        .select(&wrong_index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&wrong_cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "the displaced read must be able to differ from the undivided-displacement misreading"
+    );
+}
+
+/// Scales 1 and 2 join scale 4 in the fallback: none of them is
+/// element-aligned for every index value, so reads through them must be
+/// independent of array contents.
+#[test]
+fn sib_scale1_and_scale2_read_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    for scale in [1u64, 2] {
+        let assembly = format!("movq (%rsi,%rcx,{scale}), %rax");
+        let (state, store, initial) =
+            lift_symbolic_array_sequence([assembly.as_str()].as_slice(), &context);
+        let index = &initial[1]; // rcx
+        let cell = store
+            .select(index)
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        let solver = Solver::new(&context);
+        solver.assert(&state.registers[0]._eq(&cell).not());
+        assert_eq!(
+            solver.check(),
+            z3::SatResult::Sat,
+            "scale-{scale} indexed loads must be independent of array contents"
+        );
+    }
+}
+
+/// Byte-memory fallback confusion control: two fallback reads at
+/// different byte addresses must not be aliased to each other. If the
+/// fallback memory collapsed distinct addresses (or aliased the array
+/// store), a wrong-value acceptance could pass unnoticed.
+#[test]
+fn sib_fallback_reads_at_distinct_addresses_are_independent() {
+    let context = Context::new(&Config::new());
+    let (state, _, _) = lift_symbolic_array_sequence(
+        ["movq (%rsi,%rcx,4), %rax", "movq 8(%rsi,%rcx,4), %rdx"].as_slice(),
+        &context,
+    );
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&state.registers[2]).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "fallback reads at distinct byte addresses must be able to differ"
+    );
+}
+
+/// Base-confusion control: the array pointer register appearing in the
+/// *index* position does not bind the read to the array — the base
+/// register is what carries the pointer. `%rcx` is not the array base, so
+/// this read must be independent of array contents even though `%rsi`
+/// sits in the index slot.
+#[test]
+fn sib_array_pointer_in_index_position_does_not_bind_the_array() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rcx,%rsi,8), %rax"].as_slice(), &context);
+    let index = &initial[6]; // rsi, in the index position here
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "a non-pointer base must not bind the array even with the pointer in the index slot"
+    );
+}
+
+/// The base binding is by value identity of the pointer term: copying the
+/// pointer into another register copies the same bit-vector term, so a
+/// read through the copy binds the array exactly as a read through the
+/// original register does. That is sound — term identity implies value
+/// equality in every model — and this test pins it positively: a copied
+/// pointer reads the same element. (A merely value-equal but differently
+/// constructed term does not bind; the binding is deliberately
+/// syntactic, and widening it would need aliasing analysis.)
+#[test]
+fn sib_pointer_copy_base_reads_the_same_array_element() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["movq %rsi, %rbx", "movq (%rbx,%rcx,8), %rax"].as_slice(),
+        &context,
+    );
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "a copied pointer must read the same array element as the original register",
+    );
+    // Companion control: reads through the copy and the original agree.
+    let (state2, _, _) = lift_symbolic_array_sequence(
+        [
+            "movq %rsi, %rbx",
+            "movq (%rbx,%rcx,8), %rax",
+            "movq (%rsi,%rcx,8), %rdx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    assert_proved_equal(
+        &context,
+        &state2.registers[0],
+        &state2.registers[2],
+        "copied-pointer and original-pointer reads of one index must agree",
+    );
+}
+
+/// Base-binding precision control: a register that is merely value-equal
+/// to the array pointer — computed by an add/sub roundtrip rather than
+/// copied — must NOT bind the array. The binding is syntactic on the
+/// pointer term, which is sound (term identity implies value equality)
+/// but deliberately incomplete; pinning the incompleteness matters
+/// because silently widening the binding without aliasing analysis would
+/// be unsound.
+#[test]
+fn sib_value_equal_non_identical_base_does_not_bind_the_array() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        [
+            "movq %rsi, %rbx",
+            "addq $8, %rbx",
+            "subq $8, %rbx",
+            "movq (%rbx,%rcx,8), %rax",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "a value-equal but non-identical base term must not bind the array"
+    );
+}
+
+/// Positive coverage extension: a larger displacement composes end to
+/// end, quantified over the symbolic index — displacement 64 is element
+/// offset 8.
+#[test]
+fn sib_large_displacement_composition_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 64(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let element = index.bvadd(&BV::from_i64(&context, 8, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "byte displacement 64 at scale 8 must read element index + 8",
+    );
+}
+
 /// Shift-form pilots: the independent reference is the architectural count
 /// masking rule — the x86-64 shift count is masked to 6 bits (64-bit forms)
 /// or 5 bits (32-bit forms) before the shift — written without any lifter
