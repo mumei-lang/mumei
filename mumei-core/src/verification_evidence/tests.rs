@@ -802,3 +802,227 @@ fn edge_classification_emission_uses_only_pinned_vocabulary() {
         );
     }
 }
+
+fn with_external_witnesses(base: &Value, witnesses: Value) -> Value {
+    let mut value = base.clone();
+    value["external_witnesses"] = witnesses;
+    value
+}
+
+fn honest_witness() -> Value {
+    json!({
+        "witness_type": "example.transparency-log-inclusion/v1",
+        "statement_digest": "a".repeat(64),
+        "provenance": "example-log-operator",
+        "produced_at": "2026-01-02T03:04:05Z"
+    })
+}
+
+#[test]
+fn external_witnesses_valid_roundtrips() {
+    let base = base();
+    let value = with_external_witnesses(&base, json!([honest_witness()]));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let witnesses = evidence
+        .external_witnesses
+        .clone()
+        .expect("witnesses present");
+    assert_eq!(witnesses.len(), 1);
+    assert_eq!(
+        witnesses[0].witness_type,
+        "example.transparency-log-inclusion/v1"
+    );
+    assert_eq!(witnesses[0].statement_digest, "a".repeat(64));
+    assert_eq!(
+        witnesses[0].provenance.as_deref(),
+        Some("example-log-operator")
+    );
+    let roundtrip = serde_json::to_value(&evidence).unwrap();
+    assert_eq!(
+        roundtrip["external_witnesses"][0]["statement_digest"],
+        json!("a".repeat(64))
+    );
+}
+
+#[test]
+fn external_witnesses_minimal_entry_roundtrips() {
+    // Only type and digest are required; provenance and produced_at are
+    // additive optional per entry.
+    let base = base();
+    let minimal = json!({
+        "witness_type": "example.timestamp-token/v1",
+        "statement_digest": "b".repeat(64)
+    });
+    let value = with_external_witnesses(&base, json!([minimal]));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let witnesses = evidence
+        .external_witnesses
+        .clone()
+        .expect("witnesses present");
+    assert_eq!(witnesses[0].provenance, None);
+    assert_eq!(witnesses[0].produced_at, None);
+}
+
+#[test]
+fn external_witnesses_absence_is_accepted_and_byte_identical() {
+    let base = base();
+    let evidence = decode(&serde_json::to_vec(&base).unwrap()).unwrap();
+    assert_eq!(evidence.external_witnesses, None);
+    assert!(serde_json::to_value(&evidence)
+        .unwrap()
+        .get("external_witnesses")
+        .is_none());
+}
+
+#[test]
+fn external_witnesses_empty_array_is_accepted() {
+    // An empty array is explicit metadata, distinct from absence: it carries no
+    // witness and establishes nothing, but it is not malformed.
+    let base = base();
+    let value = with_external_witnesses(&base, json!([]));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert_eq!(evidence.external_witnesses, Some(vec![]));
+}
+
+#[test]
+fn external_witnesses_explicit_null_is_malformed_not_absent() {
+    let base = base();
+    check_rejected(&with_external_witnesses(&base, Value::Null));
+}
+
+#[test]
+fn external_witnesses_wrong_type_is_rejected() {
+    for bad in [json!("witness"), json!(0), json!(true), json!({})] {
+        let base = base();
+        check_rejected(&with_external_witnesses(&base, bad));
+    }
+}
+
+#[test]
+fn external_witnesses_malformed_entries_fail_closed() {
+    let base = base();
+    // missing type
+    let mut missing_type = honest_witness();
+    missing_type.as_object_mut().unwrap().remove("witness_type");
+    check_rejected(&with_external_witnesses(&base, json!([missing_type])));
+    // missing digest
+    let mut missing_digest = honest_witness();
+    missing_digest
+        .as_object_mut()
+        .unwrap()
+        .remove("statement_digest");
+    check_rejected(&with_external_witnesses(&base, json!([missing_digest])));
+    // empty type
+    let mut empty_type = honest_witness();
+    empty_type["witness_type"] = json!("");
+    check_rejected(&with_external_witnesses(&base, json!([empty_type])));
+}
+
+#[test]
+fn external_witnesses_digest_shape_is_validated() {
+    let base = base();
+    for bad_digest in [
+        json!("a".repeat(63)), // too short
+        json!("a".repeat(65)), // too long
+        json!("A".repeat(64)), // uppercase
+        json!("g".repeat(64)), // non-hex
+        json!("not-a-digest".to_owned()),
+    ] {
+        let mut witness = honest_witness();
+        witness["statement_digest"] = bad_digest;
+        check_rejected(&with_external_witnesses(&base, json!([witness])));
+    }
+}
+
+#[test]
+fn external_witnesses_overclaim_fields_fail_closed() {
+    // There is no verdict or correspondence field anywhere in the witness
+    // shape; any attempt to smuggle verdict-adjacent metadata in is unknown
+    // fields and fails closed at decode.
+    let base = base();
+    for overclaim_key in [
+        "verdict",
+        "verdict_upgrade",
+        "correspondence",
+        "semantic_equality",
+        "proof_status",
+        "establishes",
+    ] {
+        let mut witness = honest_witness();
+        witness[overclaim_key] = json!("semantic_equality");
+        check_rejected(&with_external_witnesses(&base, json!([witness])));
+    }
+}
+
+#[test]
+fn external_witnesses_unknown_type_passes_through_structurally() {
+    // Unknown witness types are structurally preserved — never trusted, never
+    // silently dropped. Consumers fail closed on types they do not pin; the
+    // decoder's job is only to keep the claim visible and well-formed.
+    let base = base();
+    let mut witness = honest_witness();
+    witness["witness_type"] = json!("unknown.future-witness-scheme/v99");
+    let value = with_external_witnesses(&base, json!([witness]));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert_eq!(
+        evidence
+            .external_witnesses
+            .clone()
+            .expect("witnesses present")[0]
+            .witness_type,
+        "unknown.future-witness-scheme/v99"
+    );
+}
+
+#[test]
+fn external_witnesses_do_not_alter_verdict_or_identity_fields() {
+    // Witness metadata is inert with respect to everything evidentiary:
+    // stripping it must leave a byte-identical evidence value.
+    let base = base();
+    let value = with_external_witnesses(&base, json!([honest_witness()]));
+    let with_witnesses = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let without_witnesses = decode(&serde_json::to_vec(&base).unwrap()).unwrap();
+    let strip = |evidence: &crate::verification_evidence::Evidence| {
+        let mut value = serde_json::to_value(evidence).unwrap();
+        value.as_object_mut().unwrap().remove("external_witnesses");
+        value
+    };
+    assert_eq!(strip(&with_witnesses), strip(&without_witnesses));
+    assert_eq!(with_witnesses.result, without_witnesses.result);
+    assert_eq!(with_witnesses.method, without_witnesses.method);
+    assert_eq!(with_witnesses.subject.id, without_witnesses.subject.id);
+    assert_eq!(
+        with_witnesses.schema_version,
+        without_witnesses.schema_version
+    );
+}
+
+#[test]
+fn external_witnesses_multiple_entries_roundtrip_in_order() {
+    let base = base();
+    let mut second = honest_witness();
+    second["witness_type"] = json!("example.independent-reproduction/v1");
+    second["statement_digest"] = json!("c".repeat(64));
+    let value = with_external_witnesses(&base, json!([honest_witness(), second]));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let witnesses = evidence
+        .external_witnesses
+        .clone()
+        .expect("witnesses present");
+    assert_eq!(witnesses.len(), 2);
+    assert_eq!(
+        witnesses[1].witness_type,
+        "example.independent-reproduction/v1"
+    );
+}
+
+#[test]
+fn external_witnesses_one_malformed_entry_rejects_the_whole_array() {
+    // Fail closed is per-record, not per-entry: one malformed witness must not
+    // let the surviving entries pass as if nothing happened.
+    let base = base();
+    let mut bad = honest_witness();
+    bad["statement_digest"] = json!("zz");
+    let value = with_external_witnesses(&base, json!([honest_witness(), bad]));
+    check_rejected(&value);
+}

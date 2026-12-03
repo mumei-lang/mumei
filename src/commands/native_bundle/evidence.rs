@@ -173,6 +173,7 @@ fn make_evidence(
         // evaluated separately (sequence step 5), so these records emit no
         // classification yet. Absence means not_established, never failure.
         edge_classification: None,
+        external_witnesses: None,
     }
 }
 
