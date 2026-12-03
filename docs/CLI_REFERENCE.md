@@ -37,7 +37,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle recheck-object-acceptance` | 14 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
 | `mumei native-bundle recheck-llvm` | 2 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
 | `mumei native-bundle recheck-source` | 1 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
-| `mumei native-bundle build` | 1 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
+| `mumei native-bundle build` | 2 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
 | `mumei native-bundle observe-toolchain` | 1 | Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation |
 | `mumei native-bundle check` | 1 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
 | `mumei native-bundle recheck-artifact` | 1 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
@@ -780,6 +780,7 @@ Usage: mumei native-bundle build [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `-o, --output <OUTPUT>` | native-bundle | — | New bundle directory; must not exist (project config and proof cache are not loaded) |
+| `--emit-composition` | false | — | Opt-in composition edge emission. This is a build-identity event: the record bytes are the build id, so enabling emission changes build ids for identical sources by design — pin build ids only together with the emission mode that produced them |
 
 ## `mumei native-bundle observe-toolchain`
 

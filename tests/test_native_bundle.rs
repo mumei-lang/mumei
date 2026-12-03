@@ -10734,3 +10734,188 @@ fn recheck_object_acceptance_json_inconclusive_is_machine_readable_not_establish
         }
     }
 }
+
+// ---- #1676 opt-in composition emission: build-identity event ----
+
+fn build_with_composition(source: &Path, bundle: &Path, emit_composition: bool) -> Output {
+    let mut args = vec![
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ];
+    if emit_composition {
+        args.push("--emit-composition");
+    }
+    cli(&args)
+}
+
+fn record_json(bundle: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap()
+}
+
+#[test]
+fn opt_out_build_has_no_composition_and_bytes_are_stable() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    fs::write(&source, GOOD).unwrap();
+    // two default builds: byte-identical records, identical build ids
+    let bundle_a = root.path().join("bundle-a");
+    let bundle_b = root.path().join("bundle-b");
+    assert_success(&build_with_composition(&source, &bundle_a, false));
+    assert_success(&build_with_composition(&source, &bundle_b, false));
+    let bytes_a = fs::read(bundle_a.join(RECORD_FILE)).unwrap();
+    let bytes_b = fs::read(bundle_b.join(RECORD_FILE)).unwrap();
+    assert_eq!(bytes_a, bytes_b, "default emission must stay byte-stable");
+    let record = record_json(&bundle_a);
+    assert!(
+        record.get("composition").is_none(),
+        "absence means composition evidence is not_established — the default never emits"
+    );
+}
+
+#[test]
+fn opt_in_emission_is_deterministic_and_changes_build_id_by_design() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    fs::write(&source, GOOD).unwrap();
+    let default_bundle = root.path().join("bundle-default");
+    let optin_a = root.path().join("bundle-optin-a");
+    let optin_b = root.path().join("bundle-optin-b");
+    assert_success(&build_with_composition(&source, &default_bundle, false));
+    assert_success(&build_with_composition(&source, &optin_a, true));
+    assert_success(&build_with_composition(&source, &optin_b, true));
+
+    let id_default = native_bundle::sha256(&fs::read(default_bundle.join(RECORD_FILE)).unwrap());
+    let id_optin_a = native_bundle::sha256(&fs::read(optin_a.join(RECORD_FILE)).unwrap());
+    let id_optin_b = native_bundle::sha256(&fs::read(optin_b.join(RECORD_FILE)).unwrap());
+    // deterministic: same input + same mode → same build id
+    assert_eq!(
+        id_optin_a, id_optin_b,
+        "opt-in emission must be deterministic"
+    );
+    // build-identity migration event: opting in changes the build id FOR
+    // IDENTICAL SOURCES by design — a pinned build id is valid only together
+    // with the emission mode that produced it
+    assert_ne!(
+        id_default, id_optin_a,
+        "emission is a build-identity event, not additive metadata"
+    );
+
+    let record = record_json(&optin_a);
+    let composition = record["composition"]
+        .as_object()
+        .expect("opt-in emits composition");
+    let edges = composition["edges"].as_array().unwrap();
+    let pairs: Vec<(&str, &str)> = edges
+        .iter()
+        .map(|edge| {
+            (
+                edge["whole"].as_str().unwrap(),
+                edge["part"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(pairs, [("object", "llvm_ir"), ("executable", "object")]);
+    for edge in edges {
+        assert_eq!(edge["edge_class"], "content_identity");
+        assert_eq!(edge["digest"].as_str().unwrap().len(), 64);
+    }
+}
+
+#[test]
+fn opt_in_edges_pin_the_retained_part_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    fs::write(&source, GOOD).unwrap();
+    let bundle = root.path().join("bundle");
+    assert_success(&build_with_composition(&source, &bundle, true));
+    let record = record_json(&bundle);
+    let edges = record["composition"]["edges"].as_array().unwrap();
+    let ir_digest = native_bundle::sha256(&fs::read(bundle.join("program.ll")).unwrap());
+    let object_digest = native_bundle::sha256(&fs::read(bundle.join("program.o")).unwrap());
+    let by_part: BTreeMap<&str, &str> = edges
+        .iter()
+        .map(|edge| {
+            (
+                edge["part"].as_str().unwrap(),
+                edge["digest"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(by_part["llvm_ir"], ir_digest);
+    assert_eq!(by_part["object"], object_digest);
+    // the digests are the same pins the files map carries — consumer re-check
+    // is genuinely independent of the composition claim
+    assert_eq!(
+        record["files"]["llvm_ir"]["sha256"].as_str().unwrap(),
+        ir_digest
+    );
+}
+
+#[test]
+fn opt_in_composition_survives_consumer_decode_and_evaluates() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    fs::write(&source, GOOD).unwrap();
+    let bundle = root.path().join("bundle");
+    assert_success(&build_with_composition(&source, &bundle, true));
+    // decode through the consumer's fail-closed path: the emitted record
+    // must be well-formed evidence, not just producer output
+    let bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
+    let decoded: native_bundle::NativeBundleRecord = serde_json::from_slice(&bytes).unwrap();
+    let composition = decoded.composition.expect("composition present");
+    // the consumer evaluation signature ties part-byte lifetimes to the part
+    // name; test bytes are leaked to 'static, which is sound for the process
+    let ir: &'static [u8] = Box::leak(
+        fs::read(bundle.join("program.ll"))
+            .unwrap()
+            .into_boxed_slice(),
+    );
+    let object: &'static [u8] = Box::leak(
+        fs::read(bundle.join("program.o"))
+            .unwrap()
+            .into_boxed_slice(),
+    );
+    let evaluation = native_bundle::evaluate_composition(&composition, |part| match part {
+        "llvm_ir" => Some(ir),
+        "object" => Some(object),
+        _ => None,
+    });
+    assert_eq!(evaluation.established_count(), 2);
+}
+
+#[test]
+fn opt_in_composition_applies_to_module_and_multifile_bundles() {
+    let root = tempfile::tempdir().unwrap();
+    // module path (two atoms)
+    let module_source = root.path().join("module.mm");
+    fs::write(&module_source, INFERRED_I64_MODULE).unwrap();
+    let module_bundle = root.path().join("bundle-module");
+    assert_success(&build_with_composition(
+        &module_source,
+        &module_bundle,
+        true,
+    ));
+    let record = record_json(&module_bundle);
+    assert!(
+        record["composition"]["edges"].as_array().unwrap().len() == 2,
+        "module bundles emit the same honest digest-pinned edges"
+    );
+    // multifile path — member-source edges stay absent: member bytes are not
+    // retained, so no structurally-unestablishable edge is emitted
+    let app = root.path().join("app.mm");
+    let helpers = root.path().join("helpers.mm");
+    fs::write(&helpers, "atom helper(x: i64) -> i64 requires: x >= 0 && x <= 100; ensures: result == x + 1; body: { x + 1 }\n").unwrap();
+    fs::write(&app, "import \"helpers\" as h;\n\natom main() -> i64 requires: true; ensures: result == 4; body: { h::helper(3) };\n").unwrap();
+    let multi_bundle = root.path().join("bundle-multi");
+    assert_success(&build_with_composition(&app, &multi_bundle, true));
+    let record = record_json(&multi_bundle);
+    let edges = record["composition"]["edges"].as_array().unwrap();
+    assert!(
+        edges.iter().all(|edge| edge["part"].as_str().unwrap() != "sources"),
+        "member-source edges would degrade structurally to not_established — emitting them is worse than nothing"
+    );
+    assert_eq!(edges.len(), 2);
+}
