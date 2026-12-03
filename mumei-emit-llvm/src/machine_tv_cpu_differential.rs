@@ -2902,6 +2902,85 @@ fn sib_pointer_copy_base_reads_the_same_array_element() {
     );
 }
 
+/// Array element writes are outside the bounded profile in both
+/// directions: the contract language admits array *parameters* as
+/// read-only, and the machine side has no input-memory store path at
+/// all. These tests pin the machine half — a store through the array
+/// pointer register must reject fail-closed, never silently drop. The
+/// machine half matters because nothing in the object file distinguishes
+/// a mumei-compiled function from a hand-written one: the lifter cannot
+/// rely on the IR side never producing such stores.
+#[test]
+fn array_element_store_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq %rax, (%rsi)",
+        "movq %rax, 8(%rsi)",
+        "movq %rax, 16(%rsi)",
+        "movq %rax, (%rsi,%rcx,8)",
+        "movq %rax, 64(%rsi,%rcx,8)",
+        "movq $7, (%rsi)",
+        "movq $0, 8(%rsi,%rcx,8)",
+    ] {
+        assert_array_sequence_outside_profile(&[assembly, "retq"], &context, "array element store");
+    }
+}
+
+/// Stores through input-memory base registers that are not the array
+/// pointer reject identically — there is no input-memory store path for
+/// any base, so a write can never be silently dropped while the
+/// corresponding read still binds.
+#[test]
+fn input_memory_store_through_any_base_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq %rax, (%rcx)",
+        "movq %rax, 8(%rdx)",
+        "movq %rax, (%rbx,%rcx,8)",
+        "movq %rbx, 16(%rdi)",
+    ] {
+        assert_array_sequence_outside_profile(&[assembly, "retq"], &context, "input memory store");
+    }
+}
+
+/// Write-then-read control: if a store were silently dropped rather than
+/// rejected, the subsequent read would still lift and the comparison
+/// could accept a function whose machine code mutates memory the IR does
+/// not. The whole sequence must reject at the store.
+#[test]
+fn array_write_then_read_sequence_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for sequence in [
+        ["movq %rax, (%rsi,%rcx,8)", "movq (%rsi,%rcx,8), %rdx"].as_slice(),
+        ["movq $1, 8(%rsi)", "movq 8(%rsi), %rax"].as_slice(),
+    ] {
+        let mut full = sequence.to_vec();
+        full.push("retq");
+        assert_array_sequence_outside_profile(&full, &context, "write-then-read sequence");
+    }
+}
+
+/// Read-only admission does not extend to width-variant forms: byte and
+/// dword memory accesses through input memory are byte-granular in ways
+/// the aligned-qword array model cannot represent, so they stay outside
+/// the profile rather than mis-modeling aliasing.
+#[test]
+fn input_memory_width_variant_accesses_are_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movl (%rsi), %eax",
+        "movl (%rsi,%rcx,4), %eax",
+        "movb (%rsi), %al",
+        "movzbl (%rsi,%rcx,1), %eax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "width-variant input memory access",
+        );
+    }
+}
+
 /// Base-binding precision control: a register that is merely value-equal
 /// to the array pointer — computed by an add/sub roundtrip rather than
 /// copied — must NOT bind the array. The binding is syntactic on the
