@@ -10715,6 +10715,22 @@ fn recheck_object_acceptance_json_inconclusive_is_machine_readable_not_establish
                 report["edge_classification"]["unbounded_correspondence"]["status"],
                 "not_established"
             );
+            // The inconclusive report carries the same keys as the success
+            // report so machine consumers never branch on key presence.
+            for key in [
+                "digest_identity",
+                "verdict_consistency",
+                "fresh_recomputation",
+                "verdict_independence",
+                "unbounded_correspondence",
+                "host_abi_semantics",
+            ] {
+                assert_eq!(
+                    report["edge_classification"][key]["status"], "not_established",
+                    "{key}"
+                );
+            }
+            assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
         }
     }
 }

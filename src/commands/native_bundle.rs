@@ -7848,10 +7848,16 @@ fn recheck_object_acceptance(
                     "status": "not_established",
                     "reason": trimmed,
                     "expected_build_id": expected_build_id,
+                    "negative_space": {
+                        "evidence_shape": "bounded",
+                        "unbounded_correspondence": "not_established",
+                        "host_abi_semantics": "not_established"
+                    },
                     "edge_classification": {
                         "digest_identity": {"class": "content_identity", "status": "not_established"},
                         "verdict_consistency": {"class": "content_identity", "status": "not_established"},
                         "fresh_recomputation": {"class": "finite_observation", "status": "not_established"},
+                        "verdict_independence": {"class": "producer_declared", "status": "not_established"},
                         "unbounded_correspondence": {"class": "semantic_equality", "status": "not_established"},
                         "host_abi_semantics": {"class": "unsupported", "status": "not_established"}
                     }
