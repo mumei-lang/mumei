@@ -2977,6 +2977,7 @@ fn build_single(
             .iter()
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3279,6 +3280,7 @@ fn build_module(
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, source, admission)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3490,6 +3492,7 @@ fn build_multifile(
             .map(|(name, text)| (name.clone(), ContentIdentity::of(text.as_bytes())))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, &prepared.merged, admission)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
