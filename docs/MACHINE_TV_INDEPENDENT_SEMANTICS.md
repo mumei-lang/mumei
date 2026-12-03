@@ -102,8 +102,10 @@ fail-closed `unsupported_instruction`:
   encoding uses the `%rsp` index slot to mean *no index*, so admitting it
   would misread the machine code;
 - scale: one of 1, 2, 4, 8 — the only encodable values;
-- array binding: scale 8 *and* a base term identical to the array-parameter
-  pointer term. Everything else — non-8 scales, other base registers —
+- array binding: for indexed forms, scale 8 *and* a base term identical to
+  the array-parameter pointer term; non-indexed forms over that same
+  pointer term bind by constant element index `displacement/8`. Everything
+  else — non-8 scales, other base registers —
   reads the free byte-indexed input memory, disconnected from array
   contents (the safe direction: divergence can only degrade the comparison
   to `Different`, never to a wrong acceptance).
