@@ -4,6 +4,12 @@ Date: 2026-12-03. Implementation record for mumei#1676, completing the
 composition chain: #1670 (decode/validate), #1672/#1673 (consumer edge-local
 semantics), #1674 (emission design assessment).
 
+> **Superseded implementation record.** The emission surface described here
+> was removed by #1678 because it was implemented before the go conditions in
+> `2026-12-03-composition-emission-design.md` were satisfied. This document is
+> retained as historical evidence of what #1677 did; it is not documentation
+> of a currently available CLI surface.
+
 ## What this is
 
 `mumei native-bundle build --emit-composition` — an explicit producer opt-in

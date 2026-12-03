@@ -1655,7 +1655,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
         NativeBundleCommand::Verify { manifest, json } => {
             verify_bundle(Path::new(&manifest), json)
         }
-        NativeBundleCommand::Build { input, output, emit_composition } => build(Path::new(&input), Path::new(&output), emit_composition).map(|(id, scope, build_time, raw_link_argv_sha256)| {
+        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
             println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
         }),
         NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
@@ -2826,30 +2826,9 @@ fn link_recorded_bundle_object(
     }
 }
 
-/// Opt-in composition emission gate (#1676). Default-off: without the flag
-/// the record carries no composition block and the bytes are identical to
-/// pre-#1676 producers. With the flag, the honest digest-pinned
-/// `content_identity` edges are emitted through the same validated
-/// declaration model consumers decode with — emission is a build-identity
-/// event, never additive metadata.
-fn composition_opt_in(
-    emit: bool,
-    files: &BTreeMap<BundleFile, Vec<u8>>,
-) -> Result<Option<Composition>, BundleError> {
-    if !emit {
-        return Ok(None);
-    }
-    let map: BTreeMap<BundleFile, ContentIdentity> = files
-        .iter()
-        .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
-        .collect();
-    emitted_composition(&map).map(Some)
-}
-
 fn build(
     input: &Path,
     output: &Path,
-    emit_composition: bool,
 ) -> Result<(String, &'static str, String, String), BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError("unsupported host for first native profile"));
@@ -2865,7 +2844,7 @@ fn build(
         .iter()
         .any(|item| matches!(item, parser::Item::Import(_)))
     {
-        return build_multifile(&source, input, output, emit_composition)
+        return build_multifile(&source, input, output)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash));
     }
     let atoms = items
@@ -2890,10 +2869,10 @@ fn build(
             )
         })
     {
-        build_module(&source, input, output, emit_composition)
+        build_module(&source, input, output)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
     } else {
-        build_single(&source, input, output, emit_composition)
+        build_single(&source, input, output)
             .map(|(id, build_time, raw_hash)| (id, SCOPE, build_time, raw_hash))
     }
 }
@@ -2902,7 +2881,6 @@ fn build_single(
     source: &str,
     input: &Path,
     output: &Path,
-    emit_composition: bool,
 ) -> Result<(String, String, String), BundleError> {
     let (binding, atom) = prepare_source(source)?;
     let parent = output
@@ -2999,7 +2977,7 @@ fn build_single(
             .iter()
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
-        composition: composition_opt_in(emit_composition, &files)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3220,7 +3198,6 @@ fn build_module(
     source: &str,
     input: &Path,
     output: &Path,
-    emit_composition: bool,
 ) -> Result<(String, String, String), BundleError> {
     // The producer always runs the widest (composite) admission; the
     // record's `profile` names a wider version only when the source
@@ -3303,7 +3280,7 @@ fn build_module(
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, source, admission)?,
-        composition: composition_opt_in(emit_composition, &files)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3332,7 +3309,6 @@ fn build_multifile(
     source: &str,
     input: &Path,
     output: &Path,
-    emit_composition: bool,
 ) -> Result<(String, String, String), BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
@@ -3516,7 +3492,7 @@ fn build_multifile(
             .map(|(name, text)| (name.clone(), ContentIdentity::of(text.as_bytes())))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, &prepared.merged, admission)?,
-        composition: composition_opt_in(emit_composition, &files)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -10535,7 +10511,7 @@ entry:
             "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
         )
         .unwrap();
-        let _ = build(&source, &bundle, false).unwrap();
+        let _ = build(&source, &bundle).unwrap();
         let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
 
         let mut saved = Vec::new();
@@ -10555,7 +10531,7 @@ entry:
             "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };",
         )
         .unwrap();
-        let _ = build(&foreign_source, &foreign_bundle, false).unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
         fs::write(
             bundle.join(BundleFile::LlvmIr.file_name()),
             fs::read(foreign_bundle.join(BundleFile::LlvmIr.file_name())).unwrap(),
@@ -10599,7 +10575,7 @@ entry:
         let original_source =
             "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
         fs::write(&source, original_source).unwrap();
-        let _ = build(&source, &bundle, false).unwrap();
+        let _ = build(&source, &bundle).unwrap();
         let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
         let expected_id = sha256(&record_bytes);
         let mut evidence_bytes = Vec::new();
@@ -10698,7 +10674,7 @@ entry:
         let foreign_source_text =
             "atom main() -> i64 requires: true; ensures: result == 8; body: { 8 };";
         fs::write(&foreign_source, foreign_source_text).unwrap();
-        let _ = build(&foreign_source, &foreign_bundle, false).unwrap();
+        let _ = build(&foreign_source, &foreign_bundle).unwrap();
         let foreign_id = sha256(&fs::read(foreign_bundle.join(RECORD_FILE)).unwrap());
         let mut foreign_evidence = Vec::new();
         write_llvm_recheck(
@@ -10770,7 +10746,7 @@ entry:
         let original_source =
             "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
         fs::write(&source, original_source).unwrap();
-        let _ = build(&source, &bundle, false).unwrap();
+        let _ = build(&source, &bundle).unwrap();
         let record_bytes = fs::read(bundle.join(RECORD_FILE)).unwrap();
         let expected_id = sha256(&record_bytes);
         let mut evidence_bytes = Vec::new();
@@ -10824,7 +10800,7 @@ entry:
         let bundle = dir.path().join("bundle");
         let original = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
         fs::write(&source, original).unwrap();
-        let _ = build(&source, &bundle, false).unwrap();
+        let _ = build(&source, &bundle).unwrap();
         let expected_id = sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
 
         let snapshot = recheck_snapshot(&bundle, &source, &expected_id).unwrap();
@@ -10846,7 +10822,7 @@ entry:
         let module_path = dir.path().join("module.mm");
         let module_bundle = dir.path().join("module-bundle");
         fs::write(&module_path, module_source).unwrap();
-        let _ = build(&module_path, &module_bundle, false).unwrap();
+        let _ = build(&module_path, &module_bundle).unwrap();
         let module_id = sha256(&fs::read(module_bundle.join(RECORD_FILE)).unwrap());
         let module_snapshot = recheck_snapshot(&module_bundle, &module_path, &module_id).unwrap();
         assert_eq!(
@@ -10883,7 +10859,7 @@ entry:
             "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };",
         )
         .unwrap();
-        let _ = build(&source, &bundle, false).unwrap();
+        let _ = build(&source, &bundle).unwrap();
 
         let refuted_source =
             "atom main() -> i64 requires: true; ensures: result == 8; body: { 7 };";

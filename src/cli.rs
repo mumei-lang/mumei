@@ -891,12 +891,6 @@ pub(crate) enum NativeBundleCommand {
         /// New bundle directory; must not exist (project config and proof cache are not loaded)
         #[arg(short, long, default_value = "native-bundle")]
         output: String,
-        /// Opt-in composition edge emission. This is a build-identity event:
-        /// the record bytes are the build id, so enabling emission changes
-        /// build ids for identical sources by design — pin build ids only
-        /// together with the emission mode that produced them.
-        #[arg(long)]
-        emit_composition: bool,
     },
     /// Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
     ObserveToolchain {
