@@ -310,6 +310,7 @@ fn assert_reproducible_build(
     let first_record: serde_json::Value =
         serde_json::from_slice(&first_members[std::path::Path::new(RECORD_FILE)]).unwrap();
     assert_eq!(first_record["schema"], expected_schema);
+    assert!(first_record.get("composition").is_none());
     assert!(first_record["link_build"].get("arguments_sha256").is_none());
     assert!(first_record["link_build"]["canonical_arguments_sha256"]
         .as_str()
