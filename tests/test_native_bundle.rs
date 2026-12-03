@@ -10512,3 +10512,225 @@ fn verify_bundle_rejects_a_substituted_object_component() {
         native_bundle::sha256(&corrupted)
     );
 }
+
+fn recheck_object_acceptance_json(
+    source: &Path,
+    bundle: &Path,
+    id: &str,
+    descriptor: &Path,
+) -> Output {
+    cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        descriptor.to_str().unwrap(),
+        "--expected-build-id",
+        id,
+        "--json",
+    ])
+}
+
+fn mutate_saved_descriptor(
+    saved: &Path,
+    mutate: impl FnOnce(&mut serde_json::Value),
+) -> std::path::PathBuf {
+    let mut descriptor: serde_json::Value =
+        serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+    mutate(&mut descriptor);
+    let target = saved.with_file_name("mutated-descriptor.json");
+    fs::write(&target, serde_json::to_vec_pretty(&descriptor).unwrap()).unwrap();
+    target
+}
+
+#[test]
+fn recheck_object_acceptance_json_reports_edge_classification_and_negative_space() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+    assert_success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let edges = &report["edge_classification"];
+    // Independent recomputation and digest binding are distinguished from
+    // producer-declared reuse; nothing may reach unbounded equality.
+    assert_eq!(edges["digest_identity"]["class"], "content_identity");
+    assert_eq!(edges["digest_identity"]["status"], "established");
+    assert_eq!(edges["verdict_consistency"]["status"], "established");
+    assert_eq!(edges["fresh_recomputation"]["class"], "finite_observation");
+    assert_eq!(edges["verdict_independence"]["class"], "producer_declared");
+    assert_eq!(edges["verdict_independence"]["status"], "not_established");
+    assert_eq!(
+        edges["unbounded_correspondence"]["status"],
+        "not_established"
+    );
+    assert_eq!(edges["host_abi_semantics"]["class"], "unsupported");
+    assert_eq!(
+        report["negative_space"]["unbounded_correspondence"],
+        "not_established"
+    );
+    assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
+    // No unbounded upgrade may appear anywhere as an established claim.
+    let text = report.to_string();
+    assert!(!text.contains("\"semantic_equality\",\"status\":\"established\""));
+    for key in [
+        "digest_identity",
+        "verdict_consistency",
+        "fresh_recomputation",
+    ] {
+        assert_ne!(
+            edges[key]["class"], "semantic_equality",
+            "{key} must never be unbounded equality"
+        );
+    }
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_verdict_flip_in_saved_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    // Producer overclaim: flip a function outcome to a stronger verdict than the
+    // fresh recomputation produces. Envelope-level flips are rejected at decode;
+    // outcome-level flips are caught by the equality binding.
+    let tampered = mutate_saved_descriptor(&saved, |descriptor| {
+        if let Some(functions) = descriptor["functions"].as_object_mut() {
+            for value in functions.values_mut() {
+                value["outcome"] = serde_json::json!("equivalent_unbounded");
+            }
+        }
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &tampered);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_truncated_checks_not_performed() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let truncated = mutate_saved_descriptor(&saved, |descriptor| {
+        descriptor["checks_not_performed"] = serde_json::json!([]);
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &truncated);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_dropped_negative_space_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let truncated = mutate_saved_descriptor(&saved, |descriptor| {
+        if let Some(checks) = descriptor["checks_not_performed"].as_array_mut() {
+            checks.retain(|check| check != "abi_runtime_semantics");
+        }
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &truncated);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_tampered_object_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    // Corrupt the pinned object artifact itself: reproduction or surface
+    // correspondence must fail, never silently pass.
+    let object_path = bundle.join("program.o");
+    if object_path.exists() {
+        let mut bytes = fs::read(&object_path).unwrap();
+        let midpoint = bytes.len() / 2;
+        if let Some(byte) = bytes.get_mut(midpoint) {
+            *byte ^= 0xff;
+        }
+        fs::write(&object_path, bytes).unwrap();
+        let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
+        assert!(!output.status.success());
+    }
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_stale_build_id_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let wrong_id = "f".repeat(64);
+    let output = recheck_object_acceptance(&source, &bundle, &wrong_id, &saved);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_fingerprint_digest_mismatch() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let mismatched = mutate_saved_descriptor(&saved, |descriptor| {
+        descriptor["evidence_fingerprint"] = serde_json::json!("b".repeat(64));
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &mismatched);
+    assert_rejected(&output, "not bound to the fresh attempt inputs");
+}
+
+#[test]
+fn recheck_object_acceptance_fails_closed_on_malformed_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let malformed = root.path().join("malformed.json");
+    fs::write(&malformed, b"{not json").unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &malformed),
+        "malformed",
+    );
+    let wrong_schema = root.path().join("wrong.json");
+    fs::write(&wrong_schema, br#"{"schema_version":"other/v9"}"#).unwrap();
+    assert!(
+        !recheck_object_acceptance(&source, &bundle, &id, &wrong_schema)
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn recheck_object_acceptance_json_inconclusive_is_machine_readable_not_established() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    // Break reproducibility so the pipeline is inconclusive rather than different:
+    // remove the object artifact from the bundle entirely.
+    let object_path = bundle.join("program.o");
+    if object_path.exists() {
+        fs::remove_file(&object_path).unwrap();
+        let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+        assert!(!output.status.success());
+        if !output.stdout.is_empty() {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["status"], "not_established");
+            assert_eq!(report["consistent"], false);
+            assert_eq!(
+                report["edge_classification"]["fresh_recomputation"]["status"],
+                "not_established"
+            );
+            assert_eq!(
+                report["edge_classification"]["unbounded_correspondence"]["status"],
+                "not_established"
+            );
+            // The inconclusive report carries the same keys as the success
+            // report so machine consumers never branch on key presence.
+            for key in [
+                "digest_identity",
+                "verdict_consistency",
+                "fresh_recomputation",
+                "verdict_independence",
+                "unbounded_correspondence",
+                "host_abi_semantics",
+            ] {
+                assert_eq!(
+                    report["edge_classification"][key]["status"], "not_established",
+                    "{key}"
+                );
+            }
+            assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
+        }
+    }
+}

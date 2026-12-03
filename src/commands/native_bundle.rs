@@ -7836,10 +7836,40 @@ fn recheck_object_acceptance(
     let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id)? {
         ObjectAcceptance::Accepted(accepted) => accepted,
         ObjectAcceptance::Inconclusive(message) => {
-            eprintln!(
-                "{}; no object acceptance consistency result established.",
-                message.trim_end_matches('.')
-            );
+            let trimmed = message.trim_end_matches('.');
+            if json_output {
+                // Machine consumers must never parse stderr: missing inputs and
+                // inconclusive recomputation are explicit not_established, never
+                // silent success and never a text-only failure.
+                let document = serde_json::json!({
+                    "schema_version": "mumei.native-object-acceptance-recheck/v1",
+                    "recheck": "evaluated",
+                    "consistent": false,
+                    "status": "not_established",
+                    "reason": trimmed,
+                    "expected_build_id": expected_build_id,
+                    "negative_space": {
+                        "evidence_shape": "bounded",
+                        "unbounded_correspondence": "not_established",
+                        "host_abi_semantics": "not_established"
+                    },
+                    "edge_classification": {
+                        "digest_identity": {"class": "content_identity", "status": "not_established"},
+                        "verdict_consistency": {"class": "content_identity", "status": "not_established"},
+                        "fresh_recomputation": {"class": "finite_observation", "status": "not_established"},
+                        "verdict_independence": {"class": "producer_declared", "status": "not_established"},
+                        "unbounded_correspondence": {"class": "semantic_equality", "status": "not_established"},
+                        "host_abi_semantics": {"class": "unsupported", "status": "not_established"}
+                    }
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&document).map_err(|_| BundleError(
+                        "cannot encode object acceptance recheck report"
+                    ))?
+                );
+            }
+            eprintln!("{trimmed}; no object acceptance consistency result established.");
             std::process::exit(3);
         }
     };
@@ -7936,6 +7966,44 @@ fn recheck_object_acceptance(
             },
             "checks_performed": checks_performed,
             "checks_not_performed": checks_not_performed,
+            "negative_space": {
+                "evidence_shape": "bounded",
+                "statement": "This recheck is bounded translation-validation consistency over the pinned inputs and declared scope only; nothing in this report establishes unbounded correspondence, whole-program equality or host ABI semantics.",
+                "unbounded_correspondence": "not_established",
+                "host_abi_semantics": "not_established"
+            },
+            "edge_classification": {
+                "digest_identity": {
+                    "class": "content_identity",
+                    "status": "established",
+                    "detail": "consumer recomputed the evidence fingerprint and descriptor binding independently"
+                },
+                "verdict_consistency": {
+                    "class": "content_identity",
+                    "status": "established",
+                    "detail": "saved descriptor fields equal the fresh recomputation bit-for-bit"
+                },
+                "fresh_recomputation": {
+                    "class": "finite_observation",
+                    "status": "established",
+                    "detail": "consumer-executed fresh object acceptance over the pinned inputs; same-toolchain consistency evidence, not independence from shared toolchain defects"
+                },
+                "verdict_independence": {
+                    "class": "producer_declared",
+                    "status": "not_established",
+                    "detail": "the recomputation reuses the producer toolchain; verdict independence from it is not established by this report"
+                },
+                "unbounded_correspondence": {
+                    "class": "semantic_equality",
+                    "status": "not_established",
+                    "detail": "bounded translation-validation never upgrades to unbounded semantic equality"
+                },
+                "host_abi_semantics": {
+                    "class": "unsupported",
+                    "status": "not_established",
+                    "detail": "host ABI and runtime semantics are outside this evidence shape"
+                }
+            },
         });
         if let Some(acceptance) = signature_acceptance.as_ref() {
             document["producer_signature"] = serde_json::to_value(&acceptance.binding)
