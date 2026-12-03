@@ -309,3 +309,41 @@ fn check_object_acceptance_rejects_tampered_and_oversized_inputs() {
     assert!(!res4.status.success());
     assert!(res4.stdout.is_empty());
 }
+
+/// Pin the artifact semantics the evidence-chain completeness map depends on
+/// (docs/analysis/2026-12-03-evidence-chain-semantic-completeness-map.md): the
+/// negative-space honesty surface must stay mandatory, and the proof-cert
+/// family intentionally keeps additive extension tolerance. If either drifts,
+/// the semantic map's classification is stale and must be re-reviewed.
+#[test]
+fn semantic_map_schema_assumptions_are_pinned() {
+    let acceptance_schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../schema/native-object-acceptance.schema.json"
+    ))
+    .expect("schema parses");
+    let required = acceptance_schema["required"]
+        .as_array()
+        .expect("required list");
+    assert!(
+        required.iter().any(|v| v == "checks_not_performed"),
+        "checks_not_performed must stay required: it is the negative-space honesty surface"
+    );
+    assert!(
+        required.iter().any(|v| v == "checks_performed"),
+        "checks_performed must stay required"
+    );
+    assert_eq!(
+        acceptance_schema["additionalProperties"],
+        serde_json::Value::Bool(false),
+        "object-acceptance must keep failing closed on unknown fields"
+    );
+
+    let cert_schema: serde_json::Value =
+        serde_json::from_str(include_str!("../schema/proof-cert.schema.json"))
+            .expect("schema parses");
+    assert_eq!(
+        cert_schema["additionalProperties"],
+        serde_json::Value::Bool(true),
+        "the completeness map records proof-cert extension tolerance; if this changes, re-review the map"
+    );
+}
