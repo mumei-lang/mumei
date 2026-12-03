@@ -267,6 +267,22 @@ GitHub Actions workflow (`.github/workflows/release.yml`) triggers on `v*` tags:
 2. Bundles `std/` library alongside the binary
 3. Creates GitHub Release with `.tar.gz` archives
 
+### Homebrew tap update token
+
+The release workflow updates `mumei-lang/homebrew-mumei` only when the
+`HOMEBREW_TAP_TOKEN` repository secret is present and can access the tap
+repository. If the secret is missing or invalid, the workflow emits an explicit
+annotation and skips the tap update; already-created GitHub Release artifacts
+remain published. Treat that annotation as a packaging gap because users may
+continue installing a stale formula from the tap until the token is restored.
+
+Recovery is an operator action: rotate or recreate the tap token as an
+organization/repository secret named `HOMEBREW_TAP_TOKEN`, grant it write
+access to `mumei-lang/homebrew-mumei`, and rerun the release workflow or apply
+the generated formula update manually. Never paste the token into workflow
+logs, issue text, commits, or release artifacts; automation and reports should
+only state whether the secret is set.
+
 ---
 
 ## Environment Setup
