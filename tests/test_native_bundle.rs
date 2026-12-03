@@ -70,6 +70,44 @@ requires: true;
 ensures: result == 0;
 body: 0;
 "#;
+const SUM_QUANTIFIER_MODULE: &str = r#"
+atom sum_loop(arr: [i64], n: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result == sum(k, 0, n, arr[k]);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc == sum(k, 0, i, arr[k])
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
+const ARRAY_PARAM_MUTATION_MODULE: &str = r#"
+atom write_at(a: [i64], i: i64, v: i64) -> i64
+requires: i >= 0 && i < len(a);
+ensures: result == 0;
+body: {
+    a[i] = v;
+    0
+};
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
 const NON_EXITING_REQUIRES_LOOP_MODULE: &str = r#"
 atom helper() -> i64
 requires: { let j = 0; while true invariant: j >= 0 decreases: 4 { j = j + 1 }; true };
@@ -8222,6 +8260,65 @@ requires: true;
 ensures: result == 0;
 body: 0;
 "#;
+
+/// Quantified contracts verify but stay outside the machine-TV admission
+/// boundary: `sum` over array elements is provable by the verifier yet the
+/// native-bundle extraction rejects the module fail-closed, because the
+/// bounded machine comparison has no machine-side counterpart for a
+/// quantified array obligation. Pinning both sides keeps the gap exact —
+/// the boundary is admission, not verification.
+#[test]
+fn sum_quantifier_module_verifies_but_is_fail_closed_at_bundle_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("sum.mm");
+    fs::write(&source, SUM_QUANTIFIER_MODULE).unwrap();
+    let verify = cli(&["verify", "--json", source.to_str().unwrap()]);
+    assert_success(&verify);
+    let bundle = root.path().join("bundle");
+    let build = cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        !build.status.success(),
+        "quantified array module must stay outside bundle admission\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+    assert!(
+        !bundle.join(RECORD_FILE).exists(),
+        "a rejected admission must not leave a verifiable bundle behind"
+    );
+}
+
+/// Array mutation is in-language value semantics — rebinding, verified
+/// like any other contract — but machine-TV admission is read-only: the
+/// bundle extraction rejects the module fail-closed. The boundary is
+/// admission, not verification, and the machine-side lifter rejection of
+/// array stores is pinned separately in the differential tests.
+#[test]
+fn array_parameter_mutation_verifies_but_is_fail_closed_at_bundle_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("write.mm");
+    fs::write(&source, ARRAY_PARAM_MUTATION_MODULE).unwrap();
+    let verify = cli(&["verify", "--json", source.to_str().unwrap()]);
+    assert_success(&verify);
+    let bundle = root.path().join("bundle");
+    let build = cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        !build.status.success(),
+        "array parameter mutation must stay outside bundle admission\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+}
 
 #[test]
 fn array_parameter_constant_index_read_is_machine_tv_accepted() {
