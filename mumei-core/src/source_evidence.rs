@@ -239,6 +239,15 @@ fn record(contract: &SemanticContract, options: Options) -> Result<Evidence, Sou
         },
         artifact_paths: Vec::new(),
         produced_at: options.produced_at.clone(),
+        edge_classification: Some(crate::verification_evidence::EdgeClassification {
+            taxonomy: "mumei-demo.evidence-edges/v0".into(),
+            subject_identity: Some("content_identity".into()),
+            specification_identity: Some("content_identity".into()),
+            // The descriptor already states this relation is assumed, not proved;
+            // the classification only makes the same honesty machine-readable.
+            correspondence: Some("assumed_correspondence".into()),
+            verdict: Some("producer_declared".into()),
+        }),
     };
     evidence
         .validate()

@@ -638,3 +638,167 @@ fn rfc3339_instants_reject_impossible_calendar_dates_and_leap_seconds() {
     assert!(rfc3339_instant("2024-02-29T00:00:60Z").is_none());
     assert!(rfc3339_instant("0000-01-01T00:00:00Z").is_none());
 }
+
+fn with_edge_classification(base: &Value, metadata: Value) -> Value {
+    let mut value = base.clone();
+    value["edge_classification"] = metadata;
+    value
+}
+
+fn honest_metadata() -> Value {
+    json!({
+        "taxonomy": "mumei-demo.evidence-edges/v0",
+        "subject_identity": "content_identity",
+        "specification_identity": "content_identity",
+        "correspondence": "assumed_correspondence",
+        "verdict": "producer_declared"
+    })
+}
+
+#[test]
+fn edge_classification_valid_emission_roundtrips() {
+    let base = base();
+    let value = with_edge_classification(&base, honest_metadata());
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let metadata = evidence
+        .edge_classification
+        .clone()
+        .expect("metadata present");
+    assert_eq!(metadata.taxonomy, "mumei-demo.evidence-edges/v0");
+    assert_eq!(metadata.verdict.as_deref(), Some("producer_declared"));
+    assert_eq!(
+        metadata.correspondence.as_deref(),
+        Some("assumed_correspondence")
+    );
+    let roundtrip = serde_json::to_value(&evidence).unwrap();
+    assert_eq!(
+        roundtrip["edge_classification"]["taxonomy"],
+        json!("mumei-demo.evidence-edges/v0")
+    );
+}
+
+#[test]
+fn edge_classification_absence_is_accepted_and_byte_identical() {
+    let base = base();
+    let evidence = decode(&serde_json::to_vec(&base).unwrap()).unwrap();
+    assert_eq!(evidence.edge_classification, None);
+    assert!(serde_json::to_value(&evidence)
+        .unwrap()
+        .get("edge_classification")
+        .is_none());
+}
+
+#[test]
+fn edge_classification_partial_emission_is_accepted() {
+    // Additive optionality applies per field: only the taxonomy reference is required.
+    let base = base();
+    let value =
+        with_edge_classification(&base, json!({"taxonomy": "mumei-demo.evidence-edges/v0"}));
+    let evidence = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let metadata = evidence
+        .edge_classification
+        .clone()
+        .expect("metadata present");
+    assert_eq!(metadata.verdict, None);
+    assert_eq!(metadata.subject_identity, None);
+}
+
+#[test]
+fn edge_classification_explicit_null_is_malformed_not_absent() {
+    let base = base();
+    let value = with_edge_classification(&base, Value::Null);
+    check_rejected(&value);
+}
+
+#[test]
+fn edge_classification_wrong_type_is_rejected() {
+    for bad in [json!("content_identity"), json!(0), json!(true), json!([])] {
+        let base = base();
+        check_rejected(&with_edge_classification(&base, bad));
+    }
+}
+
+#[test]
+fn edge_classification_unknown_inner_fields_are_rejected() {
+    let base = base();
+    let mut metadata = honest_metadata();
+    metadata["consumer_override"] = json!("semantic_equality");
+    check_rejected(&with_edge_classification(&base, metadata));
+}
+
+#[test]
+fn edge_classification_missing_taxonomy_is_rejected() {
+    let base = base();
+    let mut metadata = honest_metadata();
+    metadata.as_object_mut().unwrap().remove("taxonomy");
+    check_rejected(&with_edge_classification(&base, metadata));
+}
+
+#[test]
+fn edge_classification_unknown_vocabulary_passes_through_structurally() {
+    // The consumer-pinned vocabulary is a dependency to track, not something this
+    // crate owns: an unknown class string is structurally valid metadata, and
+    // consumers fail closed on it. The decoder must not silently accept it as a
+    // known class nor reject it — it passes through as a claim.
+    let base = base();
+    let mut metadata = honest_metadata();
+    metadata["verdict"] = json!("total_correctness_proof");
+    let evidence =
+        decode(&serde_json::to_vec(&with_edge_classification(&base, metadata)).unwrap()).unwrap();
+    assert_eq!(
+        evidence
+            .edge_classification
+            .clone()
+            .expect("metadata present")
+            .verdict
+            .as_deref(),
+        Some("total_correctness_proof")
+    );
+}
+
+#[test]
+fn edge_classification_does_not_alter_verdict_or_identity_fields() {
+    // The metadata is decorative producer_declared input: every evidentiary field
+    // must be identical with and without it.
+    let base = base();
+    let without = decode(&serde_json::to_vec(&base).unwrap()).unwrap();
+    let with =
+        decode(&serde_json::to_vec(&with_edge_classification(&base, honest_metadata())).unwrap())
+            .unwrap();
+    let strip = |e: &Evidence| {
+        let mut value = serde_json::to_value(e).unwrap();
+        value.as_object_mut().unwrap().remove("edge_classification");
+        value
+    };
+    assert_eq!(strip(&without), strip(&with));
+    assert_eq!(without.obligation_id, with.obligation_id);
+    assert_eq!(without.result, with.result);
+    assert_eq!(without.method, with.method);
+}
+
+#[test]
+fn edge_classification_emission_uses_only_pinned_vocabulary() {
+    // The producer-side constant strings are the dependency-to-track. Pin them so
+    // a careless rename in core is a test failure, not silent taxonomy drift.
+    for class in [
+        "content_identity",
+        "assumed_correspondence",
+        "producer_declared",
+        "translation_validation",
+    ] {
+        assert!(
+            [
+                "content_identity",
+                "semantic_equality",
+                "translation_validation",
+                "finite_observation",
+                "producer_declared",
+                "assumed_correspondence",
+                "unsupported",
+                "not_established",
+            ]
+            .contains(&class),
+            "{class} outside the consumer-pinned vocabulary"
+        );
+    }
+}

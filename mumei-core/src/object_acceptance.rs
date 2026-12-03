@@ -465,6 +465,16 @@ impl ObjectAcceptanceDescriptor {
             },
             artifact_paths: Vec::new(),
             produced_at: None,
+            edge_classification: Some(verification_evidence::EdgeClassification {
+                taxonomy: "mumei-demo.evidence-edges/v0".into(),
+                subject_identity: Some("content_identity".into()),
+                specification_identity: Some("content_identity".into()),
+                // Bounded model checking over the object/IR correspondence is
+                // translation-validation evidence, not proof; the verdict
+                // itself remains the producer's own declaration.
+                correspondence: Some("translation_validation".into()),
+                verdict: Some("producer_declared".into()),
+            }),
         };
         evidence.validate()?;
         Ok(evidence)
