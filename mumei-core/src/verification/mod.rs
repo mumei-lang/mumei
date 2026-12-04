@@ -18,6 +18,7 @@ use z3::ast::{Array, Ast, Bool, Dynamic, Float, Int, Real, String as Z3String, B
 use z3::{Config, Context, SatResult, Solver};
 
 pub mod contract_view;
+pub mod escape_analysis;
 pub mod executor;
 pub mod fragment;
 pub mod invariant_inference;
