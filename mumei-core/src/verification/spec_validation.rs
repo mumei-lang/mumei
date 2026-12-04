@@ -535,9 +535,9 @@ pub fn check_spec_satisfiability_with_timeout(
             }
         };
 
-    if check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms)
-        == SatResult::Unsat
-    {
+    let requires_check =
+        check_with_deadline(&solver, &ctx, &vc.tracked_literals.borrow(), timeout_ms);
+    if requires_check == SatResult::Unsat {
         return Err(SpecContradiction::new(
             &atom.name,
             "requires_unsat",
@@ -546,6 +546,22 @@ pub fn check_spec_satisfiability_with_timeout(
             atom.span.clone(),
         ));
     }
+
+    // Capture a requires-region SAT witness when — and only when — the solver
+    // definitively returned sat with the requires clause fully lowered. The
+    // witness is scaffolding evidence for requires-region non-emptiness; it is
+    // attached to a later ensures contradiction so consumers can replay it
+    // independently. Unknown or timeout results capture nothing, and a missing
+    // witness is never treated as evidence of anything.
+    let requires_witness = if requires_check == SatResult::Sat && checked_requires {
+        solver.get_model().map(|model| {
+            let raised =
+                super::raising::raise_atom_counterexample(&model, atom, &env, module_env, false);
+            (raised.to_counterexample_json(), raised.provenance_json())
+        })
+    } else {
+        None
+    };
 
     if logic_fragment_tags.iter().any(|tag| tag == "finite_field") {
         let trace_id = effective_trace_id(atom);
@@ -613,13 +629,19 @@ pub fn check_spec_satisfiability_with_timeout(
             timeout_ms,
         ) == SatResult::Unsat
         {
-            return Err(SpecContradiction::new(
+            let contradiction = SpecContradiction::new(
                 &atom.name,
                 "ensures_unsat",
                 format!("ensures clause {} is inconsistent with requires", index + 1),
                 vec![atom.requires.clone(), clause.clone()],
                 atom.span.clone(),
-            ));
+            );
+            return Err(match requires_witness {
+                Some((witness, provenance)) => {
+                    contradiction.with_requires_witness(witness, provenance)
+                }
+                None => contradiction,
+            });
         }
     }
 
