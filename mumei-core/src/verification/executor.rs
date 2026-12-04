@@ -814,6 +814,22 @@ fn verify_inner_impl(
         timeout_ms,
     ) {
         let diagnostic = format!("{}: {}", err.kind, err.message);
+        // Surface the requires-region SAT witness captured during spec
+        // validation, when one exists. The witness is scaffolding evidence for
+        // requires-region non-emptiness only — never correctness, adequacy,
+        // detection, separation, or semantic-equivalence evidence. UNSAT,
+        // unknown, and timeout outcomes carry no witness, and witness absence
+        // is never a success signal.
+        let contradiction_extra_fields = err.requires_witness.as_ref().map(|witness| {
+            let mut fields = serde_json::json!({
+                "requires_witness": witness,
+                "requires_witness_boundary": "requires-region non-emptiness scaffolding only — not correctness, adequacy, detection, separation, or semantic equivalence evidence",
+            });
+            if let Some(provenance) = err.requires_witness_provenance.as_ref() {
+                fields["requires_witness_provenance"] = provenance.clone();
+            }
+            fields
+        });
         save_visualizer_report(
             output_dir,
             "failed",
@@ -829,7 +845,7 @@ fn verify_inner_impl(
             None,
             None,
             Some(&[diagnostic]),
-            None,
+            contradiction_extra_fields.as_ref(),
         );
         let error =
             MumeiError::verification_at(err.to_string(), err.span.clone()).with_help(format!(
