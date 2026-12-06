@@ -46,6 +46,9 @@ caller-write post-state exists to compare.
 The source-visible write-effect specification, end-to-end frame
 proof, ABI/FFI bounds and bounded aggregate evidence are still
 missing. PY02-D05 remains principled non-acceptance.
+In particular, the oracle tests caller memory only; the validator's
+separate stack and result-buffer store paths are not caller-write
+evidence.
 
 ## Reproduce
 
@@ -56,3 +59,13 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test -p mumei-emit-llvm --lib machine_tv
 ```
+
+| Raw output | SHA-256 |
+| --- | --- |
+| Machine-TV lib tests (280 passed; 3 new frame tests) | `284588bc35be00ecebd93e5a2a32a191666b9cfab94a47ecedd9e624052898e9` |
+| Clippy | `e1d810a16c45ea0d66eeb358abfc2eb5bd3c4039929bbe18b964e6d8e710489f` |
+
+The implementation commit `ffa82dba` differs from its parent by
+11,360 bytes in `git diff --binary --full-index ffa82dba^1 ffa82dba`:
+SHA-256 `f052f2ff968acd1f48d0987bcfbc974562785935d1e3eefe1e2feca777a12682`,
+Git blob SHA `82355f2c6173b369bfe24ba51eb6d3b369fd1d69`.
