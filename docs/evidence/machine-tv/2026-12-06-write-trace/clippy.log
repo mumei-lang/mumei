@@ -1,0 +1,22 @@
+Commit: f964c1b483a22a7700e19ec847a628954a6ebf40
+Toolchain: rustc 1.100.1 (20ddd0171 2026-11-25)
+Toolchain: cargo 1.100.1 (3acc79c0c 2026-11-05)
+Toolchain: clippy 0.1.100 (20ddd01716 2026-11-25)
+Toolchain: LLVM 17.0.6
+Toolchain: Z3 version 4.14.1 - 64 bit
+Command: cargo clippy --all-targets -- -D warnings
+
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:12:12
+   |
+11 | repository = "https://github.com/mumei-lang/mumei"
+   |              -------------------------------------
+12 | homepage = "https://github.com/mumei-lang/mumei"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mumei` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.99s
+
+Exit code: 0
