@@ -6,6 +6,11 @@ still applies: investigate caller-owned memory without changing the
 validator. The conditions below are not met, so PY02-D05 remains
 principled non-acceptance. This report does not reopen that decision.
 
+The [caller bounds and ABI investigation](2026-12-06-machine-tv-caller-bounds-abi.md)
+pins the callee's descriptor register mapping and logical index guard
+on a real read-only fixture. The caller/FFI contract, valid byte extent
+and proof for all executed accesses remain outstanding.
+
 ## Proposed research slice
 
 Start with one contiguous caller-owned buffer of i64 elements, one
