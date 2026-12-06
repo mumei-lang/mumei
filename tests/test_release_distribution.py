@@ -128,7 +128,7 @@ def test_release_workflow_keeps_musl_and_windows_stabilization() -> None:
 
     assert "Build release binary (macOS)" in workflow
     assert re.search(
-        r"- name: Build release binary \(macOS\)\s+if: runner\.os == 'macOS'\s+run: cargo build --release --target \$\{\{ matrix\.target \}\}\s+",
+        r"- name: Build release binary \(macOS\)\s+if: runner\.os == 'macOS'\s+run: cargo build --locked --release --target \$\{\{ matrix\.target \}\}\s+",
         workflow,
     )
     assert "rustup toolchain install nightly --profile minimal" in workflow
