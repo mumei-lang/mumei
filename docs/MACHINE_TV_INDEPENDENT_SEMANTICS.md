@@ -20,7 +20,7 @@ the form or a consumer that needs an unmodeled flag.
 | Flag consumers | CMP/TEST→SETcc (suffixes by width below); selected CMP/TEST→Jcc; register `cmovll` and `cmovbq` | additional conditions sampled in CPU fixtures | integer parity and auxiliary flags; shift condition state when both zero and nonzero counts are feasible | integer SETP, ADC after INC, SBB after IMUL, branch/set consumers that need unsupported flags |
 | Width conversion | register MOVZBL/MOVSBL/MOVZBQ/MOVSBQ; CLTD/CQTO accumulator sign and high-register result | CLTD/CQTO also run against the CPU | — | memory source for byte extensions; destination width mismatch |
 | Shift | SHL/SHR/SAR l/q: implicit 1, selected immediates, symbolic CL register result; ZF for implicit/nonzero immediate counts and preserved CF for masked-zero immediates; SHLD/SHRD q and aliases: register results with selected immediates and symbolic CL | selected SARq/SHLDq CPU cases | CF/OF and other non-ZF flags after nonzero shifts; mixed-count shift flags | non-CL variable count, narrower double shifts, SETB after nonzero shift, SETE after unguarded CL shift |
-| SIB input memory | scale-8 array element selection and coherence; SAT counterexamples to output equality with the array store or a different fallback address (not exact fallback-address proofs) | selected codegen/admission fixtures | caller-memory writes, overlap and byte-granular aliasing | misaligned/negative displacement, non-encodable scale, RSP index, input stores and width-variant input loads |
+| SIB input memory | scale-8 array element selection and coherence; exact fallback byte addresses for selected indexed `movq` forms (scale 1/2/4 on the array pointer, 1/2/4/8 on a non-array base) | selected codegen/admission fixtures | caller-memory writes, overlap and byte-granular aliasing | misaligned/negative displacement, non-encodable scale, RSP index, input stores and width-variant input loads |
 
 Instruction forms (AT&T source, destination order):
 
@@ -93,9 +93,9 @@ unwritten slot agree (coherence axiom), and a store→load→store→load chain
 preserves the value end to end.
 
 Read-only input memory is proved for coherence (two loads of one address
-agree), independence (distinct offsets are not aliased — proved as the
-equality NOT being a theorem) and zero-displacement identity. Array-parameter
-element reads are proved for the byte-scaling rule: displacement `8k` off the
+agree) and zero-displacement identity. Loads at the tested distinct
+offsets can differ; this is not a proof of physical non-aliasing.
+Array-parameter element reads are proved for the byte-scaling rule: displacement `8k` off the
 array pointer register reads element `k` — the same term the IR encoding
 selects — plus element independence and the non-pointer-base disconnect
 (reads through other registers fall back to disconnected input memory, the
@@ -111,23 +111,50 @@ differ from array elements.
 
 ## Admitted SIB forms inventory
 
-The input-memory operand parser admits exactly these forms; anything else is
-fail-closed `unsupported_instruction`:
+The read-only input-memory path supports these operand shapes:
 
 - displacement: a non-negative integer with `displacement % 8 == 0`
   (misaligned or negative displacements are rejected, not truncated);
 - base: a 64-bit register other than `%rsp`;
-- index (optional): a 64-bit register other than `%rsp` — the hardware SIB
-  encoding uses the `%rsp` index slot to mean *no index*, so admitting it
-  would misread the machine code;
+- index (optional): a 64-bit register other than `%rsp` — the unextended
+  SIB index field value for RSP denotes *no index* (with REX.X set, the
+  same field encodes R12);
 - scale: one of 1, 2, 4, 8 — the only encodable values;
 - array binding: for indexed forms, scale 8 *and* a base term identical to
   the array-parameter pointer term; non-indexed forms over that same
   pointer term bind by constant element index `displacement/8`. Everything
   else — non-8 scales, other base registers —
   reads the free byte-indexed input memory, disconnected from array
-  contents. The fallback controls do not establish the exact effective
-  address for each scale or soundness of a general memory model.
+  contents. The exact-address checks below apply to selected fallback
+  loads; they do not establish a general memory model.
+
+### Exact byte addresses for SIB fallback loads
+
+The [#1689 analysis](analysis/2026-12-06-machine-tv-sib-addressing-negative-control.md)
+records nine synthetic `movq` fixtures. The independent reference
+selects a qword from the entry input-memory array at
+`base + index * scale + displacement` modulo 2^64, using a constant
+left shift to express each fixture's scale without reusing the lifter's
+operand parser or address calculation. Each test refutes a difference
+between the lifted destination and that reference over symbolic entry
+registers. Scale and displacement are fixed per fixture. The fixtures
+include R12 as index, destinations that overwrite the base or index,
+and the largest qword-aligned positive signed disp32.
+
+Four non-array-base fixtures also distinguish 14 deliberately wrong
+references: dropping the index or displacement at each scale, and
+ignoring the scale or swapping base and index at scale 2/4/8. At
+scale 1, dropping scale or swapping base and index cannot change the
+address. These SAT witnesses establish that the read values can differ
+at the wrong address; they are not proofs of physical disjointness.
+The older disconnect controls below test a different property:
+fallback reads need not equal array-bound reads or reads at another
+fallback address.
+
+These checks use synthetic instruction records rather than decoding
+real instruction bytes. A qword-valued array indexed by byte address
+does not model partial overlap, mixed-width aliasing, caller bounds,
+or write effects.
 
 ## Negative controls
 
@@ -169,15 +196,15 @@ array pointer; other admitted scales use fallback memory, not the array
 store. Element writes, general byte-granular aliasing and multi-array
 modules remain outside the array model.
 
-**Array memory modeling go/no-go evidence** (mumei#1652): the admitted SIB
-forms are now pinned by independent semantics in both directions — positive
-composition proofs and negative controls against scale/displacement/base
-misreadings. The tests pin rejection of specific misaligned, negative and
-non-encodable forms, and the syntactic array-base binding for the tested
-loads. A recomputed value-equal pointer can lose that binding and fall
-back to free memory. Element writes remain outside the profile, and Gap B
-of PY02-D05 (`sum` quantifier admission) still blocks upstream of the
-lifter. This evidence supports scoping caller-memory modeling, not widening
+**Array memory modeling go/no-go evidence** (mumei#1652): selected SIB
+forms have separate positive checks for array-element composition and
+fallback byte addresses, with negative controls against
+scale/displacement/base misreadings. The tests pin rejection of specific
+misaligned, negative and non-encodable forms, and the syntactic array-base
+binding for the tested loads. A recomputed value-equal pointer can lose
+that binding and fall back to free memory. Element writes remain outside
+the profile, and Gap B of PY02-D05 (`sum` quantifier admission) still
+blocks upstream of the lifter. This evidence supports scoping caller-memory modeling, not widening
 admission or claiming alias safety beyond the tested subset.
 
 **Resolved boundary divergence**: the lifter originally parsed immediate
