@@ -10,8 +10,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTEST = re.compile(r"python(?:3(?:\.\d+)?)? -m pytest(?:\s|$)")
-TEST_PATH = re.compile(r"tests/(?:[\w-]+/)*test_[\w-]+\.py")
-REPORT_FLAGS = {"-q", "-v", "-vv", "--tb=short"}
+TEST_PATH = re.compile(r"tests/(?:[\w-]+/)*(?:test_[\w-]*|[\w-]*_test)\.py")
+REPORT_FLAGS = {"-q", "--quiet", "-v", "--verbose", "-vv", "--tb=short"}
 CONTRACT_ACTION = "./.github/actions/contract-vocabulary"
 SETUP_COMMANDS = {
     ("pip", "install", "--quiet", "pytest"),
@@ -59,8 +59,12 @@ def unregistered_tests(root: Path) -> list[str]:
                     paths.update(pytest_paths(step["with"]["check_command"]))
     if paths & {"tests", "tests/"}:
         return []
-    files = (root / "tests").rglob("test_*.py")
-    return sorted(path.relative_to(root).as_posix() for path in files if path.relative_to(root).as_posix() not in paths)
+    files = {
+        path.relative_to(root).as_posix()
+        for pattern in ("test_*.py", "*_test.py")
+        for path in (root / "tests").rglob(pattern)
+    }
+    return sorted(files - paths)
 
 
 def main() -> int:
