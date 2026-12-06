@@ -82,3 +82,6 @@ Its `git diff --binary --full-index <merge>^1 <merge>` patch is
 9,723 bytes, SHA-256
 `92a9d1ed53c3649295749542dc4c0015b0e25daa59c391da0b276613ec8d6f44`
 and Git blob SHA `68fc6fb0abda9a05361a071a026caa5493bc3d00`.
+The existing `read_at` replay JSON has SHA-256
+`84de79fa460249ae995e2f9e819152966f8d888187a19706dabb7d17ddb7585b`;
+its unchecked fields above are not test failures or guarantees.
