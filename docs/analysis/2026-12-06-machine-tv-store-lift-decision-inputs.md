@@ -31,6 +31,12 @@ This is a fixture replay, not execution of an FFI adapter, a proof
 of writability, or a general frame-separation guarantee. The
 callee's stack spill is not a caller-memory store.
 
+The [#1706 merge](https://github.com/mumei-lang/mumei/commit/00dc647d9d512ddb03769d174e032dbbdea42172)
+diff pin (`git diff --binary --full-index <merge>^1 <merge>`) is
+SHA-256 `554eec71d32a2a56c4eb2255ba831017d8b9deb02f1f1321b98f83846600f0c5`,
+46,292 bytes, Git blob SHA `285f6c9872b1d2b3a9299430267de125bfd6b6c0`.
+The replay artifact pins are in the linked evidence manifest.
+
 ## False-acceptance risks to rule out
 
 These are risks for a prospective store model, not defects asserted
