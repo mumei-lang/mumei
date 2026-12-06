@@ -3303,6 +3303,422 @@ fn imull_form_matches_independent_reference_semantics() {
     );
 }
 
+#[test]
+fn scalar_pilot_carry_and_borrow_forms_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (producer, compare) in [("cmpq %r8, %r9", true), ("addq %r8, %r9", false)] {
+        for (assembly, immediate, subtract) in [
+            ("adcq %rsi, %rdi", None, false),
+            ("sbbq %rsi, %rdi", None, true),
+            ("adcq $-1, %rdi", Some(-1), false),
+            ("sbbq $-1, %rdi", Some(-1), true),
+        ] {
+            let (state, initial) = lift_symbolic_sequence(&[producer, assembly], &context);
+            let incoming = if compare {
+                initial[9].bvult(&initial[8])
+            } else {
+                addition_reference(&context, &initial[9], &initial[8], 64).1
+            };
+            let left = &initial[7];
+            let right =
+                immediate.map_or_else(|| initial[6].clone(), |n| BV::from_i64(&context, n, 64));
+            let one = BV::from_u64(&context, 1, 1);
+            let bit = incoming.ite(&one, &BV::from_u64(&context, 0, 1));
+            let zero = BV::from_u64(&context, 0, 64);
+            let lhs = left.zero_ext(1);
+            let rhs = right.zero_ext(1).bvadd(&bit.zero_ext(64));
+            let wide = if subtract {
+                lhs.bvsub(&rhs)
+            } else {
+                lhs.bvadd(&rhs)
+            };
+            let expected = wide.extract(63, 0);
+            let left_sign = left.extract(63, 63);
+            let same_input_sign = left_sign._eq(&right.extract(63, 63));
+            let overflow = Bool::and(
+                &context,
+                &[
+                    &if subtract {
+                        same_input_sign.not()
+                    } else {
+                        same_input_sign
+                    },
+                    &left_sign._eq(&expected.extract(63, 63)).not(),
+                ],
+            );
+            let (value, carry, actual_overflow) = arithmetic_flags(&state, 64);
+            assert_proved_equal(&context, &state.registers[7], &expected, assembly);
+            assert_proved_equal(&context, &value, &expected, assembly);
+            assert_proved_bool_equal(&context, &carry, &wide.extract(64, 64)._eq(&one), assembly);
+            assert_proved_bool_equal(&context, &actual_overflow, &overflow, assembly);
+
+            let without_carry = if subtract {
+                left.bvsub(&right)
+            } else {
+                left.bvadd(&right)
+            };
+            let solver = Solver::new(&context);
+            solver.assert(&incoming);
+            solver.assert(&left._eq(&zero));
+            solver.assert(&state.registers[7]._eq(&without_carry).not());
+            assert_eq!(
+                solver.check(),
+                SatResult::Sat,
+                "{assembly}: ignored carry/borrow"
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_negl_and_notl_zero_extend_and_respect_flags() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["negl %edi"], &context);
+    let operand = initial[7].extract(31, 0);
+    let zero = BV::from_u64(&context, 0, 32);
+    let ones = BV::from_u64(&context, u64::from(u32::MAX), 32);
+    let twos_complement = operand.bvxor(&ones).bvadd(&BV::from_u64(&context, 1, 32));
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &twos_complement.zero_ext(32),
+        "negl write",
+    );
+    assert_proved_equal(&context, &value, &twos_complement, "negl flag result");
+    assert_proved_bool_equal(&context, &carry, &operand._eq(&zero).not(), "negl CF");
+    assert_proved_bool_equal(
+        &context,
+        &overflow,
+        &operand._eq(&BV::from_u64(&context, 1 << 31, 32)),
+        "negl OF",
+    );
+
+    let (state, initial) = lift_symbolic_sequence(&["notl %edi", "setb %al"], &context);
+    let expected = ones.bvsub(&initial[7].extract(31, 0)).zero_ext(32);
+    assert_proved_equal(&context, &state.registers[7], &expected, "notl write");
+    // The sequence helper seeds flags with cmpq %rdi, %rcx.
+    let carry = initial[1].bvult(&initial[7]);
+    let byte = carry.ite(&BV::from_u64(&context, 1, 8), &BV::from_u64(&context, 0, 8));
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &initial[0].extract(63, 8).concat(&byte),
+        "notl preserves CF",
+    );
+}
+
+#[test]
+fn scalar_pilot_byte_comparisons_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, is_cmp, immediate) in [
+        ("cmpb %sil, %dil", true, false),
+        ("testb %sil, %dil", false, false),
+        ("cmpb $-1, %dil", true, true),
+        ("testb $-1, %dil", false, true),
+    ] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        // CMP/TEST must leave both operands untouched.
+        for register in [6, 7] {
+            assert_proved_equal(
+                &context,
+                &state.registers[register],
+                &initial[register],
+                assembly,
+            );
+        }
+        let suffixes: &[_] = if is_cmp {
+            &[
+                "e", "ne", "s", "ns", "l", "ge", "le", "g", "b", "ae", "be", "a",
+            ]
+        } else {
+            &["e", "ne", "s", "ns"]
+        };
+        for suffix in suffixes {
+            let setcc = format!("set{suffix} %al");
+            let (state, initial) = lift_symbolic_sequence(&[assembly, &setcc], &context);
+            let left = initial[7].extract(7, 0);
+            let right = if immediate {
+                BV::from_u64(&context, 255, 8)
+            } else {
+                initial[6].extract(7, 0)
+            };
+            let expected = if is_cmp {
+                cmp_condition_reference(&context, &left, &right, 8, suffix)
+            } else {
+                test_condition_reference(&context, &left, &right, 8, suffix)
+            };
+            let byte = expected.ite(&BV::from_u64(&context, 1, 8), &BV::from_u64(&context, 0, 8));
+            assert_proved_equal(
+                &context,
+                &state.registers[0],
+                &initial[0].extract(63, 8).concat(&byte),
+                &format!("{assembly}; {setcc}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_conditional_moves_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (producer, suffix, assembly, width) in [
+        ("cmpq %rsi, %rdi", "b", "cmovbq %r8, %rax", 64),
+        ("cmpl %esi, %edi", "l", "cmovll %r8d, %eax", 32),
+    ] {
+        let (state, initial) = lift_symbolic_sequence(&[producer, assembly], &context);
+        let left = initial[7].extract(width - 1, 0);
+        let right = initial[6].extract(width - 1, 0);
+        let condition = cmp_condition_reference(&context, &left, &right, width, suffix);
+        let from = initial[8].extract(width - 1, 0).zero_ext(64 - width);
+        let old = initial[0].extract(width - 1, 0).zero_ext(64 - width);
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &condition.ite(&from, &old),
+            assembly,
+        );
+    }
+}
+
+#[test]
+fn scalar_pilot_register_multiply_forms_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, signed) in [("imulq %rsi", true), ("mulq %rsi", false)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let lhs = if signed {
+            initial[0].sign_ext(64)
+        } else {
+            initial[0].zero_ext(64)
+        };
+        let rhs = if signed {
+            initial[6].sign_ext(64)
+        } else {
+            initial[6].zero_ext(64)
+        };
+        assert_proved_equal(
+            &context,
+            &state.registers[2].concat(&state.registers[0]),
+            &lhs.bvmul(&rhs),
+            assembly,
+        );
+        assert!(matches!(state.flags, FlagState::Unknown), "{assembly}");
+    }
+    for (assembly, register) in [("imulq $-3, %rdi, %rdi", 7), ("imulq $-3, %rsi, %rdi", 6)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let operand = &initial[register];
+        let triple = operand.bvadd(operand).bvadd(operand);
+        assert_proved_equal(&context, &state.registers[7], &triple.bvneg(), assembly);
+        assert!(matches!(state.flags, FlagState::Unknown), "{assembly}");
+    }
+}
+
+#[test]
+fn scalar_pilot_width_conversions_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, signed) in [("movzbl %dil, %eax", false), ("movsbl %dil, %eax", true)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let byte = initial[7].extract(7, 0);
+        let expected = if signed {
+            byte.sign_ext(24)
+        } else {
+            byte.zero_ext(24)
+        }
+        .zero_ext(32);
+        assert_proved_equal(&context, &state.registers[0], &expected, assembly);
+        let solver = Solver::new(&context);
+        let incorrect = if signed {
+            byte.sign_ext(56)
+        } else {
+            initial[0].extract(63, 32).concat(&expected.extract(31, 0))
+        };
+        solver.assert(&state.registers[0]._eq(&incorrect).not());
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "{assembly}: incorrect upper bits"
+        );
+    }
+    for (assembly, width) in [("cltd", 32), ("cqto", 64)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let accumulator = initial[0].extract(width - 1, 0);
+        let high = accumulator.sign_ext(width).extract(2 * width - 1, width);
+        assert_proved_equal(
+            &context,
+            &state.registers[2],
+            &high.zero_ext(64 - width),
+            assembly,
+        );
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &initial[0],
+            "sign conversion preserves RAX",
+        );
+    }
+}
+
+#[test]
+fn scalar_pilot_single_shifts_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (mnemonic, destination, width) in [
+        ("shll", "%edi", 32),
+        ("shrl", "%edi", 32),
+        ("sarl", "%edi", 32),
+        ("shlq", "%rdi", 64),
+        ("shrq", "%rdi", 64),
+        ("sarq", "%rdi", 64),
+    ] {
+        for (operands, known_count) in [
+            (destination.to_string(), Some(1)),
+            (format!("${}, {destination}", width + 3), Some(3)),
+            (format!("${width}, {destination}"), Some(0)),
+            (format!("%cl, {destination}"), None),
+        ] {
+            let assembly = format!("{mnemonic} {operands}");
+            let (state, initial) = lift_symbolic_sequence(&[&assembly], &context);
+            let masked_bits = if width == 64 { 6 } else { 5 };
+            let count = known_count.map_or_else(
+                || {
+                    initial[1]
+                        .extract(masked_bits - 1, 0)
+                        .zero_ext(width - masked_bits)
+                },
+                |n| BV::from_u64(&context, n, width),
+            );
+            let operand = initial[7].extract(width - 1, 0);
+            let shift = |count| {
+                if mnemonic.starts_with("shl") {
+                    operand.bvshl(count)
+                } else if mnemonic.starts_with("sar") {
+                    operand.bvashr(count)
+                } else {
+                    operand.bvlshr(count)
+                }
+            };
+            let shifted = shift(&count);
+            assert_proved_equal(
+                &context,
+                &state.registers[7],
+                &shifted.zero_ext(64 - width),
+                &assembly,
+            );
+            match known_count {
+                None => assert!(
+                    matches!(state.flags, FlagState::Unknown),
+                    "{assembly}: mixed zero/nonzero counts"
+                ),
+                Some(0) => {
+                    let carry = condition_for_flags(&state.flags, "b", &context)
+                        .expect("masked-zero shift preserves CF");
+                    assert_proved_bool_equal(
+                        &context,
+                        &carry,
+                        &initial[1].bvult(&initial[7]),
+                        &assembly,
+                    );
+                }
+                Some(_) => {
+                    let zero = condition_for_flags(&state.flags, "e", &context)
+                        .expect("nonzero shift models ZF");
+                    assert_proved_bool_equal(
+                        &context,
+                        &zero,
+                        &shifted._eq(&BV::from_u64(&context, 0, width)),
+                        &assembly,
+                    );
+                }
+            }
+            if known_count.is_none() {
+                let wrong_count = initial[1].extract(7, 0).zero_ext(width - 8);
+                let unmasked = shift(&wrong_count);
+                let solver = Solver::new(&context);
+                solver.assert(&initial[1].extract(7, 0)._eq(&BV::from_u64(
+                    &context,
+                    u64::from(width) + 1,
+                    8,
+                )));
+                solver.assert(&state.registers[7]._eq(&unmasked.zero_ext(64 - width)).not());
+                assert_eq!(solver.check(), SatResult::Sat, "{assembly}: unmasked count");
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_double_shifts_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (mnemonic, left) in [
+        ("shldq", true),
+        ("shld", true),
+        ("shrdq", false),
+        ("shrd", false),
+    ] {
+        for (count, known_count) in [("$64", Some(0)), ("$65", Some(1)), ("%cl", None)] {
+            let assembly = format!("{mnemonic} {count}, %rsi, %rdi");
+            let (state, initial) = lift_symbolic_sequence(&[&assembly], &context);
+            let count = known_count.map_or_else(
+                || initial[1].extract(5, 0).zero_ext(58),
+                |n| BV::from_u64(&context, n, 64),
+            );
+            let complement = BV::from_u64(&context, 64, 64).bvsub(&count);
+            let (shifted, fill) = if left {
+                (initial[7].bvshl(&count), initial[6].bvlshr(&complement))
+            } else {
+                (initial[7].bvlshr(&count), initial[6].bvshl(&complement))
+            };
+            let expected = shifted.bvor(&fill);
+            assert_proved_equal(&context, &state.registers[7], &expected, &assembly);
+            assert_proved_equal(
+                &context,
+                &state.registers[6],
+                &initial[6],
+                "double shift preserves source",
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_rejects_unmodeled_forms_and_flag_consumers() {
+    let context = Context::new(&Config::new());
+    let suite = Suite::new(&context, ReturnClass::I64);
+    for (assembly, why) in [
+        (&["adcl %esi, %edi"][..], "unsupported_instruction"),
+        (&["sbbq %esi, %rdi"][..], "unsupported_instruction"),
+        (&["shrl %dl, %edi"][..], "unsupported_instruction"),
+        (&["shrdl %cl, %esi, %edi"][..], "unsupported_instruction"),
+        (&["imull $-3, %esi, %edi"][..], "unsupported_instruction"),
+        (&["imull $-3, %edi, %edi"][..], "unsupported_instruction"),
+        (&["movsbl %dil, %rax"][..], "unsupported_instruction"),
+        (&["cltd %eax"][..], "unsupported_instruction"),
+        (&["cmpb %sil, %dil", "setp %al"][..], "unsupported_flags"),
+        (&["shrl $1, %edi", "setb %al"][..], "unsupported_flags"),
+        (&["sarl %cl, %edi", "sete %al"][..], "unsupported_flags"),
+        (&["incl %edi", "adcq %rsi, %rdi"][..], "unsupported_flags"),
+        (
+            &["imulq %rsi, %rdi", "sbbq %rsi, %rdi"][..],
+            "unsupported_flags",
+        ),
+    ] {
+        let instructions = instructions(assembly);
+        let mut probe = Probe::symbolic(instructions.len() - 1, &context);
+        let result = lift_inner(
+            &instructions,
+            instructions.len() as u64,
+            &suite.model,
+            &BTreeMap::new(),
+            &context,
+            Some(&mut probe),
+        );
+        assert!(
+            matches!(result, Err(FunctionOutcome::OutsideProfile(reason)) if reason == why),
+            "{assembly:?}: expected OutsideProfile({why}), got {:?}",
+            result.err()
+        );
+    }
+}
+
 /// Formal pilot for one instruction against a separately written reference
 /// transition. Unlike the CPU differential tests above, this quantifies over
 /// every 64-bit input bit-vector in Z3 instead of sampling a CPU run.

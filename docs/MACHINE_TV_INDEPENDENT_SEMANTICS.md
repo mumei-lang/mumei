@@ -7,6 +7,21 @@ This pilot is separate evidence from the Machine-TV CPU differential tests.
 
 ## Current proved slice
 
+Coverage is per form and observable, not per mnemonic. **Proved** means
+Z3 refuted a difference between the lift and a separately written reference
+for the stated symbolic inputs. **Finite-observed** means a hardware sample
+or concrete fixture, not a symbolic proof. **Unmodeled** means the lifter
+does not represent the observable. **Rejected** means the profile rejects
+the form or a consumer that needs an unmodeled flag.
+
+| Family | Proved | Finite-observed (selected additional forms) | Unmodeled | Rejected (examples) |
+| --- | --- | --- | --- | --- |
+| Integer ALU | q/l register add/sub, logical ops, inc/dec, neg/not; selected imm/reg forms; ADC/SBB q register and $-1 after cmp/add; IMUL q/l register low result, q three-operand $-3, one-operand signed/unsigned q product halves | register DIV/IDIV on nontrapping samples; selected additional immediates and stack-source ALU | multiplication/division flags; inc/dec carry propagation | adcl, mismatched sbbq source width, three-operand imull, divide traps |
+| Flag consumers | CMP b/l/q and TEST b/l/q through SETcc (signed/unsigned/zero/sign for CMP, zero/sign for TEST); selected CMP/TEST→Jcc; signed CMOVl and unsigned CMOVq spot checks | additional conditions sampled in CPU fixtures | integer parity and auxiliary flags; shift condition state when both zero and nonzero counts are feasible | integer SETP, ADC after INC, SBB after IMUL, branch/set consumers that need unsupported flags |
+| Width conversion | register MOVZBL/MOVSBL/MOVZBQ/MOVSBQ; CLTD/CQTO accumulator sign and high-register result | CLTD/CQTO also run against the CPU | — | memory source for byte extensions; destination width mismatch |
+| Shift | SHL/SHR/SAR l/q: implicit 1, selected immediates (including masked zero), symbolic CL register result; modeled ZF for known nonzero count and preserved CF for known zero; SHLD/SHRD q and aliases: register results with selected immediates and symbolic CL | selected SARq/SHLDq CPU cases | CF/OF and other non-ZF flags after nonzero shifts; mixed-count shift flags | non-CL variable count, narrower double shifts, SETB after nonzero shift, SETE after unguarded CL shift |
+| SIB input memory | scale-8 array element selection and coherence; non-8 fallback separation and distinct-address control (not a proof of the exact fallback address for each scale) | selected codegen/admission fixtures | caller-memory writes, overlap and byte-granular aliasing | misaligned/negative displacement, non-encodable scale, RSP index, input stores and width-variant input loads |
+
 Instruction forms (AT&T source, destination order):
 
 - `addq %rsi, %rdi`
@@ -48,18 +63,19 @@ Shift forms are proved for `shlq`/`shll`/`shrq`/`shrl`/`sarq`/`sarl` with
 the architectural count-masking rule as the independent content: immediate
 counts including wrap-around values (65&63=1, 33&31=1), the `%cl` variable
 count quantified over the full 0..=255 range of the byte (masking equality
-over the wrap region), count-mask-zero leaving both value and flags
-untouched, and arithmetic-right-shift sign replication. CF/OF for shifts
-are unmodeled by the lifter and excluded; the proved flag item is the
-zero-flag result value. Width-conversion forms `movzbq`/`movsbq` are proved with
-the extension rules as independent content (upper bits always zero;
-bit 8 replicating source bit 7). `negq` is proved for result and overflow
-(overflow exactly at two's complement INT_MIN); `notq` is proved through
-the arithmetic formulation of complement (subtraction from all-ones).
-Multiplication result forms `imulq`/`imull` are proved for the destination
-wiring (truncated product, 32-bit zero-extending write); multiplication
-flags are unmodeled by the lifter — x86 CF/OF for imul depend on the upper
-product half, which the lifter does not represent — and are excluded.
+over the wrap region) and arithmetic-right-shift sign replication. A
+masked-zero count preserves the operand-width value and incoming carry;
+32-bit writes still clear the destination's upper half. For known nonzero
+counts, ZF is proved and CF/OF are unmodeled. The width-conversion references
+distinguish sign extension to 32 bits followed by a zero-extending write
+from sign extension to 64 bits, and distinguish CLTD's EAX sign from CQTO's
+RAX sign.
+`negq` and `negl` prove result and overflow at the signed minimum; the 32-bit
+form also proves carry for nonzero inputs. `notq`/`notl` use subtraction from
+all-ones as the independent complement, and the `notl` chain checks that
+an incoming carry survives. Multiplication results are proved for the
+forms listed above; even where the lifter computes both product halves,
+it does not model multiplication flags.
 
 Immediate forms are proved for the ALU family with small-magnitude
 constants: `addq/addl/subq/subl` (positive, negative and large-positive
