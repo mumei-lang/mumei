@@ -7,6 +7,21 @@ This pilot is separate evidence from the Machine-TV CPU differential tests.
 
 ## Current proved slice
 
+Coverage is per form and observable, not per mnemonic. **Proved** means
+Z3 refuted a difference between the lift and a separately written reference
+for the stated symbolic inputs. **Finite-observed** means a hardware sample
+or concrete fixture, not a symbolic proof. **Unmodeled** means the lifter
+does not represent the observable. **Rejected** means the profile rejects
+the form or a consumer that needs an unmodeled flag.
+
+| Family | Proved | Finite-observed (selected additional forms) | Unmodeled | Rejected (examples) |
+| --- | --- | --- | --- | --- |
+| Integer ALU | q/l register add/sub, logical ops, inc/dec, neg/not; selected imm/reg forms; ADC/SBB q register and $-1 after cmp/add; IMUL q/l register low result, q three-operand $-3, one-operand IMULq/MULq width and product-half wiring | register DIV/IDIV on nontrapping samples; selected additional immediates and stack-source ALU | multiplication/division flags; inc/dec carry propagation | adcl, mismatched sbbq source width, three-operand imull, divide traps |
+| Flag consumers | CMP/TEST→SETcc (suffixes by width below); selected CMP/TEST→Jcc; register `cmovll` and `cmovbq` | additional conditions sampled in CPU fixtures | integer parity and auxiliary flags; shift condition state when both zero and nonzero counts are feasible | integer SETP, ADC after INC, SBB after IMUL, branch/set consumers that need unsupported flags |
+| Width conversion | register MOVZBL/MOVSBL/MOVZBQ/MOVSBQ; CLTD/CQTO accumulator sign and high-register result | CLTD/CQTO also run against the CPU | — | memory source for byte extensions; destination width mismatch |
+| Shift | SHL/SHR/SAR l/q: implicit 1, selected immediates, symbolic CL register result; ZF for implicit/nonzero immediate counts and preserved CF for masked-zero immediates; SHLD/SHRD q and aliases: register results with selected immediates and symbolic CL | selected SARq/SHLDq CPU cases | CF/OF and other non-ZF flags after nonzero shifts; mixed-count shift flags | non-CL variable count, narrower double shifts, SETB after nonzero shift, SETE after unguarded CL shift |
+| SIB input memory | scale-8 array element selection and coherence; SAT counterexamples to output equality with the array store or a different fallback address (not exact fallback-address proofs) | selected codegen/admission fixtures | caller-memory writes, overlap and byte-granular aliasing | misaligned/negative displacement, non-encodable scale, RSP index, input stores and width-variant input loads |
+
 Instruction forms (AT&T source, destination order):
 
 - `addq %rsi, %rdi`
@@ -25,11 +40,12 @@ independently written bitwise AND (test), plus the property that no register
 is written. cmp does not materialize CF/OF/SF/ZF in this flag model, so those
 bits are excluded rather than proved.
 
-The flag-consumption side is proved end to end through setcc chains:
-`cmpq`/`cmpl`/`testq`/`testl` followed by `set<cc> %al` for the twelve
-signed/unsigned/zero/sign condition suffixes (cmp) and the zero/sign
-suffixes (test). The independent reference derives each condition from the
-architectural flags — difference sign bit, subtraction overflow and unsigned
+The flag-consumption side is proved end to end through setcc chains.
+`cmpb`/`cmpq` cover e/ne/s/ns/l/ge/le/g/b/ae/be/a, and `cmpl` covers l/le.
+`testb`/`testq` cover e/ne/s/ns, and `testl` covers e. The byte forms test
+both register sources and the immediate `$-1`. The independent reference
+derives each condition from the architectural flags — difference sign bit,
+subtraction overflow and unsigned
 borrow — while the lifter shortcuts signed comparisons straight to `bvslt`/
 `bvult`, so agreement is a genuine two's-complement theorem. The byte-write
 semantics (`%al` preserves the upper 56 bits of `%rax`) are part of the
@@ -48,18 +64,21 @@ Shift forms are proved for `shlq`/`shll`/`shrq`/`shrl`/`sarq`/`sarl` with
 the architectural count-masking rule as the independent content: immediate
 counts including wrap-around values (65&63=1, 33&31=1), the `%cl` variable
 count quantified over the full 0..=255 range of the byte (masking equality
-over the wrap region), count-mask-zero leaving both value and flags
-untouched, and arithmetic-right-shift sign replication. CF/OF for shifts
-are unmodeled by the lifter and excluded; the proved flag item is the
-zero-flag result value. Width-conversion forms `movzbq`/`movsbq` are proved with
-the extension rules as independent content (upper bits always zero;
-bit 8 replicating source bit 7). `negq` is proved for result and overflow
-(overflow exactly at two's complement INT_MIN); `notq` is proved through
-the arithmetic formulation of complement (subtraction from all-ones).
-Multiplication result forms `imulq`/`imull` are proved for the destination
-wiring (truncated product, 32-bit zero-extending write); multiplication
-flags are unmodeled by the lifter — x86 CF/OF for imul depend on the upper
-product half, which the lifter does not represent — and are excluded.
+over the wrap region) and arithmetic-right-shift sign replication. A
+masked-zero count preserves the operand-width value and incoming carry;
+32-bit writes still clear the destination's upper half. For implicit and
+nonzero immediate counts, ZF is proved and CF/OF are unmodeled. The
+width-conversion references distinguish sign extension to 32 bits followed
+by a zero-extending write from sign extension to 64 bits, and distinguish
+CLTD's EAX sign from CQTO's RAX sign.
+`negq` and `negl` prove result and overflow at the signed minimum; the 32-bit
+form also proves carry for nonzero inputs. `notq`/`notl` use subtraction from
+all-ones as the independent complement, and the `notl` chain checks that
+an incoming carry survives. For one-operand IMULq/MULq, the reference uses
+the same Z3 bit-vector multiply primitive, but independently specifies the
+operand extensions and compares the combined RDX:RAX result to the full
+product. This checks the lifter's wiring, not an independent multiplication
+algorithm. Multiplication flags remain unmodeled.
 
 Immediate forms are proved for the ALU family with small-magnitude
 constants: `addq/addl/subq/subl` (positive, negative and large-positive
@@ -86,9 +105,9 @@ by a standalone modular-ring distributivity theorem (byte-address composition
 equals element-index composition in wrapping arithmetic, no division
 involved), quantified over the fully symbolic index register including the
 wrap-around region. Register-materialized constant indexes are proved
-interchangeable with constant-displacement forms, and non-8 scales are proved
-disconnected from array contents (they fall back to free input memory because
-they are not element-aligned for every index value — the safe direction).
+interchangeable with constant-displacement forms. Non-8 scales fall back
+to free input memory, and the negative controls show that these reads can
+differ from array elements.
 
 ## Admitted SIB forms inventory
 
@@ -107,13 +126,13 @@ fail-closed `unsupported_instruction`:
   pointer term bind by constant element index `displacement/8`. Everything
   else — non-8 scales, other base registers —
   reads the free byte-indexed input memory, disconnected from array
-  contents (the safe direction: divergence can only degrade the comparison
-  to `Different`, never to a wrong acceptance).
+  contents. The fallback controls do not establish the exact effective
+  address for each scale or soundness of a general memory model.
 
 ## Negative controls
 
-The `sib_*` tests pin both directions of the boundary, so the positive
-proofs cannot be vacuous and the admission boundary cannot silently widen:
+The `sib_*` tests pin selected rejection boundaries and demonstrate that
+the positive comparison can distinguish specific wrong references:
 
 - *misaligned displacement is fail-closed* — `movq 4(%rsi,%rcx,8)` and
   sibling forms reject rather than truncate the element index. This is the
@@ -127,9 +146,10 @@ proofs cannot be vacuous and the admission boundary cannot silently widen:
   `select(index + 16)`. If the division or scaling were wrong, the
   positive equalities would not be theorems and these inequalities would
   lose their models;
-- *byte-memory fallback is not confused with array contents* — scale
-  1/2/4 reads are independent of the array store, and two fallback reads
-  at distinct byte addresses are independent of each other;
+- *byte-memory fallback is not forced equal to array contents* — scale
+  1/2/4 each have a SAT witness where the fallback read differs from an
+  array element, and the two tested scale-4 reads at distinct byte
+  addresses have a SAT witness where they differ;
 - *base confusion is impossible by construction* — the array pointer in
   the *index* position does not bind the array (the base register carries
   the pointer);
@@ -140,35 +160,25 @@ proofs cannot be vacuous and the admission boundary cannot silently widen:
   conservative direction). Widening the binding beyond term identity would
   need aliasing analysis the lifter does not have.
 
-Excluded honestly — probe-inventoried lifter profile boundaries: `movl`/
-`movb` memory forms, indexed or unaligned or overlapping accesses,
-positive displacements and memory-source ALU/cmp forms are all outside the
-lifter profile (fail-closed `unsupported_instruction`). The unaligned/
-overlap rejection is semantically meaningful: the lifter's aligned-qword
-memory model cannot represent byte-granular aliasing, so it rejects rather
-than mis-modeling. Width-variant and memory-source-arithmetic forms stay
-unproved for the same reason. **Downstream impact**: array-parameter
-acceptance in machine-TV is in place for read-only element reads — constant
-and scaled-index addressing over the array pointer register, with the
-element-indexed store binding proved above. Element writes, byte-granular
-scales and multi-array modules remain outside the profile by design.
+The read-only input-memory subset rejects unaligned displacements,
+width-variant loads, stores and input-memory-source ALU/cmp forms.
+These restrictions are not a ban on positive displacements or indexed
+`movq` loads, and do not describe the separate stack-memory subset.
+Machine-TV admits constant and scale-8 indexed element reads over an
+array pointer; other admitted scales use fallback memory, not the array
+store. Element writes, general byte-granular aliasing and multi-array
+modules remain outside the array model.
 
 **Array memory modeling go/no-go evidence** (mumei#1652): the admitted SIB
 forms are now pinned by independent semantics in both directions — positive
 composition proofs and negative controls against scale/displacement/base
-misreadings. What this establishes for the go/no-go decision: the lifter's
-admission boundary is exact (fail-closed at misalignment, negative
-displacement, unencodable forms) and the array binding is sound but
-syntactic. The remaining gaps a caller-memory modeling decision must still
-weigh: (a) the syntactic base binding means any value-equal recomputation
-of the pointer — common in real codegen — silently degrades to `Different`
-(safe but incomplete); (b) element *writes* to arrays are entirely outside
-the profile, so any function mutating its array input is unverifiable by
-machine-TV today; (c) Gap B of PY02-D05 (`sum` quantifier admission) still
-blocks the array bench fixtures upstream of the lifter entirely. None of
-these is a soundness hole; all are completeness ceilings. The evidence here
-supports proceeding with caller-memory modeling scoping, not with widening
-the admission boundary.
+misreadings. The tests pin rejection of specific misaligned, negative and
+non-encodable forms, and the syntactic array-base binding for the tested
+loads. A recomputed value-equal pointer can lose that binding and fall
+back to free memory. Element writes remain outside the profile, and Gap B
+of PY02-D05 (`sum` quantifier admission) still blocks upstream of the
+lifter. This evidence supports scoping caller-memory modeling, not widening
+admission or claiming alias safety beyond the tested subset.
 
 **Resolved boundary divergence**: the lifter originally parsed immediate
 text as a full-width literal where the x86-64 encoding sign-extends imm32
