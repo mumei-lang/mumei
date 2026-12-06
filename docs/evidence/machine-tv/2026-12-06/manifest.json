@@ -523,6 +523,23 @@
       "encoding": "raw"
     },
     {
+      "artifact": "1701-clippy-full.regenerated.log",
+      "file": "1701-clippy-full.regenerated.log",
+      "status": "regenerated",
+      "sha256": "863dd4b4f2531a00e07597bc505534c5b9e95417eef2cb08507902a8b2e38db9",
+      "bytes": 8198,
+      "reported_sha256": null,
+      "source_prs": [
+        1701
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "reason": "Independent rerun on #1701 merge f87945b0749bd8f2a3d3534b14507ccd496c580c. It includes the complete command output and exit code, not the historical capture. The original 1,262-byte prefix in 1701-clippy.log (SHA-256 281ee64a89e9ce92aac403f839a4888d6c19f5b85d04515d7780776be29b5814) is unchanged.",
+      "encoding": "raw"
+    },
+    {
       "artifact": "1701-llvm-objdump.log",
       "file": "1701-llvm-objdump.log",
       "status": "original",
