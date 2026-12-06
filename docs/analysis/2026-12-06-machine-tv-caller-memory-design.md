@@ -25,6 +25,14 @@ accepted instruction or contract.
 | Write effect frame | Define the pre/post observable caller memory, the writable subrange and access order. Compare the proposed transition with an independent byte-store oracle and establish the frame: at every address outside the allowed range, the post-state equals the pre-state. A bounded explicit buffer may be enumerated; preservation outside it needs a by-construction argument, not samples. Check store-then-load, repeated writes and overlap, and reject out-of-frame writes even if their final value would not change. | A source-level effect specification, proof of the frame and a replay that catches wrong store width, order and address. The current lifter rejects input-memory stores. |
 | Bounded loop and `sum(k, ...)` | Justify a shared finite cap from a discharged precondition or checked guard. Compare the lifted loop and a bounded aggregate against a separately written finite fold, including empty range, last in-range iteration, over-cap rejection and the exact overflow semantics from source to machine. Reject an unproved cap or unmodeled obligation. No unbounded or recursive encoding and no omission of aggregate clauses. | Independent loop and fold evidence for the same bounded slice, including off-by-one, skipped-term and Int/BV divergence controls. Passing source verification is not proof of bundle or Machine-TV admission. |
 
+The [test-only byte alias oracle](2026-12-06-machine-tv-byte-alias-oracle.md)
+now provides concrete byte wrap, overlap, mixed-width and write-order
+controls, and compares selected cases with the production read-only
+models. This is partial evidence for the alias gate. It does not
+discharge caller range or ABI checks, establish a source-visible write
+frame, or supply bounded loop and fold evidence. PY02-D05 remains
+principled non-acceptance.
+
 Real-byte decoder replay is a separate prerequisite, not a replacement
 for any gate. Use the same pinned target, compiler inputs and bytes when
 mapping the selected fixture to its decoded access width and address
