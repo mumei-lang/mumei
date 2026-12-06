@@ -2,6 +2,16 @@
 
 Time-series benchmark results for the mumei verification pipeline.
 
+> **Scope note (2026-12-06):** this document is the historical time-series of
+> the `benchmarks/run_benchmarks.py` stdlib-category runs (latest entry
+> 2026-07-26). It does **not** track the three-lane verification corpus
+> (source-contract / source→machine TV / existing-code audit). The canonical
+> current measurements for those lanes live in
+> [mumei-demo `docs/BENCHMARKS.md`](https://github.com/mumei-lang/mumei-demo/blob/main/docs/BENCHMARKS.md),
+> and real-source adoption measurements in
+> [mumei-demo `docs/ADOPTION_EVIDENCE.md`](https://github.com/mumei-lang/mumei-demo/blob/main/docs/ADOPTION_EVIDENCE.md).
+> Do not read the entries below as current verification performance.
+
 `python3 benchmarks/run_benchmarks.py --forge-feedback <path>` additionally emits
 a `mumei.benchmark_forge_feedback/v1` document that maps each category's weakness
 score (expected-outcome match rate, counterexample catch rate, trusted ratio,
