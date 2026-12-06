@@ -12,7 +12,9 @@ on a real read-only fixture. The caller/FFI contract, valid byte extent
 and proof for all executed accesses remain outstanding.
 The [alignment and frame-separation verification design](2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md)
 defines what evidence would discharge those two ABI assumptions.
-Neither the caller contract nor the per-path proof has been supplied.
+The [test-only call-boundary replay](2026-12-06-machine-tv-call-boundary-frame-replay.md)
+checks one direct leaf-call shape with both input and frame use.
+It does not supply a caller contract or a general per-path proof.
 
 ## Proposed research slice
 
