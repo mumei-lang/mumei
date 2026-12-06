@@ -4,6 +4,9 @@ use mumei_core::semantic_contract::{encode_pure_i64_module, RefinedAdmission};
 use std::mem::offset_of;
 use z3::{Config, SatResult, Solver};
 
+#[path = "machine_tv_byte_alias_oracle.rs"]
+mod byte_alias_oracle;
+
 const GPRS: [usize; 6] = [0, 1, 2, 6, 7, 8]; // rax, rcx, rdx, rsi, rdi, r8
 const CF: u64 = 1 << 0;
 const PF: u64 = 1 << 2;
