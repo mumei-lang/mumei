@@ -14,6 +14,14 @@ or concrete fixture, not a symbolic proof. **Unmodeled** means the lifter
 does not represent the observable. **Rejected** means the profile rejects
 the form or a consumer that needs an unmodeled flag.
 
+An additional [LLVM 17 real-byte replay](analysis/2026-12-06-machine-tv-real-byte-decode-replay.md)
+checks representative decoded records in all five families below. It
+does not rerun the symbolic proof for each decoded sequence. In particular,
+the synthetic scale-1 SIB proofs use an explicit `,1`, which the
+production decoder omits. In the compiled scale-1 fixture the decoded
+record is rejected by the lifter; the explicit-scale synthetic record
+is admitted. The two evidence scopes are not interchangeable.
+
 | Family | Proved | Finite-observed (selected additional forms) | Unmodeled | Rejected (examples) |
 | --- | --- | --- | --- | --- |
 | Integer ALU | q/l register add/sub, logical ops, inc/dec, neg/not; selected imm/reg forms; ADC/SBB q register and $-1 after cmp/add; IMUL q/l register low result, q three-operand $-3, one-operand IMULq/MULq width and product-half wiring | register DIV/IDIV on nontrapping samples; selected additional immediates and stack-source ALU | multiplication/division flags; inc/dec carry propagation | adcl, mismatched sbbq source width, three-operand imull, divide traps |

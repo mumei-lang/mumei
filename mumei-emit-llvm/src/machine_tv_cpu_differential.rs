@@ -268,6 +268,94 @@ fn instructions(code: &[&str]) -> Vec<Instruction> {
         .collect()
 }
 
+fn decode_replay_sections() -> [Vec<u8>; 3] {
+    let sections: Vec<_> = include_str!("machine_tv_decode_replay.hex")
+        .split("\n\n")
+        .map(|section| {
+            section
+                .split_ascii_whitespace()
+                .flat_map(|line| {
+                    assert_eq!(line.len() % 2, 0, "whole bytes in replay fixture");
+                    (0..line.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&line[i..i + 2], 16).expect("hex byte"))
+                })
+                .collect()
+        })
+        .collect();
+    sections.try_into().expect("three replay sections")
+}
+
+#[test]
+fn real_byte_decode_replay_matches_scalar_and_sib_records() {
+    let [fixture, _, _] = decode_replay_sections();
+    let decoded = disassemble(&fixture, 0x1000).expect("decode assembled replay section");
+    let expected: Vec<_> = include_str!("machine_tv_decode_replay.ll")
+        .lines()
+        .filter_map(|line| line.strip_prefix("module asm \"")?.strip_suffix('"'))
+        .filter(|line| !line.starts_with('.') && !line.ends_with(':'))
+        .collect();
+    assert_eq!(decoded.len(), expected.len());
+    for (actual, assembly) in decoded.iter().zip(expected) {
+        let canonical = match assembly {
+            "je 1f" => "je 0",
+            "movq (%rsi,%rcx,1), %rax" => "movq (%rsi,%rcx), %rax",
+            "movq 8(%r8,%rsi,1), %rax" => "movq 8(%r8,%rsi), %rax",
+            _ => assembly,
+        };
+        let (mnemonic, operands) = canonical.split_once(' ').unwrap_or((canonical, ""));
+        assert_eq!(actual.mnemonic, mnemonic, "{assembly} at {}", actual.offset);
+        assert_eq!(actual.operands, operands, "{assembly} at {}", actual.offset);
+    }
+}
+
+#[test]
+fn real_byte_decode_replay_pins_codegen_scale_one_mismatch() {
+    let [_, scale_eight, scale_one] = decode_replay_sections();
+    let context = Context::new(&Config::new());
+    let model = array_fixture_model(&context);
+    for (bytes, expected, ret_offset, admitted) in [
+        (&scale_eight, "16(%rdi,%rsi,8), %rax", 5, true),
+        (&scale_one, "(%rdi,%rsi), %rax", 4, false),
+    ] {
+        let decoded = disassemble(bytes, 0x2000).expect("decode generated load");
+        let [load, ret] = decoded.as_slice() else {
+            panic!("expected one generated load and retq: {decoded:?}");
+        };
+        assert_eq!((load.offset, load.mnemonic.as_str()), (0, "movq"));
+        assert_eq!(load.operands, expected);
+        assert_eq!((ret.offset, ret.mnemonic.as_str()), (ret_offset, "retq"));
+        let lifted = lift(
+            &decoded,
+            bytes.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        );
+        if admitted {
+            assert!(lifted.is_ok(), "explicitly decoded scale 8 is admitted");
+        } else {
+            assert_eq!(
+                lifted.err(),
+                Some(FunctionOutcome::OutsideProfile("unsupported_instruction"))
+            );
+            let mut explicit_scale = decoded;
+            explicit_scale[0].operands = "(%rdi,%rsi,1), %rax".into();
+            assert!(
+                lift(
+                    &explicit_scale,
+                    bytes.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                )
+                .is_ok(),
+                "the explicit-scale synthetic record is admitted"
+            );
+        }
+    }
+}
+
 fn lift_case<'ctx>(
     model: &PureI64Body<'ctx>,
     instructions: &[Instruction],
