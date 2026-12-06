@@ -2881,15 +2881,16 @@ fn sib_fallback_reads_match_exact_wrapping_byte_addresses() {
 #[test]
 fn sib_fallback_wrong_byte_addresses_have_counterexamples() {
     let context = Context::new(&Config::new());
-    for (scale, scale_shift) in [(1, 0), (2, 1), (4, 2), (8, 3)] {
-        let assembly = format!("movq 16(%r8,%rsi,{scale}), %rax");
+    for (scale, scale_shift, displacement) in [(1, 0, 8), (2, 1, 8), (4, 2, 16), (8, 3, 2147483640)]
+    {
+        let assembly = format!("movq {displacement}(%r8,%rsi,{scale}), %rax");
         let (probe, _) = lift_symbolic_array_probe(&[&assembly], &context);
         let state = probe.final_state.expect("fallback load reaches retq");
         let registers = probe.symbolic_registers.expect("symbolic pilot seeds");
         let memory = probe.initial_input_memory.expect("entry input memory");
         let base = &registers[8];
         let index = &registers[6];
-        let displacement = BV::from_u64(&context, 16, 64);
+        let displacement = BV::from_u64(&context, displacement, 64);
         let shift = BV::from_u64(&context, scale_shift, 64);
         let scaled_index = index.bvshl(&shift);
         let swapped = index.bvadd(&base.bvshl(&shift)).bvadd(&displacement);
