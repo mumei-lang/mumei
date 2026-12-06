@@ -84,3 +84,9 @@ evidence on a checked finite domain or keep the form unsupported.
 Document counterexamples and discharge the remaining gaps before
 asking for an enablement decision. No single passing fixture, solver
 timeout or UNKNOWN can satisfy these requirements.
+
+The decision record should distinguish an observed counterexample
+from missing evidence: a counterexample refutes the proposed slice;
+a missing proof, unsupported shape, or inconclusive check leaves
+that slice outside the profile. Only complete evidence on one slice
+would warrant a separate review. That threshold is not met here.
