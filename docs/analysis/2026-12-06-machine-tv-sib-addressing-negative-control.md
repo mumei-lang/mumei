@@ -18,14 +18,16 @@ a different base (with the array pointer in the index slot), R12 as an
 index, destinations that overwrite a base or index, and the largest
 qword-aligned positive signed disp32 (2,147,483,640).
 
-The negative test checks 14 candidate misreadings for SAT: ignoring the
-index or displacement at all four scales, and ignoring scale or swapping
-base/index at scales 2/4/8. Each query asks whether the value actually
+The negative test uses the same four non-array-base instructions as the
+exact-address test. It checks 14 candidate misreadings for SAT: ignoring
+the index or displacement at all four scales, and ignoring scale or
+swapping base/index at scales 2/4/8. Each query asks whether the value actually
 lifted can differ from the entry-memory value at the wrong address.
 These are distinguishability witnesses, not observations of lifter
 defects. Dropping scale or swapping base and index at scale 1 cannot
 produce an address counterexample; likewise dropping a zero displacement
-cannot change the address. The SAT displacement controls use 16 instead.
+cannot change the address. The SAT displacement controls use nonzero
+displacements (8, 16, or 2,147,483,640).
 
 ## Rejected and unreachable shapes
 
@@ -65,15 +67,22 @@ The x86-64 test run ended with `261 passed; 0 failed`. Raw log SHA-256
 
 | Artifact | SHA-256 |
 | --- | --- |
-| Machine-TV test output | `17e8393a69ccd2766c4468c2f33cbe1e40a55c966fad578f6bd7c26ea325a8f7` |
-| Clippy output | `18b0151aab361b1e450ddebdff1bfa35141510fc37f4c56e1b0dc6628b1b0cd0` |
+| Machine-TV test output | `338a1a8579538dcec2a2ca31eed5f17dd8f51ff8dc76b3b4868d89b61c2121f7` |
+| Clippy output | `3c6d0912aa82923c63c154beecc6b5339e51783aab66e1427384c528725d8cdd` |
 
-Test commit: `2e382fee1ce3c242c8954fd773c71259cc5e9935`.
-The analysis is committed separately so the test patch pin is not
-self-referential:
+For the squash merge, the runbook input is
+`patch_digest_input = git diff --binary --full-index <merge>^1 <merge>`.
+The merge does not yet exist; the pins below cover the test commits
+and the complete reviewed test-only patch. A pin of the full patch
+including this document must be recorded outside the patch itself.
 
-`patch_digest_input = git diff --binary --full-index <commit>^1 <commit>`
+For the two individual commits, use
+`git diff --binary --full-index <commit>^1 <commit>`. For the reviewed
+test-only patch, use
+`git diff --binary --full-index fb5b4652fe9f80d6159bcbdb1fe71e654f8c31b3 c178a98d73474be3e1c3e93d00d259457b9cc577 -- mumei-emit-llvm/src/machine_tv_cpu_differential.rs`.
 
-| SHA-256 of raw patch | Bytes | Git blob SHA of raw patch |
-| --- | ---: | --- |
-| `38dc16551b2d480bd9b39b0b181a382da51473414bf350a79f580069dc71d038` | 8328 | `e6a3f14c7091f33b4561f8180a12b7be1b3a5202` |
+| Scope | SHA-256 of raw patch | Bytes | Git blob SHA of raw patch |
+| --- | --- | ---: | --- |
+| Initial tests (`2e382fee1ce3c242c8954fd773c71259cc5e9935`) | `38dc16551b2d480bd9b39b0b181a382da51473414bf350a79f580069dc71d038` | 8328 | `e6a3f14c7091f33b4561f8180a12b7be1b3a5202` |
+| Review fix (`c178a98d73474be3e1c3e93d00d259457b9cc577`) | `c8c746011f51561e9a9b86f043823d875ec49d6d9b310792ab27baf8da2f4e05` | 1564 | `6805e7f6009d86be08cac55189becd142088d5a2` |
+| Complete reviewed test-only patch | `3f11950e168e771ea16bb64f3c99b6d9642c252276e855a4bb7dcf2204a7e7c3` | 8391 | `9c3641a60294c6aa458a77bb417befb615e5370a` |
