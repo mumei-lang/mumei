@@ -1,0 +1,458 @@
+{
+  "schema_version": 1,
+  "event_fields": [
+    "instruction_offset",
+    "address",
+    "width_bytes"
+  ],
+  "cases": [
+    {
+      "case": "empty",
+      "code": [
+        195
+      ],
+      "observed": [],
+      "claimed": [],
+      "trace_verdict": "Ok(())",
+      "outside_unchanged": true
+    },
+    {
+      "case": "end_adjacent",
+      "code": [
+        72,
+        137,
+        70,
+        16,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8208,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8208,
+          8
+        ]
+      ],
+      "trace_verdict": "Ok(())",
+      "outside_unchanged": true
+    },
+    {
+      "case": "end_straddle",
+      "code": [
+        72,
+        137,
+        70,
+        17,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8209,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8209,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(OutsideBuffer)",
+      "outside_unchanged": false
+    },
+    {
+      "case": "forward",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "trace_verdict": "Ok(())",
+      "outside_unchanged": true
+    },
+    {
+      "case": "missing_store",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8192,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(TraceMismatch)",
+      "outside_unchanged": true
+    },
+    {
+      "case": "protected_frame",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          4095,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          4095,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(ProtectedFrame)",
+      "outside_unchanged": false
+    },
+    {
+      "case": "reordered",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          4,
+          8196,
+          4
+        ],
+        [
+          0,
+          8192,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(TraceMismatch)",
+      "outside_unchanged": true
+    },
+    {
+      "case": "reverse",
+      "code": [
+        137,
+        78,
+        4,
+        72,
+        137,
+        70,
+        0,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8196,
+          4
+        ],
+        [
+          3,
+          8192,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8196,
+          4
+        ],
+        [
+          3,
+          8192,
+          8
+        ]
+      ],
+      "trace_verdict": "Ok(())",
+      "outside_unchanged": true
+    },
+    {
+      "case": "start_straddle",
+      "code": [
+        72,
+        137,
+        70,
+        255,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8191,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8191,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(OutsideBuffer)",
+      "outside_unchanged": false
+    },
+    {
+      "case": "too_narrow",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8192,
+          4
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "trace_verdict": "Err(TraceMismatch)",
+      "outside_unchanged": true
+    },
+    {
+      "case": "too_wide",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(TraceMismatch)",
+      "outside_unchanged": true
+    },
+    {
+      "case": "transient_restore",
+      "code": [
+        72,
+        137,
+        70,
+        24,
+        72,
+        137,
+        78,
+        24,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8216,
+          8
+        ],
+        [
+          4,
+          8216,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8216,
+          8
+        ],
+        [
+          4,
+          8216,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(OutsideBuffer)",
+      "outside_unchanged": true
+    },
+    {
+      "case": "wrap",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          18446744073709551612,
+          8
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          18446744073709551612,
+          8
+        ]
+      ],
+      "trace_verdict": "Err(Wrap)",
+      "outside_unchanged": false
+    },
+    {
+      "case": "wrong_address",
+      "code": [
+        72,
+        137,
+        70,
+        0,
+        137,
+        78,
+        4,
+        195
+      ],
+      "observed": [
+        [
+          0,
+          8192,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "claimed": [
+        [
+          0,
+          8193,
+          8
+        ],
+        [
+          4,
+          8196,
+          4
+        ]
+      ],
+      "trace_verdict": "Err(TraceMismatch)",
+      "outside_unchanged": true
+    }
+  ]
+}
