@@ -170,6 +170,15 @@ fn replay(shape: &CallShape, wrapper_rsp: u64, wrapper_args: [u64; 3]) -> Option
     })
 }
 
+pub(super) fn caller_write_trace_fixture() -> (u64, std::ops::Range<u64>, std::ops::Range<u64>) {
+    let boundary = replay(&extract(&CODE).unwrap(), WRAPPER_ENTRY, [0x2000, 3, 2]).unwrap();
+    (
+        boundary.entry_rsp,
+        boundary.buffer.base..boundary.buffer.end().unwrap(),
+        boundary.frame.base..boundary.frame.end().unwrap(),
+    )
+}
+
 #[test]
 fn machine_tv_call_boundary_byte_replay_extracts_call_and_both_memory_kinds() {
     let shape = extract(&CODE).unwrap();

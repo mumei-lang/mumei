@@ -4,6 +4,9 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+#[path = "machine_tv_store_write_trace_oracle.rs"]
+mod store_write_trace_oracle;
+
 #[derive(Clone, Copy)]
 struct Span {
     start: u64,
