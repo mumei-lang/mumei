@@ -1,4 +1,7 @@
-use super::{lift_symbolic_array_probe, Ast, Bool, Config, Context, SatResult, Solver, BV};
+use super::{
+    array_fixture_model, assert_proved_equal, disassemble, lift, lift_symbolic_array_probe, Ast,
+    Bool, Config, Context, FunctionOutcome, SatResult, Solver, BV,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -16,13 +19,17 @@ impl Span {
         (0..self.bytes).map(move |offset| self.start.wrapping_add(u64::from(offset)))
     }
 
+    fn contains(self, address: u64) -> bool {
+        address.wrapping_sub(self.start) < u64::from(self.bytes)
+    }
+
     fn overlaps(self, other: Self) -> bool {
         self.addresses()
             .any(|byte| other.addresses().any(|other_byte| byte == other_byte))
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ByteMemory(BTreeMap<u64, u8>);
 
 impl ByteMemory {
@@ -40,6 +47,31 @@ impl ByteMemory {
         for (address, byte) in span.addresses().zip(value.to_le_bytes()) {
             self.0.insert(address, byte);
         }
+    }
+
+    fn write_trace_in_frame(&mut self, frame: Span, writes: &[(Span, u64)]) -> Result<(), u64> {
+        for &(span, _) in writes {
+            assert!(span.bytes <= 8);
+            if let Some(outside) = span.addresses().find(|&address| !frame.contains(address)) {
+                return Err(outside);
+            }
+        }
+        for &(span, value) in writes {
+            self.write_le(span, value);
+        }
+        Ok(())
+    }
+
+    fn unchanged_outside(&self, post: &Self, frame: Span) -> bool {
+        self.0
+            .keys()
+            .chain(post.0.keys())
+            .copied()
+            .filter(|&address| !frame.contains(address))
+            .all(|address| {
+                let byte = Span::new(address, 1);
+                self.read_le(byte) == post.read_le(byte)
+            })
     }
 }
 
@@ -81,6 +113,134 @@ fn overlapping_writes_change_only_the_bytes_written_in_order() {
     assert_eq!(memory.read_le(qword), 0x8877_66cc_bbfe_9911);
     assert_eq!(memory.read_le(Span::new(start - 1, 1)), 0x13);
     assert_eq!(memory.read_le(Span::new(6, 1)), 0x37);
+}
+
+#[test]
+fn frame_replay_preserves_outside_bytes_and_orders_wrapping_overlap() {
+    let frame = Span::new(u64::MAX - 1, 4);
+    let before_frame = Span::new(u64::MAX - 2, 1);
+    let after_frame = Span::new(2, 1);
+    let mut before = ByteMemory::default();
+    before.write_le(before_frame, 0x91);
+    before.write_le(after_frame, 0x29);
+    let trace = [
+        (frame, 0x4433_2211),
+        (Span::new(u64::MAX, 2), 0xaabb),
+        (Span::new(2, 0), u64::MAX),
+    ];
+
+    let mut after = before.clone();
+    assert_eq!(after.write_trace_in_frame(frame, &trace), Ok(()));
+    assert_eq!(after.read_le(frame), 0x44aa_bb11);
+    assert!(before.unchanged_outside(&after, frame));
+    assert_eq!(after.read_le(before_frame), 0x91);
+    assert_eq!(after.read_le(after_frame), 0x29);
+
+    let mut reordered = before.clone();
+    assert_eq!(
+        reordered.write_trace_in_frame(frame, &[trace[1], trace[0], trace[2]]),
+        Ok(())
+    );
+    assert_eq!(reordered.read_le(frame), 0x4433_2211);
+    assert!(before.unchanged_outside(&reordered, frame));
+
+    for (outside, corrupt_value) in [(before_frame, 0), (Span::new(3, 1), 0x77)] {
+        let mut corrupt = after.clone();
+        corrupt.write_le(outside, corrupt_value);
+        assert!(!before.unchanged_outside(&corrupt, frame));
+    }
+}
+
+#[test]
+fn frame_checks_the_write_footprint_even_when_the_final_bytes_match() {
+    let frame = Span::new(u64::MAX, 2);
+    let outside = Span::new(1, 1);
+    let mut before = ByteMemory::default();
+    before.write_le(outside, 0x55);
+
+    let crosses_boundary = (Span::new(0, 2), 0x5500);
+    let restore_outside = [(outside, 0x66), (outside, 0x55)];
+    for writes in [[(frame, 0xbeef), crosses_boundary], restore_outside] {
+        let mut unguarded = before.clone();
+        for (span, value) in writes {
+            unguarded.write_le(span, value);
+        }
+        assert!(before.unchanged_outside(&unguarded, frame));
+
+        let mut checked = before.clone();
+        assert_eq!(checked.write_trace_in_frame(frame, &writes), Err(1));
+        assert_eq!(checked.0, before.0);
+    }
+
+    let mut checked = before.clone();
+    let empty_frame = Span::new(0, 0);
+    assert_eq!(
+        checked.write_trace_in_frame(empty_frame, &[(Span::new(1, 0), u64::MAX)]),
+        Ok(())
+    );
+    assert_eq!(
+        checked.write_trace_in_frame(empty_frame, &[(outside, 0x55)]),
+        Err(1)
+    );
+    assert_eq!(checked.0, before.0);
+}
+
+#[test]
+fn caller_array_reads_agree_but_real_byte_stores_remain_outside_profile() {
+    let context = Context::new(&Config::new());
+    let cell = Span::new(0x1000, 8);
+    let mut before = ByteMemory::default();
+    before.write_le(cell, 0x1122_3344_5566_7788);
+    let mut post = before.clone();
+    assert_eq!(
+        post.write_trace_in_frame(cell, &[(cell, 0x8877_6655_4433_2211)]),
+        Ok(())
+    );
+    assert_ne!(before.read_le(cell), post.read_le(cell));
+    assert!(before.unchanged_outside(&post, cell));
+
+    let (probe, elements) = lift_symbolic_array_probe(&["movq (%rsi), %rax"], &context);
+    let entry = probe.symbolic_registers.unwrap();
+    let first_element = elements
+        .select(&BV::from_u64(&context, 0, 64))
+        .as_bv()
+        .unwrap();
+    assert_proved_equal(
+        &context,
+        &probe.final_state.unwrap().registers[0],
+        &first_element,
+        "the read-only lift observes the same entry cell as the oracle",
+    );
+    let solver = Solver::new(&context);
+    solver.assert(&entry[6]._eq(&BV::from_u64(&context, cell.start, 64)));
+    solver.assert(&entry[1]._eq(&BV::from_u64(&context, post.read_le(cell), 64)));
+    solver.assert(&first_element._eq(&BV::from_u64(&context, before.read_le(cell), 64)));
+    assert_eq!(solver.check(), SatResult::Sat, "shared concrete pre-state");
+
+    let store_then_load = [0x48, 0x89, 0x0e, 0x48, 0x8b, 0x06, 0xc3];
+    let decoded = disassemble(&store_then_load, 0x2000).expect("decode caller store and load");
+    let [store, load, ret] = decoded.as_slice() else {
+        panic!("expected store, load and return: {decoded:?}");
+    };
+    assert_eq!(
+        (store.mnemonic.as_str(), store.operands.as_str()),
+        ("movq", "%rcx, (%rsi)")
+    );
+    assert_eq!(
+        (load.mnemonic.as_str(), load.operands.as_str()),
+        ("movq", "(%rsi), %rax")
+    );
+    assert_eq!(ret.mnemonic, "retq");
+    assert!(matches!(
+        lift(
+            &decoded,
+            store_then_load.len() as u64,
+            &array_fixture_model(&context),
+            &BTreeMap::new(),
+            &context,
+        ),
+        Err(FunctionOutcome::OutsideProfile(_)),
+    ));
 }
 
 #[test]
