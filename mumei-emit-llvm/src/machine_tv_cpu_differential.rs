@@ -27,6 +27,7 @@ struct Snapshot {
 pub(super) struct Probe<'ctx> {
     input: Snapshot,
     symbolic_registers: Option<Vec<BV<'ctx>>>,
+    initial_input_memory: Option<Array<'ctx>>,
     end: usize,
     local_at: Option<usize>,
     flags_before: Option<FlagState<'ctx>>,
@@ -68,6 +69,7 @@ impl<'ctx> Probe<'ctx> {
         Self {
             input: Snapshot::default(),
             symbolic_registers: Some(symbolic_registers),
+            initial_input_memory: None,
             end,
             local_at: None,
             flags_before: None,
@@ -93,6 +95,10 @@ impl<'ctx> Probe<'ctx> {
     }
 
     pub(super) fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+        if index == 0 && self.symbolic_registers.is_some() {
+            self.initial_input_memory
+                .get_or_insert_with(|| state.input_memory.clone());
+        }
         if index == 1 {
             assert!(self.flags_before.replace(state.flags.clone()).is_none());
         }
@@ -273,6 +279,7 @@ fn lift_case<'ctx>(
     let mut probe = Probe {
         input,
         symbolic_registers: None,
+        initial_input_memory: None,
         end,
         local_at: local.then_some(end - 1),
         flags_before: None,
@@ -2150,6 +2157,7 @@ fn prove_jcc_two_path_form(
     let mut probe = Probe {
         input: Snapshot::default(),
         symbolic_registers: Some(inputs.clone()),
+        initial_input_memory: None,
         end: usize::MAX,
         local_at: None,
         flags_before: None,
@@ -2412,6 +2420,16 @@ fn lift_symbolic_array_sequence<'ctx>(
     assembly: &[&str],
     context: &'ctx Context,
 ) -> (MachineState<'ctx>, Array<'ctx>, Vec<BV<'ctx>>) {
+    let (probe, store) = lift_symbolic_array_probe(assembly, context);
+    let state = probe.final_state.expect("sequence reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, store, initial)
+}
+
+fn lift_symbolic_array_probe<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (Probe<'ctx>, Array<'ctx>) {
     let model = array_fixture_model(context);
     let instructions = instructions(assembly);
     let end = instructions.len() - 1;
@@ -2428,10 +2446,8 @@ fn lift_symbolic_array_sequence<'ctx>(
     assert_eq!(lifted.paths.len(), 1);
     let path = lifted.paths.pop().unwrap();
     assert!(path.path_conditions.is_empty());
-    let state = probe.final_state.expect("sequence reaches retq");
-    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
     let (_, store) = model.array_params[0].as_ref().expect("array fixture");
-    (state, store.clone(), initial)
+    (probe, store.clone())
 }
 
 /// The byte-scaling proof the array-parameter binding depends on: a machine
@@ -2832,6 +2848,124 @@ fn sib_fallback_reads_at_distinct_addresses_are_independent() {
         z3::SatResult::Sat,
         "fallback reads at distinct byte addresses must be able to differ"
     );
+}
+
+#[test]
+fn sib_fallback_reads_match_exact_wrapping_byte_addresses() {
+    let context = Context::new(&Config::new());
+    for (assembly, base, index, scale_shift, displacement, destination) in [
+        ("movq (%rsi,%rcx,1), %rax", 6, 1, 0, 0, 0),
+        ("movq 8(%rsi,%rcx,2), %rax", 6, 1, 1, 8, 0),
+        ("movq 16(%rsi,%rcx,4), %rax", 6, 1, 2, 16, 0),
+        ("movq 8(%r8,%rsi,1), %rax", 8, 6, 0, 8, 0),
+        ("movq 8(%r8,%rsi,2), %rax", 8, 6, 1, 8, 0),
+        ("movq 16(%r8,%rsi,4), %rax", 8, 6, 2, 16, 0),
+        ("movq 2147483640(%r8,%rsi,8), %rax", 8, 6, 3, 2147483640, 0),
+        ("movq 16(%r8,%r12,4), %r8", 8, 12, 2, 16, 8),
+        ("movq 16(%r8,%rcx,8), %rcx", 8, 1, 3, 16, 1),
+    ] {
+        let (probe, _) = lift_symbolic_array_probe(&[assembly], &context);
+        let state = probe.final_state.expect("fallback load reaches retq");
+        assert!(state.used_input_memory, "{assembly}");
+        let registers = probe.symbolic_registers.expect("symbolic pilot seeds");
+        let memory = probe.initial_input_memory.expect("entry input memory");
+        let scaled_index = registers[index].bvshl(&BV::from_u64(&context, scale_shift, 64));
+        let address = BV::from_u64(&context, displacement, 64)
+            .bvadd(&registers[base])
+            .bvadd(&scaled_index);
+        let expected = memory.select(&address).as_bv().expect("qword cell");
+        assert_proved_equal(&context, &state.registers[destination], &expected, assembly);
+    }
+}
+
+#[test]
+fn sib_fallback_wrong_byte_addresses_have_counterexamples() {
+    let context = Context::new(&Config::new());
+    for (scale, scale_shift, displacement) in [(1, 0, 8), (2, 1, 8), (4, 2, 16), (8, 3, 2147483640)]
+    {
+        let assembly = format!("movq {displacement}(%r8,%rsi,{scale}), %rax");
+        let (probe, _) = lift_symbolic_array_probe(&[&assembly], &context);
+        let state = probe.final_state.expect("fallback load reaches retq");
+        let registers = probe.symbolic_registers.expect("symbolic pilot seeds");
+        let memory = probe.initial_input_memory.expect("entry input memory");
+        let base = &registers[8];
+        let index = &registers[6];
+        let displacement = BV::from_u64(&context, displacement, 64);
+        let shift = BV::from_u64(&context, scale_shift, 64);
+        let scaled_index = index.bvshl(&shift);
+        let swapped = index.bvadd(&base.bvshl(&shift)).bvadd(&displacement);
+        let unscaled = base.bvadd(index).bvadd(&displacement);
+        let mut wrong_addresses = vec![
+            ("index ignored", base.bvadd(&displacement)),
+            ("displacement ignored", base.bvadd(&scaled_index)),
+        ];
+        if scale == 1 {
+            assert_proved_equal(
+                &context,
+                &unscaled,
+                &swapped,
+                "scale-1 swap is indistinguishable",
+            );
+        } else {
+            wrong_addresses.extend([
+                ("scale ignored", unscaled),
+                ("base and index swapped", swapped),
+            ]);
+        }
+        for (mistake, address) in wrong_addresses {
+            let wrong_value = memory.select(&address).as_bv().expect("qword cell");
+            let solver = Solver::new(&context);
+            solver.assert(&state.registers[0]._eq(&wrong_value).not());
+            assert_eq!(solver.check(), SatResult::Sat, "{assembly}: {mistake}");
+        }
+    }
+}
+
+#[test]
+fn sib_fallback_outside_profile_shapes_still_reject() {
+    let context = Context::new(&Config::new());
+    let model = array_fixture_model(&context);
+    let mut rejected = Vec::new();
+    for (base, index) in [("%rsi", "%rcx"), ("%r8", "%rsi")] {
+        for scale in [1, 2, 4, 8] {
+            rejected.extend([
+                format!("movq 4({base},{index},{scale}), %rax"),
+                format!("movq -8({base},{index},{scale}), %rax"),
+                format!("movq 8({base},%rsp,{scale}), %rax"),
+            ]);
+        }
+        for scale in [0, 3, 16] {
+            rejected.push(format!("movq 8({base},{index},{scale}), %rax"));
+        }
+    }
+    rejected.extend(
+        [
+            "movq 8(,%rcx,4), %rax",
+            "movq 8(%esi,%ecx,4), %rax",
+            "movq 8(%rsi,%rcx,4), %rsp",
+            "movq %rax, 8(%rsi,%rcx,4)",
+            "movl 8(%rsi,%rcx,4), %eax",
+            "movb 8(%r8,%rsi,8), %al",
+            "addq 8(%r8,%rsi,8), %rax",
+        ]
+        .map(str::to_owned),
+    );
+    for assembly in rejected {
+        let instructions = instructions(&[&assembly]);
+        let failure = lift(
+            &instructions,
+            instructions.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .err();
+        assert_eq!(
+            failure,
+            Some(FunctionOutcome::OutsideProfile("unsupported_instruction")),
+            "{assembly}",
+        );
+    }
 }
 
 /// Base-confusion control: the array pointer register appearing in the
