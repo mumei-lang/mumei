@@ -143,12 +143,19 @@ The native-bundle filter ran six tests, all passing.
 | --- | --- |
 | Z3 replay | `3d5959454850056d185d0253863d88e0f634d23bd16b04f8d410bd4c390cd32b` |
 | Native-bundle array filter | `7bc01885581709e11fdae58faaf73a7afc765b7fd27ed264e042986bc298fca0` |
+| Strict workspace-default Clippy | `b58ca5e692ced133f9b5cd16bc378f2e0d3f92ab77565be69a4065a9053bcec6` |
 
 ## Policy
 
 Keep the reduced model for the existing scoped read-only proof, and
 formally exclude any claim of caller range validity, exact byte alias
 behavior, mixed-width effects, or caller-visible writes based on it.
+In particular, logical index guards in the source and IR are not
+checks that every machine load has a valid physical address;
+`lift_input_memory_load` constructs a total array select and records
+input-memory use, not a machine dereference obligation. The verdict
+above concerns the two missing equality constraints, not the
+separate question of whether executed loads have valid extents.
 Do not add a modulo-index canonicalization or a byte-coherence
 constraint to production in isolation: either needs a contract and
 evidence connecting source length, valid byte extent and executed
