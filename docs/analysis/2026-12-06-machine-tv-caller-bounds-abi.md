@@ -15,7 +15,7 @@ admission or ABI contract.
   registers in the order RDI, RSI, RDX, RCX, R8, R9; preceding integer
   leaves and a hidden sret pointer, when applicable, use slots first.
   `array_param_register_layout_fits` permits at most one array and
-  requires both descriptor fields to fit in registers. The benchmark
+  requires both descriptor fields to fit in registers. The integration
   fixture `read_at([i64], i64)` binds length to RDI, pointer to RSI and
   signed index to RDX. This is not a generic cross-language array
   representation, and no spilling convention is proposed here.
@@ -131,3 +131,9 @@ cargo run --quiet -- native-bundle recheck-machine-tv --expected-build-id "$id" 
 | Extracted IR | `d417f677464dd39dbfefb8d39583ae40884db7eeb269e606681db65745414e89` |
 | Disassembly (contains object path) | `b79ca772475d8d3aeb6dd84abac664191c66e8baff1290a228d86e56c43007bd` |
 | Machine-TV JSON (contains bundle identity) | `84de79fa460249ae995e2f9e819152966f8d888187a19706dabb7d17ddb7585b` |
+
+The starting [#1693](https://github.com/mumei-lang/mumei/pull/1693)
+squash merge is `e1db39bc3b1f5b5205b3a8cf7b04896c77543f85`.
+Its `git diff --binary --full-index <merge>^1 <merge>` patch has
+SHA-256 `62f3b46f8abe52a1178e7c41e1a8f8330e61c9818d6302f96675bf6363ac7532`,
+6,012 bytes and Git blob SHA `2f8834826912bfde7cd737dd7fc91c32d4046826`.
