@@ -42,6 +42,13 @@ Check the byte-level oracle and effect comparison under the same
 pre-state and caller assumptions; separate models for actually aliasing
 addresses could make the frame check vacuous.
 
+The [test-only write-effect frame oracle](2026-12-06-machine-tv-write-effect-frame-oracle.md)
+now checks ordered byte traces, forbidden write footprints and
+preservation outside a bounded concrete frame. The read-only model
+agrees on the seeded entry cell and still rejects the caller store.
+This supplies negative controls, not a source-visible write contract
+or a frame proof for production candidate code.
+
 ## Evidence expected before a decision
 
 Record the declared subset and rejection envelope before writing a
