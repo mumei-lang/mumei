@@ -14,6 +14,7 @@ PY02-D05 remains principled non-acceptance.
 | [#1698: Caller bounds and ABI](2026-12-06-machine-tv-caller-bounds-abi.md) | One read-only `read_at` object has the expected descriptor mapping and a signed guard. | Neither physical bounds nor ABI runtime semantics, base alignment, or stack separation follow from that observation. |
 | [#1699: Bounded loop and sum oracle](2026-12-06-machine-tv-bounded-loop-sum-oracle.md) | A scalar loop agrees with an independent finite reference on the admitted source domain. | A caller-memory fold or an ordered loop of stores has not been checked on the same bounded slice; source verification is not admission of `sum`. |
 | [#1700: ABI verification design](2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md) | A method for combining byte replay, independent intervals and a caller contract. | No runtime contract or all-path proof on a writable object. |
+| [Store write-trace oracle](2026-12-06-machine-tv-store-write-trace-oracle.md) and [pinned replay evidence](../evidence/machine-tv/2026-12-06-write-trace/MANIFEST.md) | Test-only replay records each store's address, width and order. On the #1701 fixture intervals it rejects transient outside writes even after exact restoration, one-byte straddles, wrong trace widths and wrap. The in-bounds cases agree with the #1697 final-byte reference. | No production store trace, writable-object/FFI contract, or all-path source/IR/machine effect comparison. This supplies a negative control for unobserved writes, not a basis for an enablement decision. |
 
 The **unmerged PR-1 branch head**
 [`7cfe6a82bf33761068d74f94c6de0a9947b43318`](https://github.com/mumei-lang/mumei/commit/7cfe6a82bf33761068d74f94c6de0a9947b43318)
@@ -29,6 +30,12 @@ tests (raw log SHA-256
 This is a fixture replay, not execution of an FFI adapter, a proof
 of writability, or a general frame-separation guarantee. The
 callee's stack spill is not a caller-memory store.
+
+The [#1706 merge](https://github.com/mumei-lang/mumei/commit/00dc647d9d512ddb03769d174e032dbbdea42172)
+diff pin (`git diff --binary --full-index <merge>^1 <merge>`) is
+SHA-256 `554eec71d32a2a56c4eb2255ba831017d8b9deb02f1f1321b98f83846600f0c5`,
+46,292 bytes, Git blob SHA `285f6c9872b1d2b3a9299430267de125bfd6b6c0`.
+The replay artifact pins are in the linked evidence manifest.
 
 ## False-acceptance risks to rule out
 
