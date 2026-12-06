@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scope": {
     "first_pr": 1688,
-    "last_pr": 1700
+    "last_pr": 1702
   },
   "artifact_digest_scope": "Exact decompressed evidence bytes (or file bytes for encoding raw).",
   "artifacts": [
@@ -504,6 +504,76 @@
       "encoding": "gzip",
       "stored_sha256": "ad8de06302db27cf588ad5185740ade08681b463249254cf1e2bbf0c67527719",
       "stored_bytes": 4914
+    },
+    {
+      "artifact": "1701-clippy.log",
+      "file": "1701-clippy.log",
+      "status": "original",
+      "sha256": "281ee64a89e9ce92aac403f839a4888d6c19f5b85d04515d7780776be29b5814",
+      "bytes": 1262,
+      "reported_sha256": "281ee64a89e9ce92aac403f839a4888d6c19f5b85d04515d7780776be29b5814",
+      "source_prs": [
+        1701
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "note": "Pinned 1,262-byte prefix of the original local capture, before the trailing Cargo Finished line. This artifact does not establish Clippy completion by itself.",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1701-llvm-objdump.log",
+      "file": "1701-llvm-objdump.log",
+      "status": "original",
+      "sha256": "05a8522d13a937ef8d6b33fa123a384e12a7c8dfab0dca87378b630ae3ccff02",
+      "bytes": 962,
+      "reported_sha256": "05a8522d13a937ef8d6b33fa123a384e12a7c8dfab0dca87378b630ae3ccff02",
+      "source_prs": [
+        1701
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md"
+      ],
+      "command": "llvm-objdump-17 -dr \"$HOME/mumei-call-boundary-frame.o\"",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1701-machine-tv.log",
+      "file": "1701-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "269ff28123be6b71accff346b756288c6cbb65ff11c54a7fd11afb3120e35b01",
+      "bytes": 28005,
+      "reported_sha256": "269ff28123be6b71accff346b756288c6cbb65ff11c54a7fd11afb3120e35b01",
+      "source_prs": [
+        1701
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "fdbb3b50c7df559be38afcaa2bee608de0b8c2aa440478b71d81a6c5e22c59c0",
+      "stored_bytes": 5097
+    },
+    {
+      "artifact": "1702-machine-tv.log",
+      "file": "1702-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "95302e106141ed05c8fdb00fb9326a87a515c1cc4dff46fcec31ea7a8635e6f5",
+      "bytes": 27625,
+      "reported_sha256": "95302e106141ed05c8fdb00fb9326a87a515c1cc4dff46fcec31ea7a8635e6f5",
+      "source_prs": [
+        1702
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-store-lift-decision-inputs.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "pin_source": "The #1702 session verification record, not the decision document.",
+      "encoding": "gzip",
+      "stored_sha256": "1d170b607f833de41353f349903888665a6dc70d7d3921e6e28499c25083bd80",
+      "stored_bytes": 5014
     }
   ]
 }
