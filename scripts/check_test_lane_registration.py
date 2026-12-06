@@ -13,19 +13,29 @@ PYTEST = re.compile(r"python(?:3(?:\.\d+)?)? -m pytest(?:\s|$)")
 TEST_PATH = re.compile(r"tests/(?:[\w-]+/)*test_[\w-]+\.py")
 REPORT_FLAGS = {"-q", "-v", "-vv", "--tb=short"}
 CONTRACT_ACTION = "./.github/actions/contract-vocabulary"
+SETUP_COMMANDS = {
+    ("pip", "install", "--quiet", "pytest"),
+    ("python", "-m", "pip", "install", "pytest", "pyyaml"),
+    ("python3", "scripts/check_contract_vocabulary.py"),
+    ("python3", "scripts/check_mcp_tool_contract.py"),
+}
 
 
 def pytest_paths(command: str) -> set[str]:
     paths = set()
     for line in command.replace("\\\n", " ").splitlines():
-        match = PYTEST.match(line.strip())
-        if not match:
+        line = line.strip()
+        if not line or line.startswith("#"):
             continue
         try:
-            words = shlex.split(line.strip()[match.end():], comments=True)
+            words = shlex.split(line, comments=True)
         except ValueError:
+            return set()
+        if tuple(words) in SETUP_COMMANDS:
             continue
-        selectors = {word.removeprefix("./") for word in words if word not in REPORT_FLAGS}
+        if not PYTEST.match(line):
+            return set()
+        selectors = {word.removeprefix("./") for word in words[3:] if word not in REPORT_FLAGS}
         if all(path in {"tests", "tests/"} or TEST_PATH.fullmatch(path) for path in selectors):
             paths.update(selectors or {"tests/"})
     return paths
@@ -36,6 +46,8 @@ def unregistered_tests(root: Path) -> list[str]:
     workflows = root / ".github" / "workflows"
     for workflow in (*workflows.glob("*.yml"), *workflows.glob("*.yaml")):
         document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        if document.get("defaults", {}).get("run", {}).get("working-directory"):
+            continue
         for job in document.get("jobs", {}).values():
             if "if" in job or job.get("defaults", {}).get("run", {}).get("working-directory"):
                 continue

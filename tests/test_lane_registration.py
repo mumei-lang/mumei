@@ -23,6 +23,10 @@ def test_repo_python_tests_have_ci_lanes():
         ("python -m pytest tests/ --ignore=tests/test_one.py", set()),
         ("# python -m pytest tests/", set()),
         ("echo python -m pytest tests/", set()),
+        ("if false; then\n  python -m pytest tests/\nfi", set()),
+        ("cat <<'EOF'\npython -m pytest tests/\nEOF", set()),
+        ("exit 0\npython -m pytest tests/", set()),
+        ("pip install --quiet pytest\npython -m pytest tests/test_one.py", {"tests/test_one.py"}),
     ],
 )
 def test_pytest_paths(command, paths):
