@@ -90,6 +90,34 @@ for section, name in zip(pinned, names):
     assert bytes.fromhex(section) == (Path.home() / f"mumei-decode-{name}.bin").read_bytes()
     print(f"{name}: pinned bytes match")
 PY
+python3 - <<'PY' > "$HOME/mumei-decode-crosscheck.log"
+from pathlib import Path
+import re
+
+def read(tool):
+    out = {}
+    log = Path.home() / f"mumei-decode-{tool}.log"
+    for line in log.read_text().splitlines():
+        if m := re.fullmatch(r"Disassembly of section (.*):", line):
+            current = m[1]
+            out[current] = {}
+        if m := re.match(r"^\s*([0-9a-f]+):\s*((?:[0-9a-f]{2}\s+)+)(\S.*)", line):
+            out[current][int(m[1], 16)] = (bytes.fromhex(m[2]), m[3])
+    return out
+
+gnu, llvm = read("objdump"), read("llvm-objdump")
+assert gnu.keys() == llvm.keys()
+for section in gnu:
+    assert {i: b for i, (b, _) in gnu[section].items()} == {
+        i: b for i, (b, _) in llvm[section].items()
+    }
+    print(f"{section}: GNU and LLVM agree on {len(gnu[section])} offsets and byte slices")
+for section, offset in [(".text.replay", 0x12a), (".text.replay", 0x138), (".text.codegen_scale1", 0)]:
+    gnu_text, llvm_text = gnu[section][offset][1], llvm[section][offset][1]
+    assert re.search(r"\([^)]*,1\)", gnu_text)
+    assert re.search(r"\(%r\w+,%r\w+\)", llvm_text)
+    print(f"{section}+{offset:#x}: GNU {gnu_text}; LLVM {llvm_text}")
+PY
 
 { printf '%s\n' 'shld %cl, %rsi, %rdi' 'shrd %cl, %rsi, %rdi' \
     'imull $-3, %edi' 'shrl $1, %edi' | llvm-mc-17 -triple=x86_64-unknown-linux-gnu -show-encoding
@@ -115,6 +143,7 @@ assertion that the two-field scale-1 record remains rejected.
 | .text.codegen_scale1 (5 bytes) | `5b5df3869dc46308f50d1e7e38d497e143bb3c001c77de00c6aed51aed2b6189` |
 | GNU objdump output | `bacf9fc4187df3263eba61c8be9a7cba7a9e6ec50539a2a137d6e18adb55b113` |
 | LLVM objdump output | `2fd68066b363873ec06481719ee3b3b5d8f9cc43577c044c6f80ac9aceee18ca` |
+| GNU/LLVM cross-check output | `9d8d2f65595a5232d2e00daa033fc93dad11464afed9e2966699350ddc63dde0` |
 | LLVM MC probes | `0da31db526a13f7d81f7c5d0e66e11e5c4ea5e1b3975030e359e2a973d578345` |
 | Machine-TV test output | `5f5133225a82e1947144b0ce81fe30698797ed9eea846b142fd1094512d90076` |
 | Clippy output | `df9573c2049ec7e2f8bd8650b5c9f93ccd097d0ffaacbc31a7eeed85bd1bb656` |
