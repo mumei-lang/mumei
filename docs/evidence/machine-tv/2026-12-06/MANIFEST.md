@@ -13,6 +13,7 @@ Hashes and byte counts refer to the exact raw output. For a `.gz` entry,
 use `gzip -dc FILE` before hashing or reading it. Gzip is lossless: it
 keeps producer whitespace intact without committing whitespace violations.
 Archive hashes and sizes are also recorded in [manifest.json](manifest.json).
+The local `.gitattributes` disables line-ending conversion, preserving the LF bytes of the uncompressed evidence on checkout.
 No raw log was edited or redacted. Generic build paths in historical output
 identify the build workspace; no environment dump is included.
 
