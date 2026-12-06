@@ -13,7 +13,7 @@ schema, or benchmark results.
 | [#1653](https://github.com/mumei-lang/mumei/pull/1653) | Independent scale-8 element reference, wraparound scaling identity, selected rejection and base-binding controls. A copied pointer term can bind; a merely value-equal recomputed term can fall back. | The scaling identity is not an injectivity proof. It neither rules out wrapped aliases nor establishes valid caller addresses or exact fallback for every scale. |
 | [#1655](https://github.com/mumei-lang/mumei/pull/1655) | Pins selected admitted read-only fixtures, rejects input-memory stores and mixed-width loads, and shows that tested mutation and `sum` fixtures can pass source verification yet fail closed at bundle admission. | Source-level value rebinding is not a caller-visible store specification, and successful source verification is not Machine-TV acceptance. |
 | [#1688](https://github.com/mumei-lang/mumei/pull/1688) | Extends independent symbolic evidence for admitted scalar forms, with a coverage inventory separating proofs, finite observations, unmodeled behavior, and rejections. | Does not close caller-memory, bounded-loop, or aggregate admission gaps. |
-| [#1689](https://github.com/mumei-lang/mumei/pull/1689) (open at this evidence snapshot) | Nine symbolic fixtures check exact fallback reads at `base + index * scale + displacement` modulo 2^64. Four non-array-base fixtures have 14 SAT wrong-reference controls in total; 37 fixtures pin rejection boundaries. | Synthetic instruction records test the lifter, not the decoder on real bytes. The memory is an array of qword values keyed by byte address, not an overlapping byte store. SAT means the two reads can differ, not that they always differ or are physically disjoint. |
+| [#1689](https://github.com/mumei-lang/mumei/pull/1689) | Nine symbolic fixtures check exact fallback reads at `base + index * scale + displacement` modulo 2^64. Four non-array-base fixtures have 14 SAT wrong-reference controls in total; 37 fixtures pin rejection boundaries. | Synthetic instruction records test the lifter, not the decoder on real bytes. The memory is an array of qword values keyed by byte address, not an overlapping byte store. SAT means the two reads can differ, not that they always differ or are physically disjoint. |
 
 The scale-8 array-bound case and the fallback case answer different
 questions: the first selects an element of the modeled source array;
@@ -70,11 +70,10 @@ cannot stand in for evidence at the other.
 The next step is a design and evidence plan for caller-owned memory:
 specify bounds and frame assumptions, choose a rejectable pilot slice,
 and define the independent reference and falsification cases. No change
-to admission is proposed. After #1689 merges, update the SIB fallback
-section of [the coverage inventory](../MACHINE_TV_INDEPENDENT_SEMANTICS.md)
-in a separate PR to distinguish the exact-address fixtures from the
-older disconnect controls. Do not attribute unmerged coverage to
-`develop`.
+to admission is proposed. Update
+[the coverage inventory](../MACHINE_TV_INDEPENDENT_SEMANTICS.md) in a
+separate PR to distinguish the exact-address fixtures merged in #1689
+from the older disconnect controls.
 
 ## Evidence pins
 
@@ -88,17 +87,10 @@ bytes, not to the commit or a rendered diff.
 | #1653 | `6411d4d2916b4e8319b62fe3f1bcf733a3070e41` | `0ae0c56f49361ee16bc391317ab3986db596ed60cb759ffab4c27a86f6c26994` | 18010 | `01f301404f4b5545e11c1970e6d44322c5784b8f` |
 | #1655 | `20eb7e64f0a6d97e51cdb2f0ca559bad44f1bc39` | `4a74e724745643ca8f9b063a5d81eb74829926d05223354ad9837d0f5af6798b` | 13961 | `4464d44ba9e63836ee251b07fdcf84e8c0a3f0cf` |
 | #1688 | `e59064fb5bb4cc0a09db29314856698fec06b42f` | `fdab8ef3d1f085b3aa924b78c63f065fe015536c29422a2c1ea8a3c70216b3b9` | 34015 | `2b5e227096054f37ef8bb9817633c4fcdb5c1426` |
+| #1689 | `7feb3103885c1201dea52dfd0a3eb4ff7d4793bb` | `44cce814b77df6eef12cbb9139bc912236f3e7b813abb46356116a2f92dfb9cf` | 13486 | `c7a934a0a31f332a28bf5f30610c1cdbe9553d31` |
 
-#1689 head pin (unmerged snapshot, not a merge pin):
-
-```sh
-git diff --binary --full-index fb5b4652fe9f80d6159bcbdb1fe71e654f8c31b3 adc48b76c015fd43baafadfc685f5fa84f8fa81a
-```
-
-SHA-256 `c569fd7347e95093607942dc800057cb62b3fabe7af5b138b58229c4ced8fef6`;
-13,486 bytes; Git blob SHA `2a1d0214164244b3e0984c90b0b8cd41bb2e307b`.
-The [producer analysis at that head](https://github.com/mumei-lang/mumei/blob/adc48b76c015fd43baafadfc685f5fa84f8fa81a/docs/analysis/2026-12-06-machine-tv-sib-addressing-negative-control.md)
-records the x86-64 Machine-TV test output SHA-256
+The [producer analysis merged in #1689](https://github.com/mumei-lang/mumei/blob/7feb3103885c1201dea52dfd0a3eb4ff7d4793bb/docs/analysis/2026-12-06-machine-tv-sib-addressing-negative-control.md)
+records its pre-merge x86-64 Machine-TV test output SHA-256
 `338a1a8579538dcec2a2ca31eed5f17dd8f51ff8dc76b3b4868d89b61c2121f7`
 (`261 passed; 0 failed`). This report recomputed patch pins; it does not
 report a new test run or pool the producer results.
