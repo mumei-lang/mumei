@@ -1,0 +1,6 @@
+.text.replay: GNU and LLVM agree on 103 offsets and byte slices
+.text.codegen: GNU and LLVM agree on 2 offsets and byte slices
+.text.codegen_scale1: GNU and LLVM agree on 2 offsets and byte slices
+.text.replay+0x12a: GNU mov    (%rsi,%rcx,1),%rax; LLVM movq	(%rsi,%rcx), %rax
+.text.replay+0x138: GNU mov    0x8(%r8,%rsi,1),%rax; LLVM movq	0x8(%r8,%rsi), %rax
+.text.codegen_scale1+0x0: GNU mov    (%rdi,%rsi,1),%rax; LLVM movq	(%rdi,%rsi), %rax

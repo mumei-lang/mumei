@@ -1,0 +1,20 @@
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:12:12
+   |
+11 | repository = "https://github.com/mumei-lang/mumei"
+   |              -------------------------------------
+12 | homepage = "https://github.com/mumei-lang/mumei"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mumei` (manifest) generated 1 warning
+    Checking mumei-core v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-core)
+    Checking mumei-emit-rust v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-rust)
+    Checking mumei-emit-json v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-json)
+    Checking mumei-emit-python v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-python)
+    Checking mumei-emit-proofbook v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-proofbook)
+    Checking mumei-emit-monitor v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-monitor)
+    Checking mumei-emit-llvm v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits/mumei-emit-llvm)
+    Checking mumei v0.7.3 (/home/ubuntu/repos/mumei-wt-alias-limits)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.64s
