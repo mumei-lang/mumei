@@ -310,13 +310,33 @@ fn real_byte_decode_replay_matches_scalar_and_sib_records() {
 }
 
 #[test]
-fn real_byte_decode_replay_pins_codegen_scale_one_mismatch() {
+fn real_byte_decode_replay_matches_independent_scale_one_semantics() {
+    fn lift_probe<'ctx>(
+        instructions: &[Instruction],
+        function_size: u64,
+        model: &PureI64Body<'ctx>,
+        context: &'ctx Context,
+        probe: &mut Probe<'ctx>,
+    ) {
+        let lifted = lift_inner(
+            instructions,
+            function_size,
+            model,
+            &BTreeMap::new(),
+            context,
+            Some(probe),
+        )
+        .expect("decoded load is admitted");
+        assert_eq!(lifted.paths.len(), 1);
+        assert!(lifted.paths[0].path_conditions.is_empty());
+    }
+
     let [_, scale_eight, scale_one] = decode_replay_sections();
     let context = Context::new(&Config::new());
-    let model = array_fixture_model(&context);
-    for (bytes, expected, ret_offset, admitted) in [
-        (&scale_eight, "16(%rdi,%rsi,8), %rax", 5, true),
-        (&scale_one, "(%rdi,%rsi), %rax", 4, false),
+    let suite = Suite::new(&context, ReturnClass::I64);
+    for (bytes, expected, ret_offset, is_scale_one) in [
+        (&scale_eight, "16(%rdi,%rsi,8), %rax", 5, false),
+        (&scale_one, "(%rdi,%rsi), %rax", 4, true),
     ] {
         let decoded = disassemble(bytes, 0x2000).expect("decode generated load");
         let [load, ret] = decoded.as_slice() else {
@@ -325,34 +345,110 @@ fn real_byte_decode_replay_pins_codegen_scale_one_mismatch() {
         assert_eq!((load.offset, load.mnemonic.as_str()), (0, "movq"));
         assert_eq!(load.operands, expected);
         assert_eq!((ret.offset, ret.mnemonic.as_str()), (ret_offset, "retq"));
-        let lifted = lift(
+        let mut probe = Probe::symbolic(1, &context);
+        lift_probe(
             &decoded,
             bytes.len() as u64,
-            &model,
-            &BTreeMap::new(),
+            &suite.model,
             &context,
+            &mut probe,
         );
-        if admitted {
-            assert!(lifted.is_ok(), "explicitly decoded scale 8 is admitted");
-        } else {
-            assert_eq!(
-                lifted.err(),
-                Some(FunctionOutcome::OutsideProfile("unsupported_instruction"))
+        let state = probe.final_state.unwrap();
+        assert!(state.used_input_memory);
+        if !is_scale_one {
+            continue;
+        }
+        let registers = probe.symbolic_registers.unwrap();
+        let memory = probe.initial_input_memory.unwrap();
+        let expected = memory
+            .select(&registers[7].bvadd(&registers[6]))
+            .as_bv()
+            .unwrap();
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &expected,
+            "real-byte scale 1",
+        );
+
+        let wrong = memory.select(&registers[7]).as_bv().unwrap();
+        let solver = Solver::new(&context);
+        solver.assert(&state.registers[0]._eq(&wrong).not());
+        assert_eq!(solver.check(), SatResult::Sat, "dropping the index");
+
+        let mut explicit = decoded;
+        explicit[0].operands = "(%rdi,%rsi,1), %rax".into();
+        let mut explicit_probe = Probe::symbolic(1, &context);
+        explicit_probe.symbolic_registers = Some(registers);
+        lift_probe(
+            &explicit,
+            bytes.len() as u64,
+            &suite.model,
+            &context,
+            &mut explicit_probe,
+        );
+        let explicit_memory = explicit_probe.initial_input_memory.unwrap();
+        let explicit_value = &explicit_probe.final_state.unwrap().registers[0];
+        let solver = Solver::new(&context);
+        solver.assert(&memory._eq(&explicit_memory));
+        assert_eq!(solver.check(), SatResult::Sat, "shared entry memory");
+        solver.assert(&state.registers[0]._eq(explicit_value).not());
+        assert_eq!(
+            solver.check(),
+            SatResult::Unsat,
+            "explicit scale equivalence"
+        );
+    }
+}
+
+#[test]
+fn omitted_sib_scale_only_normalizes_existing_scale_one_operands() {
+    let context = Context::new(&Config::new());
+    let model = array_fixture_model(&context);
+    for disp in ["", "0", "8", "0x10", "2147483640"] {
+        for (base, index) in [("%rdi", "%rsi"), ("%rsi", "%rcx"), ("%r8", "%r12")] {
+            let (omitted, explicit) = (
+                format!("{disp}({base},{index})"),
+                format!("{disp}({base},{index},1)"),
             );
-            let mut explicit_scale = decoded;
-            explicit_scale[0].operands = "(%rdi,%rsi,1), %rax".into();
-            assert!(
-                lift(
-                    &explicit_scale,
-                    bytes.len() as u64,
-                    &model,
-                    &BTreeMap::new(),
-                    &context,
-                )
-                .is_ok(),
-                "the explicit-scale synthetic record is admitted"
+            let a = parse_input_memory_operand(&omitted).expect(&omitted);
+            let b = parse_input_memory_operand(&explicit).expect(&explicit);
+            assert_eq!(
+                (a.displacement, a.base, a.index),
+                (b.displacement, b.base, b.index)
             );
         }
+    }
+    for operand in [
+        "(,%rcx)",
+        "(,%rcx,1)",
+        "(%rsi,)",
+        "(%rsi,,1)",
+        "(%rsi,%rcx,)",
+        "(%rsi,%rcx,1,1)",
+        "(%rsi,%rcx,0)",
+        "(%rsi,%rcx,3)",
+        "(%rsi,%rcx,16)",
+        "(%rsi,%rsp)",
+        "(%rsi,%rsp,1)",
+        "(%rsp,%rsi)",
+        "(%rsp,%rsi,1)",
+        "(%esi,%rcx)",
+        "(%esi,%rcx,1)",
+        "(%rsi,%ecx)",
+        "(%rsi,%ecx,1)",
+        "4(%rsi,%rcx)",
+        "4(%rsi,%rcx,1)",
+        "-8(%rsi,%rcx)",
+        "-8(%rsi,%rcx,1)",
+    ] {
+        assert!(parse_input_memory_operand(operand).is_none(), "{operand}");
+        let code = instructions(&[&format!("movq {operand}, %rax")]);
+        assert_eq!(
+            lift(&code, code.len() as u64, &model, &BTreeMap::new(), &context).err(),
+            Some(FunctionOutcome::OutsideProfile("unsupported_instruction")),
+            "{operand}"
+        );
     }
 }
 
