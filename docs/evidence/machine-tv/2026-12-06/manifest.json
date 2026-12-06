@@ -1,0 +1,509 @@
+{
+  "schema_version": 1,
+  "scope": {
+    "first_pr": 1688,
+    "last_pr": 1700
+  },
+  "artifact_digest_scope": "Exact decompressed evidence bytes (or file bytes for encoding raw).",
+  "artifacts": [
+    {
+      "artifact": "1688-clippy.log",
+      "file": "1688-clippy.log",
+      "status": "regenerated",
+      "sha256": "5c59b88874139b85413592b7df9a672e88921c8108278162856e987e4c5548e3",
+      "bytes": 1359,
+      "reported_sha256": null,
+      "source_prs": [
+        1688
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-independent-semantics-coverage.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "reason": "New run at #1688 squash merge e59064fb. No historical Clippy output digest was located in its source docs or PR; byte identity to the original run is not established.",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1688-decoder-probes.log",
+      "file": "1688-decoder-probes.log",
+      "status": "original",
+      "sha256": "75b1e113cfe8223a5de3463d896f3c7b1e61aa6efa108f7c6c74b7d5b6830061",
+      "bytes": 130,
+      "reported_sha256": "75b1e113cfe8223a5de3463d896f3c7b1e61aa6efa108f7c6c74b7d5b6830061",
+      "source_prs": [
+        1688
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-independent-semantics-coverage.md"
+      ],
+      "command": "printf '%s\\n' '0x6b 0xff 0xfd' '0x48 0x6b 0xff 0xfd' '0x48 0x6b 0xfe 0xfd' '0x48 0x0f 0xa5 0xf7' '0x0f 0x4c 0xc6' '0x99' '0x48 0x99' | llvm-mc-17 --disassemble -triple=x86_64-unknown-linux-gnu",
+      "pin_source": "The #1688 PR description (Raw log pins), not the analysis document.",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1688-machine-tv.log",
+      "file": "1688-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "22fd78d5edba0dda7543caa68a954f6c4a8ccba2ea84d65b58174be9d9d6c9a5",
+      "bytes": 25727,
+      "reported_sha256": "22fd78d5edba0dda7543caa68a954f6c4a8ccba2ea84d65b58174be9d9d6c9a5",
+      "source_prs": [
+        1688
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-independent-semantics-coverage.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "pin_source": "The #1688 PR description (Raw log pins), not the analysis document.",
+      "encoding": "gzip",
+      "stored_sha256": "6ea240f64364747d404cc636e14f071a1d7400441dd06e1eff4612b2608686bc",
+      "stored_bytes": 4611
+    },
+    {
+      "artifact": "1689-clippy.log",
+      "file": "1689-clippy.log",
+      "status": "original",
+      "sha256": "3c6d0912aa82923c63c154beecc6b5339e51783aab66e1427384c528725d8cdd",
+      "bytes": 656,
+      "reported_sha256": "3c6d0912aa82923c63c154beecc6b5339e51783aab66e1427384c528725d8cdd",
+      "source_prs": [
+        1689
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-sib-addressing-negative-control.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1689-machine-tv.log",
+      "file": "1689-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "338a1a8579538dcec2a2ca31eed5f17dd8f51ff8dc76b3b4868d89b61c2121f7",
+      "bytes": 25051,
+      "reported_sha256": "338a1a8579538dcec2a2ca31eed5f17dd8f51ff8dc76b3b4868d89b61c2121f7",
+      "source_prs": [
+        1689,
+        1690,
+        1691
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-sib-addressing-negative-control.md",
+        "docs/analysis/2026-12-06-machine-tv-array-memory-go-no-go.md",
+        "docs/MACHINE_TV_INDEPENDENT_SEMANTICS.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "7b0b1539d667dee7df1f01edd47dd14fdce12125bded379249622b6b24efb8d8",
+      "stored_bytes": 4506
+    },
+    {
+      "artifact": "1692-clippy.log",
+      "file": "1692-clippy.log",
+      "status": "original",
+      "sha256": "df9573c2049ec7e2f8bd8650b5c9f93ccd097d0ffaacbc31a7eeed85bd1bb656",
+      "bytes": 550,
+      "reported_sha256": "df9573c2049ec7e2f8bd8650b5c9f93ccd097d0ffaacbc31a7eeed85bd1bb656",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1692-gnu-objdump.log",
+      "file": "1692-gnu-objdump.log.gz",
+      "status": "original",
+      "sha256": "bacf9fc4187df3263eba61c8be9a7cba7a9e6ec50539a2a137d6e18adb55b113",
+      "bytes": 5239,
+      "reported_sha256": "bacf9fc4187df3263eba61c8be9a7cba7a9e6ec50539a2a137d6e18adb55b113",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "objdump -dw \"$HOME/mumei-decode-replay.o\"",
+      "encoding": "gzip",
+      "stored_sha256": "79f74770590ae2be1af12b7e552cd88792dc9694d990e98985740b594b238d1f",
+      "stored_bytes": 1265
+    },
+    {
+      "artifact": "1692-llvm-mc-probes.log",
+      "file": "1692-llvm-mc-probes.log",
+      "status": "original",
+      "sha256": "0da31db526a13f7d81f7c5d0e66e11e5c4ea5e1b3975030e359e2a973d578345",
+      "bytes": 777,
+      "reported_sha256": "0da31db526a13f7d81f7c5d0e66e11e5c4ea5e1b3975030e359e2a973d578345",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "llvm-mc-17 -triple=x86_64-unknown-linux-gnu -show-encoding (both probe groups in the linked Reproduce section)",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1692-llvm-objdump.log",
+      "file": "1692-llvm-objdump.log",
+      "status": "original",
+      "sha256": "2fd68066b363873ec06481719ee3b3b5d8f9cc43577c044c6f80ac9aceee18ca",
+      "bytes": 6380,
+      "reported_sha256": "2fd68066b363873ec06481719ee3b3b5d8f9cc43577c044c6f80ac9aceee18ca",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "llvm-objdump-17 -d \"$HOME/mumei-decode-replay.o\"",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1692-machine-tv.log",
+      "file": "1692-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "5f5133225a82e1947144b0ce81fe30698797ed9eea846b142fd1094512d90076",
+      "bytes": 26190,
+      "reported_sha256": "5f5133225a82e1947144b0ce81fe30698797ed9eea846b142fd1094512d90076",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "8a6b53d5585ba1ffe5ad788ae54c9e06eb13e6626562c68b6a3894e04ed818c0",
+      "stored_bytes": 4678
+    },
+    {
+      "artifact": "1692-objdump-crosscheck.log",
+      "file": "1692-objdump-crosscheck.log",
+      "status": "original",
+      "sha256": "9d8d2f65595a5232d2e00daa033fc93dad11464afed9e2966699350ddc63dde0",
+      "bytes": 444,
+      "reported_sha256": "9d8d2f65595a5232d2e00daa033fc93dad11464afed9e2966699350ddc63dde0",
+      "source_prs": [
+        1692
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-real-byte-decode-replay.md"
+      ],
+      "command": "python3 cross-check block in the linked Reproduce section (GNU vs LLVM offsets and bytes)",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1694-clippy.log",
+      "file": "1694-clippy.log",
+      "status": "original",
+      "sha256": "987120162f75d4312ee5eba31440436507da1e9c810aaa22379bdf231e7477e5",
+      "bytes": 550,
+      "reported_sha256": "987120162f75d4312ee5eba31440436507da1e9c810aaa22379bdf231e7477e5",
+      "source_prs": [
+        1694
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-scale-one-sib-normalization.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1694-machine-tv.log",
+      "file": "1694-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "1ac12223111ad9f116063554957cc93a92241022ccb866b55a30264410883af7",
+      "bytes": 26299,
+      "reported_sha256": "1ac12223111ad9f116063554957cc93a92241022ccb866b55a30264410883af7",
+      "source_prs": [
+        1694
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-scale-one-sib-normalization.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "a3a83979448e0c8466c2260b3c26d7ddc8231c61617eaba683184183f65ddfff",
+      "stored_bytes": 4693
+    },
+    {
+      "artifact": "1694-native-bundle.log",
+      "file": "1694-native-bundle.log.gz",
+      "status": "original",
+      "sha256": "0eb9fafef58865595341ec46b47c43905b86c832619124c67dd72fe8ceeb9270",
+      "bytes": 1977,
+      "reported_sha256": "0eb9fafef58865595341ec46b47c43905b86c832619124c67dd72fe8ceeb9270",
+      "source_prs": [
+        1694
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-scale-one-sib-normalization.md"
+      ],
+      "command": "cargo test --test test_native_bundle array_parameter_",
+      "encoding": "gzip",
+      "stored_sha256": "f5912aad4628e2bed3de8d815157d2437729c1a92d51e184a35e14d3caa5cfeb",
+      "stored_bytes": 705
+    },
+    {
+      "artifact": "1695-clippy.log",
+      "file": "1695-clippy.log",
+      "status": "original",
+      "sha256": "ab548eb18c48dd78853dc2af7387972c1a76f8c73dd11c4721496b1797cd3424",
+      "bytes": 7772,
+      "reported_sha256": "ab548eb18c48dd78853dc2af7387972c1a76f8c73dd11c4721496b1797cd3424",
+      "source_prs": [
+        1695
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-byte-alias-oracle.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1695-machine-tv.log",
+      "file": "1695-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "c57e3664600bf8ed953694d4b3bc9c81edcacb61f9daa0ca41647c67ef921a6f",
+      "bytes": 31871,
+      "reported_sha256": "c57e3664600bf8ed953694d4b3bc9c81edcacb61f9daa0ca41647c67ef921a6f",
+      "source_prs": [
+        1695
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-byte-alias-oracle.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "e32692d90e3e592d78a33b6892c15027e5e34c3e5b475e8607b013224f93d5b2",
+      "stored_bytes": 6296
+    },
+    {
+      "artifact": "1696-clippy.log",
+      "file": "1696-clippy.log",
+      "status": "original",
+      "sha256": "b58ca5e692ced133f9b5cd16bc378f2e0d3f92ab77565be69a4065a9053bcec6",
+      "bytes": 1295,
+      "reported_sha256": "b58ca5e692ced133f9b5cd16bc378f2e0d3f92ab77565be69a4065a9053bcec6",
+      "source_prs": [
+        1696
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-alias-model-limits.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1696-native-bundle.log",
+      "file": "1696-native-bundle.log.gz",
+      "status": "original",
+      "sha256": "7bc01885581709e11fdae58faaf73a7afc765b7fd27ed264e042986bc298fca0",
+      "bytes": 3202,
+      "reported_sha256": "7bc01885581709e11fdae58faaf73a7afc765b7fd27ed264e042986bc298fca0",
+      "source_prs": [
+        1696
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-alias-model-limits.md"
+      ],
+      "command": "cargo test --test test_native_bundle array_parameter_",
+      "encoding": "gzip",
+      "stored_sha256": "69a2b7938694b8a4e50c05ec359dddc096d6e19c7a4816ac3443f0ff1a0ab474",
+      "stored_bytes": 1088
+    },
+    {
+      "artifact": "1696-z3-replay.log",
+      "file": "1696-z3-replay.log",
+      "status": "original",
+      "sha256": "3d5959454850056d185d0253863d88e0f634d23bd16b04f8d410bd4c390cd32b",
+      "bytes": 361,
+      "reported_sha256": "3d5959454850056d185d0253863d88e0f634d23bd16b04f8d410bd4c390cd32b",
+      "source_prs": [
+        1696
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-alias-model-limits.md"
+      ],
+      "command": "sed -n '/^```smt2$/,/^```$/ { /^```/d; p; }' docs/analysis/2026-12-06-machine-tv-alias-model-limits.md | z3 -in",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1697-clippy.log",
+      "file": "1697-clippy.log",
+      "status": "original",
+      "sha256": "e1d810a16c45ea0d66eeb358abfc2eb5bd3c4039929bbe18b964e6d8e710489f",
+      "bytes": 7003,
+      "reported_sha256": "e1d810a16c45ea0d66eeb358abfc2eb5bd3c4039929bbe18b964e6d8e710489f",
+      "source_prs": [
+        1697
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-write-effect-frame-oracle.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1697-machine-tv.log",
+      "file": "1697-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "284588bc35be00ecebd93e5a2a32a191666b9cfab94a47ecedd9e624052898e9",
+      "bytes": 33164,
+      "reported_sha256": "284588bc35be00ecebd93e5a2a32a191666b9cfab94a47ecedd9e624052898e9",
+      "source_prs": [
+        1697
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-write-effect-frame-oracle.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "b435116be6707d1cb2160de3a9ecf933bb44a931c77d467982f70e9475228ba1",
+      "stored_bytes": 6597
+    },
+    {
+      "artifact": "1698-read-at-ir.log",
+      "file": "1698-read-at-ir.log",
+      "status": "original",
+      "sha256": "d417f677464dd39dbfefb8d39583ae40884db7eeb269e606681db65745414e89",
+      "bytes": 780,
+      "reported_sha256": "d417f677464dd39dbfefb8d39583ae40884db7eeb269e606681db65745414e89",
+      "source_prs": [
+        1698
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-caller-bounds-abi.md"
+      ],
+      "command": "sed -n '/^define .*@read_at(/,/^}/p' \"$evidence/bundle/program.ll\"",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1698-read-at-machine-tv.json",
+      "file": "1698-read-at-machine-tv.json",
+      "status": "original",
+      "sha256": "84de79fa460249ae995e2f9e819152966f8d888187a19706dabb7d17ddb7585b",
+      "bytes": 7685,
+      "reported_sha256": "84de79fa460249ae995e2f9e819152966f8d888187a19706dabb7d17ddb7585b",
+      "source_prs": [
+        1698,
+        1700
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-caller-bounds-abi.md",
+        "docs/analysis/2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md"
+      ],
+      "command": "cargo run --quiet -- native-bundle recheck-machine-tv --expected-build-id \"$id\" --json \"$evidence/bundle\" \"$evidence/source.mm\"",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1698-read-at-objdump.log",
+      "file": "1698-read-at-objdump.log",
+      "status": "original",
+      "sha256": "b79ca772475d8d3aeb6dd84abac664191c66e8baff1290a228d86e56c43007bd",
+      "bytes": 629,
+      "reported_sha256": "b79ca772475d8d3aeb6dd84abac664191c66e8baff1290a228d86e56c43007bd",
+      "source_prs": [
+        1698
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-caller-bounds-abi.md"
+      ],
+      "command": "llvm-objdump-17 -d --disassemble-symbols=read_at \"$evidence/bundle/program.o\"",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1699-clippy.log",
+      "file": "1699-clippy.log",
+      "status": "original",
+      "sha256": "62c81810fb15e340ebce0bdcf32d55a19655c1334bbc98e4bc254aef6e0d5c17",
+      "bytes": 1287,
+      "reported_sha256": "62c81810fb15e340ebce0bdcf32d55a19655c1334bbc98e4bc254aef6e0d5c17",
+      "source_prs": [
+        1699
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-bounded-loop-sum-oracle.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1699-machine-tv.log",
+      "file": "1699-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "0040ce913bffd4a3be11ab0dd69f9ec0a465589c26e585078d817853cb8fafb5",
+      "bytes": 27526,
+      "reported_sha256": "0040ce913bffd4a3be11ab0dd69f9ec0a465589c26e585078d817853cb8fafb5",
+      "source_prs": [
+        1699
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-bounded-loop-sum-oracle.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "encoding": "gzip",
+      "stored_sha256": "d34cba06f0f68e310d76acf2d702382cac3c79cb9362e99fbac52ebd26afd05d",
+      "stored_bytes": 4992
+    },
+    {
+      "artifact": "1699-native-bundle.log",
+      "file": "1699-native-bundle.log.gz",
+      "status": "original",
+      "sha256": "0bdaeb1903faf7cf4cbd06a63274dc88f145b98eb7ac489c94cd5aac493b8188",
+      "bytes": 1649,
+      "reported_sha256": "0bdaeb1903faf7cf4cbd06a63274dc88f145b98eb7ac489c94cd5aac493b8188",
+      "source_prs": [
+        1699
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-bounded-loop-sum-oracle.md"
+      ],
+      "command": "cargo test --test test_native_bundle sum_quantifier_module_verifies_but_is_fail_closed_at_bundle_admission",
+      "encoding": "gzip",
+      "stored_sha256": "b6a08c7d64fd02b3b07baee81d4eb21a009c5e894adcbcc46be23e1605285bbf",
+      "stored_bytes": 589
+    },
+    {
+      "artifact": "1700-clippy.log",
+      "file": "1700-clippy.log",
+      "status": "original",
+      "sha256": "aea0296e5a7f39c7aa817b493e036e5d373f50c7d94146b5cc6d63b02a2dd1ad",
+      "bytes": 1271,
+      "reported_sha256": "aea0296e5a7f39c7aa817b493e036e5d373f50c7d94146b5cc6d63b02a2dd1ad",
+      "source_prs": [
+        1700
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md"
+      ],
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "pin_source": "The #1700 session verification record, not the design document.",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "1700-machine-tv.log",
+      "file": "1700-machine-tv.log.gz",
+      "status": "original",
+      "sha256": "385a20cc786c117cba99942cfe320f4d6eae8ba6f8f484d64903d0302051c600",
+      "bytes": 27276,
+      "reported_sha256": "385a20cc786c117cba99942cfe320f4d6eae8ba6f8f484d64903d0302051c600",
+      "source_prs": [
+        1700
+      ],
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md"
+      ],
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv",
+      "pin_source": "The #1700 session verification record, not the design document.",
+      "encoding": "gzip",
+      "stored_sha256": "ad8de06302db27cf588ad5185740ade08681b463249254cf1e2bbf0c67527719",
+      "stored_bytes": 4914
+    }
+  ]
+}

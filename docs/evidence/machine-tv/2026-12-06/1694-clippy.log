@@ -1,0 +1,12 @@
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:12:12
+   |
+11 | repository = "https://github.com/mumei-lang/mumei"
+   |              -------------------------------------
+12 | homepage = "https://github.com/mumei-lang/mumei"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mumei` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s

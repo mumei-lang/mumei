@@ -1,0 +1,14 @@
+
+/home/ubuntu/mumei-caller-bounds-evidence/bundle/program.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <read_at>:
+       0: 31 c0                        	xorl	%eax, %eax
+       2: 48 39 fa                     	cmpq	%rdi, %rdx
+       5: 7d 09                        	jge	0x10 <read_at+0x10>
+       7: 48 85 d2                     	testq	%rdx, %rdx
+       a: 78 04                        	js	0x10 <read_at+0x10>
+       c: 48 8b 04 d6                  	movq	(%rsi,%rdx,8), %rax
+      10: c3                           	retq
+      11: 66 66 66 66 66 66 2e 0f 1f 84 00 00 00 00 00 	nopw	%cs:(%rax,%rax)

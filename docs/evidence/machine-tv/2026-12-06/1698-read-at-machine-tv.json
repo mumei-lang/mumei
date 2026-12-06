@@ -1,0 +1,228 @@
+{
+  "build_id": "5e737519cc9b9cdbf2f525c804616309d1413803e93ad8e1728aa3ffcfac16ee",
+  "checks_not_performed": [
+    "optimizer_semantics",
+    "raw_link_argument_vector_reproduction",
+    "abi_runtime_semantics",
+    "os_exit_status_observation",
+    "os_stdout_observation",
+    "os_stderr_observation",
+    "runtime_observation_semantics",
+    "machine_code_direct_call_site_tv",
+    "machine_code_acyclic_branch_function_tv",
+    "machine_code_conditional_call_function_tv",
+    "machine_code_bounded_loop_function_tv",
+    "machine_code_callee_saved_preservation_assumed_for_external_callees",
+    "input_memory_frame_separation_validation",
+    "input_memory_base_alignment_validation"
+  ],
+  "checks_performed": [
+    "toolchain_object_executable_reproduction",
+    "object_symbol_correspondence",
+    "object_call_edge_correspondence",
+    "object_link_correspondence",
+    "machine_code_leaf_function_tv",
+    "machine_code_forward_branch_function_tv",
+    "machine_code_callee_saved_register_preservation",
+    "machine_code_entry_wrapper_tv"
+  ],
+  "functions": {
+    "__mumei_user_main": {
+      "callee_saved_preservation": "preserved",
+      "outcome": "equivalent_within_profile"
+    },
+    "main": {
+      "callee_saved_preservation": "preserved",
+      "outcome": "equivalent_within_profile",
+      "role": "entry_wrapper"
+    },
+    "read_at": {
+      "callee_saved_preservation": "preserved",
+      "outcome": "equivalent_within_profile"
+    }
+  },
+  "input_domain": "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs",
+  "object_translation": {
+    "correspondence": {
+      "checks": [
+        {
+          "detail": "3 IR-defined functions each map to one object record",
+          "item": "function_coverage",
+          "result": "checked"
+        },
+        {
+          "detail": "3 function records",
+          "item": "function_count",
+          "result": "checked"
+        },
+        {
+          "detail": "4 relocation targets resolvable",
+          "item": "relocation_targets",
+          "result": "checked"
+        },
+        {
+          "detail": "1 relocations inside an enumerated function (3 outside code sections)",
+          "item": "relocation_bounds",
+          "result": "checked"
+        },
+        {
+          "detail": "4 relocation values recomputed",
+          "item": "relocation_resolved_values",
+          "result": "checked"
+        },
+        {
+          "detail": "4 applied values verified",
+          "item": "relocation_applied_values",
+          "result": "checked"
+        },
+        {
+          "detail": "2 liftable function(s) equivalent (__mumei_user_main: equivalent, read_at: equivalent)",
+          "item": "llvm_ir_object_equivalence",
+          "result": "checked"
+        },
+        {
+          "detail": "2 of 2 atoms equivalent within the leaf subset (0 outside)",
+          "item": "hir_llvm_model_correspondence",
+          "result": "checked"
+        },
+        {
+          "detail": "no IR data globals or object data symbols to compare",
+          "item": "object_data_correspondence",
+          "result": "checked"
+        },
+        {
+          "detail": "3 IR entities verified (__mumei_user_main: equivalent (global), main: equivalent (global), read_at: equivalent (global))",
+          "item": "object_symbol_attribute_correspondence",
+          "result": "checked"
+        }
+      ],
+      "status": "checked_correspondence"
+    },
+    "functions": [
+      {
+        "executable_address": 4400,
+        "ir_function": "read_at",
+        "object_offset": 0,
+        "object_section": ".text",
+        "object_size": 17,
+        "object_symbol": "read_at"
+      },
+      {
+        "executable_address": 4432,
+        "ir_function": "__mumei_user_main",
+        "object_offset": 32,
+        "object_section": ".text",
+        "object_size": 3,
+        "object_symbol": "__mumei_user_main"
+      },
+      {
+        "executable_address": 4448,
+        "ir_function": "main",
+        "object_offset": 48,
+        "object_section": ".text",
+        "object_size": 8,
+        "object_symbol": "main"
+      }
+    ],
+    "relocations": [
+      {
+        "addend": -4,
+        "applied_offset": null,
+        "assumption": null,
+        "kind": "R_X86_64_PLT32",
+        "object_offset": 50,
+        "object_section": ".text",
+        "resolved_value": -22,
+        "target_symbol": "__mumei_user_main"
+      },
+      {
+        "addend": 0,
+        "applied_offset": 120,
+        "assumption": null,
+        "kind": "R_X86_64_PC32",
+        "object_offset": 32,
+        "object_section": ".eh_frame",
+        "resolved_value": -3976,
+        "target_symbol": ".text"
+      },
+      {
+        "addend": 32,
+        "applied_offset": 140,
+        "assumption": null,
+        "kind": "R_X86_64_PC32",
+        "object_offset": 52,
+        "object_section": ".eh_frame",
+        "resolved_value": -3964,
+        "target_symbol": ".text"
+      },
+      {
+        "addend": 48,
+        "applied_offset": 160,
+        "assumption": null,
+        "kind": "R_X86_64_PC32",
+        "object_offset": 72,
+        "object_section": ".eh_frame",
+        "resolved_value": -3968,
+        "target_symbol": ".text"
+      }
+    ],
+    "status": "checked_correspondence",
+    "transformations": [
+      {
+        "from": "llvm_ir",
+        "output_identity": "382f42f418f2eca94c9e45b099358edef41f8c9fd607873e83cd98357b24bbb5",
+        "relation": "llc_instruction_selection_register_allocation",
+        "result": "checked_correspondence",
+        "to": "object_code",
+        "validation": "checked_llvm_ir_object_model_correspondence"
+      },
+      {
+        "from": "object_code",
+        "output_identity": "0d2cb13fa69abf9fcef1396db661669daf495e2bb038e0968200a65ac26dc1e8",
+        "relation": "static_link_relocation_placement",
+        "result": "checked_correspondence",
+        "to": "linked_executable",
+        "validation": "checked_object_link_correspondence"
+      },
+      {
+        "from": "source_atom",
+        "output_identity": null,
+        "relation": "machine_code_translation_validation",
+        "to": "machine_code",
+        "validation": "checked_source_machine_tv_within_profile"
+      },
+      {
+        "from": "hir",
+        "output_identity": null,
+        "relation": "existing_llvm_emitter",
+        "result": "checked_correspondence",
+        "to": "llvm_ir",
+        "validation": "checked_hir_llvm_model_correspondence"
+      }
+    ]
+  },
+  "register_convention_assumed": "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_input_memory_readonly_separated_base_aligned",
+  "schema_version": "mumei.machine-code-tv/v1",
+  "scope": "artifact_reproduction_object_link_correspondence_and_acyclic_branch_and_conditional_call_function_machine_code_tv_only/no_abi_or_runtime_semantics",
+  "source_machine_tv": {
+    "non_equivalent_functions": [],
+    "object_link_correspondence": "checked_object_link_correspondence",
+    "status": "checked_source_machine_tv_within_profile",
+    "unchecked_domains": [
+      "optimizer_semantics",
+      "raw_link_argument_vector_reproduction",
+      "abi_runtime_semantics",
+      "os_exit_status_observation",
+      "os_stdout_observation",
+      "os_stderr_observation",
+      "runtime_observation_semantics",
+      "machine_code_direct_call_site_tv",
+      "machine_code_acyclic_branch_function_tv",
+      "machine_code_conditional_call_function_tv",
+      "machine_code_bounded_loop_function_tv",
+      "machine_code_callee_saved_preservation_assumed_for_external_callees",
+      "input_memory_frame_separation_validation",
+      "input_memory_base_alignment_validation"
+    ]
+  }
+}

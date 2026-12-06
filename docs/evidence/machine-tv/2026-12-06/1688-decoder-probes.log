@@ -1,0 +1,8 @@
+	.text
+	imull	$-3, %edi, %edi
+	imulq	$-3, %rdi, %rdi
+	imulq	$-3, %rsi, %rdi
+	shldq	%cl, %rsi, %rdi
+	cmovll	%esi, %eax
+	cltd
+	cqto
