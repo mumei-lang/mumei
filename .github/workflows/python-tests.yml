@@ -1,0 +1,28 @@
+name: Python Tests
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-mcp.txt pytest pyyaml
+      - name: Check Python test lane registration
+        run: python scripts/check_test_lane_registration.py
+      - name: Run distribution and MCP tests
+        run: |
+          python -m pytest tests/test_lane_registration.py \
+            tests/test_ci_workflow_pages_installer.py tests/test_release_distribution.py \
+            tests/test_verify_packaged_certs.py tests/test_proof_graph_lib.py \
+            tests/test_mcp_server.py tests/test_mcp_p10_tools.py -q
