@@ -67,6 +67,7 @@ From the repository root, with LLVM 17.0.6:
 llvm-mc-17 -triple=x86_64-unknown-linux-gnu -filetype=obj \
   mumei-emit-llvm/src/machine_tv_call_boundary_frame_replay.s -o call-boundary.o
 llvm-objdump-17 -dr call-boundary.o
+objdump -d call-boundary.o
 llvm-objcopy-17 --dump-section .text=call-boundary.bin call-boundary.o
 sha256sum call-boundary.bin
 cargo test -p mumei-emit-llvm --lib machine_tv
@@ -76,6 +77,9 @@ The 44 section bytes embedded in the test have SHA-256
 `e309ab86c07dbccbefef39e32fb15d1548d57a8c283f8ac07cc7756d622c7c07`.
 The Rust tests use those bytes directly; they do not invoke the
 assembler or execute the fixture.
+GNU and LLVM objdump agree on all 14 instruction starts and byte
+sequences; this cross-check does not verify the interval proof or
+the caller's runtime state.
 
 | Check | Result | Raw log SHA-256 |
 | --- | --- | --- |
