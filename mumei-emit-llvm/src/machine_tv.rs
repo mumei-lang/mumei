@@ -6625,6 +6625,10 @@ fn parse_integer(value: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
+#[path = "machine_tv_bounded_loop_sum_oracle.rs"]
+mod bounded_loop_sum_oracle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use mumei_core::semantic_contract::{encode_pure_i64_module, RefinedAdmission};
