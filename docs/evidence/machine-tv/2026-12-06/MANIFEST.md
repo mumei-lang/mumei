@@ -1,6 +1,8 @@
-# Machine-TV raw evidence: #1688–#1700
+# Machine-TV raw evidence: #1688–#1702
 
 This inventory accompanies [consumer-pilot #328](https://github.com/mumei-lang/mumei-audit-consumer-pilot/pull/328).
+The #1701 and #1702 entries extend the evidence reviewed in
+[consumer-pilot #335](https://github.com/mumei-lang/mumei-audit-consumer-pilot/pull/335).
 It publishes producer outputs for independent inspection; it does not itself
 establish semantic outcomes, rerun proofs, or change admission.
 
@@ -25,6 +27,8 @@ The #1700 Rust check pins are from its session verification record rather
 than the design note. #1690 and #1691
 cite existing #1689 evidence rather than producing new pinned outputs.
 #1693 is a design document with no new raw-output pin.
+The #1702 session verification record pins the Machine-TV test log, but
+does not pin Clippy output; the unpinned #1702 Clippy capture is outside this inventory.
 
 | File | Status | Raw SHA-256 | Bytes | Source PRs | Source docs |
 | --- | --- | --- | ---: | --- | --- |
@@ -57,6 +61,10 @@ cite existing #1689 evidence rather than producing new pinned outputs.
 | [`1699-native-bundle.log.gz`](1699-native-bundle.log.gz) | `original` | `0bdaeb1903faf7cf4cbd06a63274dc88f145b98eb7ac489c94cd5aac493b8188` | 1649 | [#1699](https://github.com/mumei-lang/mumei/pull/1699) | [bounded-loop-sum-oracle](../../../analysis/2026-12-06-machine-tv-bounded-loop-sum-oracle.md) |
 | [`1700-clippy.log`](1700-clippy.log) | `original` | `aea0296e5a7f39c7aa817b493e036e5d373f50c7d94146b5cc6d63b02a2dd1ad` | 1271 | [#1700](https://github.com/mumei-lang/mumei/pull/1700) | [caller-abi-alignment-frame-verification](../../../analysis/2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md) |
 | [`1700-machine-tv.log.gz`](1700-machine-tv.log.gz) | `original` | `385a20cc786c117cba99942cfe320f4d6eae8ba6f8f484d64903d0302051c600` | 27276 | [#1700](https://github.com/mumei-lang/mumei/pull/1700) | [caller-abi-alignment-frame-verification](../../../analysis/2026-12-06-machine-tv-caller-abi-alignment-frame-verification.md) |
+| [`1701-clippy.log`](1701-clippy.log) | `original` | `281ee64a89e9ce92aac403f839a4888d6c19f5b85d04515d7780776be29b5814` | 1262 | [#1701](https://github.com/mumei-lang/mumei/pull/1701) | [call-boundary-frame-replay](../../../analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md) |
+| [`1701-llvm-objdump.log`](1701-llvm-objdump.log) | `original` | `05a8522d13a937ef8d6b33fa123a384e12a7c8dfab0dca87378b630ae3ccff02` | 962 | [#1701](https://github.com/mumei-lang/mumei/pull/1701) | [call-boundary-frame-replay](../../../analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md) |
+| [`1701-machine-tv.log.gz`](1701-machine-tv.log.gz) | `original` | `269ff28123be6b71accff346b756288c6cbb65ff11c54a7fd11afb3120e35b01` | 28005 | [#1701](https://github.com/mumei-lang/mumei/pull/1701) | [call-boundary-frame-replay](../../../analysis/2026-12-06-machine-tv-call-boundary-frame-replay.md) |
+| [`1702-machine-tv.log.gz`](1702-machine-tv.log.gz) | `original` | `95302e106141ed05c8fdb00fb9326a87a515c1cc4dff46fcec31ea7a8635e6f5` | 27625 | [#1702](https://github.com/mumei-lang/mumei/pull/1702) | [store-lift-decision-inputs](../../../analysis/2026-12-06-machine-tv-store-lift-decision-inputs.md) |
 
 ## Generation commands
 
@@ -93,3 +101,7 @@ Use the linked source notes for setup, toolchain and fixture inputs.
 | `1699-native-bundle.log` | ` cargo test --test test_native_bundle sum_quantifier_module_verifies_but_is_fail_closed_at_bundle_admission ` | Matches the reported digest. |
 | `1700-clippy.log` | ` cargo clippy --all-targets -- -D warnings ` | The #1700 session verification record, not the design document. |
 | `1700-machine-tv.log` | ` cargo test -p mumei-emit-llvm --lib machine_tv ` | The #1700 session verification record, not the design document. |
+| `1701-clippy.log` | ` cargo clippy --all-targets -- -D warnings ` | Pinned 1,262-byte prefix of the original local capture, before the trailing Cargo Finished line. This artifact does not establish Clippy completion by itself. |
+| `1701-llvm-objdump.log` | ` llvm-objdump-17 -dr "$HOME/mumei-call-boundary-frame.o" ` | Matches the reported digest. |
+| `1701-machine-tv.log` | ` cargo test -p mumei-emit-llvm --lib machine_tv ` | Matches the reported digest. |
+| `1702-machine-tv.log` | ` cargo test -p mumei-emit-llvm --lib machine_tv ` | The #1702 session verification record, not the decision document. |
