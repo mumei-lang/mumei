@@ -4318,7 +4318,8 @@ fn allocated_frame_memory_offset<'ctx>(
 /// One parsed input-memory operand: non-negative aligned constant
 /// displacement off any 64-bit base register except `%rsp` (which the frame
 /// memory model owns), plus an optional scaled index register in the
-/// architectural `displacement(%base,%index,scale)` form. Negative
+/// architectural `displacement(%base,%index,scale)` form. The LLVM
+/// spelling with only base and index denotes scale 1. Negative
 /// displacements, `%rsp` bases, `%rsp` indexes, scales outside {1,2,4,8} and
 /// 32-bit registers return `None` so they keep their existing rejections.
 struct InputMemoryOperand {
@@ -4351,13 +4352,17 @@ fn parse_input_memory_operand(operand: &str) -> Option<InputMemoryOperand> {
         .collect::<Vec<_>>();
     let (base_text, index) = match address_parts.as_slice() {
         [base] => (*base, None),
-        [base, index, scale] => {
+        [base, index, scale @ ..] => {
             let (index_register, width) = parse_register(index)?;
             if width != 64 || index_register == 4 {
                 return None;
             }
-            let scale = match scale.parse::<u64>().ok()? {
-                scale @ (1 | 2 | 4 | 8) => scale,
+            let scale = match scale {
+                [] => 1,
+                [scale] => match scale.parse::<u64>().ok()? {
+                    scale @ (1 | 2 | 4 | 8) => scale,
+                    _ => return None,
+                },
                 _ => return None,
             };
             (*base, Some((index_register, scale)))

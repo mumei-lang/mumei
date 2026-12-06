@@ -16,11 +16,12 @@ the form or a consumer that needs an unmodeled flag.
 
 An additional [LLVM 17 real-byte replay](analysis/2026-12-06-machine-tv-real-byte-decode-replay.md)
 checks representative decoded records in all five families below. It
-does not rerun the symbolic proof for each decoded sequence. In particular,
-the synthetic scale-1 SIB proofs use an explicit `,1`, which the
-production decoder omits. In the compiled scale-1 fixture the decoded
-record is rejected by the lifter; the explicit-scale synthetic record
-is admitted. The two evidence scopes are not interchangeable.
+does not rerun the symbolic proof for each decoded sequence.
+A [separate scale-1 replay](analysis/2026-12-06-machine-tv-scale-one-sib-normalization.md)
+proves the compiled fixture's load agrees with an independently written
+byte-address reference and with the explicit `,1` spelling. LLVM's
+two-field indexed operand is interpreted as scale 1 under the same
+input-memory restrictions.
 
 | Family | Proved | Finite-observed (selected additional forms) | Unmodeled | Rejected (examples) |
 | --- | --- | --- | --- | --- |
@@ -127,7 +128,8 @@ The read-only input-memory path supports these operand shapes:
 - index (optional): a 64-bit register other than `%rsp` — the unextended
   SIB index field value for RSP denotes *no index* (with REX.X set, the
   same field encodes R12);
-- scale: one of 1, 2, 4, 8 — the only encodable values;
+- scale: one of 1, 2, 4, 8 — the only encodable values; LLVM's
+  `disp(%base,%index)` prints scale 1 without its field;
 - array binding: for indexed forms, scale 8 *and* a base term identical to
   the array-parameter pointer term; non-indexed forms over that same
   pointer term bind by constant element index `displacement/8`. Everything

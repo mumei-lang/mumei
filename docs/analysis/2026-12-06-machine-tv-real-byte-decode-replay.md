@@ -1,5 +1,11 @@
 # Machine-TV real-byte decode replay
 
+**Follow-up:** The original mismatch and run below are historical.
+[Scale-1 normalization](2026-12-06-machine-tv-scale-one-sib-normalization.md)
+now makes the pinned compiled load lift with the same semantics as its
+explicit-scale record. The raw artifacts and pins below remain those
+of the original replay.
+
 This v0.7.4 readiness check connects selected synthetic records from
 [#1688](https://github.com/mumei-lang/mumei/pull/1688) and
 [#1689](https://github.com/mumei-lang/mumei/pull/1689) to the production
