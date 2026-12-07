@@ -1,0 +1,21 @@
+	.text
+	shldq	%cl, %rsi, %rdi                 # encoding: [0x48,0x0f,0xa5,0xf7]
+	shrdq	%cl, %rsi, %rdi                 # encoding: [0x48,0x0f,0xad,0xf7]
+	imull	$-3, %edi, %edi                 # encoding: [0x6b,0xff,0xfd]
+	shrl	%edi                            # encoding: [0xd1,0xef]
+<stdin>:1:7: error: invalid base+index expression
+movq (%rsi,%rsp,1), %rax
+      ^
+<stdin>:2:17: error: scale factor in address must be 1, 2, 4 or 8
+movq (%rsi,%rcx,3), %rax
+                ^
+<stdin>:3:17: error: scale factor in address must be 1, 2, 4 or 8
+movq (%rsi,%rcx,16), %rax
+                ^
+<stdin>:4:17: error: scale factor in address must be 1, 2, 4 or 8
+movq (%rsi,%rcx,0), %rax
+                ^
+<stdin>:5:6: error: invalid operand for instruction
+shrl %dl, %edi
+     ^~~
+	.text

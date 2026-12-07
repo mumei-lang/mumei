@@ -182,7 +182,7 @@ pub(crate) struct VerificationCache {
 pub(crate) fn compute_hash(source: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(source.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Atom の契約+body+メタデータのハッシュを計算する（Incremental Build 用）
@@ -310,7 +310,7 @@ pub fn compute_atom_hash(atom: &crate::parser::Atom) -> String {
         hasher.update(b"|str_bound:");
         hasher.update(bound.to_string().as_bytes());
     }
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Incremental Build 用: メインファイルのビルドキャッシュをロードする
@@ -372,8 +372,22 @@ pub fn compute_proof_hash_with_flags(
     module_env: &ModuleEnv,
     flags: &[&str],
 ) -> String {
+    compute_proof_hash_with_policy(atom, module_env, flags, VERIFIER_POLICY_VERSION)
+}
+
+/// Variant of [`compute_proof_hash_with_flags`] with the policy version as an
+/// explicit input. Production callers must use [`compute_proof_hash`] /
+/// [`compute_proof_hash_with_flags`], which inject `VERIFIER_POLICY_VERSION`;
+/// this seam exists so cache-invalidation tests can pin that distinct policy
+/// versions yield distinct proof hashes (issue #1544).
+pub fn compute_proof_hash_with_policy(
+    atom: &crate::parser::Atom,
+    module_env: &ModuleEnv,
+    flags: &[&str],
+    policy_version: u32,
+) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(format!("|policy:{VERIFIER_POLICY_VERSION}").as_bytes());
+    hasher.update(format!("|policy:{policy_version}").as_bytes());
 
     // 1. Include everything from the basic atom hash
     hasher.update(atom.name.as_bytes());
@@ -652,7 +666,7 @@ pub fn compute_proof_hash_with_flags(
         }
     }
 
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn atom_effect_names(atom: &Atom) -> BTreeSet<String> {
@@ -964,7 +978,7 @@ pub(crate) fn resource_dependency_hash(name: &str, module_env: &ModuleEnv) -> Op
     hasher.update(b"|resource:");
     hasher.update(name.as_bytes());
     hash_resource_definition(&mut hasher, resource);
-    Some(format!("{:x}", hasher.finalize()))
+    Some(hex::encode(hasher.finalize()))
 }
 
 pub(crate) fn compute_legacy_dependency_hashes(
@@ -1051,7 +1065,7 @@ fn compute_dependency_hashes_with_names(
             if let Some(effect_def) = module_env.effect_defs.get(&name) {
                 let mut hasher = Sha256::new();
                 hash_effect_def(&mut hasher, effect_def);
-                hashes.insert(format!("effect:{name}"), format!("{:x}", hasher.finalize()));
+                hashes.insert(format!("effect:{name}"), hex::encode(hasher.finalize()));
             }
         }
     }
@@ -1225,12 +1239,12 @@ fn compute_dependency_hashes_with_names(
             hasher.update(b"|unit:");
             hasher.update(unit.as_bytes());
         }
-        hashes.insert(format!("type:{name}"), format!("{:x}", hasher.finalize()));
+        hashes.insert(format!("type:{name}"), hex::encode(hasher.finalize()));
     }
     for name in struct_names {
         let mut hasher = Sha256::new();
         hash_struct_contract(&mut hasher, &name, module_env);
-        hashes.insert(format!("struct:{name}"), format!("{:x}", hasher.finalize()));
+        hashes.insert(format!("struct:{name}"), hex::encode(hasher.finalize()));
     }
     if !legacy_names {
         for name in enum_names {
@@ -1250,7 +1264,7 @@ fn compute_dependency_hashes_with_names(
                 hasher.update(b"|unit:");
                 hasher.update(unit.as_bytes());
             }
-            hashes.insert(format!("enum:{name}"), format!("{:x}", hasher.finalize()));
+            hashes.insert(format!("enum:{name}"), hex::encode(hasher.finalize()));
         }
         for name in resource_names {
             if let Some(hash) = resource_dependency_hash(&name, module_env) {
@@ -1643,7 +1657,7 @@ fn compute_dependency_hash_for_callee(atom: &Atom, module_env: &ModuleEnv) -> St
     hash_dependency_signature_units(&mut hasher, atom, module_env);
     hash_string_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_string_map(&mut hasher, "effect_post", &atom.effect_post);
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn legacy_dependency_key_conflicts(atom: &Atom, key: &str, module_env: &ModuleEnv) -> bool {
@@ -1834,7 +1848,7 @@ pub fn compute_contract_hash(atom: &crate::parser::Atom) -> String {
     hash_string_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_string_map(&mut hasher, "effect_post", &atom.effect_post);
 
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub(crate) fn hash_field(hasher: &mut Sha256, label: &str, value: &str) {
@@ -2232,6 +2246,18 @@ mod nominal_hash_tests {
         }
         let root = module_env.atoms.get(root_name).unwrap().clone();
         compute_proof_hash(&root, &module_env)
+    }
+
+    fn proof_hash_for_policy(source: &str, root_name: &str, policy_version: u32) -> String {
+        let items = parse_module(source);
+        let mut module_env = ModuleEnv::default();
+        for item in items {
+            if let Item::Atom(atom) = item {
+                module_env.atoms.insert(atom.name.clone(), atom);
+            }
+        }
+        let root = module_env.atoms.get(root_name).unwrap().clone();
+        compute_proof_hash_with_policy(&root, &module_env, &[], policy_version)
     }
 
     fn proof_hash_with_effect_def(effect_def: crate::parser::ast::EffectDef) -> String {
@@ -3457,6 +3483,25 @@ body: { p.a };\n";
             "g",
         );
         assert_ne!(baseline, changed);
+    }
+
+    #[test]
+    #[test]
+    fn policy_version_bump_invalidates_proof_hash() {
+        // Issue #1544 pin: bumping VERIFIER_POLICY_VERSION must change every
+        // atom's proof hash, so stale cache entries keyed under the old
+        // version can never be replayed. This is the invalidation mechanism
+        // the cache-policy-guard workflow enforces a human decision on.
+        let source = "atom main(x: i64) -> i64\n\
+                      requires: true;\n\
+                      ensures: result == x;\n\
+                      body: x;\n";
+        let current = proof_hash_for_policy(source, "main", VERIFIER_POLICY_VERSION);
+        let bumped = proof_hash_for_policy(source, "main", VERIFIER_POLICY_VERSION + 1);
+        assert_ne!(current, bumped);
+        // The default constructors must agree with the explicit seam at the
+        // current version, so production keys really do carry the policy.
+        assert_eq!(proof_hash_for(source, "main"), current);
     }
 
     #[test]

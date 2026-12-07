@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "source_commit": "f964c1b483a22a7700e19ec847a628954a6ebf40",
+  "artifact_digest_scope": "Exact decompressed evidence bytes (or file bytes for encoding raw).",
+  "artifacts": [
+    {
+      "artifact": "machine-tv.log",
+      "file": "machine-tv.log.gz",
+      "status": "original",
+      "sha256": "6826e2bd9210a627af7c1734d7cd3b3c59b6d68f1fe13e29ba0058d32ba7bcda",
+      "bytes": 83354,
+      "reported_sha256": "6826e2bd9210a627af7c1734d7cd3b3c59b6d68f1fe13e29ba0058d32ba7bcda",
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-store-write-trace-oracle.md"
+      ],
+      "source_commit": "f964c1b483a22a7700e19ec847a628954a6ebf40",
+      "command": "cargo test -p mumei-emit-llvm --lib machine_tv -- --show-output",
+      "encoding": "gzip",
+      "stored_sha256": "0cba1959b4bc2e8d45482697d71e09a281d09e7e5eaa98e9aa3d1e145811adfd",
+      "stored_bytes": 12427
+    },
+    {
+      "artifact": "clippy.log",
+      "file": "clippy.log",
+      "status": "original",
+      "sha256": "6325a081a8b848fba4028855aef0bed88ee39c1ff8b73de01280d7fdbe453eb4",
+      "bytes": 872,
+      "reported_sha256": "6325a081a8b848fba4028855aef0bed88ee39c1ff8b73de01280d7fdbe453eb4",
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-store-write-trace-oracle.md"
+      ],
+      "source_commit": "f964c1b483a22a7700e19ec847a628954a6ebf40",
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "encoding": "raw"
+    },
+    {
+      "artifact": "store-write-trace-replay.json",
+      "file": "store-write-trace-replay.json",
+      "status": "original",
+      "sha256": "39ca249ba891bcdd704601fd8709ecd6066816f4218d5bd21df8a7eda07355a4",
+      "bytes": 6513,
+      "reported_sha256": "39ca249ba891bcdd704601fd8709ecd6066816f4218d5bd21df8a7eda07355a4",
+      "source_docs": [
+        "docs/analysis/2026-12-06-machine-tv-store-write-trace-oracle.md"
+      ],
+      "source_commit": "f964c1b483a22a7700e19ec847a628954a6ebf40",
+      "command": "Extract store_trace_replay JSON records from machine-tv.log and sort by case.",
+      "encoding": "raw"
+    }
+  ]
+}

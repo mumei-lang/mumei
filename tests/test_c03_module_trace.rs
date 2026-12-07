@@ -83,7 +83,7 @@ fn module_trace_binds_every_atom_from_specification_to_execution_target() {
             Some(contract.translator_ir.theorem_goal.as_str())
         );
         let theorem_goal = atom["translator_ir"]["theorem_goal"].as_str().unwrap();
-        let theorem_goal_sha256 = format!("{:x}", Sha256::digest(theorem_goal.as_bytes()));
+        let theorem_goal_sha256 = hex::encode(Sha256::digest(theorem_goal.as_bytes()));
         assert_eq!(
             contract.transformations[0].output_identity.as_deref(),
             Some(contract.specification_sha256.as_str())

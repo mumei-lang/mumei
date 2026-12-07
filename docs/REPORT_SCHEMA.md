@@ -137,6 +137,9 @@ LSP diagnostics include `relatedInformation` for multi-location errors, enabling
 | `counterexample_fidelity` | `"exact" \| "bounded" \| "approximate"` | No | Exact means replayed under Mumei semantics and the violation reproduced; approximate means not replayed or replay was inconclusive; bounded means a bounded-depth phase produced the counterexample |
 | `counterexample_provenance` | `object` | No | Per-value raising status and lowering, optional source type/solver symbol, and omitted internal solver symbols |
 | `cover_results[].witness_provenance` | `object` | Cover results | Raising provenance for the corresponding witness |
+| `requires_witness` | `object` | `ensures_unsat` failures | SAT witness of the requires region captured during spec validation, in the same flat string-map shape as `counterexample`. Scaffolding evidence for requires-region non-emptiness only — never correctness, adequacy, detection, separation, or semantic-equivalence evidence. Absent when the solver result was unsat, unknown, or timed out; witness absence is never a success signal |
+| `requires_witness_provenance` | `object` | with `requires_witness` | Raising provenance for the requires witness, same shape as `counterexample_provenance` |
+| `requires_witness_boundary` | `string` | with `requires_witness` | Fixed non-claim boundary text for the requires witness |
 | `suggestion` | `string` | No | Fix suggestion text (counterexample や unsat core を踏まえた動的な修正提案が含まれる場合がある) |
 | `span` | `object` | No | Source location (`file`, `line`, `col`, `len`) |
 | `type_definition_locations` | `array` | No | Constraint source locations |

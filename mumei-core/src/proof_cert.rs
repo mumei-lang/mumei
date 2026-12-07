@@ -37,7 +37,7 @@ pub use models::{
     CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
     EscalationBundleSummary, EscalationCandidate, HarnessCertificateMetadata, HumanReviewEntry,
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
-    LeanResultMetadata, ProofBundle, ProofCertificate, QuantifierConstraint,
+    LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
     SelfCorrectionMetadata, SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata,
     UnusedHypothesisMetadata, ESCALATION_BUNDLE_SCHEMA_VERSION,
 };

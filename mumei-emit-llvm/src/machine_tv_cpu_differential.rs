@@ -4,6 +4,9 @@ use mumei_core::semantic_contract::{encode_pure_i64_module, RefinedAdmission};
 use std::mem::offset_of;
 use z3::{Config, SatResult, Solver};
 
+#[path = "machine_tv_byte_alias_oracle.rs"]
+mod byte_alias_oracle;
+
 const GPRS: [usize; 6] = [0, 1, 2, 6, 7, 8]; // rax, rcx, rdx, rsi, rdi, r8
 const CF: u64 = 1 << 0;
 const PF: u64 = 1 << 2;
@@ -27,6 +30,7 @@ struct Snapshot {
 pub(super) struct Probe<'ctx> {
     input: Snapshot,
     symbolic_registers: Option<Vec<BV<'ctx>>>,
+    initial_input_memory: Option<Array<'ctx>>,
     end: usize,
     local_at: Option<usize>,
     flags_before: Option<FlagState<'ctx>>,
@@ -68,6 +72,7 @@ impl<'ctx> Probe<'ctx> {
         Self {
             input: Snapshot::default(),
             symbolic_registers: Some(symbolic_registers),
+            initial_input_memory: None,
             end,
             local_at: None,
             flags_before: None,
@@ -93,6 +98,10 @@ impl<'ctx> Probe<'ctx> {
     }
 
     pub(super) fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+        if index == 0 && self.symbolic_registers.is_some() {
+            self.initial_input_memory
+                .get_or_insert_with(|| state.input_memory.clone());
+        }
         if index == 1 {
             assert!(self.flags_before.replace(state.flags.clone()).is_none());
         }
@@ -262,6 +271,190 @@ fn instructions(code: &[&str]) -> Vec<Instruction> {
         .collect()
 }
 
+fn decode_replay_sections() -> [Vec<u8>; 3] {
+    let sections: Vec<_> = include_str!("machine_tv_decode_replay.hex")
+        .split("\n\n")
+        .map(|section| {
+            section
+                .split_ascii_whitespace()
+                .flat_map(|line| {
+                    assert_eq!(line.len() % 2, 0, "whole bytes in replay fixture");
+                    (0..line.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&line[i..i + 2], 16).expect("hex byte"))
+                })
+                .collect()
+        })
+        .collect();
+    sections.try_into().expect("three replay sections")
+}
+
+#[test]
+fn real_byte_decode_replay_matches_scalar_and_sib_records() {
+    let [fixture, _, _] = decode_replay_sections();
+    let decoded = disassemble(&fixture, 0x1000).expect("decode assembled replay section");
+    let expected: Vec<_> = include_str!("machine_tv_decode_replay.ll")
+        .lines()
+        .filter_map(|line| line.strip_prefix("module asm \"")?.strip_suffix('"'))
+        .filter(|line| !line.starts_with('.') && !line.ends_with(':'))
+        .collect();
+    assert_eq!(decoded.len(), expected.len());
+    for (actual, assembly) in decoded.iter().zip(expected) {
+        let canonical = match assembly {
+            "je 1f" => "je 0",
+            "movq (%rsi,%rcx,1), %rax" => "movq (%rsi,%rcx), %rax",
+            "movq 8(%r8,%rsi,1), %rax" => "movq 8(%r8,%rsi), %rax",
+            _ => assembly,
+        };
+        let (mnemonic, operands) = canonical.split_once(' ').unwrap_or((canonical, ""));
+        assert_eq!(actual.mnemonic, mnemonic, "{assembly} at {}", actual.offset);
+        assert_eq!(actual.operands, operands, "{assembly} at {}", actual.offset);
+    }
+}
+
+#[test]
+fn real_byte_decode_replay_matches_independent_scale_one_semantics() {
+    fn lift_probe<'ctx>(
+        instructions: &[Instruction],
+        function_size: u64,
+        model: &PureI64Body<'ctx>,
+        context: &'ctx Context,
+        probe: &mut Probe<'ctx>,
+    ) {
+        let lifted = lift_inner(
+            instructions,
+            function_size,
+            model,
+            &BTreeMap::new(),
+            context,
+            Some(probe),
+        )
+        .expect("decoded load is admitted");
+        assert_eq!(lifted.paths.len(), 1);
+        assert!(lifted.paths[0].path_conditions.is_empty());
+    }
+
+    let [_, scale_eight, scale_one] = decode_replay_sections();
+    let context = Context::new(&Config::new());
+    let suite = Suite::new(&context, ReturnClass::I64);
+    for (bytes, expected, ret_offset, is_scale_one) in [
+        (&scale_eight, "16(%rdi,%rsi,8), %rax", 5, false),
+        (&scale_one, "(%rdi,%rsi), %rax", 4, true),
+    ] {
+        let decoded = disassemble(bytes, 0x2000).expect("decode generated load");
+        let [load, ret] = decoded.as_slice() else {
+            panic!("expected one generated load and retq: {decoded:?}");
+        };
+        assert_eq!((load.offset, load.mnemonic.as_str()), (0, "movq"));
+        assert_eq!(load.operands, expected);
+        assert_eq!((ret.offset, ret.mnemonic.as_str()), (ret_offset, "retq"));
+        let mut probe = Probe::symbolic(1, &context);
+        lift_probe(
+            &decoded,
+            bytes.len() as u64,
+            &suite.model,
+            &context,
+            &mut probe,
+        );
+        let state = probe.final_state.unwrap();
+        assert!(state.used_input_memory);
+        if !is_scale_one {
+            continue;
+        }
+        let registers = probe.symbolic_registers.unwrap();
+        let memory = probe.initial_input_memory.unwrap();
+        let expected = memory
+            .select(&registers[7].bvadd(&registers[6]))
+            .as_bv()
+            .unwrap();
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &expected,
+            "real-byte scale 1",
+        );
+
+        let wrong = memory.select(&registers[7]).as_bv().unwrap();
+        let solver = Solver::new(&context);
+        solver.assert(&state.registers[0]._eq(&wrong).not());
+        assert_eq!(solver.check(), SatResult::Sat, "dropping the index");
+
+        let mut explicit = decoded;
+        explicit[0].operands = "(%rdi,%rsi,1), %rax".into();
+        let mut explicit_probe = Probe::symbolic(1, &context);
+        explicit_probe.symbolic_registers = Some(registers);
+        lift_probe(
+            &explicit,
+            bytes.len() as u64,
+            &suite.model,
+            &context,
+            &mut explicit_probe,
+        );
+        let explicit_memory = explicit_probe.initial_input_memory.unwrap();
+        let explicit_value = &explicit_probe.final_state.unwrap().registers[0];
+        let solver = Solver::new(&context);
+        solver.assert(&memory._eq(&explicit_memory));
+        assert_eq!(solver.check(), SatResult::Sat, "shared entry memory");
+        solver.assert(&state.registers[0]._eq(explicit_value).not());
+        assert_eq!(
+            solver.check(),
+            SatResult::Unsat,
+            "explicit scale equivalence"
+        );
+    }
+}
+
+#[test]
+fn omitted_sib_scale_only_normalizes_existing_scale_one_operands() {
+    let context = Context::new(&Config::new());
+    let model = array_fixture_model(&context);
+    for disp in ["", "0", "8", "0x10", "2147483640"] {
+        for (base, index) in [("%rdi", "%rsi"), ("%rsi", "%rcx"), ("%r8", "%r12")] {
+            let (omitted, explicit) = (
+                format!("{disp}({base},{index})"),
+                format!("{disp}({base},{index},1)"),
+            );
+            let a = parse_input_memory_operand(&omitted).expect(&omitted);
+            let b = parse_input_memory_operand(&explicit).expect(&explicit);
+            assert_eq!(
+                (a.displacement, a.base, a.index),
+                (b.displacement, b.base, b.index)
+            );
+        }
+    }
+    for operand in [
+        "(,%rcx)",
+        "(,%rcx,1)",
+        "(%rsi,)",
+        "(%rsi,,1)",
+        "(%rsi,%rcx,)",
+        "(%rsi,%rcx,1,1)",
+        "(%rsi,%rcx,0)",
+        "(%rsi,%rcx,3)",
+        "(%rsi,%rcx,16)",
+        "(%rsi,%rsp)",
+        "(%rsi,%rsp,1)",
+        "(%rsp,%rsi)",
+        "(%rsp,%rsi,1)",
+        "(%esi,%rcx)",
+        "(%esi,%rcx,1)",
+        "(%rsi,%ecx)",
+        "(%rsi,%ecx,1)",
+        "4(%rsi,%rcx)",
+        "4(%rsi,%rcx,1)",
+        "-8(%rsi,%rcx)",
+        "-8(%rsi,%rcx,1)",
+    ] {
+        assert!(parse_input_memory_operand(operand).is_none(), "{operand}");
+        let code = instructions(&[&format!("movq {operand}, %rax")]);
+        assert_eq!(
+            lift(&code, code.len() as u64, &model, &BTreeMap::new(), &context).err(),
+            Some(FunctionOutcome::OutsideProfile("unsupported_instruction")),
+            "{operand}"
+        );
+    }
+}
+
 fn lift_case<'ctx>(
     model: &PureI64Body<'ctx>,
     instructions: &[Instruction],
@@ -273,6 +466,7 @@ fn lift_case<'ctx>(
     let mut probe = Probe {
         input,
         symbolic_registers: None,
+        initial_input_memory: None,
         end,
         local_at: local.then_some(end - 1),
         flags_before: None,
@@ -2150,6 +2344,7 @@ fn prove_jcc_two_path_form(
     let mut probe = Probe {
         input: Snapshot::default(),
         symbolic_registers: Some(inputs.clone()),
+        initial_input_memory: None,
         end: usize::MAX,
         local_at: None,
         flags_before: None,
@@ -2411,7 +2606,17 @@ fn array_fixture_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
 fn lift_symbolic_array_sequence<'ctx>(
     assembly: &[&str],
     context: &'ctx Context,
-) -> (MachineState<'ctx>, Array<'ctx>) {
+) -> (MachineState<'ctx>, Array<'ctx>, Vec<BV<'ctx>>) {
+    let (probe, store) = lift_symbolic_array_probe(assembly, context);
+    let state = probe.final_state.expect("sequence reaches retq");
+    let initial = probe.symbolic_registers.expect("symbolic pilot seeds");
+    (state, store, initial)
+}
+
+fn lift_symbolic_array_probe<'ctx>(
+    assembly: &[&str],
+    context: &'ctx Context,
+) -> (Probe<'ctx>, Array<'ctx>) {
     let model = array_fixture_model(context);
     let instructions = instructions(assembly);
     let end = instructions.len() - 1;
@@ -2428,9 +2633,8 @@ fn lift_symbolic_array_sequence<'ctx>(
     assert_eq!(lifted.paths.len(), 1);
     let path = lifted.paths.pop().unwrap();
     assert!(path.path_conditions.is_empty());
-    let state = probe.final_state.expect("sequence reaches retq");
     let (_, store) = model.array_params[0].as_ref().expect("array fixture");
-    (state, store.clone())
+    (probe, store.clone())
 }
 
 /// The byte-scaling proof the array-parameter binding depends on: a machine
@@ -2442,7 +2646,7 @@ fn lift_symbolic_array_sequence<'ctx>(
 #[test]
 fn array_parameter_load_scaling_matches_independent_reference_semantics() {
     let context = Context::new(&Config::new());
-    let (state, store) = lift_symbolic_array_sequence(
+    let (state, store, _) = lift_symbolic_array_sequence(
         [
             "movq (%rsi), %rax",
             "movq 8(%rsi), %rdx",
@@ -2488,7 +2692,8 @@ fn array_parameter_load_scaling_matches_independent_reference_semantics() {
 #[test]
 fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
     let context = Context::new(&Config::new());
-    let (state, store) = lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
+    let (state, store, _) =
+        lift_symbolic_array_sequence(["movq 8(%rdx), %rax"].as_slice(), &context);
     let cell = store
         .select(&BV::from_i64(&context, 1, 64))
         .as_bv()
@@ -2500,6 +2705,1339 @@ fn array_parameter_non_pointer_base_reads_disconnected_input_memory() {
         z3::SatResult::Sat,
         "reads through non-pointer bases must be independent of array contents"
     );
+}
+
+/// Scaled-index (SIB) array forms: the independent reference is the
+/// architectural effective-address composition — byte address = base +
+/// index * scale + displacement in wrapping arithmetic — together with the
+/// element geometry fact that scale 8 spans exactly one element per index
+/// step, so the element index is `index + displacement/8`. Written here
+/// with no lifter machinery; the quantification over the symbolic index
+/// register covers every index value including the wrap-around region.
+#[test]
+fn array_parameter_sib_load_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "scaled-index load at scale 8 must read the element at the index register",
+    );
+}
+
+#[test]
+fn array_parameter_sib_displacement_composition_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 16(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let element = index.bvadd(&BV::from_i64(&context, 2, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "byte displacement 16 at scale 8 must read element index + 2",
+    );
+}
+
+/// The arithmetic justification the element-index composition rests on:
+/// byte address `base + index*8 + disp` equals `base + (index + disp/8)*8`
+/// in wrapping 64-bit arithmetic — distributivity of multiplication over
+/// addition in the modular ring, valid exactly because no division or
+/// truncation is involved. Proved as a standalone theorem over fully
+/// symbolic values so the lifter's composition rule is pinned independently
+/// of any instruction form.
+#[test]
+fn scaled_index_element_composition_is_wrapping_ring_distributivity() {
+    let context = Context::new(&Config::new());
+    let base = BV::fresh_const(&context, "composition_base", 64);
+    let index = BV::fresh_const(&context, "composition_index", 64);
+    for disp in [0i64, 8, 16, 64] {
+        let eight = BV::from_u64(&context, 8, 64);
+        let byte_address = base
+            .bvadd(&index.bvmul(&eight))
+            .bvadd(&BV::from_i64(&context, disp, 64));
+        let composed = base.bvadd(
+            &index
+                .bvadd(&BV::from_i64(&context, disp / 8, 64))
+                .bvmul(&eight),
+        );
+        assert_proved_equal(
+            &context,
+            &byte_address,
+            &composed,
+            "element-index composition must match byte-address arithmetic in the modular ring",
+        );
+    }
+}
+
+#[test]
+fn array_parameter_sib_non8_scale_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,4), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    // Scale 4 is not element-aligned for every index value, so the load
+    // falls back to the free input memory: equality with the array cell at
+    // the same index must NOT be a theorem.
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "scale-4 indexed loads must be independent of array contents"
+    );
+}
+
+#[test]
+fn array_parameter_sib_and_constant_index_forms_agree() {
+    let context = Context::new(&Config::new());
+    // A materialized constant index through a register must read the same
+    // element as the constant-displacement form — the two addressing paths
+    // are interchangeable when the index value coincides.
+    let (state, store, _) = lift_symbolic_array_sequence(
+        [
+            "movq $1, %rbx",
+            "movq (%rsi,%rbx,8), %rax",
+            "movq 8(%rsi), %rdx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let cell = store
+        .select(&BV::from_i64(&context, 1, 64))
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "register-indexed load of a materialized constant must read element 1",
+    );
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &state.registers[2],
+        "scaled-index and constant-displacement forms of the same element must agree",
+    );
+}
+
+#[test]
+fn array_parameter_sib_load_coherence_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, _, _) = lift_symbolic_array_sequence(
+        ["movq (%rsi,%rcx,8), %rax", "movq (%rsi,%rcx,8), %rdx"].as_slice(),
+        &context,
+    );
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &state.registers[2],
+        "two scaled-index loads of one address must agree",
+    );
+}
+
+/// Run one array-fixture sequence expecting the lifter to reject it
+/// fail-closed. Rejection pinning is the negative-control counterpart of
+/// the positive semantics proofs: an admitted-form boundary that silently
+/// widened would turn these into lifts, so the test fails loudly instead.
+fn assert_array_sequence_outside_profile(assembly: &[&str], context: &Context, what: &str) {
+    let model = array_fixture_model(context);
+    let instructions = instructions(assembly);
+    let end = instructions.len() - 1;
+    let mut probe = Probe::symbolic(end, context);
+    let result = lift_inner(
+        &instructions,
+        instructions.len() as u64,
+        &model,
+        &BTreeMap::new(),
+        context,
+        Some(&mut probe),
+    );
+    assert!(
+        matches!(result, Err(FunctionOutcome::OutsideProfile(_))),
+        "{what}: expected fail-closed outside-profile rejection, got {}",
+        match &result {
+            Err(outcome) => format!("unexpected outcome {outcome:?}"),
+            Ok(_) => "a successful lift".to_string(),
+        }
+    );
+}
+
+/// Misaligned displacements cannot denote whole elements in a qword-array
+/// model, so the lifter rejects them rather than truncate the index. This
+/// is the central fail-closed property the scale-8 binding relies on: the
+/// element-index composition `index + displacement/8` is exact precisely
+/// because no misaligned displacement ever reaches it.
+#[test]
+fn sib_misaligned_displacement_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq 4(%rsi,%rcx,8), %rax",
+        "movq 12(%rsi,%rcx,8), %rax",
+        "movq 1(%rsi,%rcx,8), %rax",
+        "movq 4(%rsi), %rax",
+        "movq 7(%rsi), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "misaligned displacement",
+        );
+    }
+}
+
+/// Negative displacements index before the array base. They are outside
+/// what the caller contract can bound, so the lifter rejects them rather
+/// than model an underflowing element index.
+#[test]
+fn sib_negative_displacement_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq -8(%rsi,%rcx,8), %rax",
+        "movq -64(%rsi,%rcx,8), %rax",
+        "movq -8(%rsi), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "negative displacement",
+        );
+    }
+}
+
+/// The stack pointer is not a valid index register in the admitted forms
+/// (its encoding means no-index in the hardware SIB byte, so admitting it
+/// would misread the machine code), and scales other than 1/2/4/8 have no
+/// encoding at all. Both stay fail-closed.
+#[test]
+fn sib_rsp_index_and_unencodable_scale_are_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq (%rsi,%rsp,8), %rax",
+        "movq 8(%rsi,%rsp,8), %rax",
+        "movq (%rsi,%rcx,3), %rax",
+        "movq (%rsi,%rcx,16), %rax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "unencodable index register or scale",
+        );
+    }
+}
+
+/// Wrong-scale-interpretation control: the scale-8 read must NOT coincide
+/// with the array cell at the byte-scaled index `index*8` — the
+/// misreading a lifter would produce if it forgot that the byte address
+/// divides back down to an element index. Satisfiability of the
+/// inequality proves the two terms are genuinely different, so the
+/// positive proofs are not vacuously equating everything.
+#[test]
+fn sib_byte_index_misread_as_element_index_is_refuted() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let byte_scaled = index.bvmul(&BV::from_i64(&context, 8, 64));
+    let wrong_cell = store
+        .select(&byte_scaled)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&wrong_cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "the scale-8 read must be able to differ from the byte-scaled misreading"
+    );
+}
+
+/// Companion control for the displacement division: at displacement 16
+/// the element index is `index + 2`, not `index + 16` — the misreading a
+/// lifter would produce if it added the byte displacement straight onto
+/// the element index without dividing by the element size.
+#[test]
+fn sib_undivided_displacement_misread_is_refuted() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 16(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let wrong_index = index.bvadd(&BV::from_i64(&context, 16, 64));
+    let wrong_cell = store
+        .select(&wrong_index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&wrong_cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "the displaced read must be able to differ from the undivided-displacement misreading"
+    );
+}
+
+/// Scales 1 and 2 join scale 4 in the fallback: none of them is
+/// element-aligned for every index value, so reads through them must be
+/// independent of array contents.
+#[test]
+fn sib_scale1_and_scale2_read_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    for scale in [1u64, 2] {
+        let assembly = format!("movq (%rsi,%rcx,{scale}), %rax");
+        let (state, store, initial) =
+            lift_symbolic_array_sequence([assembly.as_str()].as_slice(), &context);
+        let index = &initial[1]; // rcx
+        let cell = store
+            .select(index)
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        let solver = Solver::new(&context);
+        solver.assert(&state.registers[0]._eq(&cell).not());
+        assert_eq!(
+            solver.check(),
+            z3::SatResult::Sat,
+            "scale-{scale} indexed loads must be independent of array contents"
+        );
+    }
+}
+
+/// Byte-memory fallback confusion control: two fallback reads at
+/// different byte addresses must not be aliased to each other. If the
+/// fallback memory collapsed distinct addresses (or aliased the array
+/// store), a wrong-value acceptance could pass unnoticed.
+#[test]
+fn sib_fallback_reads_at_distinct_addresses_are_independent() {
+    let context = Context::new(&Config::new());
+    let (state, _, _) = lift_symbolic_array_sequence(
+        ["movq (%rsi,%rcx,4), %rax", "movq 8(%rsi,%rcx,4), %rdx"].as_slice(),
+        &context,
+    );
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&state.registers[2]).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "fallback reads at distinct byte addresses must be able to differ"
+    );
+}
+
+#[test]
+fn sib_fallback_reads_match_exact_wrapping_byte_addresses() {
+    let context = Context::new(&Config::new());
+    for (assembly, base, index, scale_shift, displacement, destination) in [
+        ("movq (%rsi,%rcx,1), %rax", 6, 1, 0, 0, 0),
+        ("movq 8(%rsi,%rcx,2), %rax", 6, 1, 1, 8, 0),
+        ("movq 16(%rsi,%rcx,4), %rax", 6, 1, 2, 16, 0),
+        ("movq 8(%r8,%rsi,1), %rax", 8, 6, 0, 8, 0),
+        ("movq 8(%r8,%rsi,2), %rax", 8, 6, 1, 8, 0),
+        ("movq 16(%r8,%rsi,4), %rax", 8, 6, 2, 16, 0),
+        ("movq 2147483640(%r8,%rsi,8), %rax", 8, 6, 3, 2147483640, 0),
+        ("movq 16(%r8,%r12,4), %r8", 8, 12, 2, 16, 8),
+        ("movq 16(%r8,%rcx,8), %rcx", 8, 1, 3, 16, 1),
+    ] {
+        let (probe, _) = lift_symbolic_array_probe(&[assembly], &context);
+        let state = probe.final_state.expect("fallback load reaches retq");
+        assert!(state.used_input_memory, "{assembly}");
+        let registers = probe.symbolic_registers.expect("symbolic pilot seeds");
+        let memory = probe.initial_input_memory.expect("entry input memory");
+        let scaled_index = registers[index].bvshl(&BV::from_u64(&context, scale_shift, 64));
+        let address = BV::from_u64(&context, displacement, 64)
+            .bvadd(&registers[base])
+            .bvadd(&scaled_index);
+        let expected = memory.select(&address).as_bv().expect("qword cell");
+        assert_proved_equal(&context, &state.registers[destination], &expected, assembly);
+    }
+}
+
+#[test]
+fn sib_fallback_wrong_byte_addresses_have_counterexamples() {
+    let context = Context::new(&Config::new());
+    for (scale, scale_shift, displacement) in [(1, 0, 8), (2, 1, 8), (4, 2, 16), (8, 3, 2147483640)]
+    {
+        let assembly = format!("movq {displacement}(%r8,%rsi,{scale}), %rax");
+        let (probe, _) = lift_symbolic_array_probe(&[&assembly], &context);
+        let state = probe.final_state.expect("fallback load reaches retq");
+        let registers = probe.symbolic_registers.expect("symbolic pilot seeds");
+        let memory = probe.initial_input_memory.expect("entry input memory");
+        let base = &registers[8];
+        let index = &registers[6];
+        let displacement = BV::from_u64(&context, displacement, 64);
+        let shift = BV::from_u64(&context, scale_shift, 64);
+        let scaled_index = index.bvshl(&shift);
+        let swapped = index.bvadd(&base.bvshl(&shift)).bvadd(&displacement);
+        let unscaled = base.bvadd(index).bvadd(&displacement);
+        let mut wrong_addresses = vec![
+            ("index ignored", base.bvadd(&displacement)),
+            ("displacement ignored", base.bvadd(&scaled_index)),
+        ];
+        if scale == 1 {
+            assert_proved_equal(
+                &context,
+                &unscaled,
+                &swapped,
+                "scale-1 swap is indistinguishable",
+            );
+        } else {
+            wrong_addresses.extend([
+                ("scale ignored", unscaled),
+                ("base and index swapped", swapped),
+            ]);
+        }
+        for (mistake, address) in wrong_addresses {
+            let wrong_value = memory.select(&address).as_bv().expect("qword cell");
+            let solver = Solver::new(&context);
+            solver.assert(&state.registers[0]._eq(&wrong_value).not());
+            assert_eq!(solver.check(), SatResult::Sat, "{assembly}: {mistake}");
+        }
+    }
+}
+
+#[test]
+fn sib_fallback_outside_profile_shapes_still_reject() {
+    let context = Context::new(&Config::new());
+    let model = array_fixture_model(&context);
+    let mut rejected = Vec::new();
+    for (base, index) in [("%rsi", "%rcx"), ("%r8", "%rsi")] {
+        for scale in [1, 2, 4, 8] {
+            rejected.extend([
+                format!("movq 4({base},{index},{scale}), %rax"),
+                format!("movq -8({base},{index},{scale}), %rax"),
+                format!("movq 8({base},%rsp,{scale}), %rax"),
+            ]);
+        }
+        for scale in [0, 3, 16] {
+            rejected.push(format!("movq 8({base},{index},{scale}), %rax"));
+        }
+    }
+    rejected.extend(
+        [
+            "movq 8(,%rcx,4), %rax",
+            "movq 8(%esi,%ecx,4), %rax",
+            "movq 8(%rsi,%rcx,4), %rsp",
+            "movq %rax, 8(%rsi,%rcx,4)",
+            "movl 8(%rsi,%rcx,4), %eax",
+            "movb 8(%r8,%rsi,8), %al",
+            "addq 8(%r8,%rsi,8), %rax",
+        ]
+        .map(str::to_owned),
+    );
+    for assembly in rejected {
+        let instructions = instructions(&[&assembly]);
+        let failure = lift(
+            &instructions,
+            instructions.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .err();
+        assert_eq!(
+            failure,
+            Some(FunctionOutcome::OutsideProfile("unsupported_instruction")),
+            "{assembly}",
+        );
+    }
+}
+
+/// Base-confusion control: the array pointer register appearing in the
+/// *index* position does not bind the read to the array — the base
+/// register is what carries the pointer. `%rcx` is not the array base, so
+/// this read must be independent of array contents even though `%rsi`
+/// sits in the index slot.
+#[test]
+fn sib_array_pointer_in_index_position_does_not_bind_the_array() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq (%rcx,%rsi,8), %rax"].as_slice(), &context);
+    let index = &initial[6]; // rsi, in the index position here
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "a non-pointer base must not bind the array even with the pointer in the index slot"
+    );
+}
+
+/// The base binding is by value identity of the pointer term: copying the
+/// pointer into another register copies the same bit-vector term, so a
+/// read through the copy binds the array exactly as a read through the
+/// original register does. That is sound — term identity implies value
+/// equality in every model — and this test pins it positively: a copied
+/// pointer reads the same element. (A merely value-equal but differently
+/// constructed term does not bind; the binding is deliberately
+/// syntactic, and widening it would need aliasing analysis.)
+#[test]
+fn sib_pointer_copy_base_reads_the_same_array_element() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["movq %rsi, %rbx", "movq (%rbx,%rcx,8), %rax"].as_slice(),
+        &context,
+    );
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "a copied pointer must read the same array element as the original register",
+    );
+    // Companion control: reads through the copy and the original agree.
+    let (state2, _, _) = lift_symbolic_array_sequence(
+        [
+            "movq %rsi, %rbx",
+            "movq (%rbx,%rcx,8), %rax",
+            "movq (%rsi,%rcx,8), %rdx",
+        ]
+        .as_slice(),
+        &context,
+    );
+    assert_proved_equal(
+        &context,
+        &state2.registers[0],
+        &state2.registers[2],
+        "copied-pointer and original-pointer reads of one index must agree",
+    );
+}
+
+/// Array element writes are outside the bounded profile in both
+/// directions: the contract language admits array *parameters* as
+/// read-only, and the machine side has no input-memory store path at
+/// all. These tests pin the machine half — a store through the array
+/// pointer register must reject fail-closed, never silently drop. The
+/// machine half matters because nothing in the object file distinguishes
+/// a mumei-compiled function from a hand-written one: the lifter cannot
+/// rely on the IR side never producing such stores.
+#[test]
+fn array_element_store_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq %rax, (%rsi)",
+        "movq %rax, 8(%rsi)",
+        "movq %rax, 16(%rsi)",
+        "movq %rax, (%rsi,%rcx,8)",
+        "movq %rax, 64(%rsi,%rcx,8)",
+        "movq $7, (%rsi)",
+        "movq $0, 8(%rsi,%rcx,8)",
+    ] {
+        assert_array_sequence_outside_profile(&[assembly, "retq"], &context, "array element store");
+    }
+}
+
+/// Stores through input-memory base registers that are not the array
+/// pointer reject identically — there is no input-memory store path for
+/// any base, so a write can never be silently dropped while the
+/// corresponding read still binds.
+#[test]
+fn input_memory_store_through_any_base_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movq %rax, (%rcx)",
+        "movq %rax, 8(%rdx)",
+        "movq %rax, (%rbx,%rcx,8)",
+        "movq %rbx, 16(%rdi)",
+    ] {
+        assert_array_sequence_outside_profile(&[assembly, "retq"], &context, "input memory store");
+    }
+}
+
+/// Write-then-read control: if a store were silently dropped rather than
+/// rejected, the subsequent read would still lift and the comparison
+/// could accept a function whose machine code mutates memory the IR does
+/// not. The whole sequence must reject at the store.
+#[test]
+fn array_write_then_read_sequence_is_fail_closed() {
+    let context = Context::new(&Config::new());
+    for sequence in [
+        ["movq %rax, (%rsi,%rcx,8)", "movq (%rsi,%rcx,8), %rdx"].as_slice(),
+        ["movq $1, 8(%rsi)", "movq 8(%rsi), %rax"].as_slice(),
+    ] {
+        let mut full = sequence.to_vec();
+        full.push("retq");
+        assert_array_sequence_outside_profile(&full, &context, "write-then-read sequence");
+    }
+}
+
+/// Read-only admission does not extend to width-variant forms: byte and
+/// dword memory accesses through input memory are byte-granular in ways
+/// the aligned-qword array model cannot represent, so they stay outside
+/// the profile rather than mis-modeling aliasing.
+#[test]
+fn input_memory_width_variant_accesses_are_fail_closed() {
+    let context = Context::new(&Config::new());
+    for assembly in [
+        "movl (%rsi), %eax",
+        "movl (%rsi,%rcx,4), %eax",
+        "movb (%rsi), %al",
+        "movzbl (%rsi,%rcx,1), %eax",
+    ] {
+        assert_array_sequence_outside_profile(
+            &[assembly, "retq"],
+            &context,
+            "width-variant input memory access",
+        );
+    }
+}
+
+/// Base-binding precision control: a register that is merely value-equal
+/// to the array pointer — computed by an add/sub roundtrip rather than
+/// copied — must NOT bind the array. The binding is syntactic on the
+/// pointer term, which is sound (term identity implies value equality)
+/// but deliberately incomplete; pinning the incompleteness matters
+/// because silently widening the binding without aliasing analysis would
+/// be unsound.
+#[test]
+fn sib_value_equal_non_identical_base_does_not_bind_the_array() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        [
+            "movq %rsi, %rbx",
+            "addq $8, %rbx",
+            "subq $8, %rbx",
+            "movq (%rbx,%rcx,8), %rax",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let index = &initial[1]; // rcx
+    let cell = store
+        .select(index)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "a value-equal but non-identical base term must not bind the array"
+    );
+}
+
+/// Positive coverage extension: a larger displacement composes end to
+/// end, quantified over the symbolic index — displacement 64 is element
+/// offset 8.
+#[test]
+fn sib_large_displacement_composition_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) =
+        lift_symbolic_array_sequence(["movq 64(%rsi,%rcx,8), %rax"].as_slice(), &context);
+    let index = &initial[1]; // rcx
+    let element = index.bvadd(&BV::from_i64(&context, 8, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "byte displacement 64 at scale 8 must read element index + 8",
+    );
+}
+
+/// Shift-form pilots: the independent reference is the architectural count
+/// masking rule — the x86-64 shift count is masked to 6 bits (64-bit forms)
+/// or 5 bits (32-bit forms) before the shift — written without any lifter
+/// machinery. A missing or wrong mask in the lifter breaks these equalities
+/// for the wrap-around counts. CF/OF for shifts are unmodeled by the lifter
+/// and honestly excluded; the proved flag item is the ZeroFlagResult value.
+#[test]
+fn shlq_immediate_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // Wrap-around counts: 65 & 63 = 1 and 3 unmasked — if the lifter dropped
+    // the mask the two results would differ.
+    for (assembly, effective) in [("shlq $3, %rdi", 3u64), ("shlq $65, %rdi", 1)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let left = &initial[7]; // rdi
+        let expected = left.bvshl(&BV::from_u64(&context, effective, 64));
+        assert_proved_equal(
+            &context,
+            &state.registers[7],
+            &expected,
+            "shlq destination result",
+        );
+        let FlagState::ZeroFlagResult { value, width: 64 } = &state.flags else {
+            panic!("shlq with nonzero count must produce zero-flag result state");
+        };
+        assert_proved_equal(&context, value, &expected, "shlq zero-flag result value");
+    }
+}
+
+#[test]
+fn shrq_sarq_immediate_forms_match_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // 70 & 63 = 6 exercises the mask on both right-shift directions.
+    let (logical_state, initial) = lift_symbolic_sequence(&["shrq $70, %rdi"], &context);
+    let left = &initial[7];
+    let expected_logical = left.bvlshr(&BV::from_u64(&context, 6, 64));
+    assert_proved_equal(
+        &context,
+        &logical_state.registers[7],
+        &expected_logical,
+        "shrq destination result",
+    );
+    let (arith_state, initial2) = lift_symbolic_sequence(&["sarq $70, %rdi"], &context);
+    let left2 = &initial2[7];
+    let expected_arith = left2.bvashr(&BV::from_u64(&context, 6, 64));
+    assert_proved_equal(
+        &context,
+        &arith_state.registers[7],
+        &expected_arith,
+        "sarq destination result",
+    );
+    // The arithmetic right shift reference is genuinely independent content:
+    // sign bits replicate, so a negative input never becomes small positive.
+    let solver = Solver::new(&context);
+    let one = BV::from_u64(&context, 1, 1);
+    solver.assert(&left2.extract(63, 63)._eq(&one));
+    solver.assert(&expected_arith.extract(63, 63)._eq(&one).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "sarq must replicate the sign bit (independent architectural content)"
+    );
+}
+
+#[test]
+fn shll_immediate_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // 32-bit forms mask to 5 bits: 33 & 31 = 1. The write zero-extends into
+    // the 64-bit register, matching the x86-64 write semantics.
+    let (state, initial) = lift_symbolic_sequence(&["shll $33, %edi"], &context);
+    let left = initial[7].extract(31, 0);
+    let expected = left.bvshl(&BV::from_u64(&context, 1, 32)).zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "shll destination result (zero-extended 32-bit write)",
+    );
+}
+
+#[test]
+fn shift_count_mask_zero_preserves_value_and_flags_shape() {
+    let context = Context::new(&Config::new());
+    // 64 & 63 = 0: the hardware executes no shift and leaves flags untouched.
+    let (state, initial) = lift_symbolic_sequence(&["shlq $64, %rdi"], &context);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &initial[7],
+        "shlq with count masked to zero must leave the destination unchanged",
+    );
+    assert!(
+        !matches!(state.flags, FlagState::ZeroFlagResult { .. }),
+        "a zero masked count must not overwrite the flag state"
+    );
+}
+
+#[test]
+fn shlq_variable_count_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    // `%cl` count: the lifter reads rcx[7:0] and masks to 6 bits. The
+    // independent reference writes the same architectural rule from scratch:
+    // count = (rcx & 0xff) & 63, then shift by exactly that amount. rcx is
+    // fully symbolic, so the masking equality is quantified over every
+    // possible count including the 64..=255 wrap-around region.
+    let (state, initial) = lift_symbolic_sequence(&["shlq %cl, %rdi"], &context);
+    let left = &initial[7]; // rdi
+    let rcx = &initial[1]; // rcx
+    let count = rcx
+        .extract(7, 0)
+        .bvand(&BV::from_u64(&context, 0x3f, 8))
+        .zero_ext(56);
+    let expected = left.bvshl(&count);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "shlq %cl destination result under the architectural count mask",
+    );
+}
+
+#[test]
+fn negq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["negq %rdi"], &context);
+    let operand = &initial[7];
+    let zero = BV::from_u64(&context, 0, 64);
+    let expected = zero.bvsub(operand);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "negq destination result",
+    );
+    // Independent overflow content: neg overflows exactly on the most
+    // negative input (two's complement INT_MIN has no positive).
+    let FlagState::Arithmetic {
+        carry: _,
+        overflow,
+        value,
+        width: 64,
+    } = &state.flags
+    else {
+        panic!("negq did not produce arithmetic flags");
+    };
+    assert_proved_equal(&context, value, &expected, "negq flag value");
+    let int_min = BV::from_u64(&context, 1u64 << 63, 64);
+    let expected_overflow = operand._eq(&int_min);
+    assert_proved_bool_equal(&context, overflow, &expected_overflow, "negq overflow flag");
+}
+
+#[test]
+fn notq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["notq %rdi"], &context);
+    // Independent reference: bitwise complement — every result bit is the
+    // negation of the input bit. Written as subtraction from all-ones, an
+    // arithmetic formulation disjoint from any lifter bitwise machinery.
+    let all_ones = BV::from_u64(&context, u64::MAX, 64);
+    let expected = all_ones.bvsub(&initial[7]);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "notq destination result (complement via all-ones subtraction)",
+    );
+}
+
+/// Width-conversion pilots: the independent reference is the architectural
+/// extension rule written directly against the source byte slice —
+/// zero-extension replicates no bits, sign-extension replicates bit 7 into
+/// every higher position.
+#[test]
+fn movzbq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["movzbq %dil, %rax"], &context);
+    let byte = initial[7].extract(7, 0);
+    let expected = byte.zero_ext(56);
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &expected,
+        "movzbq destination result (zero-extended byte)",
+    );
+    // Independent content: bits 8..63 of the result are always zero —
+    // quantified over every input byte.
+    let solver = Solver::new(&context);
+    solver.assert(
+        &state.registers[0]
+            .extract(63, 8)
+            ._eq(&BV::from_u64(&context, 0, 56))
+            .not(),
+    );
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "movzbq upper bits must always be zero (independent architectural content)"
+    );
+}
+
+#[test]
+fn movsbq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["movsbq %dil, %rax"], &context);
+    let byte = initial[7].extract(7, 0);
+    let expected = byte.sign_ext(56);
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &expected,
+        "movsbq destination result (sign-extended byte)",
+    );
+    // Independent content: result bit 8 always equals source bit 7 — the
+    // defining property of sign extension, written without lifter machinery.
+    let solver = Solver::new(&context);
+    solver.assert(
+        &state.registers[0]
+            .extract(8, 8)
+            ._eq(&initial[7].extract(7, 7))
+            .not(),
+    );
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "movsbq bit 8 must replicate source bit 7 (independent architectural content)"
+    );
+}
+
+/// imul result pilot. The lifter deliberately leaves multiplication flags
+/// unmodeled (`FlagState::Unknown` — x86 CF/OF for imul depend on the
+/// upper half of the full product, which the lifter does not represent), so
+/// flags are honestly excluded here. The proved content is the destination
+/// wiring: the low-width truncated product written back, with the 32-bit
+/// form zero-extended into the 64-bit register.
+#[test]
+fn imulq_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["imulq %rsi, %rdi"], &context);
+    let expected = initial[7].bvmul(&initial[6]);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "imulq destination result (truncated product)",
+    );
+    assert!(
+        matches!(state.flags, FlagState::Unknown),
+        "imulq flags are documented as unmodeled — this test must be revisited if they ever become modeled"
+    );
+}
+
+#[test]
+fn imull_form_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["imull %esi, %edi"], &context);
+    let expected = initial[7]
+        .extract(31, 0)
+        .bvmul(&initial[6].extract(31, 0))
+        .zero_ext(32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &expected,
+        "imull destination result (32-bit product zero-extended into 64 bits)",
+    );
+}
+
+#[test]
+fn scalar_pilot_carry_and_borrow_forms_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (producer, compare) in [("cmpq %r8, %r9", true), ("addq %r8, %r9", false)] {
+        for (assembly, immediate, subtract) in [
+            ("adcq %rsi, %rdi", None, false),
+            ("sbbq %rsi, %rdi", None, true),
+            ("adcq $-1, %rdi", Some(-1), false),
+            ("sbbq $-1, %rdi", Some(-1), true),
+        ] {
+            let (state, initial) = lift_symbolic_sequence(&[producer, assembly], &context);
+            let incoming = if compare {
+                initial[9].bvult(&initial[8])
+            } else {
+                addition_reference(&context, &initial[9], &initial[8], 64).1
+            };
+            let left = &initial[7];
+            let right =
+                immediate.map_or_else(|| initial[6].clone(), |n| BV::from_i64(&context, n, 64));
+            let one = BV::from_u64(&context, 1, 1);
+            let bit = incoming.ite(&one, &BV::from_u64(&context, 0, 1));
+            let zero = BV::from_u64(&context, 0, 64);
+            let lhs = left.zero_ext(1);
+            let rhs = right.zero_ext(1).bvadd(&bit.zero_ext(64));
+            let wide = if subtract {
+                lhs.bvsub(&rhs)
+            } else {
+                lhs.bvadd(&rhs)
+            };
+            let expected = wide.extract(63, 0);
+            let left_sign = left.extract(63, 63);
+            let same_input_sign = left_sign._eq(&right.extract(63, 63));
+            let overflow = Bool::and(
+                &context,
+                &[
+                    &if subtract {
+                        same_input_sign.not()
+                    } else {
+                        same_input_sign
+                    },
+                    &left_sign._eq(&expected.extract(63, 63)).not(),
+                ],
+            );
+            let (value, carry, actual_overflow) = arithmetic_flags(&state, 64);
+            assert_proved_equal(&context, &state.registers[7], &expected, assembly);
+            assert_proved_equal(&context, &value, &expected, assembly);
+            assert_proved_bool_equal(&context, &carry, &wide.extract(64, 64)._eq(&one), assembly);
+            assert_proved_bool_equal(&context, &actual_overflow, &overflow, assembly);
+
+            let without_carry = if subtract {
+                left.bvsub(&right)
+            } else {
+                left.bvadd(&right)
+            };
+            let solver = Solver::new(&context);
+            solver.assert(&incoming);
+            solver.assert(&left._eq(&zero));
+            solver.assert(&state.registers[7]._eq(&without_carry).not());
+            assert_eq!(
+                solver.check(),
+                SatResult::Sat,
+                "{assembly}: ignored carry/borrow"
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_negl_and_notl_zero_extend_and_respect_flags() {
+    let context = Context::new(&Config::new());
+    let (state, initial) = lift_symbolic_sequence(&["negl %edi"], &context);
+    let operand = initial[7].extract(31, 0);
+    let zero = BV::from_u64(&context, 0, 32);
+    let ones = BV::from_u64(&context, u64::from(u32::MAX), 32);
+    let twos_complement = operand.bvxor(&ones).bvadd(&BV::from_u64(&context, 1, 32));
+    let (value, carry, overflow) = arithmetic_flags(&state, 32);
+    assert_proved_equal(
+        &context,
+        &state.registers[7],
+        &twos_complement.zero_ext(32),
+        "negl write",
+    );
+    assert_proved_equal(&context, &value, &twos_complement, "negl flag result");
+    assert_proved_bool_equal(&context, &carry, &operand._eq(&zero).not(), "negl CF");
+    assert_proved_bool_equal(
+        &context,
+        &overflow,
+        &operand._eq(&BV::from_u64(&context, 1 << 31, 32)),
+        "negl OF",
+    );
+
+    let (state, initial) = lift_symbolic_sequence(&["notl %edi", "setb %al"], &context);
+    let expected = ones.bvsub(&initial[7].extract(31, 0)).zero_ext(32);
+    assert_proved_equal(&context, &state.registers[7], &expected, "notl write");
+    // The sequence helper seeds flags with cmpq %rdi, %rcx.
+    let carry = initial[1].bvult(&initial[7]);
+    let byte = carry.ite(&BV::from_u64(&context, 1, 8), &BV::from_u64(&context, 0, 8));
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &initial[0].extract(63, 8).concat(&byte),
+        "notl preserves CF",
+    );
+}
+
+#[test]
+fn scalar_pilot_byte_comparisons_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, is_cmp, immediate) in [
+        ("cmpb %sil, %dil", true, false),
+        ("testb %sil, %dil", false, false),
+        ("cmpb $-1, %dil", true, true),
+        ("testb $-1, %dil", false, true),
+    ] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        // CMP/TEST must leave both operands untouched.
+        for register in [6, 7] {
+            assert_proved_equal(
+                &context,
+                &state.registers[register],
+                &initial[register],
+                assembly,
+            );
+        }
+        let suffixes: &[_] = if is_cmp {
+            &[
+                "e", "ne", "s", "ns", "l", "ge", "le", "g", "b", "ae", "be", "a",
+            ]
+        } else {
+            &["e", "ne", "s", "ns"]
+        };
+        for suffix in suffixes {
+            let setcc = format!("set{suffix} %al");
+            let (state, initial) = lift_symbolic_sequence(&[assembly, &setcc], &context);
+            let left = initial[7].extract(7, 0);
+            let right = if immediate {
+                BV::from_u64(&context, 255, 8)
+            } else {
+                initial[6].extract(7, 0)
+            };
+            let expected = if is_cmp {
+                cmp_condition_reference(&context, &left, &right, 8, suffix)
+            } else {
+                test_condition_reference(&context, &left, &right, 8, suffix)
+            };
+            let byte = expected.ite(&BV::from_u64(&context, 1, 8), &BV::from_u64(&context, 0, 8));
+            assert_proved_equal(
+                &context,
+                &state.registers[0],
+                &initial[0].extract(63, 8).concat(&byte),
+                &format!("{assembly}; {setcc}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_conditional_moves_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (producer, suffix, assembly, width) in [
+        ("cmpq %rsi, %rdi", "b", "cmovbq %r8, %rax", 64),
+        ("cmpl %esi, %edi", "l", "cmovll %r8d, %eax", 32),
+    ] {
+        let (state, initial) = lift_symbolic_sequence(&[producer, assembly], &context);
+        let left = initial[7].extract(width - 1, 0);
+        let right = initial[6].extract(width - 1, 0);
+        let condition = cmp_condition_reference(&context, &left, &right, width, suffix);
+        let from = initial[8].extract(width - 1, 0).zero_ext(64 - width);
+        let old = initial[0].extract(width - 1, 0).zero_ext(64 - width);
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &condition.ite(&from, &old),
+            assembly,
+        );
+    }
+}
+
+#[test]
+fn scalar_pilot_register_multiply_forms_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, signed) in [("imulq %rsi", true), ("mulq %rsi", false)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let lhs = if signed {
+            initial[0].sign_ext(64)
+        } else {
+            initial[0].zero_ext(64)
+        };
+        let rhs = if signed {
+            initial[6].sign_ext(64)
+        } else {
+            initial[6].zero_ext(64)
+        };
+        assert_proved_equal(
+            &context,
+            &state.registers[2].concat(&state.registers[0]),
+            &lhs.bvmul(&rhs),
+            assembly,
+        );
+        assert!(matches!(state.flags, FlagState::Unknown), "{assembly}");
+    }
+    for (assembly, register) in [("imulq $-3, %rdi, %rdi", 7), ("imulq $-3, %rsi, %rdi", 6)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let operand = &initial[register];
+        let triple = operand.bvadd(operand).bvadd(operand);
+        assert_proved_equal(&context, &state.registers[7], &triple.bvneg(), assembly);
+        assert!(matches!(state.flags, FlagState::Unknown), "{assembly}");
+    }
+}
+
+#[test]
+fn scalar_pilot_width_conversions_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (assembly, signed) in [("movzbl %dil, %eax", false), ("movsbl %dil, %eax", true)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let byte = initial[7].extract(7, 0);
+        let expected = if signed {
+            byte.sign_ext(24)
+        } else {
+            byte.zero_ext(24)
+        }
+        .zero_ext(32);
+        assert_proved_equal(&context, &state.registers[0], &expected, assembly);
+        let solver = Solver::new(&context);
+        let incorrect = if signed {
+            byte.sign_ext(56)
+        } else {
+            initial[0].extract(63, 32).concat(&expected.extract(31, 0))
+        };
+        solver.assert(&state.registers[0]._eq(&incorrect).not());
+        assert_eq!(
+            solver.check(),
+            SatResult::Sat,
+            "{assembly}: incorrect upper bits"
+        );
+    }
+    for (assembly, width) in [("cltd", 32), ("cqto", 64)] {
+        let (state, initial) = lift_symbolic_sequence(&[assembly], &context);
+        let accumulator = initial[0].extract(width - 1, 0);
+        let high = accumulator.sign_ext(width).extract(2 * width - 1, width);
+        assert_proved_equal(
+            &context,
+            &state.registers[2],
+            &high.zero_ext(64 - width),
+            assembly,
+        );
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &initial[0],
+            "sign conversion preserves RAX",
+        );
+    }
+}
+
+#[test]
+fn scalar_pilot_single_shifts_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (mnemonic, destination, width) in [
+        ("shll", "%edi", 32),
+        ("shrl", "%edi", 32),
+        ("sarl", "%edi", 32),
+        ("shlq", "%rdi", 64),
+        ("shrq", "%rdi", 64),
+        ("sarq", "%rdi", 64),
+    ] {
+        for (operands, known_count) in [
+            (destination.to_string(), Some(1)),
+            (format!("${}, {destination}", width + 3), Some(3)),
+            (format!("${width}, {destination}"), Some(0)),
+            (format!("%cl, {destination}"), None),
+        ] {
+            let assembly = format!("{mnemonic} {operands}");
+            let (state, initial) = lift_symbolic_sequence(&[&assembly], &context);
+            let masked_bits = if width == 64 { 6 } else { 5 };
+            let count = known_count.map_or_else(
+                || {
+                    initial[1]
+                        .extract(masked_bits - 1, 0)
+                        .zero_ext(width - masked_bits)
+                },
+                |n| BV::from_u64(&context, n, width),
+            );
+            let operand = initial[7].extract(width - 1, 0);
+            let shift = |count| {
+                if mnemonic.starts_with("shl") {
+                    operand.bvshl(count)
+                } else if mnemonic.starts_with("sar") {
+                    operand.bvashr(count)
+                } else {
+                    operand.bvlshr(count)
+                }
+            };
+            let shifted = shift(&count);
+            assert_proved_equal(
+                &context,
+                &state.registers[7],
+                &shifted.zero_ext(64 - width),
+                &assembly,
+            );
+            match known_count {
+                None => assert!(
+                    matches!(state.flags, FlagState::Unknown),
+                    "{assembly}: mixed zero/nonzero counts"
+                ),
+                Some(0) => {
+                    let carry = condition_for_flags(&state.flags, "b", &context)
+                        .expect("masked-zero shift preserves CF");
+                    assert_proved_bool_equal(
+                        &context,
+                        &carry,
+                        &initial[1].bvult(&initial[7]),
+                        &assembly,
+                    );
+                }
+                Some(_) => {
+                    let zero = condition_for_flags(&state.flags, "e", &context)
+                        .expect("nonzero shift models ZF");
+                    assert_proved_bool_equal(
+                        &context,
+                        &zero,
+                        &shifted._eq(&BV::from_u64(&context, 0, width)),
+                        &assembly,
+                    );
+                }
+            }
+            if known_count.is_none() {
+                let wrong_count = initial[1].extract(7, 0).zero_ext(width - 8);
+                let unmasked = shift(&wrong_count);
+                let solver = Solver::new(&context);
+                solver.assert(&initial[1].extract(7, 0)._eq(&BV::from_u64(
+                    &context,
+                    u64::from(width) + 1,
+                    8,
+                )));
+                solver.assert(&state.registers[7]._eq(&unmasked.zero_ext(64 - width)).not());
+                assert_eq!(solver.check(), SatResult::Sat, "{assembly}: unmasked count");
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_double_shifts_match_independent_reference() {
+    let context = Context::new(&Config::new());
+    for (mnemonic, left) in [
+        ("shldq", true),
+        ("shld", true),
+        ("shrdq", false),
+        ("shrd", false),
+    ] {
+        for (count, known_count) in [("$64", Some(0)), ("$65", Some(1)), ("%cl", None)] {
+            let assembly = format!("{mnemonic} {count}, %rsi, %rdi");
+            let (state, initial) = lift_symbolic_sequence(&[&assembly], &context);
+            let count = known_count.map_or_else(
+                || initial[1].extract(5, 0).zero_ext(58),
+                |n| BV::from_u64(&context, n, 64),
+            );
+            let complement = BV::from_u64(&context, 64, 64).bvsub(&count);
+            let (shifted, fill) = if left {
+                (initial[7].bvshl(&count), initial[6].bvlshr(&complement))
+            } else {
+                (initial[7].bvlshr(&count), initial[6].bvshl(&complement))
+            };
+            let expected = shifted.bvor(&fill);
+            assert_proved_equal(&context, &state.registers[7], &expected, &assembly);
+            assert_proved_equal(
+                &context,
+                &state.registers[6],
+                &initial[6],
+                "double shift preserves source",
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_pilot_rejects_unmodeled_forms_and_flag_consumers() {
+    let context = Context::new(&Config::new());
+    let suite = Suite::new(&context, ReturnClass::I64);
+    for (assembly, why) in [
+        (&["adcl %esi, %edi"][..], "unsupported_instruction"),
+        (&["sbbq %esi, %rdi"][..], "unsupported_instruction"),
+        (&["shrl %dl, %edi"][..], "unsupported_instruction"),
+        (&["shrdl %cl, %esi, %edi"][..], "unsupported_instruction"),
+        (&["imull $-3, %esi, %edi"][..], "unsupported_instruction"),
+        (&["imull $-3, %edi, %edi"][..], "unsupported_instruction"),
+        (&["movsbl %dil, %rax"][..], "unsupported_instruction"),
+        (&["cltd %eax"][..], "unsupported_instruction"),
+        (&["cmpb %sil, %dil", "setp %al"][..], "unsupported_flags"),
+        (&["shrl $1, %edi", "setb %al"][..], "unsupported_flags"),
+        (&["sarl %cl, %edi", "sete %al"][..], "unsupported_flags"),
+        (&["incl %edi", "adcq %rsi, %rdi"][..], "unsupported_flags"),
+        (
+            &["imulq %rsi, %rdi", "sbbq %rsi, %rdi"][..],
+            "unsupported_flags",
+        ),
+    ] {
+        let instructions = instructions(assembly);
+        let mut probe = Probe::symbolic(instructions.len() - 1, &context);
+        let result = lift_inner(
+            &instructions,
+            instructions.len() as u64,
+            &suite.model,
+            &BTreeMap::new(),
+            &context,
+            Some(&mut probe),
+        );
+        assert!(
+            matches!(result, Err(FunctionOutcome::OutsideProfile(reason)) if reason == why),
+            "{assembly:?}: expected OutsideProfile({why}), got {:?}",
+            result.err()
+        );
+    }
 }
 
 /// Formal pilot for one instruction against a separately written reference

@@ -23,7 +23,7 @@ pub const EXECUTION_LOG_CHAIN_SCHEMA: &str = "mumei.execution-log-chain/v1";
 const GENESIS_PREV: &str = "genesis";
 
 fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 /// One execution-log entry. `chain_digest` is computed over the canonical

@@ -1,0 +1,21 @@
+define i64 @read_at({ i64, ptr } %0, i64 %1) {
+entry:
+  %a_len = extractvalue { i64, ptr } %0, 0
+  %a_data = extractvalue { i64, ptr } %0, 1
+  %bounds_check = icmp slt i64 %1, %a_len
+  %non_neg_check = icmp sge i64 %1, 0
+  %safe_access = and i1 %bounds_check, %non_neg_check
+  br i1 %safe_access, label %arr.safe, label %arr.oob
+
+arr.safe:                                         ; preds = %entry
+  %elem_ptr = getelementptr i64, ptr %a_data, i64 %1
+  %elem_val = load i64, ptr %elem_ptr, align 4
+  br label %arr.merge
+
+arr.oob:                                          ; preds = %entry
+  br label %arr.merge
+
+arr.merge:                                        ; preds = %arr.oob, %arr.safe
+  %arr_result = phi i64 [ %elem_val, %arr.safe ], [ 0, %arr.oob ]
+  ret i64 %arr_result
+}

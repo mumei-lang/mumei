@@ -420,7 +420,7 @@ fn recheck_semantic_contract_sidecar_bytes(
 
     let artifact_bytes =
         super::input::read_regular(artifact_path, MAX_SEMANTIC_CONTRACT_ARTIFACT_BYTES)?;
-    let artifact_sha256 = format!("{:x}", Sha256::digest(&artifact_bytes));
+    let artifact_sha256 = hex::encode(Sha256::digest(&artifact_bytes));
     if artifact_sha256 != expected_artifact_sha256 {
         return Err("artifact differs from sidecar hash binding");
     }
@@ -732,7 +732,7 @@ fn write_recheck(
     }
     let bytes = if json {
         use sha2::{Digest, Sha256};
-        let evidence_fingerprint = format!("{:x}", Sha256::digest(saved));
+        let evidence_fingerprint = hex::encode(Sha256::digest(saved));
         let mut bytes = serde_json::to_vec_pretty(&serde_json::json!({
             "schema_version": "mumei.source-evidence-recheck/v1",
             "evidence_schema_version": SCHEMA_VERSION,
@@ -812,7 +812,7 @@ fn write_accept(
     let bytes = if let Some(signature_acceptance) = signature_acceptance {
         if json {
             use sha2::{Digest, Sha256};
-            let evidence_fingerprint = format!("{:x}", Sha256::digest(saved));
+            let evidence_fingerprint = hex::encode(Sha256::digest(saved));
             let mut body = serde_json::json!({
                 "schema_version": "mumei.source-evidence-acceptance/v1",
                 "evidence_schema_version": SCHEMA_VERSION,
@@ -840,7 +840,7 @@ Acceptance scope excludes producer authenticity, historical execution, record fr
         }
     } else if json {
         use sha2::{Digest, Sha256};
-        let evidence_fingerprint = format!("{:x}", Sha256::digest(saved));
+        let evidence_fingerprint = hex::encode(Sha256::digest(saved));
         let mut bytes = serde_json::to_vec_pretty(&serde_json::json!({
             "schema_version": "mumei.source-evidence-acceptance/v1",
             "evidence_schema_version": SCHEMA_VERSION,
@@ -1542,7 +1542,7 @@ fn accept(
                 &requirement_list_bytes,
                 ConjunctiveEvidence {
                     pin_name: "evidence_fingerprint",
-                    fingerprint: format!("{:x}", Sha256::digest(record_bytes)),
+                    fingerprint: hex::encode(Sha256::digest(record_bytes)),
                     schema_version: SCHEMA_VERSION,
                     signature_acceptance: signature_acceptance.as_ref(),
                 },
@@ -1576,8 +1576,8 @@ fn accept_single(
             "schema_version": evidence_acceptance::ACCEPTANCE_SCHEMA,
             "evidence_schema_version": SCHEMA_VERSION,
             "requirement_schema_version": evidence_acceptance::REQUIREMENT_SCHEMA,
-            "requirement_fingerprint": format!("{:x}", Sha256::digest(requirement_bytes)),
-            "evidence_fingerprint": format!("{:x}", Sha256::digest(record_bytes)),
+            "requirement_fingerprint": hex::encode(Sha256::digest(requirement_bytes)),
+            "evidence_fingerprint": hex::encode(Sha256::digest(record_bytes)),
             "acceptance": "evaluated",
             "verdict": verdict.as_str(),
             "checks": evaluation
@@ -1718,7 +1718,7 @@ fn accept_list(
                 &requirement_list_bytes,
                 ConjunctiveEvidence {
                     pin_name: "list_fingerprint",
-                    fingerprint: format!("{:x}", Sha256::digest(list_bytes)),
+                    fingerprint: hex::encode(Sha256::digest(list_bytes)),
                     schema_version: verification_evidence::LIST_SCHEMA_VERSION,
                     signature_acceptance: signature_acceptance.as_ref(),
                 },
@@ -1762,7 +1762,7 @@ fn eval_requirement_list(
             .requirements;
     let fingerprints: Vec<String> = envelope
         .iter()
-        .map(|element| format!("{:x}", Sha256::digest(element.get().as_bytes())))
+        .map(|element| hex::encode(Sha256::digest(element.get().as_bytes())))
         .collect();
     let requirements = evidence_acceptance::decode_requirement_list(requirement_list_bytes)
         .map_err(|_| "invalid evidence requirement representation")?;
@@ -1846,8 +1846,8 @@ fn accept_list_single(
             "schema_version": "mumei.evidence-list-acceptance/v1",
             "evidence_schema_version": verification_evidence::LIST_SCHEMA_VERSION,
             "requirement_schema_version": evidence_acceptance::REQUIREMENT_SCHEMA,
-            "requirement_fingerprint": format!("{:x}", Sha256::digest(requirement_bytes)),
-            "list_fingerprint": format!("{:x}", Sha256::digest(list_bytes)),
+            "requirement_fingerprint": hex::encode(Sha256::digest(requirement_bytes)),
+            "list_fingerprint": hex::encode(Sha256::digest(list_bytes)),
             "acceptance": "evaluated",
             "verdict": verdict.as_str(),
             "consistent": consistency.consistent,
@@ -1946,7 +1946,7 @@ fn accept_list_conjunctive(
             "schema_version": "mumei.evidence-requirement-list-acceptance/v1",
             "evidence_schema_version": evidence.schema_version,
             "requirement_schema_version": evidence_acceptance::REQUIREMENT_LIST_SCHEMA,
-            "requirement_list_fingerprint": format!("{:x}", Sha256::digest(requirement_list_bytes)),
+            "requirement_list_fingerprint": hex::encode(Sha256::digest(requirement_list_bytes)),
             evidence.pin_name: evidence.fingerprint,
             "acceptance": "evaluated",
             "verdict": verdict.as_str(),

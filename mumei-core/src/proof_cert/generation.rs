@@ -33,7 +33,7 @@ pub fn compute_atom_content_hash(name: &str, requires: &str, ensures: &str, body
     hasher.update(ensures.as_bytes());
     hasher.update(b"\n---body---\n");
     hasher.update(body.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn hash_section(hasher: &mut Sha256, label: &str, value: &str) {
@@ -199,7 +199,7 @@ pub fn compute_atom_content_hash_v2(atom: &crate::parser::Atom) -> String {
     hash_sorted_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_sorted_map(&mut hasher, "effect_post", &atom.effect_post);
     hash_spec_metadata(&mut hasher, &atom.spec_metadata);
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Content hash an atom must have to match a certificate of `cert_version`.
@@ -409,6 +409,13 @@ pub fn generate_certificate_with_reconstruction_losses(
                 body_expr: atom.body_expr.clone(),
                 body_summary: atom.body_expr.clone(),
                 z3_result_class: classification.z3_result_class,
+                encoding: if verification::atom_requires_bitvector_semantics_in_module(
+                    atom, module_env,
+                ) {
+                    super::models::ProofEncoding::Bv64
+                } else {
+                    super::models::ProofEncoding::Int
+                },
                 escalation_reason: classification.escalation_reason,
                 logic_fragment_tag: classification.logic_fragment_tag,
                 logic_fragment_tags: classification.logic_fragment_tags,
@@ -475,6 +482,7 @@ pub fn generate_certificate_with_reconstruction_losses(
         intent_fidelity: harness_metadata.intent_fidelity,
         artifact_paths: harness_metadata.artifact_paths,
         budget_policy_fingerprint: harness_metadata.budget_policy_fingerprint,
+        verifier_policy_version: crate::resolver::VERIFIER_POLICY_VERSION,
     };
 
     // P5-A: Compute certificate_hash as SHA-256 of serialized cert (with empty hash field)
@@ -487,7 +495,7 @@ pub fn generate_certificate_with_reconstruction_losses(
 pub fn compute_sha256(data: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn env_nonempty(name: &str) -> Option<String> {

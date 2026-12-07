@@ -234,11 +234,21 @@ fn record(contract: &SemanticContract, options: Options) -> Result<Evidence, Sou
         provenance: Provenance {
             adapter: Adapter { id: "mumei.source-evidence".into(), version: env!("CARGO_PKG_VERSION").into(), protocol_version: PRODUCER_PROFILE.into() },
             tool: Tool { name: "Z3".into(), version },
-            configuration_fingerprint: format!("{:x}", Sha256::digest(settings)),
+            configuration_fingerprint: hex::encode(Sha256::digest(settings)),
             translator_version: None, bridge_lemma_hash: None,
         },
         artifact_paths: Vec::new(),
         produced_at: options.produced_at.clone(),
+        edge_classification: Some(crate::verification_evidence::EdgeClassification {
+            taxonomy: "mumei-demo.evidence-edges/v0".into(),
+            subject_identity: Some("content_identity".into()),
+            specification_identity: Some("content_identity".into()),
+            // The descriptor already states this relation is assumed, not proved;
+            // the classification only makes the same honesty machine-readable.
+            correspondence: Some("assumed_correspondence".into()),
+            verdict: Some("producer_declared".into()),
+        }),
+        external_witnesses: None,
     };
     evidence
         .validate()

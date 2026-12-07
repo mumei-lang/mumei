@@ -19,6 +19,11 @@
       "type": "string",
       "description": "Mumei compiler version."
     },
+    "verifier_policy_version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Verifier policy version (mumei-core `resolver::VERIFIER_POLICY_VERSION`) that produced this certificate. Absent or 0 means the certificate predates policy-version recording (legacy); consumers must treat such certificates as unknown-generation, never as current."
+    },
     "z3_version": {
       "type": "string",
       "description": "Version of the libz3 linked into the mumei binary that discharged the obligations, e.g. \"4.12.1\"."

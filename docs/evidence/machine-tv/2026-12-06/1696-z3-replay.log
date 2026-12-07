@@ -1,0 +1,14 @@
+nonvacuous signed guards and address collision
+sat
+read_at, correct element differs
+unsat
+read_at, shifted element differs in abstract model
+sat
+same mismatch after imposing byte coherence
+unsat
+wrong non-aliasing read can still differ with physical coherence
+sat
+four-byte overlap can disagree in fallback
+sat
+same mismatch after imposing byte coherence
+unsat
