@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Require verifier policy bump or explicit cache-impact waiver
@@ -39,12 +39,35 @@ jobs:
             echo "VERIFIER_POLICY_VERSION bumped; cache invalidation covered"
             exit 0
           fi
+          # Soundness-critical paths: files whose logic decides whether an
+          # obligation is accepted (verdict-determining), as opposed to pure
+          # reporting/profiling surfaces. A bare 'cache-impact: none' waiver
+          # is not sufficient for these — the waiver must carry a reason in
+          # the form 'cache-impact: none — <reason>' so the acceptance of
+          # staleness risk is explicit and reviewable (issue #1544: the cache
+          # invalidation trust boundary is this human bump process).
+          soundness_critical=0
+          if git diff --name-only "$merge_base" "$head" -- mumei-core/src/verification/ \
+              | grep -qE '(executor|spec_validation|contract_view|raising|fragment|loop_detector|invariant_inference|spurious_detection|mutation|module_env|query_cache)\.rs$'; then
+            soundness_critical=1
+          fi
           if printf '%s' "$PR_BODY" | grep -qi '^cache-impact: none'; then
-            echo "PR body carries 'cache-impact: none' waiver; accepting"
-            exit 0
+            if [ "$soundness_critical" -eq 0 ]; then
+              echo "PR body carries 'cache-impact: none' waiver; accepting"
+              exit 0
+            fi
+            if printf '%s' "$PR_BODY" | grep -qiE '^cache-impact: none — .+'; then
+              echo "soundness-critical change carries a reasoned waiver; accepting"
+              exit 0
+            fi
+            echo "::error::This PR touches verdict-deciding verification files (soundness-critical)."
+            echo "::error::A bare 'cache-impact: none' waiver is not accepted here; use 'cache-impact: none — <reason>'"
+            echo "::error::with a concrete justification for why no verdict can change, or bump VERIFIER_POLICY_VERSION."
+            exit 1
           fi
           echo "::error::This PR changes mumei-core/src/verification/** without bumping VERIFIER_POLICY_VERSION."
           echo "::error::Cached verification successes keyed by the old policy version would keep being replayed (issue #1544)."
           echo "::error::Either bump VERIFIER_POLICY_VERSION in mumei-core/src/resolver/cache.rs with a reason comment,"
-          echo "::error::or add a line 'cache-impact: none' to the PR body if the change provably cannot alter any verdict."
+          echo "::error::or add a line 'cache-impact: none' to the PR body if the change provably cannot alter any verdict"
+          echo "::error::(soundness-critical files require the reasoned form 'cache-impact: none — <reason>')."
           exit 1

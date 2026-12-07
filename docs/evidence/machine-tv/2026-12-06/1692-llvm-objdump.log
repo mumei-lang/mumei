@@ -1,0 +1,121 @@
+
+/home/ubuntu/mumei-decode-replay.o:	file format elf64-x86-64
+
+Disassembly of section .text.replay:
+
+0000000000000000 <.text.replay>:
+       0: 48 01 f7                     	addq	%rsi, %rdi
+       3: 48 29 f7                     	subq	%rsi, %rdi
+       6: 01 f7                        	addl	%esi, %edi
+       8: 29 f7                        	subl	%esi, %edi
+       a: 48 21 f7                     	andq	%rsi, %rdi
+       d: 48 09 f7                     	orq	%rsi, %rdi
+      10: 48 31 f7                     	xorq	%rsi, %rdi
+      13: 21 f7                        	andl	%esi, %edi
+      15: 09 f7                        	orl	%esi, %edi
+      17: 31 f7                        	xorl	%esi, %edi
+      19: 48 ff c7                     	incq	%rdi
+      1c: 48 ff cf                     	decq	%rdi
+      1f: ff c7                        	incl	%edi
+      21: ff cf                        	decl	%edi
+      23: 48 f7 df                     	negq	%rdi
+      26: f7 df                        	negl	%edi
+      28: 48 f7 d7                     	notq	%rdi
+      2b: f7 d7                        	notl	%edi
+      2d: 48 81 c7 00 00 00 80         	addq	$-0x80000000, %rdi      # imm = 0x80000000
+      34: 48 81 ff 00 00 00 80         	cmpq	$-0x80000000, %rdi      # imm = 0x80000000
+      3b: 4d 39 c1                     	cmpq	%r8, %r9
+      3e: 4d 01 c1                     	addq	%r8, %r9
+      41: 48 11 f7                     	adcq	%rsi, %rdi
+      44: 48 19 f7                     	sbbq	%rsi, %rdi
+      47: 48 83 d7 ff                  	adcq	$-0x1, %rdi
+      4b: 48 83 df ff                  	sbbq	$-0x1, %rdi
+      4f: 48 0f af fe                  	imulq	%rsi, %rdi
+      53: 0f af fe                     	imull	%esi, %edi
+      56: 48 6b ff fd                  	imulq	$-0x3, %rdi, %rdi
+      5a: 48 6b fe fd                  	imulq	$-0x3, %rsi, %rdi
+      5e: 48 f7 ee                     	imulq	%rsi
+      61: 48 f7 e6                     	mulq	%rsi
+      64: 48 39 f7                     	cmpq	%rsi, %rdi
+      67: 39 f7                        	cmpl	%esi, %edi
+      69: 48 85 f7                     	testq	%rsi, %rdi
+      6c: 85 f7                        	testl	%esi, %edi
+      6e: 40 38 f7                     	cmpb	%sil, %dil
+      71: 40 84 f7                     	testb	%sil, %dil
+      74: 40 80 ff ff                  	cmpb	$-0x1, %dil
+      78: 40 f6 c7 ff                  	testb	$-0x1, %dil
+      7c: 0f 94 c0                     	sete	%al
+      7f: 0f 95 c0                     	setne	%al
+      82: 0f 98 c0                     	sets	%al
+      85: 0f 99 c0                     	setns	%al
+      88: 0f 9c c0                     	setl	%al
+      8b: 0f 9d c0                     	setge	%al
+      8e: 0f 9e c0                     	setle	%al
+      91: 0f 9f c0                     	setg	%al
+      94: 0f 92 c0                     	setb	%al
+      97: 0f 93 c0                     	setae	%al
+      9a: 0f 96 c0                     	setbe	%al
+      9d: 0f 97 c0                     	seta	%al
+      a0: 74 00                        	je	0xa2 <.text.replay+0xa2>
+      a2: 41 0f 4c c0                  	cmovll	%r8d, %eax
+      a6: 49 0f 42 c0                  	cmovbq	%r8, %rax
+      aa: 40 0f b6 c7                  	movzbl	%dil, %eax
+      ae: 40 0f be c7                  	movsbl	%dil, %eax
+      b2: 48 0f b6 c7                  	movzbq	%dil, %rax
+      b6: 48 0f be c7                  	movsbq	%dil, %rax
+      ba: 99                           	cltd
+      bb: 48 99                        	cqto
+      bd: d1 e7                        	shll	%edi
+      bf: d1 ef                        	shrl	%edi
+      c1: d1 ff                        	sarl	%edi
+      c3: 48 d1 e7                     	shlq	%rdi
+      c6: 48 d1 ef                     	shrq	%rdi
+      c9: 48 d1 ff                     	sarq	%rdi
+      cc: c1 e7 23                     	shll	$0x23, %edi
+      cf: c1 ef 23                     	shrl	$0x23, %edi
+      d2: c1 ff 23                     	sarl	$0x23, %edi
+      d5: 48 c1 e7 43                  	shlq	$0x43, %rdi
+      d9: 48 c1 ef 43                  	shrq	$0x43, %rdi
+      dd: 48 c1 ff 43                  	sarq	$0x43, %rdi
+      e1: c1 e7 20                     	shll	$0x20, %edi
+      e4: c1 ef 20                     	shrl	$0x20, %edi
+      e7: c1 ff 20                     	sarl	$0x20, %edi
+      ea: 48 c1 e7 40                  	shlq	$0x40, %rdi
+      ee: 48 c1 ef 40                  	shrq	$0x40, %rdi
+      f2: 48 c1 ff 40                  	sarq	$0x40, %rdi
+      f6: d3 e7                        	shll	%cl, %edi
+      f8: d3 ef                        	shrl	%cl, %edi
+      fa: d3 ff                        	sarl	%cl, %edi
+      fc: 48 d3 e7                     	shlq	%cl, %rdi
+      ff: 48 d3 ef                     	shrq	%cl, %rdi
+     102: 48 d3 ff                     	sarq	%cl, %rdi
+     105: 48 0f a4 f7 40               	shldq	$0x40, %rsi, %rdi
+     10a: 48 0f a4 f7 41               	shldq	$0x41, %rsi, %rdi
+     10f: 48 0f a5 f7                  	shldq	%cl, %rsi, %rdi
+     113: 48 0f ac f7 40               	shrdq	$0x40, %rsi, %rdi
+     118: 48 0f ac f7 41               	shrdq	$0x41, %rsi, %rdi
+     11d: 48 0f ad f7                  	shrdq	%cl, %rsi, %rdi
+     121: 48 8b 04 ce                  	movq	(%rsi,%rcx,8), %rax
+     125: 48 8b 44 ce 10               	movq	0x10(%rsi,%rcx,8), %rax
+     12a: 48 8b 04 0e                  	movq	(%rsi,%rcx), %rax
+     12e: 48 8b 44 4e 08               	movq	0x8(%rsi,%rcx,2), %rax
+     133: 48 8b 44 8e 10               	movq	0x10(%rsi,%rcx,4), %rax
+     138: 49 8b 44 30 08               	movq	0x8(%r8,%rsi), %rax
+     13d: 49 8b 44 70 08               	movq	0x8(%r8,%rsi,2), %rax
+     142: 49 8b 44 b0 10               	movq	0x10(%r8,%rsi,4), %rax
+     147: 49 8b 84 f0 f8 ff ff 7f      	movq	0x7ffffff8(%r8,%rsi,8), %rax
+     14f: 4f 8b 44 a0 10               	movq	0x10(%r8,%r12,4), %r8
+     154: 49 8b 4c c8 10               	movq	0x10(%r8,%rcx,8), %rcx
+     159: c3                           	retq
+
+Disassembly of section .text.codegen:
+
+0000000000000000 <generated_indexed_read>:
+       0: 48 8b 44 f7 10               	movq	0x10(%rdi,%rsi,8), %rax
+       5: c3                           	retq
+
+Disassembly of section .text.codegen_scale1:
+
+0000000000000000 <generated_byte_indexed_read>:
+       0: 48 8b 04 37                  	movq	(%rdi,%rsi), %rax
+       4: c3                           	retq

@@ -479,3 +479,71 @@ fn verify_cert_reports_escalated_rejected_audit_only_with_opt_in() {
     assert!(unproven_stdout.contains("kernel_axioms: [\"sorryAx\"]"));
     assert!(unproven_stdout.contains("axiom_audit: rejected"));
 }
+
+fn write_source(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, source).expect("write source fixture");
+    path
+}
+
+fn patch_policy_version(cert_path: &Path, version: u32) {
+    let raw = std::fs::read_to_string(cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.verifier_policy_version = version;
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(
+        cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write certificate");
+}
+
+#[test]
+fn generated_certificate_records_current_verifier_policy_version() {
+    let dir = fixture_dir("policy_recorded");
+    let source_path = write_source(&dir, "input.mm", SOURCE);
+    let cert_path = dir.join("input.proof-cert.json");
+    certify(&source_path, &cert_path);
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    assert_eq!(
+        cert.verifier_policy_version,
+        mumei_core::resolver::VERIFIER_POLICY_VERSION,
+        "generated certificates must record the producing verifier policy version"
+    );
+}
+
+#[test]
+fn verify_cert_warns_on_unknown_generation_policy_version() {
+    let dir = fixture_dir("policy_legacy");
+    let source_path = write_source(&dir, "input.mm", SOURCE);
+    let cert_path = dir.join("input.proof-cert.json");
+    certify(&source_path, &cert_path);
+    // 0 is the legacy/unknown generation marker: certificates predating the
+    // field deserialize to it via serde default.
+    patch_policy_version(&cert_path, 0);
+    let output = verify_cert(&cert_path, &source_path, false, false);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("does not record a verifier policy version"),
+        "legacy certificates must surface the unknown-generation warning\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn verify_cert_warns_on_stale_policy_version() {
+    let dir = fixture_dir("policy_stale");
+    let source_path = write_source(&dir, "input.mm", SOURCE);
+    let cert_path = dir.join("input.proof-cert.json");
+    certify(&source_path, &cert_path);
+    patch_policy_version(
+        &cert_path,
+        mumei_core::resolver::VERIFIER_POLICY_VERSION - 1,
+    );
+    let output = verify_cert(&cert_path, &source_path, false, false);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("superseded verifier semantics"),
+        "stale-policy certificates must surface the superseded-semantics warning\nstderr:\n{stderr}"
+    );
+}

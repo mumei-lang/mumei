@@ -840,7 +840,7 @@ pub type VerificationReport = ModuleVerificationReport;
 
 pub const LEAN_TRANSLATOR_VERSION: &str = "mumei-lean-translator-ir-v2";
 pub const LEAN_BRIDGE_LEMMA_HASH: &str =
-    "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9";
+    "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub struct TranslatorIRProvenanceSpan {

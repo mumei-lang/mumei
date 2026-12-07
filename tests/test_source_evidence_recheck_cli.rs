@@ -68,7 +68,7 @@ fn successful_diagnostics_are_static_not_evidence_or_acceptance_receipts() {
             use sha2::{Digest, Sha256};
             assert_eq!(
                 value["evidence_fingerprint"],
-                format!("{:x}", Sha256::digest(&saved_bytes))
+                hex::encode(Sha256::digest(&saved_bytes))
             );
             assert!(verification_evidence::decode(&first.stdout).is_err());
         } else {
@@ -99,7 +99,7 @@ fn successful_diagnostics_are_static_not_evidence_or_acceptance_receipts() {
             use sha2::{Digest, Sha256};
             assert_eq!(
                 second_value["evidence_fingerprint"],
-                format!("{:x}", Sha256::digest(&saved_bytes))
+                hex::encode(Sha256::digest(&saved_bytes))
             );
             assert_ne!(
                 first_value["evidence_fingerprint"],
@@ -220,6 +220,9 @@ fn nested_required_unknown_and_duplicate_fields_use_the_strict_common_gate() {
             .unwrap()
             .keys()
         {
+            if pointer.is_empty() && key == "edge_classification" {
+                continue;
+            }
             let mut changed = original.clone();
             changed
                 .pointer_mut(pointer)

@@ -1,0 +1,20 @@
+
+/home/ubuntu/mumei-call-boundary-frame.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <call_boundary>:
+       0: 48 83 ec 08                  	subq	$0x8, %rsp
+       4: 48 87 f7                     	xchgq	%rdi, %rsi
+       7: e8 05 00 00 00               	callq	0x11 <call_boundary+0x11>
+       c: 48 83 c4 08                  	addq	$0x8, %rsp
+      10: c3                           	retq
+      11: 48 89 54 24 f8               	movq	%rdx, -0x8(%rsp)
+      16: 48 8b 54 24 f8               	movq	-0x8(%rsp), %rdx
+      1b: 31 c0                        	xorl	%eax, %eax
+      1d: 48 85 d2                     	testq	%rdx, %rdx
+      20: 7c 09                        	jl	0x2b <call_boundary+0x2b>
+      22: 48 39 fa                     	cmpq	%rdi, %rdx
+      25: 7d 04                        	jge	0x2b <call_boundary+0x2b>
+      27: 48 8b 04 d6                  	movq	(%rsi,%rdx,8), %rax
+      2b: c3                           	retq

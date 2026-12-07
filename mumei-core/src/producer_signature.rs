@@ -105,7 +105,7 @@ pub fn generate_keypair() -> (String, String) {
 /// SHA-256 over the record's raw bytes — the consumer reproduces it with
 /// `sha256sum` over the same file, so no canonicalization is needed.
 pub fn subject_digest(record: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(record))
+    hex::encode(Sha256::digest(record))
 }
 
 pub fn envelope_match(envelope: &Value) -> bool {

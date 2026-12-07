@@ -94,7 +94,7 @@ pub fn write_lock(root: &Path, charter_paths: &[String], lock_path: &Path) -> Re
             .map_err(|error| format!("could not read charter '{path}': {error}"))?;
         let bytes = fs::read(&charter_path)
             .map_err(|error| format!("could not read charter '{path}': {error}"))?;
-        hashes.insert(path.clone(), format!("{:x}", Sha256::digest(bytes)));
+        hashes.insert(path.clone(), hex::encode(Sha256::digest(bytes)));
     }
 
     let lock = CharterLock {
@@ -408,7 +408,7 @@ fn check_lock(
                 ))
             }
         };
-        let actual_hash = format!("{:x}", Sha256::digest(charter_bytes));
+        let actual_hash = hex::encode(Sha256::digest(charter_bytes));
         if actual_hash != entry.sha256 {
             mismatches.push(LockMismatch {
                 path: entry.path.clone(),
@@ -1097,10 +1097,9 @@ mod tests {
             schema: LOCK_SCHEMA.to_string(),
             charters: vec![CharterLockEntry {
                 path: paths[0].clone(),
-                sha256: format!(
-                    "{:x}",
-                    Sha256::digest(fs::read(&outside_path).expect("read outside charter"))
-                ),
+                sha256: hex::encode(Sha256::digest(
+                    fs::read(&outside_path).expect("read outside charter"),
+                )),
             }],
         };
         fs::write(
@@ -1139,10 +1138,7 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.0.join("charter.lock")).expect("read lock"))
                 .expect("parse lock");
 
-        assert_eq!(
-            lock.charters[0].sha256,
-            format!("{:x}", Sha256::digest(bytes))
-        );
+        assert_eq!(lock.charters[0].sha256, hex::encode(Sha256::digest(bytes)));
     }
 
     #[test]

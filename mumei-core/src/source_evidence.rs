@@ -76,13 +76,33 @@ pub fn recheck(
     saved: &[u8],
     options: Options,
 ) -> Result<RecheckOutcome, SourceEvidenceError> {
-    let saved = crate::verification_evidence::decode(saved)
+    let mut saved = crate::verification_evidence::decode(saved)
         .map_err(|_| SourceEvidenceError::InvalidSavedEvidence)?;
+    let saved_classification = saved.edge_classification.take();
+    saved.external_witnesses = None;
     match verify(source, options)? {
-        Outcome::EstablishedWithinProfile(fresh) if *fresh == saved => {
-            Ok(RecheckOutcome::Consistent)
+        Outcome::EstablishedWithinProfile(mut fresh) => {
+            let fresh_classification = fresh.edge_classification.take();
+            fresh.external_witnesses = None;
+            let classification_matches = saved_classification.is_none_or(|saved| {
+                fresh_classification.is_some_and(|fresh| {
+                    saved.taxonomy == fresh.taxonomy
+                        && [
+                            (saved.subject_identity, fresh.subject_identity),
+                            (saved.specification_identity, fresh.specification_identity),
+                            (saved.correspondence, fresh.correspondence),
+                            (saved.verdict, fresh.verdict),
+                        ]
+                        .into_iter()
+                        .all(|(saved, fresh)| saved.is_none() || saved == fresh)
+                })
+            });
+            if *fresh == saved && classification_matches {
+                Ok(RecheckOutcome::Consistent)
+            } else {
+                Err(SourceEvidenceError::InconsistentSavedEvidence)
+            }
         }
-        Outcome::EstablishedWithinProfile(_) => Err(SourceEvidenceError::InconsistentSavedEvidence),
         Outcome::Refuted => Ok(RecheckOutcome::Refuted),
         Outcome::Inconclusive => Ok(RecheckOutcome::Inconclusive),
     }
@@ -90,8 +110,9 @@ pub fn recheck(
 
 /// Same bounded evaluation as `recheck`, reported in the acceptance
 /// vocabulary: `Accepted` only when the representation gate passes and the
-/// fresh same-profile query agrees with every saved field. Acceptance here is
-/// representation plus fresh same-profile consistency — not producer
+/// fresh same-profile query agrees with the saved fields, including any
+/// supplied edge classification. External witness metadata is not evaluated.
+/// Acceptance here is representation plus fresh same-profile consistency — not producer
 /// authenticity, historical execution, freshness, independent model
 /// correspondence or artifact/grade assurance.
 pub fn accept(
@@ -234,11 +255,21 @@ fn record(contract: &SemanticContract, options: Options) -> Result<Evidence, Sou
         provenance: Provenance {
             adapter: Adapter { id: "mumei.source-evidence".into(), version: env!("CARGO_PKG_VERSION").into(), protocol_version: PRODUCER_PROFILE.into() },
             tool: Tool { name: "Z3".into(), version },
-            configuration_fingerprint: format!("{:x}", Sha256::digest(settings)),
+            configuration_fingerprint: hex::encode(Sha256::digest(settings)),
             translator_version: None, bridge_lemma_hash: None,
         },
         artifact_paths: Vec::new(),
         produced_at: options.produced_at.clone(),
+        edge_classification: Some(crate::verification_evidence::EdgeClassification {
+            taxonomy: "mumei-demo.evidence-edges/v0".into(),
+            subject_identity: Some("content_identity".into()),
+            specification_identity: Some("content_identity".into()),
+            // The descriptor already states this relation is assumed, not proved;
+            // the classification only makes the same honesty machine-readable.
+            correspondence: Some("assumed_correspondence".into()),
+            verdict: Some("producer_declared".into()),
+        }),
+        external_witnesses: None,
     };
     evidence
         .validate()

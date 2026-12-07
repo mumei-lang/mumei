@@ -2389,6 +2389,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }),
             Some(&reconstruction_losses),
         );
+        // `--bitvec-i64` is a whole-run opt-in: every obligation was encoded
+        // as BV(64) even when the atom itself does not require bitvector
+        // semantics, so the certificate must say so. Generation-time encoding
+        // already covers atoms that semantically require it; this overrides
+        // the rest for the run-wide flag.
+        if verification_config.bitvec_i64 {
+            for atom in &mut cert.atoms {
+                atom.encoding = proof_cert::ProofEncoding::Bv64;
+            }
+        }
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_from_store.contains(&atom.name);
         }
@@ -3377,6 +3387,7 @@ impl S {
             intent_fidelity: None,
             artifact_paths: None,
             budget_policy_fingerprint: None,
+            verifier_policy_version: 0,
         }
     }
 
@@ -3417,6 +3428,7 @@ impl S {
                 ensures: "result >= 0".to_string(),
                 body_expr: "0".to_string(),
                 body_summary: "0".to_string(),
+                encoding: proof_cert::ProofEncoding::Int,
                 escalation_reason: proof_cert::EscalationReason::NonlinearArithmetic,
                 logic_fragment_tag: None,
                 logic_fragment_tags: Vec::new(),

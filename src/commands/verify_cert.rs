@@ -41,6 +41,24 @@ pub(crate) fn cmd_verify_cert(
             true
         }
     };
+    // Policy-version correspondence (mumei#1647): the policy version is mixed
+    // into every proof hash, so a certificate written under a different policy
+    // generation reflects verifier semantics that may no longer hold. This is
+    // a warning, not a failure: the certificate still records exactly what was
+    // proven, and --strict re-verifies hashes against the live source. Legacy
+    // certificates (the field predates introduction) report 0 and are treated
+    // as unknown-generation rather than matching anything.
+    let current_policy = mumei_core::resolver::VERIFIER_POLICY_VERSION;
+    if cert.verifier_policy_version == 0 {
+        eprintln!(
+            "⚠️  certificate does not record a verifier policy version (predates policy recording); its proofs reflect an unknown verifier-policy generation (current: {current_policy})"
+        );
+    } else if cert.verifier_policy_version != current_policy {
+        eprintln!(
+            "⚠️  certificate was produced under verifier policy version {} but this build uses {}; cached verdicts reflect superseded verifier semantics — regenerate with `mumei verify --proof-cert`",
+            cert.verifier_policy_version, current_policy
+        );
+    }
 
     let (items, module_env, _imports, _source) =
         load_and_prepare_with_full_options(input, false, allow_lean_verified);

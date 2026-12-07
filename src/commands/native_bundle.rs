@@ -508,12 +508,13 @@ enum ObservedChannel {
 /// on spawn failure, timeout or signal termination — never a claim about
 /// program semantics, only an OS exit-status observation.
 fn observed_exit_status(executable: &Path) -> Option<u32> {
-    let mut child = observation_command(executable)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = spawn_observation_command(
+        observation_command(executable)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     let deadline = Instant::now() + OBSERVATION_TIMEOUT;
     loop {
         match child.try_wait() {
@@ -542,11 +543,46 @@ fn observed_exit_status(executable: &Path) -> Option<u32> {
 /// test diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObservedStreamFailure {
-    SpawnFailed,
+    // Carries the error kind and raw OS code rather than the io::Error
+    // itself so the enum keeps its Copy/Eq derives — enough detail to
+    // diagnose the transient resource failures of issue #1530.
+    SpawnFailed(std::io::ErrorKind, Option<i32>),
     PipeTaken,
     TimedOutOrKilled,
     ReaderFailed,
     OutputOverCap,
+}
+
+/// Spawn `command` with bounded retries against transient OS resource
+/// pressure. Under the default parallel test harness (and in production
+/// consumer pipelines) concurrent spawns can momentarily hit EAGAIN (task
+/// or memory accounting), EMFILE/ENFILE (pipe-descriptor pressure — every
+/// observation allocates two pipe pairs) or ENOMEM (fork overcommit). These
+/// are transient by construction: retrying after a short backoff recovers,
+/// while a single-attempt spawn flakes the whole observation (issue #1530).
+/// Non-transient errors return immediately.
+fn spawn_observation_command(
+    command: &mut std::process::Command,
+) -> Result<std::process::Child, std::io::Error> {
+    const ATTEMPTS: u32 = 5;
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) => {
+                attempt += 1;
+                let transient = matches!(error.kind(), std::io::ErrorKind::ResourceBusy)
+                    || matches!(
+                        error.raw_os_error(),
+                        Some(code) if matches!(code, libc::EAGAIN | libc::EMFILE | libc::ENFILE | libc::ENOMEM)
+                    );
+                if !transient || attempt >= ATTEMPTS {
+                    return Err(error);
+                }
+                std::thread::sleep(Duration::from_millis(25 * attempt as u64));
+            }
+        }
+    }
 }
 
 fn observed_stream(executable: &Path, channel: ObservedChannel) -> Option<String> {
@@ -567,9 +603,8 @@ fn observed_stream_inner(
             command.stdout(Stdio::null()).stderr(Stdio::piped());
         }
     }
-    let mut child = command
-        .spawn()
-        .map_err(|_| ObservedStreamFailure::SpawnFailed)?;
+    let mut child = spawn_observation_command(&mut command)
+        .map_err(|e| ObservedStreamFailure::SpawnFailed(e.kind(), e.raw_os_error()))?;
     // ChildStdout/ChildStderr are distinct types; erase to the shared
     // Read interface for the draining reader thread.
     let piped: Box<dyn std::io::Read + Send> = match channel {
@@ -668,12 +703,13 @@ enum RuntimeObservationCheck {
 /// Run `executable` once with no arguments, an empty environment, cwd set to
 /// its directory and closed stdin, observing both output channels.
 fn observed_invocation(executable: &Path) -> Result<InvocationObservation, ObservedStreamFailure> {
-    let mut child = observation_command(executable)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| ObservedStreamFailure::SpawnFailed)?;
+    let mut child = spawn_observation_command(
+        observation_command(executable)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| ObservedStreamFailure::SpawnFailed(e.kind(), e.raw_os_error()))?;
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
@@ -2624,8 +2660,7 @@ fn write_native_acceptance(
         // Artifact acceptance has no record input, so the key stays absent.
         if let Some(bytes) = evidence_bytes {
             use sha2::{Digest, Sha256};
-            value["evidence_fingerprint"] =
-                serde_json::json!(format!("{:x}", Sha256::digest(bytes)));
+            value["evidence_fingerprint"] = serde_json::json!(hex::encode(Sha256::digest(bytes)));
         }
         let mut bytes = serde_json::to_vec_pretty(&value)
             .map_err(|_| BundleError("cannot encode native acceptance descriptor"))?;
@@ -2942,6 +2977,7 @@ fn build_single(
             .iter()
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3244,6 +3280,7 @@ fn build_module(
             .map(|(role, bytes)| (*role, ContentIdentity::of(bytes)))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, source, admission)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -3455,6 +3492,7 @@ fn build_multifile(
             .map(|(name, text)| (name.clone(), ContentIdentity::of(text.as_bytes())))
             .collect(),
         leaf_widths: leaf_widths_for_record(&binding.source_profile, &prepared.merged, admission)?,
+        composition: None,
     };
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
@@ -7379,11 +7417,11 @@ fn object_translation_json(
 ) -> serde_json::Value {
     let object_sha256 = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&data.object_bytes))
+        hex::encode(Sha256::digest(&data.object_bytes))
     };
     let executable_sha256 = {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(&data.executable_bytes))
+        hex::encode(Sha256::digest(&data.executable_bytes))
     };
     let link_validation = if data.object_link_correspondence {
         "checked_object_link_correspondence"
@@ -7765,6 +7803,40 @@ fn evaluate_object_acceptance(
     })))
 }
 
+fn write_object_acceptance_recheck_failure(
+    recheck: &str,
+    reason: &str,
+    expected_build_id: &str,
+) -> Result<(), BundleError> {
+    let document = serde_json::json!({
+        "schema_version": "mumei.native-object-acceptance-recheck/v1",
+        "recheck": recheck,
+        "consistent": false,
+        "status": "not_established",
+        "reason": reason,
+        "expected_build_id": expected_build_id,
+        "negative_space": {
+            "evidence_shape": "bounded",
+            "unbounded_correspondence": "not_established",
+            "host_abi_semantics": "not_established"
+        },
+        "edge_classification": {
+            "digest_identity": {"class": "content_identity", "status": "not_established"},
+            "verdict_consistency": {"class": "content_identity", "status": "not_established"},
+            "fresh_recomputation": {"class": "finite_observation", "status": "not_established"},
+            "verdict_independence": {"class": "producer_declared", "status": "not_established"},
+            "unbounded_correspondence": {"class": "semantic_equality", "status": "not_established"},
+            "host_abi_semantics": {"class": "unsupported", "status": "not_established"}
+        }
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&document)
+            .map_err(|_| BundleError("cannot encode object acceptance recheck report"))?
+    );
+    Ok(())
+}
+
 /// Consumer-side replay of a saved `accept-object --json` descriptor: the
 /// descriptor is compared with a fresh acceptance of the same pinned inputs,
 /// never trusted for its own claims. The fingerprint is checked first so a
@@ -7798,13 +7870,29 @@ fn recheck_object_acceptance(
             "saved object acceptance descriptor producer signature binding failed",
         ));
     }
-    let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id)? {
-        ObjectAcceptance::Accepted(accepted) => accepted,
-        ObjectAcceptance::Inconclusive(message) => {
-            eprintln!(
-                "{}; no object acceptance consistency result established.",
-                message.trim_end_matches('.')
-            );
+    let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id) {
+        Ok(ObjectAcceptance::Accepted(accepted)) => accepted,
+        Err(error) => {
+            if json_output
+                && matches!(
+                    error.0,
+                    super::input::MISSING_COMPONENT
+                        | "cannot read source members"
+                        | "root source member not pinned"
+                        | "imported source member not pinned"
+                        | "missing or replaced source member"
+                )
+            {
+                write_object_acceptance_recheck_failure("rejected", error.0, expected_build_id)?;
+            }
+            return Err(error);
+        }
+        Ok(ObjectAcceptance::Inconclusive(message)) => {
+            let trimmed = message.trim_end_matches('.');
+            if json_output {
+                write_object_acceptance_recheck_failure("evaluated", trimmed, expected_build_id)?;
+            }
+            eprintln!("{trimmed}; no object acceptance consistency result established.");
             std::process::exit(3);
         }
     };
@@ -7901,6 +7989,44 @@ fn recheck_object_acceptance(
             },
             "checks_performed": checks_performed,
             "checks_not_performed": checks_not_performed,
+            "negative_space": {
+                "evidence_shape": "bounded",
+                "statement": "This recheck is bounded translation-validation consistency over the pinned inputs and declared scope only; nothing in this report establishes unbounded correspondence, whole-program equality or host ABI semantics.",
+                "unbounded_correspondence": "not_established",
+                "host_abi_semantics": "not_established"
+            },
+            "edge_classification": {
+                "digest_identity": {
+                    "class": "content_identity",
+                    "status": "established",
+                    "detail": "consumer recomputed the evidence fingerprint and descriptor binding independently"
+                },
+                "verdict_consistency": {
+                    "class": "content_identity",
+                    "status": "established",
+                    "detail": "saved descriptor fields equal the fresh recomputation bit-for-bit"
+                },
+                "fresh_recomputation": {
+                    "class": "finite_observation",
+                    "status": "established",
+                    "detail": "consumer-executed fresh object acceptance over the pinned inputs; same-toolchain consistency evidence, not independence from shared toolchain defects"
+                },
+                "verdict_independence": {
+                    "class": "producer_declared",
+                    "status": "not_established",
+                    "detail": "the recomputation reuses the producer toolchain; verdict independence from it is not established by this report"
+                },
+                "unbounded_correspondence": {
+                    "class": "semantic_equality",
+                    "status": "not_established",
+                    "detail": "bounded translation-validation never upgrades to unbounded semantic equality"
+                },
+                "host_abi_semantics": {
+                    "class": "unsupported",
+                    "status": "not_established",
+                    "detail": "host ABI and runtime semantics are outside this evidence shape"
+                }
+            },
         });
         if let Some(acceptance) = signature_acceptance.as_ref() {
             document["producer_signature"] = serde_json::to_value(&acceptance.binding)
@@ -10177,10 +10303,10 @@ entry:
     #[test]
     fn invocation_observation_reports_spawn_failure() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
+        assert!(matches!(
             observed_invocation(&dir.path().join("missing")),
-            Err(ObservedStreamFailure::SpawnFailed)
-        );
+            Err(ObservedStreamFailure::SpawnFailed(_, Some(2)))
+        ));
     }
 
     #[test]

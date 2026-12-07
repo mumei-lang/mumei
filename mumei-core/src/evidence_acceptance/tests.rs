@@ -323,9 +323,9 @@ fn promotable_gate_accepts_oversized_valid_descriptor() {
         "schema_version": "mumei.evidence-requirement-list-acceptance/v1",
         "verdict": "accepted",
         "requirement_schema_version": "mumei.evidence-requirement-list/v1",
-        "requirement_list_fingerprint": format!("{:x}", Sha256::digest(&requirement_list)),
+        "requirement_list_fingerprint": hex::encode(Sha256::digest(&requirement_list)),
         "evidence_schema_version": "mumei.verification-evidence-list/v1",
-        "list_fingerprint": format!("{:x}", Sha256::digest(&evidence)),
+        "list_fingerprint": hex::encode(Sha256::digest(&evidence)),
         "consistent": true,
         "conflict_count": 0,
         // Per-requirement per-record check outcomes make a real

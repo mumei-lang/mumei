@@ -23,6 +23,34 @@
   ],
   "properties": {
     "schema_version": {"const":"mumei.verification-evidence/v1"},
+    "edge_classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taxonomy"],
+      "description": "Producer-declared per-edge classification metadata. Additive and optional: absence means not_established and changes nothing about verdicts or hashes. Values use the consumer-pinned evidence-edge vocabulary as a dependency to track; the metadata itself is producer_declared input and can never establish or upgrade an edge. Unknown vocabulary strings are passed through structurally — consumers fail closed on them.",
+      "properties": {
+        "taxonomy": {"type":"string","minLength":1},
+        "subject_identity": {"type":"string","minLength":1},
+        "specification_identity": {"type":"string","minLength":1},
+        "correspondence": {"type":"string","minLength":1},
+        "verdict": {"type":"string","minLength":1}
+      }
+    },
+    "external_witnesses": {
+      "type": "array",
+      "description": "Optional externally-produced witness statements bound to this evidence by digest. Additive and optional: absence means not_established and changes nothing about verdicts or hashes. A witness is at most finite, self-contained evidence of the kind its witness_type declares; it can never establish or upgrade the proof verdict, semantic correspondence, host ABI semantics, or any producer-declared edge. Unknown witness types are structurally preserved, never trusted and never dropped — consumers fail closed on types they do not pin.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["witness_type", "statement_digest"],
+        "properties": {
+          "witness_type": {"type":"string","minLength":1},
+          "statement_digest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+          "provenance": {"type":"string"},
+          "produced_at": {"type":"string"}
+        }
+      }
+    },
     "produced_at": {
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"

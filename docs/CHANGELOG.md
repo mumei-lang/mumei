@@ -1,3 +1,28 @@
+### v0.7.4 release
+
+- **Machine translation validation**: added scaled-index (SIB) input-memory
+  addressing support and fixed decoding of scale-1 operands that omit the
+  explicit scale. Expanded independent replay checks for admitted scalar forms
+  and added test-only oracles for bounded loops and memory effects. These
+  checks do not enable general caller-memory lifting.
+- **Verification evidence**: added optional edge classification and external
+  witness bindings to evidence descriptors, optional composition edge
+  declarations to native bundle records, and SMT encoding disclosure to
+  escalation bundles. Automatic emission of composition declarations remains
+  disabled.
+- **Certificate and execution-log checks**: record verifier policy versions in
+  new proof certificates and warn on generation mismatches. Execution-log
+  chain verification now checks that declared times are nondecreasing.
+  Verifier policy 67 invalidates cached results for the verification changes
+  since v0.7.3, including the updated Lean lemma hash used to check whether
+  certificates are current.
+- **Build and distribution**: committed `Cargo.lock` for locked CI and release
+  builds, added a CI check for unregistered Python test files, and made missing
+  or inaccessible Homebrew credentials a warning rather than a release
+  failure. When the tap update is skipped, use the GitHub Release artifacts.
+- **Version and installation examples**: aligned the released crates and
+  version-pinned install examples with `v0.7.4`.
+
 ### 2026-11-27: v0.7.1 hotfix release
 
 - **Workspace and member crate versions**: bumped versions from `0.7.0` to

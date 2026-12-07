@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -128,7 +131,7 @@ def test_release_workflow_keeps_musl_and_windows_stabilization() -> None:
 
     assert "Build release binary (macOS)" in workflow
     assert re.search(
-        r"- name: Build release binary \(macOS\)\s+if: runner\.os == 'macOS'\s+run: cargo build --release --target \$\{\{ matrix\.target \}\}\s+",
+        r"- name: Build release binary \(macOS\)\s+if: runner\.os == 'macOS'\s+run: cargo build --locked --release --target \$\{\{ matrix\.target \}\}\s+",
         workflow,
     )
     assert "rustup toolchain install nightly --profile minimal" in workflow
@@ -140,17 +143,57 @@ def test_release_workflow_keeps_musl_and_windows_stabilization() -> None:
     assert "Length -lt 1MB" in workflow
 
 
-def test_homebrew_update_fails_closed_for_mumei_release() -> None:
+def test_homebrew_update_keeps_real_failures_blocking() -> None:
     workflow = RELEASE_WORKFLOW.read_text()
 
     assert "needs: release" in workflow
     assert "id: homebrew-token" in workflow
     assert "should_update=false" in workflow
-    assert "::warning::HOMEBREW_TAP_TOKEN is not set" in workflow
-    assert "::error::HOMEBREW_TAP_TOKEN is invalid" in workflow
-    assert re.search(r'HOMEBREW_TAP_TOKEN is invalid[\s\S]*?exit 1', workflow)
-    assert re.search(r'HOMEBREW_TAP_TOKEN is not set[\s\S]*?exit 1', workflow)
     assert "if: steps.homebrew-token.outputs.should_update == 'true'" in workflow
     assert "if ! git push origin HEAD:main; then" in workflow
     assert "x-access-token" not in workflow
     assert "gh auth setup-git" in workflow
+
+
+@pytest.mark.parametrize(
+    ("token", "http_status", "curl_status", "should_update"),
+    [
+        ("", "200", 0, "false"),
+        ("fake-test-token", "401", 0, "false"),
+        ("fake-test-token", "403", 0, "false"),
+        ("fake-test-token", "404", 0, "false"),
+        ("fake-test-token", "200", 0, "true"),
+        ("fake-test-token", "500", 0, None),
+        ("fake-test-token", "000", 7, None),
+    ],
+)
+def test_homebrew_token_check(tmp_path, token, http_status, curl_status, should_update) -> None:
+    job = yaml.safe_load(RELEASE_WORKFLOW.read_text())["jobs"]["update-homebrew"]
+    assert job["needs"] == "release"
+    assert not job.get("continue-on-error")
+    step = job["steps"][0]
+    assert step["id"] == "homebrew-token"
+    output = tmp_path / "output"
+    result = subprocess.run(
+        [
+            "bash", "-e", "-c",
+            'curl() { printf "%s" "$HTTP_STATUS"; return "$CURL_STATUS"; }\n' + step["run"],
+        ],
+        env={
+            "HOMEBREW_TAP_TOKEN": token,
+            "GITHUB_OUTPUT": str(output),
+            "HTTP_STATUS": http_status,
+            "CURL_STATUS": str(curl_status),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "fake-test-token" not in result.stdout + result.stderr
+    if should_update is None:
+        assert result.returncode != 0
+        assert not output.exists()
+    else:
+        assert result.returncode == 0
+        assert output.read_text() == f"should_update={should_update}\n"
+        assert ("::warning::" in result.stdout) == (should_update == "false")

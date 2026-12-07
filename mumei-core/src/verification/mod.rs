@@ -18,6 +18,7 @@ use z3::ast::{Array, Ast, Bool, Dynamic, Float, Int, Real, String as Z3String, B
 use z3::{Config, Context, SatResult, Solver};
 
 pub mod contract_view;
+pub mod escape_analysis;
 pub mod executor;
 pub mod fragment;
 pub mod invariant_inference;
@@ -131,6 +132,15 @@ pub struct SpecContradiction {
     pub suggested_fix: String,
     pub constraints: Vec<String>,
     pub span: Span,
+    /// SAT witness of the requires region captured during validation, when the
+    /// solver definitively established requires satisfiability before the
+    /// contradiction. This is scaffolding evidence for requires-region
+    /// non-emptiness only — never correctness, adequacy, detection,
+    /// separation, or semantic-equivalence evidence. Absent whenever the
+    /// solver result was unsat, unknown, or timed out: witness absence is
+    /// never a success signal.
+    pub requires_witness: Option<serde_json::Value>,
+    pub requires_witness_provenance: Option<serde_json::Value>,
 }
 
 impl SpecContradiction {
@@ -155,7 +165,19 @@ impl SpecContradiction {
             suggested_fix,
             constraints,
             span,
+            requires_witness: None,
+            requires_witness_provenance: None,
         }
+    }
+
+    pub fn with_requires_witness(
+        mut self,
+        witness: serde_json::Value,
+        provenance: serde_json::Value,
+    ) -> Self {
+        self.requires_witness = Some(witness);
+        self.requires_witness_provenance = Some(provenance);
+        self
     }
 }
 

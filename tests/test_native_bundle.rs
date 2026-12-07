@@ -70,6 +70,44 @@ requires: true;
 ensures: result == 0;
 body: 0;
 "#;
+const SUM_QUANTIFIER_MODULE: &str = r#"
+atom sum_loop(arr: [i64], n: i64) -> i64
+requires: n >= 0 && len(arr) >= n;
+ensures: result == sum(k, 0, n, arr[k]);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: i >= 0 && i <= n && acc == sum(k, 0, i, arr[k])
+    decreases: n - i
+    {
+        acc = acc + arr[i];
+        i = i + 1;
+    };
+    acc
+};
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
+const ARRAY_PARAM_MUTATION_MODULE: &str = r#"
+atom write_at(a: [i64], i: i64, v: i64) -> i64
+requires: i >= 0 && i < len(a);
+ensures: result == 0;
+body: {
+    a[i] = v;
+    0
+};
+
+atom main() -> i64
+requires: true;
+ensures: result == 0;
+body: 0;
+"#;
+
 const NON_EXITING_REQUIRES_LOOP_MODULE: &str = r#"
 atom helper() -> i64
 requires: { let j = 0; while true invariant: j >= 0 decreases: 4 { j = j + 1 }; true };
@@ -272,6 +310,7 @@ fn assert_reproducible_build(
     let first_record: serde_json::Value =
         serde_json::from_slice(&first_members[std::path::Path::new(RECORD_FILE)]).unwrap();
     assert_eq!(first_record["schema"], expected_schema);
+    assert!(first_record.get("composition").is_none());
     assert!(first_record["link_build"].get("arguments_sha256").is_none());
     assert!(first_record["link_build"]["canonical_arguments_sha256"]
         .as_str()
@@ -8131,7 +8170,7 @@ fn single_atom_effect_module_routes_to_v28_and_rechecks() {
 }
 
 #[test]
-fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
+fn array_parameter_module_builds_as_v29_and_machine_tv_is_accepted() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_source(root.path(), ARRAY_PARAM_MODULE);
     let record = module_record(&bundle);
@@ -8187,36 +8226,20 @@ fn array_parameter_module_builds_as_v29_and_machine_tv_is_inconclusive() {
     let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
     assert_success(&machine_tv);
     let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    // The symbolically indexed body compiles to scaled-index (SIB)
+    // addressing, which the lifter now supports: scale-8 array-pointer
+    // reads bind to the element-indexed array store.
     assert_eq!(
-        machine_tv["functions"]["read_at"]["outcome"],
-        "outside_profile"
+        machine_tv["functions"]["read_at"]["outcome"], "equivalent_within_profile",
+        "{machine_tv}"
     );
-    // The array-parameter signature itself is admitted since the
-    // read-only constant-index subset landed; the symbolically indexed
-    // body stays fail-closed as an unsupported instruction form instead.
-    assert!(machine_tv.to_string().contains("unsupported_instruction"));
-    assert!(!machine_tv.to_string().contains("unsupported_signature"));
-    // Design memo §7 Step 2 gate: an out-of-profile atom keeps the
-    // status honest and enumerates the function it could not evaluate.
     let source_machine_tv = &machine_tv["source_machine_tv"];
     assert_eq!(
         source_machine_tv["status"],
-        "unchecked_not_translation_validated"
-    );
-    let non_equivalent = source_machine_tv["non_equivalent_functions"]
-        .as_array()
-        .unwrap();
-    assert!(non_equivalent
-        .iter()
-        .any(|entry| { entry["name"] == "read_at" && entry["outcome"] == "outside_profile" }));
-    assert_eq!(
-        source_machine_tv["unchecked_domains"],
-        machine_tv["checks_not_performed"]
+        "checked_source_machine_tv_within_profile"
     );
     let accepted = accept_object(&source, &bundle, &id, true);
-    assert_eq!(accepted.status.code(), Some(3));
-    assert!(accepted.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&accepted.stderr).contains("object not accepted"));
+    assert_success(&accepted);
 
     let mut downgraded = module_record(&bundle);
     downgraded["profile"] = serde_json::Value::String(native_bundle::MODULE_PROFILE_V28.into());
@@ -8238,6 +8261,65 @@ requires: true;
 ensures: result == 0;
 body: 0;
 "#;
+
+/// Quantified contracts verify but stay outside the machine-TV admission
+/// boundary: `sum` over array elements is provable by the verifier yet the
+/// native-bundle extraction rejects the module fail-closed, because the
+/// bounded machine comparison has no machine-side counterpart for a
+/// quantified array obligation. Pinning both sides keeps the gap exact —
+/// the boundary is admission, not verification.
+#[test]
+fn sum_quantifier_module_verifies_but_is_fail_closed_at_bundle_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("sum.mm");
+    fs::write(&source, SUM_QUANTIFIER_MODULE).unwrap();
+    let verify = cli(&["verify", "--json", source.to_str().unwrap()]);
+    assert_success(&verify);
+    let bundle = root.path().join("bundle");
+    let build = cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        !build.status.success(),
+        "quantified array module must stay outside bundle admission\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+    assert!(
+        !bundle.join(RECORD_FILE).exists(),
+        "a rejected admission must not leave a verifiable bundle behind"
+    );
+}
+
+/// Array mutation is in-language value semantics — rebinding, verified
+/// like any other contract — but machine-TV admission is read-only: the
+/// bundle extraction rejects the module fail-closed. The boundary is
+/// admission, not verification, and the machine-side lifter rejection of
+/// array stores is pinned separately in the differential tests.
+#[test]
+fn array_parameter_mutation_verifies_but_is_fail_closed_at_bundle_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("write.mm");
+    fs::write(&source, ARRAY_PARAM_MUTATION_MODULE).unwrap();
+    let verify = cli(&["verify", "--json", source.to_str().unwrap()]);
+    assert_success(&verify);
+    let bundle = root.path().join("bundle");
+    let build = cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        !build.status.success(),
+        "array parameter mutation must stay outside bundle admission\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+}
 
 #[test]
 fn array_parameter_constant_index_read_is_machine_tv_accepted() {
@@ -10430,4 +10512,253 @@ fn verify_bundle_rejects_a_substituted_object_component() {
         descriptor["inputs"]["components"][BundleFile::Object.file_name()],
         native_bundle::sha256(&corrupted)
     );
+}
+
+fn recheck_object_acceptance_json(
+    source: &Path,
+    bundle: &Path,
+    id: &str,
+    descriptor: &Path,
+) -> Output {
+    cli(&[
+        "native-bundle",
+        "recheck-object-acceptance",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        descriptor.to_str().unwrap(),
+        "--expected-build-id",
+        id,
+        "--json",
+    ])
+}
+
+fn mutate_saved_descriptor(
+    saved: &Path,
+    mutate: impl FnOnce(&mut serde_json::Value),
+) -> std::path::PathBuf {
+    let mut descriptor: serde_json::Value =
+        serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+    mutate(&mut descriptor);
+    let target = saved.with_file_name("mutated-descriptor.json");
+    fs::write(&target, serde_json::to_vec_pretty(&descriptor).unwrap()).unwrap();
+    target
+}
+
+#[test]
+fn recheck_object_acceptance_json_reports_edge_classification_and_negative_space() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+    assert_success(&output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let edges = &report["edge_classification"];
+    // Independent recomputation and digest binding are distinguished from
+    // producer-declared reuse; nothing may reach unbounded equality.
+    assert_eq!(edges["digest_identity"]["class"], "content_identity");
+    assert_eq!(edges["digest_identity"]["status"], "established");
+    assert_eq!(edges["verdict_consistency"]["status"], "established");
+    assert_eq!(edges["fresh_recomputation"]["class"], "finite_observation");
+    assert_eq!(edges["verdict_independence"]["class"], "producer_declared");
+    assert_eq!(edges["verdict_independence"]["status"], "not_established");
+    assert_eq!(
+        edges["unbounded_correspondence"]["status"],
+        "not_established"
+    );
+    assert_eq!(edges["host_abi_semantics"]["class"], "unsupported");
+    assert_eq!(
+        report["negative_space"]["unbounded_correspondence"],
+        "not_established"
+    );
+    assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
+    // No unbounded upgrade may appear anywhere as an established claim.
+    let text = report.to_string();
+    assert!(!text.contains("\"semantic_equality\",\"status\":\"established\""));
+    for key in [
+        "digest_identity",
+        "verdict_consistency",
+        "fresh_recomputation",
+    ] {
+        assert_ne!(
+            edges[key]["class"], "semantic_equality",
+            "{key} must never be unbounded equality"
+        );
+    }
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_verdict_flip_in_saved_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    // Producer overclaim: flip a function outcome to a stronger verdict than the
+    // fresh recomputation produces. Envelope-level flips are rejected at decode;
+    // outcome-level flips are caught by the equality binding.
+    let tampered = mutate_saved_descriptor(&saved, |descriptor| {
+        if let Some(functions) = descriptor["functions"].as_object_mut() {
+            for value in functions.values_mut() {
+                value["outcome"] = serde_json::json!("equivalent_unbounded");
+            }
+        }
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &tampered);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_truncated_checks_not_performed() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let truncated = mutate_saved_descriptor(&saved, |descriptor| {
+        descriptor["checks_not_performed"] = serde_json::json!([]);
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &truncated);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_dropped_negative_space_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let truncated = mutate_saved_descriptor(&saved, |descriptor| {
+        if let Some(checks) = descriptor["checks_not_performed"].as_array_mut() {
+            checks.retain(|check| check != "abi_runtime_semantics");
+        }
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &truncated);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_tampered_object_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    // Corrupt the pinned object artifact itself: reproduction or surface
+    // correspondence must fail, never silently pass.
+    let object_path = bundle.join("program.o");
+    if object_path.exists() {
+        let mut bytes = fs::read(&object_path).unwrap();
+        let midpoint = bytes.len() / 2;
+        if let Some(byte) = bytes.get_mut(midpoint) {
+            *byte ^= 0xff;
+        }
+        fs::write(&object_path, bytes).unwrap();
+        let output = recheck_object_acceptance(&source, &bundle, &id, &saved);
+        assert!(!output.status.success());
+    }
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_stale_build_id_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let wrong_id = "f".repeat(64);
+    let output = recheck_object_acceptance(&source, &bundle, &wrong_id, &saved);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_fingerprint_digest_mismatch() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    let mismatched = mutate_saved_descriptor(&saved, |descriptor| {
+        descriptor["evidence_fingerprint"] = serde_json::json!("b".repeat(64));
+    });
+    let output = recheck_object_acceptance(&source, &bundle, &id, &mismatched);
+    assert_rejected(&output, "not bound to the fresh attempt inputs");
+}
+
+#[test]
+fn recheck_object_acceptance_fails_closed_on_malformed_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let malformed = root.path().join("malformed.json");
+    fs::write(&malformed, b"{not json").unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &malformed),
+        "malformed",
+    );
+    let wrong_schema = root.path().join("wrong.json");
+    fs::write(&wrong_schema, br#"{"schema_version":"other/v9"}"#).unwrap();
+    assert!(
+        !recheck_object_acceptance(&source, &bundle, &id, &wrong_schema)
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn recheck_object_acceptance_json_rejects_missing_object_with_a_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
+    let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
+    fs::remove_file(bundle.join("program.o")).unwrap();
+    let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("native bundle rejected: missing component"));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["schema_version"],
+        "mumei.native-object-acceptance-recheck/v1"
+    );
+    assert_eq!(report["recheck"], "rejected");
+    assert_eq!(report["status"], "not_established");
+    assert_eq!(report["consistent"], false);
+    assert_eq!(report["reason"], "missing component");
+    assert_eq!(report["expected_build_id"], id);
+    for key in [
+        "digest_identity",
+        "verdict_consistency",
+        "fresh_recomputation",
+        "verdict_independence",
+        "unbounded_correspondence",
+        "host_abi_semantics",
+    ] {
+        assert_eq!(
+            report["edge_classification"][key]["status"], "not_established",
+            "{key}"
+        );
+    }
+    assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
+}
+
+#[test]
+fn recheck_object_acceptance_json_rejects_missing_multifile_sources_with_a_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
+    assert_success(&recheck_object_acceptance_json(
+        &source, &bundle, &id, &saved,
+    ));
+
+    for (member, reason) in [
+        ("sources/helpers.mm", "imported source member not pinned"),
+        ("sources/app.mm", "root source member not pinned"),
+        ("sources", "cannot read source members"),
+    ] {
+        let path = bundle.join(member);
+        let removed = root.path().join("removed");
+        fs::rename(&path, &removed).unwrap();
+        let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+        assert_eq!(output.status.code(), Some(1), "{member}");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains(&format!("native bundle rejected: {reason}")));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["schema_version"],
+            "mumei.native-object-acceptance-recheck/v1"
+        );
+        assert_eq!(report["recheck"], "rejected");
+        assert_eq!(report["status"], "not_established");
+        assert_eq!(report["consistent"], false);
+        assert_eq!(report["reason"], reason);
+        assert_eq!(report["expected_build_id"], id);
+        fs::rename(&removed, &path).unwrap();
+    }
 }
