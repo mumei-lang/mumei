@@ -10727,3 +10727,38 @@ fn recheck_object_acceptance_json_rejects_missing_object_with_a_report() {
     }
     assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
 }
+
+#[test]
+fn recheck_object_acceptance_json_rejects_missing_multifile_sources_with_a_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
+    assert_success(&recheck_object_acceptance_json(
+        &source, &bundle, &id, &saved,
+    ));
+
+    for (member, reason) in [
+        ("sources/helpers.mm", "imported source member not pinned"),
+        ("sources/app.mm", "root source member not pinned"),
+        ("sources", "cannot read source members"),
+    ] {
+        let path = bundle.join(member);
+        let removed = root.path().join("removed");
+        fs::rename(&path, &removed).unwrap();
+        let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+        assert_eq!(output.status.code(), Some(1), "{member}");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains(&format!("native bundle rejected: {reason}")));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["schema_version"],
+            "mumei.native-object-acceptance-recheck/v1"
+        );
+        assert_eq!(report["recheck"], "rejected");
+        assert_eq!(report["status"], "not_established");
+        assert_eq!(report["consistent"], false);
+        assert_eq!(report["reason"], reason);
+        assert_eq!(report["expected_build_id"], id);
+        fs::rename(&removed, &path).unwrap();
+    }
+}

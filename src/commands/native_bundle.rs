@@ -7873,7 +7873,16 @@ fn recheck_object_acceptance(
     let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id) {
         Ok(ObjectAcceptance::Accepted(accepted)) => accepted,
         Err(error) => {
-            if json_output && error.0 == super::input::MISSING_COMPONENT {
+            if json_output
+                && matches!(
+                    error.0,
+                    super::input::MISSING_COMPONENT
+                        | "cannot read source members"
+                        | "root source member not pinned"
+                        | "imported source member not pinned"
+                        | "missing or replaced source member"
+                )
+            {
                 write_object_acceptance_recheck_failure("rejected", error.0, expected_build_id)?;
             }
             return Err(error);
