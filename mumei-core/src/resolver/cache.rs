@@ -152,7 +152,9 @@ use std::path::Path;
 /// enforces this on pull requests; use `cache-impact: none` in the PR body
 /// only when the change provably cannot alter any verdict.
 /// Version 66: machine-code TV acceptance fails closed on untested Z3 versions.
-pub const VERIFIER_POLICY_VERSION: u32 = 66;
+/// Version 67 invalidates cached results for the v0.7.4 verification changes
+/// since v0.7.3, including the Lean lemma hash used for certificate currency.
+pub const VERIFIER_POLICY_VERSION: u32 = 67;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3473,7 +3475,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "4b88790b6755672aae9be99d07be682e09a30d2a2e979ec2d309a5ce9a8a6278"
+            "b65cbab700d1c3955a22ff06e53a4d5cd9774db691f6919293ce0be127465de3"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3505,7 +3507,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_66() {
+    fn effect_free_proof_hash_matches_policy_version_67() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3514,7 +3516,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "e949da6957e421613804149d14e689c03a2d8df1267278ecbaea4dce91939bcf"
+            "a24515bcce543afaf90d95fe6790fdd22920e1174e3520aaedd620e0ce4dde83"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

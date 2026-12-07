@@ -13,6 +13,9 @@
 - **Certificate and execution-log checks**: record verifier policy versions in
   new proof certificates and warn on generation mismatches. Execution-log
   chain verification now checks that declared times are nondecreasing.
+  Verifier policy 67 invalidates cached results for the verification changes
+  since v0.7.3, including the updated Lean lemma hash used to check whether
+  certificates are current.
 - **Build and distribution**: committed `Cargo.lock` for locked CI and release
   builds, added a CI check for unregistered Python test files, and made missing
   or inaccessible Homebrew credentials a warning rather than a release
