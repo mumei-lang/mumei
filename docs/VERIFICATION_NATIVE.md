@@ -427,12 +427,15 @@ mumei evidence recheck-source source-evidence.json --source source.mm --json
 opt-in CLI connect the standalone producer to a bounded consumer. The common
 representation gate first decodes exactly one record. The existing producer
 then runs **a fresh query** from the independently supplied source and explicit
-timeout/resource budgets. Only fresh unsat plus equality of **every decoded
-field** with the freshly produced record succeeds. Source/specification hashes,
+timeout/resource budgets. Only fresh unsat plus agreement with the freshly
+produced record succeeds. Optional edge classification can be omitted, but
+any supplied classification fields must match the freshly produced ones.
+External witness metadata is shape-checked but not evaluated or used to
+establish any claim. Source/specification hashes,
 method/result/scope, assumptions/exclusions, assumed correspondence, actual
 linked-Z3/package versions, configuration fingerprint and empty artifact paths
 must all agree. JSON whitespace/object-key order does not matter; list order and
-all field values do. Budget flags have the producer's defaults and must be set
+all compared field values do. Budget flags have the producer's defaults and must be set
 explicitly to its original values when nondefault; saved metadata never chooses
 the query, budget, profile, verifier, input file or configuration.
 
@@ -476,7 +479,7 @@ mumei evidence accept-source source-evidence.json --source source.mm --json
 `mumei_core::source_evidence::accept(source, saved_bytes, Options)` and this
 opt-in CLI evaluate the **same bounded pipeline** as the consistency recheck —
 the common representation gate, a fresh caller-budgeted source query, and
-equality of every decoded field — but report the result in the acceptance
+equality of the same decoded fields — but report the result in the acceptance
 vocabulary: `Accepted` only when representation is valid **and** the fresh
 same-profile query agrees, `Rejected` on refutation, `Inconclusive` on
 unknown/resource exhaustion; malformed/unsupported/mismatched inputs remain
