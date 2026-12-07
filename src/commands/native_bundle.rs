@@ -7803,6 +7803,40 @@ fn evaluate_object_acceptance(
     })))
 }
 
+fn write_object_acceptance_recheck_failure(
+    recheck: &str,
+    reason: &str,
+    expected_build_id: &str,
+) -> Result<(), BundleError> {
+    let document = serde_json::json!({
+        "schema_version": "mumei.native-object-acceptance-recheck/v1",
+        "recheck": recheck,
+        "consistent": false,
+        "status": "not_established",
+        "reason": reason,
+        "expected_build_id": expected_build_id,
+        "negative_space": {
+            "evidence_shape": "bounded",
+            "unbounded_correspondence": "not_established",
+            "host_abi_semantics": "not_established"
+        },
+        "edge_classification": {
+            "digest_identity": {"class": "content_identity", "status": "not_established"},
+            "verdict_consistency": {"class": "content_identity", "status": "not_established"},
+            "fresh_recomputation": {"class": "finite_observation", "status": "not_established"},
+            "verdict_independence": {"class": "producer_declared", "status": "not_established"},
+            "unbounded_correspondence": {"class": "semantic_equality", "status": "not_established"},
+            "host_abi_semantics": {"class": "unsupported", "status": "not_established"}
+        }
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&document)
+            .map_err(|_| BundleError("cannot encode object acceptance recheck report"))?
+    );
+    Ok(())
+}
+
 /// Consumer-side replay of a saved `accept-object --json` descriptor: the
 /// descriptor is compared with a fresh acceptance of the same pinned inputs,
 /// never trusted for its own claims. The fingerprint is checked first so a
@@ -7836,41 +7870,27 @@ fn recheck_object_acceptance(
             "saved object acceptance descriptor producer signature binding failed",
         ));
     }
-    let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id)? {
-        ObjectAcceptance::Accepted(accepted) => accepted,
-        ObjectAcceptance::Inconclusive(message) => {
+    let accepted = match evaluate_object_acceptance(bundle, source, expected_build_id) {
+        Ok(ObjectAcceptance::Accepted(accepted)) => accepted,
+        Err(error) => {
+            if json_output
+                && matches!(
+                    error.0,
+                    super::input::MISSING_COMPONENT
+                        | "cannot read source members"
+                        | "root source member not pinned"
+                        | "imported source member not pinned"
+                        | "missing or replaced source member"
+                )
+            {
+                write_object_acceptance_recheck_failure("rejected", error.0, expected_build_id)?;
+            }
+            return Err(error);
+        }
+        Ok(ObjectAcceptance::Inconclusive(message)) => {
             let trimmed = message.trim_end_matches('.');
             if json_output {
-                // Machine consumers must never parse stderr: missing inputs and
-                // inconclusive recomputation are explicit not_established, never
-                // silent success and never a text-only failure.
-                let document = serde_json::json!({
-                    "schema_version": "mumei.native-object-acceptance-recheck/v1",
-                    "recheck": "evaluated",
-                    "consistent": false,
-                    "status": "not_established",
-                    "reason": trimmed,
-                    "expected_build_id": expected_build_id,
-                    "negative_space": {
-                        "evidence_shape": "bounded",
-                        "unbounded_correspondence": "not_established",
-                        "host_abi_semantics": "not_established"
-                    },
-                    "edge_classification": {
-                        "digest_identity": {"class": "content_identity", "status": "not_established"},
-                        "verdict_consistency": {"class": "content_identity", "status": "not_established"},
-                        "fresh_recomputation": {"class": "finite_observation", "status": "not_established"},
-                        "verdict_independence": {"class": "producer_declared", "status": "not_established"},
-                        "unbounded_correspondence": {"class": "semantic_equality", "status": "not_established"},
-                        "host_abi_semantics": {"class": "unsupported", "status": "not_established"}
-                    }
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&document).map_err(|_| BundleError(
-                        "cannot encode object acceptance recheck report"
-                    ))?
-                );
+                write_object_acceptance_recheck_failure("evaluated", trimmed, expected_build_id)?;
             }
             eprintln!("{trimmed}; no object acceptance consistency result established.");
             std::process::exit(3);

@@ -1,7 +1,9 @@
 use std::{fs, io::Read, path::Path};
 
+pub(super) const MISSING_COMPONENT: &str = "missing component";
+
 pub(super) fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
-    let metadata = fs::symlink_metadata(path).map_err(|_| "missing component")?;
+    let metadata = fs::symlink_metadata(path).map_err(|_| MISSING_COMPONENT)?;
     if !metadata.is_file() || metadata.len() > limit {
         return Err("unsupported component type or size");
     }

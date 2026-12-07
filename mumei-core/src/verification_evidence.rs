@@ -6,6 +6,7 @@
 //! checks a claim's truth or changes certificate/grade/Lean policy.
 
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use std::{collections::HashSet, fmt};
 
 pub const SCHEMA_VERSION: &str = "mumei.verification-evidence/v1";
@@ -90,10 +91,18 @@ pub struct ExternalWitness {
     /// Optional producer/provenance tag of the witness itself (not of the
     /// evidence). Free-form because provenance vocabularies differ per witness
     /// type; it is descriptive metadata, never an authenticity proof.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub provenance: Option<String>,
     /// Optional declared production timestamp of the witness.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub produced_at: Option<String>,
 }
 
@@ -110,17 +119,33 @@ pub struct EdgeClassification {
     /// taxonomy.
     pub taxonomy: String,
     /// Edge binding the subject identity (source digest) to the verified input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub subject_identity: Option<String>,
     /// Edge binding the specification identity (postcondition digest).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub specification_identity: Option<String>,
     /// The model-correspondence edge, which the descriptor itself already
     /// classifies as assumed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub correspondence: Option<String>,
     /// The verification verdict edge: always the producer's own declaration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_when_present"
+    )]
     pub verdict: Option<String>,
 }
 
@@ -388,21 +413,22 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i128 {
     i128::from(era * 146_097 + day_of_era - 719_468)
 }
 
-/// An explicit `null` is not "absent": the standalone schema admits
-/// `produced_at` only as a string, so a null must fail shape here too
-/// instead of decoding to `None`.
+fn decode_metadata_object<T: serde::de::DeserializeOwned, E: serde::de::Error>(
+    raw: &RawValue,
+) -> Result<T, E> {
+    if !is_json_object(raw.get().as_bytes()) {
+        return Err(E::custom("expected a metadata object"));
+    }
+    serde_json::from_str(raw.get()).map_err(E::custom)
+}
+
 fn required_when_present_edge_classification<'de, D>(
     deserializer: D,
 ) -> Result<Option<EdgeClassification>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    // An explicit null is malformed metadata, not absence: omit the field instead.
-    Option::<EdgeClassification>::deserialize(deserializer)?
-        .ok_or_else(|| {
-            serde::de::Error::custom("edge_classification must be an object or omitted, not null")
-        })
-        .map(Some)
+    decode_metadata_object(&Box::<RawValue>::deserialize(deserializer)?).map(Some)
 }
 
 fn required_when_present_external_witnesses<'de, D>(
@@ -411,31 +437,11 @@ fn required_when_present_external_witnesses<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    // An explicit null is malformed metadata, not absence: omit the field instead.
-    let witnesses =
-        Option::<Vec<ExternalWitness>>::deserialize(deserializer)?.ok_or_else(|| {
-            serde::de::Error::custom("external_witnesses must be an array or omitted, not null")
-        })?;
-    {
-        for entry in &witnesses {
-            if entry.witness_type.is_empty() {
-                return Err(serde::de::Error::custom(
-                    "external witness type must not be empty",
-                ));
-            }
-            let digest = entry.statement_digest.as_str();
-            let valid_digest = digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-            if !valid_digest {
-                return Err(serde::de::Error::custom(
-                    "external witness statement digest must be 64 lowercase hex characters",
-                ));
-            }
-        }
-    }
-    Ok(Some(witnesses))
+    Vec::<Box<RawValue>>::deserialize(deserializer)?
+        .iter()
+        .map(|entry| decode_metadata_object(entry))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 fn required_when_present<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -443,7 +449,7 @@ where
     D: Deserializer<'de>,
 {
     Option::<String>::deserialize(deserializer)?
-        .ok_or_else(|| serde::de::Error::custom("produced_at must be a string"))
+        .ok_or_else(|| serde::de::Error::custom("expected a string, not null"))
         .map(Some)
 }
 
@@ -659,6 +665,23 @@ impl Evidence {
             self.provenance.tool.version.as_str(),
         ];
         if text.iter().any(|value| value.is_empty())
+            || self.edge_classification.as_ref().is_some_and(|edges| {
+                [
+                    Some(edges.taxonomy.as_str()),
+                    edges.subject_identity.as_deref(),
+                    edges.specification_identity.as_deref(),
+                    edges.correspondence.as_deref(),
+                    edges.verdict.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(str::is_empty)
+            })
+            || self.external_witnesses.as_ref().is_some_and(|witnesses| {
+                witnesses
+                    .iter()
+                    .any(|witness| witness.witness_type.is_empty())
+            })
             || self
                 .semantics
                 .target_triple
@@ -686,6 +709,11 @@ impl Evidence {
                 .bridge_lemma_hash
                 .as_ref()
                 .is_some_and(|value| !digest(value))
+            || self.external_witnesses.as_ref().is_some_and(|witnesses| {
+                witnesses
+                    .iter()
+                    .any(|witness| !digest(&witness.statement_digest))
+            })
         {
             return Err(InvalidDigest);
         }

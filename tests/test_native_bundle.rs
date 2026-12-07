@@ -10693,45 +10693,72 @@ fn recheck_object_acceptance_fails_closed_on_malformed_descriptor() {
 }
 
 #[test]
-fn recheck_object_acceptance_json_inconclusive_is_machine_readable_not_established() {
+fn recheck_object_acceptance_json_rejects_missing_object_with_a_report() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_source(&subdir(root.path(), "module"), MODULE);
     let saved = save_object_acceptance(source.parent().unwrap(), &source, &bundle, &id);
-    // Break reproducibility so the pipeline is inconclusive rather than different:
-    // remove the object artifact from the bundle entirely.
-    let object_path = bundle.join("program.o");
-    if object_path.exists() {
-        fs::remove_file(&object_path).unwrap();
+    fs::remove_file(bundle.join("program.o")).unwrap();
+    let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("native bundle rejected: missing component"));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["schema_version"],
+        "mumei.native-object-acceptance-recheck/v1"
+    );
+    assert_eq!(report["recheck"], "rejected");
+    assert_eq!(report["status"], "not_established");
+    assert_eq!(report["consistent"], false);
+    assert_eq!(report["reason"], "missing component");
+    assert_eq!(report["expected_build_id"], id);
+    for key in [
+        "digest_identity",
+        "verdict_consistency",
+        "fresh_recomputation",
+        "verdict_independence",
+        "unbounded_correspondence",
+        "host_abi_semantics",
+    ] {
+        assert_eq!(
+            report["edge_classification"][key]["status"], "not_established",
+            "{key}"
+        );
+    }
+    assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
+}
+
+#[test]
+fn recheck_object_acceptance_json_rejects_missing_multifile_sources_with_a_report() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
+    assert_success(&recheck_object_acceptance_json(
+        &source, &bundle, &id, &saved,
+    ));
+
+    for (member, reason) in [
+        ("sources/helpers.mm", "imported source member not pinned"),
+        ("sources/app.mm", "root source member not pinned"),
+        ("sources", "cannot read source members"),
+    ] {
+        let path = bundle.join(member);
+        let removed = root.path().join("removed");
+        fs::rename(&path, &removed).unwrap();
         let output = recheck_object_acceptance_json(&source, &bundle, &id, &saved);
-        assert!(!output.status.success());
-        if !output.stdout.is_empty() {
-            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(report["status"], "not_established");
-            assert_eq!(report["consistent"], false);
-            assert_eq!(
-                report["edge_classification"]["fresh_recomputation"]["status"],
-                "not_established"
-            );
-            assert_eq!(
-                report["edge_classification"]["unbounded_correspondence"]["status"],
-                "not_established"
-            );
-            // The inconclusive report carries the same keys as the success
-            // report so machine consumers never branch on key presence.
-            for key in [
-                "digest_identity",
-                "verdict_consistency",
-                "fresh_recomputation",
-                "verdict_independence",
-                "unbounded_correspondence",
-                "host_abi_semantics",
-            ] {
-                assert_eq!(
-                    report["edge_classification"][key]["status"], "not_established",
-                    "{key}"
-                );
-            }
-            assert_eq!(report["negative_space"]["evidence_shape"], "bounded");
-        }
+        assert_eq!(output.status.code(), Some(1), "{member}");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains(&format!("native bundle rejected: {reason}")));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["schema_version"],
+            "mumei.native-object-acceptance-recheck/v1"
+        );
+        assert_eq!(report["recheck"], "rejected");
+        assert_eq!(report["status"], "not_established");
+        assert_eq!(report["consistent"], false);
+        assert_eq!(report["reason"], reason);
+        assert_eq!(report["expected_build_id"], id);
+        fs::rename(&removed, &path).unwrap();
     }
 }
