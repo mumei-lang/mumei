@@ -220,6 +220,9 @@ fn nested_required_unknown_and_duplicate_fields_use_the_strict_common_gate() {
             .unwrap()
             .keys()
         {
+            if pointer.is_empty() && key == "edge_classification" {
+                continue;
+            }
             let mut changed = original.clone();
             changed
                 .pointer_mut(pointer)

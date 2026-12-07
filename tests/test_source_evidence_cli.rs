@@ -98,6 +98,104 @@ fn producer_emits_one_record_accepted_by_representation_gate_not_a_certificate()
 }
 
 #[test]
+fn source_recheck_allows_optional_metadata_but_rejects_tampered_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let saved = dir.path().join("source.json");
+    fs::write(&source, CLAMP).unwrap();
+    let output = command(&source, true).output().unwrap();
+    assert_success(&output, true);
+    let original: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut without_classification = original.clone();
+    assert!(without_classification
+        .as_object_mut()
+        .unwrap()
+        .remove("edge_classification")
+        .is_some());
+    let mut partial_classification = original.clone();
+    partial_classification["edge_classification"]
+        .as_object_mut()
+        .unwrap()
+        .remove("verdict");
+    let mut with_witness = original;
+    with_witness["external_witnesses"] = serde_json::json!([{
+        "witness_type": "test",
+        "statement_digest": "0".repeat(64)
+    }]);
+
+    let evaluate = |subcommand: &str, record: &Value| {
+        fs::write(&saved, serde_json::to_vec(record).unwrap()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(["evidence", subcommand, "--json", "--source"])
+            .arg(&source)
+            .arg(&saved)
+            .output()
+            .unwrap()
+    };
+    for mut record in [without_classification, partial_classification, with_witness] {
+        for (subcommand, field, expected) in [
+            ("recheck-source", "recheck", Value::from("consistent")),
+            ("accept-source", "accepted", Value::from(true)),
+        ] {
+            let output = evaluate(subcommand, &record);
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report[field], expected);
+        }
+        record["subject"]["sha256"] = Value::from("0".repeat(64));
+        for subcommand in ["recheck-source", "accept-source"] {
+            let output = evaluate(subcommand, &record);
+            assert_failure(&output, 1);
+            assert!(String::from_utf8_lossy(&output.stderr)
+                .contains("saved source evidence differs from fresh same-profile result"));
+        }
+    }
+}
+
+#[test]
+fn evidence_check_rejects_malformed_optional_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let saved = dir.path().join("source.json");
+    fs::write(&source, CLAMP).unwrap();
+    let output = command(&source, true).output().unwrap();
+    assert_success(&output, true);
+    let original: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let digest = "0".repeat(64);
+    for (field, invalid) in [
+        ("edge_classification", serde_json::json!({"taxonomy": ""})),
+        (
+            "edge_classification",
+            serde_json::json!({"taxonomy": "test", "verdict": ""}),
+        ),
+        (
+            "edge_classification",
+            serde_json::json!({"taxonomy": "test", "verdict": null}),
+        ),
+        (
+            "edge_classification",
+            serde_json::json!(["test", "content_identity"]),
+        ),
+        ("external_witnesses", serde_json::json!([["test", digest]])),
+        (
+            "external_witnesses",
+            serde_json::json!([{"witness_type": "test", "statement_digest": digest, "provenance": null}]),
+        ),
+    ] {
+        let mut record = original.clone();
+        record[field] = invalid;
+        fs::write(&saved, serde_json::to_vec(&record).unwrap()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(["evidence", "check", "--json"])
+            .arg(&saved)
+            .output()
+            .unwrap();
+        assert_failure(&output, 1);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("invalid evidence representation"));
+    }
+}
+
+#[test]
 fn fresh_false_postconditions_and_false_preconditions_never_reuse_a_previous_success() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("FAKE_PRIVATE_SOURCE.mm");
