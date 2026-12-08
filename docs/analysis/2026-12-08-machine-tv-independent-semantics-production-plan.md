@@ -36,6 +36,20 @@ Core Tests の x86-64 ワークスペース単体テスト（ファミリ別 5 �
 モデル化済みの観測値に限った証明であり、セクション全体を一つのプログラムとして証明するものではない。
 本番受け入れ判定・store lift・`PY02-D05`・ポリシーバージョンは変更しない。
 
+**Stage 2 実装済み（opt-in のみ）**: 独立参照モデルを本番ライブラリ
+`mumei-emit-llvm/src/machine_tv_independent_semantics.rs` へ移し、
+`mumei native-bundle recheck-machine-tv --independent-semantics advisory|required` で
+本番の Machine-TV 経路に接続した。既定値 `disabled` では照合を実行せず、出力・終了コード・
+`accept-object` の判定は従来と同一である。有効時は Machine-TV が評価した各関数の命令を
+5 ファミリ（と末尾 RET）の範囲で命令単位に照合し、JSON に `independent_semantics`
+（`mode`、`status`、各件数、`unchecked_reasons`、関数別の `checked_forms` / `unchecked_forms` /
+`mismatches`）を出力する。`mismatches` が 1 件でもあれば `advisory` でも終了コード 3 で
+fail-closed、`required` は未照合の命令が 1 件でもあれば同様に fail-closed とする。
+`checked_all` 以外では `checks_not_performed` に `machine_tv_independent_semantics` を残す。
+参照式はリフターの補助関数を使わずに独立に記述し、リフターの結果は比較対象としてだけ使う。
+store 命令は `store_lift_prohibited` として未照合に分類し、`PY02-D05` と既定のポリシー
+バージョンは変更しない（既定 verdict が変わらないため `VERIFIER_POLICY_VERSION` は据え置き）。
+
 ## 4. `native-bundle verify` / Evidence 契約への反映（Stage 2 以降の案）
 
 `mumei native-bundle verify` は既に未検証境界を `checks_not_performed` として明示している。本番二重照合の統合後も、以下の通り「何を独立確認し、何を確認していないか」を分離する。

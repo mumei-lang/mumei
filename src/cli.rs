@@ -935,6 +935,9 @@ pub(crate) enum NativeBundleCommand {
         /// Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3
         #[arg(long)]
         json: bool,
+        /// Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts
+        #[arg(long, default_value = "disabled", value_parser = ["disabled", "advisory", "required"])]
+        independent_semantics: String,
     },
     /// Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics
     RecheckExitStatus {

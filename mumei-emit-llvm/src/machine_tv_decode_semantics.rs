@@ -512,7 +512,7 @@ fn check_state<'ctx>(
     (flags, wrong)
 }
 
-fn decode_sections() -> [(Vec<Instruction>, u64); 3] {
+pub(in crate::machine_tv) fn decode_sections() -> [(Vec<Instruction>, u64); 3] {
     let mut section = 0;
     decode_replay_sections().map(|bytes| {
         let decoded = disassemble(&bytes, 0x1000)

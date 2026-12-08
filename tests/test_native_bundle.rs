@@ -1641,6 +1641,78 @@ fn recheck_machine_tv_checks_setcc_and_shift_probe() {
 }
 
 #[test]
+fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), SETCC_SHIFTS);
+    let default_output = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&default_output);
+    let default: serde_json::Value = serde_json::from_slice(&default_output.stdout).unwrap();
+    assert!(default.get("independent_semantics").is_none());
+    let explicit_disabled = consume(
+        "recheck-machine-tv --json --independent-semantics disabled",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&explicit_disabled);
+    assert_eq!(explicit_disabled.stdout, default_output.stdout);
+
+    // Advisory keeps every verdict and only adds the evidence block.
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    assert_eq!(advisory["functions"], default["functions"]);
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mode"], "opt_in_advisory");
+    assert_eq!(evidence["mismatch_count"], 0);
+    for function in ["lt", "half"] {
+        assert_eq!(
+            evidence["functions"][function]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    assert_eq!(
+        evidence["functions"]["__mumei_user_main"]["status"],
+        "checked_partial"
+    );
+    assert_eq!(evidence["functions"]["main"]["status"], "not_performed");
+    assert_eq!(evidence["status"], "checked_partial");
+    assert!(evidence["unchecked_reasons"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("outside_covered_families")));
+    assert!(advisory["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("machine_tv_independent_semantics")));
+
+    // Required fails closed on the entry wrapper's uncovered call and return.
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_eq!(required.status.code(), Some(3));
+    assert!(required.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&required.stderr);
+    assert!(
+        stderr.contains("independent-semantics double-check rejected main")
+            && stderr.contains("unchecked at")
+            && stderr.contains("outside_covered_families")
+            && stderr.contains("required_fail_closed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("rejected lt"), "{stderr}");
+    assert!(!stderr.contains("rejected half"), "{stderr}");
+}
+
+#[test]
 fn recheck_machine_tv_checks_variable_count_shifts() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_source(root.path(), VARIABLE_SHIFTS);
