@@ -28,6 +28,14 @@ v0.7.4 時点で、Machine-TV の独立意味論パイロットは整数 ALU・�
 | **Stage 3**: 限定メモリ・SIB・呼び出し規約の独立意味論統合 | 読取専用入力メモリ、SIB scale 1/2/4/8、呼出境界フレーム分離（`machine_tv_call_boundary_frame_replay.rs`, `machine_tv_byte_alias_oracle.rs`） | レジスタ・フラグに続き、読取専用メモリ参照とフレーム分離の独立参照チェックを本番二重照合の対象へ追加する。未モデル化フラグ・幅混在ロード・負オフセット等は引き続き明示拒否 | 既存の 58/61 到達可能母集団について、本番二重照合での誤受理 0、未カバー形式の網羅的な列挙、`checks_not_performed` への反映が完了している |
 | **Stage 4**: store lift / `PY02-D05` の go/no-go 再判定 | caller-memory 書き込み・bounded loop sum | Stage 1〜3 の本番実績と [2026-12-06-machine-tv-store-lift-decision-inputs.md](2026-12-06-machine-tv-store-lift-decision-inputs.md) の全前提（byte-coherent state、write-effect frame、outside-frame preservation、bounds/alignment/non-wrap、all-path coverage）が同一のピン留めスライスで揃った場合のみ、別レビューとして go/no-go を再判定する | 独立した判断記録（counterexample と missing evidence を分離）の承認なしに store lift を有効化しない |
 
+**Stage 1 実装済み（テスト限定）**: ピン留めした LLVM 17 の 3 セクションからデコードした
+107 レコード（整数 ALU 30、フラグ 25、幅変換 6、シフト 30、読取専用 SIB 13、末尾の RET 3）を、
+レコードを再構成せずに命令単位のシンボリック照合へ入力する。制御・フラグに必要な前後の命令も
+デコード結果を使用する。各レコードで独立参照式との差が UNSAT、誤参照式との差が SAT であることを
+Core Tests の x86-64 ワークスペース単体テスト（ファミリ別 5 件、RET 1 件、網羅性 1 件）で確認する。
+モデル化済みの観測値に限った証明であり、セクション全体を一つのプログラムとして証明するものではない。
+本番受け入れ判定・store lift・`PY02-D05`・ポリシーバージョンは変更しない。
+
 ## 4. `native-bundle verify` / Evidence 契約への反映（Stage 2 以降の案）
 
 `mumei native-bundle verify` は既に未検証境界を `checks_not_performed` として明示している。本番二重照合の統合後も、以下の通り「何を独立確認し、何を確認していないか」を分離する。

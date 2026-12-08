@@ -14,9 +14,16 @@ or concrete fixture, not a symbolic proof. **Unmodeled** means the lifter
 does not represent the observable. **Rejected** means the profile rejects
 the form or a consumer that needs an unmodeled flag.
 
-An additional [LLVM 17 real-byte replay](analysis/2026-12-06-machine-tv-real-byte-decode-replay.md)
-checks representative decoded records in all five families below. It
-does not rerun the symbolic proof for each decoded sequence.
+A [Stage 1 CI gate](analysis/2026-12-08-machine-tv-independent-semantics-production-plan.md)
+also proves per-instruction agreement with the independent reference for
+all 107 pinned [LLVM 17 replay](analysis/2026-12-06-machine-tv-real-byte-decode-replay.md)
+records, including all five families below and the three terminating returns.
+Each record has a deliberately wrong reference control. The x86-64 CI gate
+has six proof tests (one per family plus returns) and one coverage test.
+It checks the modeled register, flag, guard, and read-only load observables,
+not the entire replay section as one program. In particular, the gate does
+not prove AF/PF or multiply flags, unmodeled shift flags, or carry
+propagation through INC/DEC. It does not affect production verdicts.
 A [separate scale-1 replay](analysis/2026-12-06-machine-tv-scale-one-sib-normalization.md)
 proves the compiled fixture's load agrees with an independently written
 byte-address reference and with the explicit `,1` spelling. LLVM's

@@ -6,6 +6,8 @@ use z3::{Config, SatResult, Solver};
 
 #[path = "machine_tv_byte_alias_oracle.rs"]
 mod byte_alias_oracle;
+#[path = "machine_tv_decode_semantics.rs"]
+mod decode_semantics;
 
 const GPRS: [usize; 6] = [0, 1, 2, 6, 7, 8]; // rax, rcx, rdx, rsi, rdi, r8
 const CF: u64 = 1 << 0;
