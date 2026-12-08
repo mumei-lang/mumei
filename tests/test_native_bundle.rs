@@ -1761,6 +1761,54 @@ fn recheck_machine_tv_independent_semantics_checks_call_chain_boundaries() {
     let stderr = String::from_utf8_lossy(&required.stderr);
     assert!(stderr.contains("rejected main"), "{stderr}");
     assert!(!stderr.contains("rejected chain_"), "{stderr}");
+
+    // Calls on branch paths: each lifted visit is paired with its own
+    // after-state.
+    let branching_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(branching_root.path(), BRANCHING_CALLS);
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+    // Outgoing stack arguments: the caller's cleanup `popq` of a word the
+    // callee may overwrite is checked as an unknown value.
+    for (fixture, caller) in [
+        (STACK_ARGS, "calls_seven"),
+        (STACK_ARGS_PUSH, "calls_eight"),
+    ] {
+        let stack_root = tempfile::tempdir().unwrap();
+        let (source, bundle, id) = build_source(stack_root.path(), fixture);
+        let output = consume(
+            "recheck-machine-tv --json --independent-semantics advisory",
+            &source,
+            &bundle,
+            &id,
+        );
+        assert_success(&output);
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let evidence = &value["independent_semantics"];
+        assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+        assert_eq!(
+            evidence["functions"][caller]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    for function in ["cc", "cc_both", "cc_result"] {
+        let record = &evidence["functions"][function];
+        assert_eq!(record["status"], "checked_all", "{function}: {record:#}");
+        assert!(
+            record["checked_forms"]["call_boundary"]
+                .as_u64()
+                .is_some_and(|count| count >= 1),
+            "{function}: {record:#}"
+        );
+    }
 }
 
 #[test]

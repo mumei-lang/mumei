@@ -39,7 +39,7 @@ these forms (see the [production plan](analysis/2026-12-08-machine-tv-independen
 | --- | --- | --- |
 | `sib_address` | `leaq disp(%base,%index,scale)`, scale 1/2/4/8: `base + index*scale + disp` mod 2^64, flags unchanged | `leal` (`operand_width_outside_reference`), other scales (`unsupported_operand`) |
 | `read_only_sib` | scale-8 element reads also for an array parameter after scalar parameters | narrow or extending loads (`mixed_width_load_outside_reference`), negative or non-qword-aligned displacements (`negative_displacement_outside_reference`, `misaligned_displacement_outside_reference`) |
-| `frame` | `pushq`/`popq`, `addq`/`subq $imm, %rsp` (result and flags), `movq` to and from `N(%rsp)` slots including the leaf red zone | non-qword slot access, indexed `%rsp` operands, `%rbp`-relative memory, memory-source ALU on a slot, incoming stack arguments, sret buffers |
+| `frame` | `pushq`/`popq`, `addq`/`subq $imm, %rsp` (result and flags), `movq` to and from `N(%rsp)` slots including the leaf red zone; a `popq` releasing an outgoing stack argument must yield an unknown value, since the callee may overwrite it | non-qword slot access, indexed `%rsp` operands, `%rbp`-relative memory, memory-source ALU on a slot, incoming stack arguments, sret buffers |
 | `call_boundary` | direct `callq`: `%rbx`/`%rbp`/`%r12`–`%r15` and `%rsp` preserved, flags clobbered, `%rsi`/`%rdi`/`%r8`–`%r11`/`%xmm2`–`%xmm15` not retained, no invented caller slots, input memory unchanged | indirect calls (`indirect_call_outside_reference`), sret calls |
 | `return` | scalar return value, and on every lifted path callee-saved registers and `%rsp` back at their entry values with an empty stack | non-scalar returns; functions without a source model (`boundary_model_unavailable`) |
 
@@ -47,7 +47,10 @@ Frame, call and return forms only have meaning relative to the real
 stack, so the whole function is lifted once more in a fresh Z3 context
 and each lifted before/after state pair is compared with an expected
 after-state computed from the x86-64 and SysV definitions. Only lifter
-state is read, not lifter helpers. Call results and argument obligations
+state is read, not lifter helpers. The comparison covers registers,
+flags, the stack and frame slots, caller memory and the path condition;
+a lifted visit whose after-state is not observed is reported as
+`unpaired_lifted_state`, never skipped. Call results and argument obligations
 are bound to the source call site by Machine-TV itself and are not
 re-derived. Stores stay `store_lift_prohibited`; the default `disabled`
 mode does not run any of this.

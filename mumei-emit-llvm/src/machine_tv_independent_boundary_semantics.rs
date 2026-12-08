@@ -28,6 +28,7 @@ use z3::{
     ast::{Ast, Bool, BV},
     Config, Context, SatResult, Solver,
 };
+use z3_sys::DeclKind;
 
 /// SysV callee-saved general registers: `rbx`, `rbp`, `r12`–`r15`.
 const CALLEE_SAVED: [usize; 6] = [3, 5, 12, 13, 14, 15];
@@ -135,27 +136,30 @@ pub(super) fn check_boundaries(
             // The lifter observes each state before lifting it, so the
             // next observation is this path's after-state exactly when it
             // is at the following instruction with this visit counted.
-            let Some((next_index, after)) = steps.get(position + 1) else {
-                continue;
-            };
-            let paired = *next_index == index + 1
-                && after.instruction_visits.get(*index).copied()
-                    == before
-                        .instruction_visits
-                        .get(*index)
-                        .map(|visits| visits + 1)
-                && after.path_conditions.len() == before.path_conditions.len();
-            if !paired {
-                continue;
-            }
-            let mut after = after.clone();
-            if let Some(tamper) = tamper {
-                tamper(instruction, before, &mut after);
-            }
-            if matches!(op, Op::Call) {
-                call_boundary(&context, before, &after)
-            } else {
-                frame_step(&context, &seeds, *op, before, &after)
+            let paired = steps.get(position + 1).filter(|(next_index, after)| {
+                *next_index == index + 1
+                    && after.instruction_visits.get(*index).copied()
+                        == before
+                            .instruction_visits
+                            .get(*index)
+                            .map(|visits| visits + 1)
+                    && after.path_conditions.len() == before.path_conditions.len()
+            });
+            match paired {
+                // A visit whose after-state was not observed is reported,
+                // never skipped.
+                None => Verdict::Unchecked("unpaired_lifted_state"),
+                Some((_, after)) => {
+                    let mut after = after.clone();
+                    if let Some(tamper) = tamper {
+                        tamper(instruction, before, &mut after);
+                    }
+                    if matches!(op, Op::Call) {
+                        call_boundary(&context, before, &after)
+                    } else {
+                        frame_step(&context, &seeds, *op, before, &after)
+                    }
+                }
             }
         };
         collected.entry(*index).or_default().push(verdict);
@@ -334,7 +338,8 @@ fn same_flags<'ctx>(
     }
 }
 
-/// Observables every frame and call instruction leaves alone.
+/// Observables every frame and call instruction leaves alone: caller
+/// memory, the array store and the path condition.
 fn untouched_memory<'ctx>(
     context: &'ctx Context,
     before: &MachineState<'ctx>,
@@ -351,6 +356,28 @@ fn untouched_memory<'ctx>(
         _ => Bool::from_bool(context, false),
     };
     observables.push(("array_store".to_owned(), array_store));
+    for (position, (before, after)) in before
+        .path_conditions
+        .iter()
+        .zip(&after.path_conditions)
+        .enumerate()
+    {
+        observables.push((format!("path_condition {position}"), after._eq(before)));
+    }
+}
+
+/// A fresh uninterpreted qword: a bare constant that no entry seed,
+/// register or stack slot of the before-state already holds.
+fn unknown_word<'ctx>(value: &BV<'ctx>, seeds: &[BV<'ctx>], before: &MachineState<'ctx>) -> bool {
+    let declaration = value.decl();
+    declaration.arity() == 0
+        && declaration.kind() == DeclKind::UNINTERPRETED
+        && seeds
+            .iter()
+            .chain(&before.registers)
+            .chain(&before.xmm_registers)
+            .chain(before.stack.iter().map(|(_, slot)| slot))
+            .all(|known| known != value)
 }
 
 fn frame_step<'ctx>(
@@ -382,10 +409,20 @@ fn frame_step<'ctx>(
             -8
         }
         Op::Pop { destination } => {
-            let Some(popped) = expected_slots.get(&offset) else {
-                return Verdict::Unchecked("pop_without_recorded_slot");
+            registers[destination] = match expected_slots.get(&offset) {
+                Some(popped) => popped.clone(),
+                // SysV lets a callee overwrite its stack arguments, so a pop
+                // releasing an outgoing argument word yields an unknown value.
+                // A lifter that pins it to a known value is reported.
+                None if before.outgoing_cleanup_slots.contains(&offset) => {
+                    if unknown_word(&after.registers[destination], seeds, before) {
+                        after.registers[destination].clone()
+                    } else {
+                        BV::fresh_const(context, "released_argument_word", 64)
+                    }
+                }
+                None => return Verdict::Unchecked("pop_without_recorded_slot"),
             };
-            registers[destination] = popped.clone();
             8
         }
         Op::StackAdjust { amount, subtract } => {

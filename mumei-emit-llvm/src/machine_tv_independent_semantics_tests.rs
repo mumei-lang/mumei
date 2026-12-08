@@ -655,9 +655,10 @@ fn disabled_mode_returns_every_outcome_unchanged_without_running() {
 const CALL_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64, b: i64) -> i64 requires: true; ensures: true; body: { callee(a) + b };";
 const CALL_ONE_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64) -> i64 requires: true; ensures: true; body: { callee(a) + 1 };";
 const ARRAY_SOURCE: &str = "atom helper(k: i64, parts: [i64], i: i64) -> i64 requires: len(parts) >= 4 && 0 <= i && i < len(parts); ensures: true; body: { parts[i] };";
+const STACK_ARGUMENT_SOURCE: &str = "atom seven(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64 requires: true; ensures: true; body: { a + b + c + d + e + f + g };\natom helper(a: i64) -> i64 requires: true; ensures: true; body: { seven(a, 2, 3, 4, 5, 6, 7) };";
 const CALL_THEN_SLOT_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64, b: i64) -> i64 requires: true; ensures: true; body: { callee(a); b };";
 
-const STAGE3_IR: [(&str, &str); 6] = [
+const STAGE3_IR: [(&str, &str); 7] = [
     (
         "atom helper(a: i64) -> i64 requires: true; ensures: true; body: { a };",
         r#"
@@ -729,6 +730,17 @@ entry:
   %t = add i64 %a, %s
   %u = add i64 %t, 24
   ret i64 %u
+}
+"#,
+    ),
+    (
+        STACK_ARGUMENT_SOURCE,
+        r#"
+declare i64 @seven(i64, i64, i64, i64, i64, i64, i64)
+define i64 @helper(i64 %a) {
+entry:
+  %r = call i64 @seven(i64 %a, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7)
+  ret i64 %r
 }
 "#,
     ),
@@ -831,6 +843,13 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             }
         }
     });
+    // The word a callee may have overwritten must stay unknown after the
+    // caller pops it.
+    let pop_released_argument = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "popq" && !before.outgoing_cleanup_slots.is_empty() {
+            after.registers[1] = BV::from_u64(after.registers[1].get_ctx(), 7, 64);
+        }
+    });
     let pop_register = &boundary_tamper(|instruction, _, after| {
         if instruction.mnemonic == "popq" {
             after.registers[3] = flip(&after.registers[3]);
@@ -900,7 +919,7 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             }
         }
     });
-    let cases: [Case<'_>; 13] = [
+    let cases: [Case<'_>; 14] = [
         (
             1,
             "pushq",
@@ -977,6 +996,13 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             IndependentSemanticsFamily::Frame,
             "flags",
             adjust_flags,
+        ),
+        (
+            6,
+            "popq",
+            IndependentSemanticsFamily::Frame,
+            "register %rcx",
+            pop_released_argument,
         ),
         (
             3,
