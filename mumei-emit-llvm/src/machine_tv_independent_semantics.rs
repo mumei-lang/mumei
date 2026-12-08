@@ -1,0 +1,2082 @@
+//! Opt-in independent-semantics double-check for Machine-TV.
+//!
+//! Each covered instruction of a real function is lifted in a minimal window
+//! (an optional flag-producing `cmp`/`test`, the instruction, and synthetic
+//! `retq` terminators) from symbolic entry registers. The state the lifter
+//! produced is then compared, with Z3, against the reference semantics in
+//! this module. The reference is written from the x86-64 definitions and
+//! never calls lifter helpers; it reads lifter state only to compare it.
+//! Instructions outside the covered families are reported as unchecked so a
+//! required (fail-closed) caller can reject them instead of passing silently.
+
+use super::{
+    disassemble, lift_inner, model_result_is_double, sret_result_leaf_count, FlagState,
+    FunctionOutcome, Instruction, LiftObserver, MachineState, ARGUMENT_REGISTERS,
+    ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
+};
+use mumei_core::semantic_contract::{encode_pure_i64_module, PureI64Body, RefinedAdmission};
+use std::collections::{BTreeMap, BTreeSet};
+use z3::{
+    ast::{Array, Ast, Bool, BV},
+    Config, Context, SatResult, Solver,
+};
+
+/// Downgrade reason recorded when the lifter disagrees with the reference.
+pub const INDEPENDENT_SEMANTICS_MISMATCH: &str = "independent_semantics_mismatch";
+/// Downgrade reason recorded in required mode when an instruction could not
+/// be double-checked.
+pub const INDEPENDENT_SEMANTICS_UNCHECKED: &str = "independent_semantics_unchecked";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IndependentSemanticsMode {
+    /// No double-check runs; Machine-TV verdicts are exactly the default ones.
+    #[default]
+    Disabled,
+    /// The double-check runs and rejects mismatches; unchecked instructions
+    /// are reported but do not change the verdict.
+    Advisory,
+    /// Mismatches and unchecked instructions both reject (fail closed).
+    Required,
+}
+
+impl IndependentSemanticsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Advisory => "opt_in_advisory",
+            Self::Required => "required_fail_closed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IndependentSemanticsFamily {
+    IntegerAlu,
+    Flags,
+    WidthConversion,
+    Shift,
+    ReadOnlySib,
+    Return,
+}
+
+impl IndependentSemanticsFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::IntegerAlu => "integer_alu",
+            Self::Flags => "flags",
+            Self::WidthConversion => "width_conversion",
+            Self::Shift => "shift",
+            Self::ReadOnlySib => "read_only_sib",
+            Self::Return => "return",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentSemanticsCheckedInstruction {
+    pub offset: u64,
+    pub mnemonic: String,
+    pub operands: String,
+    pub family: IndependentSemanticsFamily,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentSemanticsUncheckedInstruction {
+    pub offset: u64,
+    pub mnemonic: String,
+    pub operands: String,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndependentSemanticsMismatch {
+    pub offset: u64,
+    pub mnemonic: String,
+    pub operands: String,
+    pub family: IndependentSemanticsFamily,
+    /// Observables whose lifted value differs from the reference in the
+    /// counterexample Z3 found (for example `register %rax` or `flags`).
+    pub observables: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndependentSemanticsReport {
+    pub checked: Vec<IndependentSemanticsCheckedInstruction>,
+    pub unchecked: Vec<IndependentSemanticsUncheckedInstruction>,
+    pub mismatches: Vec<IndependentSemanticsMismatch>,
+}
+
+impl IndependentSemanticsReport {
+    pub fn status(&self) -> &'static str {
+        if !self.mismatches.is_empty() {
+            "mismatch_rejected"
+        } else if self.checked.is_empty() {
+            "not_performed"
+        } else if self.unchecked.is_empty() {
+            "checked_all"
+        } else {
+            "checked_partial"
+        }
+    }
+
+    /// The fail-closed reason this report imposes under `mode`, if any.
+    pub fn rejection(&self, mode: IndependentSemanticsMode) -> Option<&'static str> {
+        match mode {
+            IndependentSemanticsMode::Disabled => None,
+            _ if !self.mismatches.is_empty() => Some(INDEPENDENT_SEMANTICS_MISMATCH),
+            IndependentSemanticsMode::Required
+                if !self.unchecked.is_empty() || self.checked.is_empty() =>
+            {
+                Some(INDEPENDENT_SEMANTICS_UNCHECKED)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Run the double-check for one function when `mode` is enabled and fold its
+/// result into the Machine-TV `outcome`. Only an `Equivalent` outcome can be
+/// downgraded (to `OutsideProfile`); every other outcome is returned as is,
+/// and `Disabled` returns the outcome untouched without running anything.
+/// `model` is `None` for functions without a source model (entry wrappers).
+pub fn apply_independent_semantics(
+    mode: IndependentSemanticsMode,
+    outcome: FunctionOutcome,
+    bytes: &[u8],
+    address: u64,
+    model: Option<&PureI64Body<'_>>,
+) -> (FunctionOutcome, Option<IndependentSemanticsReport>) {
+    if mode == IndependentSemanticsMode::Disabled {
+        return (outcome, None);
+    }
+    let report = double_check_independent_semantics(bytes, address, model);
+    let outcome = match (outcome, report.rejection(mode)) {
+        (FunctionOutcome::Equivalent, Some(reason)) => FunctionOutcome::OutsideProfile(reason),
+        (outcome, _) => outcome,
+    };
+    (outcome, Some(report))
+}
+
+/// Double-check every instruction of the function at `bytes` against the
+/// independent reference semantics. `model` only selects the ABI layout
+/// (array-parameter registers and the scalar return convention).
+pub fn double_check_independent_semantics(
+    bytes: &[u8],
+    address: u64,
+    model: Option<&PureI64Body<'_>>,
+) -> IndependentSemanticsReport {
+    let layout = model.map_or(
+        Layout {
+            array: ArrayLayout::None,
+            scalar_return: false,
+        },
+        Layout::of,
+    );
+    match disassemble(bytes, address) {
+        Ok(instructions) => double_check_decoded(&instructions, bytes.len() as u64, layout, None),
+        Err(_) => IndependentSemanticsReport {
+            unchecked: vec![IndependentSemanticsUncheckedInstruction {
+                offset: 0,
+                mnemonic: String::new(),
+                operands: String::new(),
+                reason: "decode_failed",
+            }],
+            ..IndependentSemanticsReport::default()
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayLayout {
+    None,
+    /// One array parameter first in the signature: length in `rdi`, data
+    /// pointer in `rsi`, matching the reference window model.
+    LengthRdiPointerRsi,
+    /// Any other array layout; loads through this register are unchecked.
+    Other(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layout {
+    array: ArrayLayout,
+    scalar_return: bool,
+}
+
+impl Layout {
+    fn of(model: &PureI64Body<'_>) -> Self {
+        let sret = sret_result_leaf_count(model).is_some();
+        let arrays = model
+            .array_params
+            .iter()
+            .enumerate()
+            .filter(|(_, array)| array.is_some())
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
+        let array = match arrays.as_slice() {
+            [] => ArrayLayout::None,
+            [position] => {
+                let preceding = model
+                    .param_leaf_doubles
+                    .iter()
+                    .take(*position)
+                    .flatten()
+                    .filter(|is_double| !**is_double)
+                    .count()
+                    + usize::from(sret);
+                match ARGUMENT_REGISTERS.get(preceding + 1) {
+                    Some(6) if preceding == 0 => ArrayLayout::LengthRdiPointerRsi,
+                    Some(register) => ArrayLayout::Other(*register),
+                    None => ArrayLayout::Other(usize::MAX),
+                }
+            }
+            _ => ArrayLayout::Other(usize::MAX),
+        };
+        Self {
+            array,
+            scalar_return: !sret
+                && model.result_shape.is_none()
+                && model.value.get_size() == 64
+                && !model_result_is_double(model),
+        }
+    }
+}
+
+type Tamper<'a> = &'a dyn for<'ctx> Fn(&Instruction, &mut MachineState<'ctx>);
+
+fn double_check_decoded(
+    instructions: &[Instruction],
+    function_size: u64,
+    layout: Layout,
+    tamper: Option<Tamper<'_>>,
+) -> IndependentSemanticsReport {
+    let targets = jump_targets(instructions, function_size);
+    let mut report = IndependentSemanticsReport::default();
+    for (index, instruction) in instructions.iter().enumerate() {
+        let unchecked = |reason| IndependentSemanticsUncheckedInstruction {
+            offset: instruction.offset,
+            mnemonic: instruction.mnemonic.clone(),
+            operands: instruction.operands.clone(),
+            reason,
+        };
+        let next = instructions
+            .get(index + 1)
+            .map_or(function_size, |next| next.offset);
+        let form = match classify(instruction, layout) {
+            Ok(form) => form,
+            Err(reason) => {
+                report.unchecked.push(unchecked(reason));
+                continue;
+            }
+        };
+        let producer = flag_producer(instructions, index, targets.as_ref())
+            .and_then(|producer| match classify(&instructions[producer], layout) {
+                Ok(Form {
+                    op:
+                        Op::Binary {
+                            op: BinaryOp::Cmp | BinaryOp::Test,
+                            ..
+                        },
+                    ..
+                }) => Some(producer),
+                _ => None,
+            })
+            .map(|producer| instructions[producer].clone());
+        if form.op.consumes_flags() && producer.is_none() {
+            report
+                .unchecked
+                .push(unchecked("flag_producer_outside_reference"));
+            continue;
+        }
+        let producer = producer.filter(|_| form.op.consumes_flags() || form.op.preserves_flags());
+        match check_instruction(
+            instruction,
+            &form,
+            producer.as_ref(),
+            next,
+            function_size,
+            layout,
+            tamper,
+        ) {
+            Verdict::Agree => report.checked.push(IndependentSemanticsCheckedInstruction {
+                offset: instruction.offset,
+                mnemonic: instruction.mnemonic.clone(),
+                operands: instruction.operands.clone(),
+                family: form.family,
+            }),
+            Verdict::Disagree(observables) => {
+                report.mismatches.push(IndependentSemanticsMismatch {
+                    offset: instruction.offset,
+                    mnemonic: instruction.mnemonic.clone(),
+                    operands: instruction.operands.clone(),
+                    family: form.family,
+                    observables,
+                })
+            }
+            Verdict::Unchecked(reason) => report.unchecked.push(unchecked(reason)),
+        }
+    }
+    report
+}
+
+// ---------------------------------------------------------------------------
+// Control-flow context: which earlier instruction defines the live flags.
+// ---------------------------------------------------------------------------
+
+/// Offsets that some jump in the function can reach; `None` when a jump
+/// target cannot be decoded, which makes every flag context unknown.
+fn jump_targets(instructions: &[Instruction], function_size: u64) -> Option<BTreeSet<u64>> {
+    let mut targets = BTreeSet::new();
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !instruction.mnemonic.starts_with('j') {
+            continue;
+        }
+        let displacement = parse_signed(instruction.operands.split_whitespace().next()?)?;
+        let next = instructions
+            .get(index + 1)
+            .map_or(function_size, |next| next.offset);
+        targets.insert((i128::from(next) + i128::from(displacement)) as u64);
+    }
+    Some(targets)
+}
+
+enum FlagEffect {
+    Writes,
+    Preserves,
+    Barrier,
+}
+
+fn flag_effect(instruction: &Instruction) -> FlagEffect {
+    let mnemonic = instruction.mnemonic.as_str();
+    if mnemonic.starts_with("jmp") {
+        return FlagEffect::Barrier;
+    }
+    if mnemonic.starts_with('j')
+        || mnemonic.starts_with("set")
+        || mnemonic.starts_with("cmov")
+        || mnemonic.starts_with("mov")
+        || mnemonic.starts_with("lea")
+        || mnemonic.starts_with("nop")
+        || mnemonic.starts_with("not")
+        || matches!(mnemonic, "cltd" | "cqto" | "cltq")
+    {
+        return FlagEffect::Preserves;
+    }
+    let base = mnemonic
+        .strip_suffix(['b', 'w', 'l', 'q'])
+        .unwrap_or(mnemonic);
+    if matches!(
+        base,
+        "add"
+            | "sub"
+            | "adc"
+            | "sbb"
+            | "and"
+            | "or"
+            | "xor"
+            | "cmp"
+            | "test"
+            | "inc"
+            | "dec"
+            | "neg"
+            | "imul"
+            | "mul"
+            | "div"
+            | "idiv"
+            | "shl"
+            | "shr"
+            | "sar"
+            | "sal"
+            | "shld"
+            | "shrd"
+            | "rol"
+            | "ror"
+            | "bt"
+            | "bsf"
+            | "bsr"
+            | "popcnt"
+            | "lzcnt"
+            | "tzcnt"
+    ) {
+        FlagEffect::Writes
+    } else {
+        FlagEffect::Barrier
+    }
+}
+
+/// The nearest earlier instruction that writes the flags live at `index`,
+/// provided every instruction in between preserves them and no jump can
+/// enter the range after the producer.
+fn flag_producer(
+    instructions: &[Instruction],
+    index: usize,
+    targets: Option<&BTreeSet<u64>>,
+) -> Option<usize> {
+    let targets = targets?;
+    let mut cursor = index;
+    loop {
+        if targets.contains(&instructions[cursor].offset) || cursor == 0 {
+            return None;
+        }
+        cursor -= 1;
+        match flag_effect(&instructions[cursor]) {
+            FlagEffect::Writes => return Some(cursor),
+            FlagEffect::Preserves => (),
+            FlagEffect::Barrier => return None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Operand and form decoding (independent of the lifter's parser).
+// ---------------------------------------------------------------------------
+
+const GPR64: [&str; 16] = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15",
+];
+const GPR32: [&str; 16] = [
+    "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d",
+    "r13d", "r14d", "r15d",
+];
+const GPR8: [&str; 16] = [
+    "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b",
+    "r13b", "r14b", "r15b",
+];
+const RSP: usize = 4;
+const RBP: usize = 5;
+const RSI: usize = 6;
+const RDI: usize = 7;
+
+fn gpr(name: &str) -> Option<(usize, u32)> {
+    let name = name.strip_prefix('%')?;
+    [(GPR64, 64), (GPR32, 32), (GPR8, 8)]
+        .into_iter()
+        .find_map(|(names, width)| {
+            names
+                .iter()
+                .position(|candidate| *candidate == name)
+                .map(|index| (index, width))
+        })
+}
+
+fn parse_signed(text: &str) -> Option<i64> {
+    let (negative, magnitude) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let value = match magnitude
+        .strip_prefix("0x")
+        .or_else(|| magnitude.strip_prefix("0X"))
+    {
+        Some(hex) => u64::from_str_radix(hex, 16).ok()?,
+        None => magnitude.parse::<u64>().ok()?,
+    } as i64;
+    Some(if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Memory {
+    displacement: i64,
+    base: usize,
+    index: Option<usize>,
+    scale: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Operand {
+    Register { index: usize, width: u32 },
+    Immediate(u64),
+    Memory(Memory),
+}
+
+fn parse_operand(text: &str) -> Result<Operand, &'static str> {
+    if let Some(immediate) = text.strip_prefix('$') {
+        return parse_signed(immediate)
+            .map(|value| Operand::Immediate(value as u64))
+            .ok_or("unsupported_operand");
+    }
+    if text.starts_with('%') {
+        let (index, width) = gpr(text).ok_or("unsupported_register")?;
+        if index == RSP {
+            return Err("stack_pointer_outside_reference");
+        }
+        return Ok(Operand::Register { index, width });
+    }
+    let (displacement, rest) = text.split_once('(').ok_or("unsupported_operand")?;
+    let inner = rest.strip_suffix(')').ok_or("unsupported_operand")?;
+    let displacement = if displacement.is_empty() {
+        0
+    } else {
+        parse_signed(displacement).ok_or("unsupported_operand")?
+    };
+    let parts = inner.split(',').map(str::trim).collect::<Vec<_>>();
+    let register = |name: &str| match gpr(name) {
+        Some((RSP | RBP, 64)) => Err("frame_memory_outside_reference"),
+        Some((index, 64)) => Ok(index),
+        _ => Err("unsupported_operand"),
+    };
+    let base = register(parts[0])?;
+    let (index, scale) = match parts.as_slice() {
+        [_] => (None, 1),
+        [_, index] => (Some(register(index)?), 1),
+        [_, index, scale] => (
+            Some(register(index)?),
+            scale.parse::<u64>().map_err(|_| "unsupported_operand")?,
+        ),
+        _ => return Err("unsupported_operand"),
+    };
+    if !matches!(scale, 1 | 2 | 4 | 8) {
+        return Err("unsupported_operand");
+    }
+    Ok(Operand::Memory(Memory {
+        displacement,
+        base,
+        index,
+        scale,
+    }))
+}
+
+fn split(operands: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (position, character) in operands.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(operands[start..position].trim());
+                start = position + 1;
+            }
+            _ => (),
+        }
+    }
+    let last = operands[start..].trim();
+    if !last.is_empty() {
+        parts.push(last);
+    }
+    parts
+}
+
+fn width_suffix(mnemonic: &str) -> Option<(&str, u32)> {
+    let (base, suffix) = mnemonic.split_at(mnemonic.len().checked_sub(1)?);
+    let width = match suffix {
+        "b" => 8,
+        "l" => 32,
+        "q" => 64,
+        _ => return None,
+    };
+    Some((base, width))
+}
+
+fn canonical_condition(suffix: &str) -> Option<&'static str> {
+    Some(match suffix {
+        "e" | "z" => "e",
+        "ne" | "nz" => "ne",
+        "l" | "nge" => "l",
+        "ge" | "nl" => "ge",
+        "le" | "ng" => "le",
+        "g" | "nle" => "g",
+        "b" | "c" | "nae" => "b",
+        "ae" | "nb" | "nc" => "ae",
+        "be" | "na" => "be",
+        "a" | "nbe" => "a",
+        "s" => "s",
+        "ns" => "ns",
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BinaryOp {
+    Add,
+    Sub,
+    Adc,
+    Sbb,
+    And,
+    Or,
+    Xor,
+    Cmp,
+    Test,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnaryOp {
+    Inc,
+    Dec,
+    Neg,
+    Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShiftOp {
+    Shl,
+    Shr,
+    Sar,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Count {
+    Immediate(u64),
+    Cl,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Op {
+    Binary {
+        op: BinaryOp,
+        width: u32,
+        source: Operand,
+        destination: usize,
+    },
+    Unary {
+        op: UnaryOp,
+        width: u32,
+        destination: usize,
+    },
+    Multiply {
+        width: u32,
+        left: usize,
+        right: Operand,
+        destination: usize,
+    },
+    WideMultiply {
+        signed: bool,
+        source: usize,
+    },
+    Move {
+        width: u32,
+        source: Operand,
+        destination: usize,
+    },
+    Extend {
+        signed: bool,
+        from: u32,
+        to: u32,
+        source: usize,
+        destination: usize,
+    },
+    AccumulatorSign {
+        width: u32,
+    },
+    Shift {
+        op: ShiftOp,
+        width: u32,
+        count: Count,
+        destination: usize,
+    },
+    DoubleShift {
+        left: bool,
+        count: Count,
+        source: usize,
+        destination: usize,
+    },
+    Load {
+        memory: Memory,
+        destination: usize,
+    },
+    SetCc {
+        condition: &'static str,
+        destination: usize,
+    },
+    Cmov {
+        condition: &'static str,
+        width: u32,
+        source: usize,
+        destination: usize,
+    },
+    Jcc {
+        condition: &'static str,
+        displacement: i64,
+    },
+    Ret,
+}
+
+impl Op {
+    fn consumes_flags(&self) -> bool {
+        matches!(
+            self,
+            Op::SetCc { .. }
+                | Op::Cmov { .. }
+                | Op::Jcc { .. }
+                | Op::Binary {
+                    op: BinaryOp::Adc | BinaryOp::Sbb,
+                    ..
+                }
+        )
+    }
+
+    fn preserves_flags(&self) -> bool {
+        matches!(
+            self,
+            Op::Move { .. }
+                | Op::Extend { .. }
+                | Op::AccumulatorSign { .. }
+                | Op::Load { .. }
+                | Op::Unary {
+                    op: UnaryOp::Not,
+                    ..
+                }
+                | Op::Shift {
+                    count: Count::Immediate(_),
+                    ..
+                }
+                | Op::DoubleShift {
+                    count: Count::Immediate(_),
+                    ..
+                }
+        )
+    }
+}
+
+struct Form {
+    family: IndependentSemanticsFamily,
+    op: Op,
+}
+
+fn register_of(operand: Operand, widths: &[u32]) -> Result<(usize, u32), &'static str> {
+    match operand {
+        Operand::Register { index, width } if widths.contains(&width) => Ok((index, width)),
+        Operand::Register { .. } => Err("operand_width_outside_reference"),
+        Operand::Memory(_) => Err("memory_operand_outside_reference"),
+        Operand::Immediate(_) => Err("unsupported_operand"),
+    }
+}
+
+fn covered_mnemonic(mnemonic: &str) -> bool {
+    if matches!(
+        mnemonic,
+        "retq" | "cltd" | "cqto" | "movabsq" | "movzbl" | "movzbq" | "movsbl" | "movsbq"
+    ) || mnemonic.starts_with("set")
+        || mnemonic.starts_with("cmov")
+        || (mnemonic.starts_with('j') && !mnemonic.starts_with("jmp"))
+    {
+        return true;
+    }
+    width_suffix(mnemonic).is_some_and(|(base, _)| {
+        matches!(
+            base,
+            "add"
+                | "sub"
+                | "adc"
+                | "sbb"
+                | "and"
+                | "or"
+                | "xor"
+                | "cmp"
+                | "test"
+                | "inc"
+                | "dec"
+                | "neg"
+                | "not"
+                | "imul"
+                | "mul"
+                | "shl"
+                | "sal"
+                | "shr"
+                | "sar"
+                | "shld"
+                | "shrd"
+                | "mov"
+        )
+    })
+}
+
+fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static str> {
+    use IndependentSemanticsFamily as Family;
+    let mnemonic = instruction.mnemonic.as_str();
+    if !covered_mnemonic(mnemonic) {
+        return Err("outside_covered_families");
+    }
+    let texts = split(&instruction.operands);
+    let form = |family, op| Ok(Form { family, op });
+    match mnemonic {
+        "retq" if texts.is_empty() => {
+            return if layout.scalar_return {
+                form(Family::Return, Op::Ret)
+            } else {
+                Err("return_shape_outside_reference")
+            };
+        }
+        "cltd" | "cqto" if texts.is_empty() => {
+            let width = if mnemonic == "cltd" { 32 } else { 64 };
+            return form(Family::WidthConversion, Op::AccumulatorSign { width });
+        }
+        _ => (),
+    }
+    if mnemonic.starts_with("jmp") {
+        return Err("outside_covered_families");
+    }
+    if let Some(suffix) = mnemonic.strip_prefix('j') {
+        let condition = canonical_condition(suffix).ok_or("condition_outside_reference")?;
+        let [target] = texts.as_slice() else {
+            return Err("unsupported_operand");
+        };
+        let displacement = parse_signed(target).ok_or("unsupported_operand")?;
+        return form(
+            Family::Flags,
+            Op::Jcc {
+                condition,
+                displacement,
+            },
+        );
+    }
+    let operands = texts
+        .iter()
+        .map(|text| parse_operand(text))
+        .collect::<Result<Vec<_>, _>>();
+    if let Some(suffix) = mnemonic.strip_prefix("set") {
+        let condition = canonical_condition(suffix).ok_or("condition_outside_reference")?;
+        let [destination] = operands?[..] else {
+            return Err("unsupported_operand");
+        };
+        let (destination, _) = register_of(destination, &[8])?;
+        return form(
+            Family::Flags,
+            Op::SetCc {
+                condition,
+                destination,
+            },
+        );
+    }
+    if let Some(rest) = mnemonic.strip_prefix("cmov") {
+        let (suffix, width) = width_suffix(rest).ok_or("operand_width_outside_reference")?;
+        let condition = canonical_condition(suffix).ok_or("condition_outside_reference")?;
+        let [source, destination] = operands?[..] else {
+            return Err("unsupported_operand");
+        };
+        if width == 8 {
+            return Err("operand_width_outside_reference");
+        }
+        let (source, _) = register_of(source, &[width])?;
+        let (destination, _) = register_of(destination, &[width])?;
+        return form(
+            Family::Flags,
+            Op::Cmov {
+                condition,
+                width,
+                source,
+                destination,
+            },
+        );
+    }
+    let extend = match mnemonic {
+        "movzbl" => Some((false, 8, 32)),
+        "movzbq" => Some((false, 8, 64)),
+        "movsbl" => Some((true, 8, 32)),
+        "movsbq" => Some((true, 8, 64)),
+        _ => None,
+    };
+    if let Some((signed, from, to)) = extend {
+        let [source, destination] = operands?[..] else {
+            return Err("unsupported_operand");
+        };
+        let (source, _) = register_of(source, &[from])?;
+        let (destination, _) = register_of(destination, &[to])?;
+        return form(
+            Family::WidthConversion,
+            Op::Extend {
+                signed,
+                from,
+                to,
+                source,
+                destination,
+            },
+        );
+    }
+    let mnemonic = if mnemonic == "movabsq" {
+        "movq"
+    } else {
+        mnemonic
+    };
+    let Some((base, width)) = width_suffix(mnemonic) else {
+        return Err("outside_covered_families");
+    };
+    let operands = operands?;
+    let binary = match base {
+        "add" => Some(BinaryOp::Add),
+        "sub" => Some(BinaryOp::Sub),
+        "adc" => Some(BinaryOp::Adc),
+        "sbb" => Some(BinaryOp::Sbb),
+        "and" => Some(BinaryOp::And),
+        "or" => Some(BinaryOp::Or),
+        "xor" => Some(BinaryOp::Xor),
+        "cmp" => Some(BinaryOp::Cmp),
+        "test" => Some(BinaryOp::Test),
+        _ => None,
+    };
+    if let Some(op) = binary {
+        let [source, destination] = operands[..] else {
+            return Err("unsupported_operand");
+        };
+        if let Operand::Register { width: actual, .. } = source {
+            if actual != width {
+                return Err("operand_width_outside_reference");
+            }
+        } else if let Operand::Memory(_) = source {
+            return Err("memory_operand_outside_reference");
+        }
+        let (destination, _) = register_of(destination, &[width])?;
+        let family = if matches!(op, BinaryOp::Cmp | BinaryOp::Test) {
+            Family::Flags
+        } else {
+            Family::IntegerAlu
+        };
+        return form(
+            family,
+            Op::Binary {
+                op,
+                width,
+                source,
+                destination,
+            },
+        );
+    }
+    let unary = match base {
+        "inc" => Some(UnaryOp::Inc),
+        "dec" => Some(UnaryOp::Dec),
+        "neg" => Some(UnaryOp::Neg),
+        "not" => Some(UnaryOp::Not),
+        _ => None,
+    };
+    if let Some(op) = unary {
+        let [destination] = operands[..] else {
+            return Err("unsupported_operand");
+        };
+        let (destination, _) = register_of(destination, &[width])?;
+        return form(
+            Family::IntegerAlu,
+            Op::Unary {
+                op,
+                width,
+                destination,
+            },
+        );
+    }
+    if base == "imul" || base == "mul" {
+        if width == 8 {
+            return Err("operand_width_outside_reference");
+        }
+        return match (base, &operands[..]) {
+            ("imul", [source, destination]) => {
+                let (right, _) = register_of(*source, &[width])?;
+                let (destination, _) = register_of(*destination, &[width])?;
+                form(
+                    Family::IntegerAlu,
+                    Op::Multiply {
+                        width,
+                        left: destination,
+                        right: Operand::Register {
+                            index: right,
+                            width,
+                        },
+                        destination,
+                    },
+                )
+            }
+            ("imul", [Operand::Immediate(immediate), source, destination]) => {
+                let (left, _) = register_of(*source, &[width])?;
+                let (destination, _) = register_of(*destination, &[width])?;
+                form(
+                    Family::IntegerAlu,
+                    Op::Multiply {
+                        width,
+                        left,
+                        right: Operand::Immediate(*immediate),
+                        destination,
+                    },
+                )
+            }
+            (_, [source]) if width == 64 => {
+                let (source, _) = register_of(*source, &[64])?;
+                form(
+                    Family::IntegerAlu,
+                    Op::WideMultiply {
+                        signed: base == "imul",
+                        source,
+                    },
+                )
+            }
+            _ => Err("unsupported_operand"),
+        };
+    }
+    let shift = match base {
+        "shl" | "sal" => Some(ShiftOp::Shl),
+        "shr" => Some(ShiftOp::Shr),
+        "sar" => Some(ShiftOp::Sar),
+        _ => None,
+    };
+    let count_of = |operand: Operand| match operand {
+        Operand::Immediate(value) => Ok(Count::Immediate(value)),
+        Operand::Register { index: 1, width: 8 } => Ok(Count::Cl),
+        _ => Err("unsupported_operand"),
+    };
+    if let Some(op) = shift {
+        if width == 8 {
+            return Err("operand_width_outside_reference");
+        }
+        let (count, destination) = match operands[..] {
+            [destination] => (Count::Immediate(1), destination),
+            [count, destination] => (count_of(count)?, destination),
+            _ => return Err("unsupported_operand"),
+        };
+        let (destination, _) = register_of(destination, &[width])?;
+        return form(
+            Family::Shift,
+            Op::Shift {
+                op,
+                width,
+                count,
+                destination,
+            },
+        );
+    }
+    if base == "shld" || base == "shrd" {
+        if width != 64 {
+            return Err("operand_width_outside_reference");
+        }
+        let [count, source, destination] = operands[..] else {
+            return Err("unsupported_operand");
+        };
+        let count = count_of(count)?;
+        let (source, _) = register_of(source, &[64])?;
+        let (destination, _) = register_of(destination, &[64])?;
+        return form(
+            Family::Shift,
+            Op::DoubleShift {
+                left: base == "shld",
+                count,
+                source,
+                destination,
+            },
+        );
+    }
+    if base == "mov" {
+        let [source, destination] = operands[..] else {
+            return Err("unsupported_operand");
+        };
+        return match (source, destination) {
+            (_, Operand::Memory(_)) => Err("store_lift_prohibited"),
+            (Operand::Memory(memory), destination) => {
+                if width != 64 {
+                    return Err("operand_width_outside_reference");
+                }
+                if layout.array == ArrayLayout::Other(memory.base)
+                    || memory
+                        .index
+                        .is_some_and(|index| layout.array == ArrayLayout::Other(index))
+                {
+                    return Err("array_parameter_layout_outside_reference");
+                }
+                let (destination, _) = register_of(destination, &[64])?;
+                form(
+                    Family::ReadOnlySib,
+                    Op::Load {
+                        memory,
+                        destination,
+                    },
+                )
+            }
+            (source, destination) => {
+                if let Operand::Register { width: actual, .. } = source {
+                    if actual != width {
+                        return Err("operand_width_outside_reference");
+                    }
+                }
+                let (destination, _) = register_of(destination, &[width])?;
+                form(
+                    Family::WidthConversion,
+                    Op::Move {
+                        width,
+                        source,
+                        destination,
+                    },
+                )
+            }
+        };
+    }
+    Err("outside_covered_families")
+}
+
+// ---------------------------------------------------------------------------
+// Window lifting.
+// ---------------------------------------------------------------------------
+
+struct WindowObserver<'ctx> {
+    seeds: Vec<BV<'ctx>>,
+    initial_input_memory: Option<Array<'ctx>>,
+    first_watched: usize,
+    visits: BTreeMap<usize, Vec<MachineState<'ctx>>>,
+}
+
+impl<'ctx> LiftObserver<'ctx> for WindowObserver<'ctx> {
+    fn seed_registers(
+        &self,
+        registers: &mut [BV<'ctx>],
+        _xmm: &mut [BV<'ctx>],
+        _context: &'ctx Context,
+    ) {
+        for (register, seed) in registers.iter_mut().zip(&self.seeds) {
+            *register = seed.clone();
+        }
+    }
+
+    fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+        if index == 0 {
+            self.initial_input_memory
+                .get_or_insert_with(|| state.input_memory.clone());
+        }
+        if index >= self.first_watched {
+            self.visits.entry(index).or_default().push(state.clone());
+        }
+    }
+}
+
+enum Verdict {
+    Agree,
+    Disagree(Vec<String>),
+    Unchecked(&'static str),
+}
+
+fn window_model<'ctx>(layout: Layout, context: &'ctx Context) -> Option<PureI64Body<'ctx>> {
+    let source = if layout.array == ArrayLayout::LengthRdiPointerRsi {
+        "atom independent_semantics_window(parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: { 0 };"
+    } else {
+        "atom independent_semantics_window(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 requires: true; ensures: true; body: { 0 };"
+    };
+    encode_pure_i64_module(source, context, true, RefinedAdmission::CompositeV26)
+        .ok()?
+        .pop()
+}
+
+fn retq(offset: u64) -> Instruction {
+    Instruction {
+        offset,
+        mnemonic: "retq".to_owned(),
+        operands: String::new(),
+    }
+}
+
+fn check_instruction(
+    instruction: &Instruction,
+    form: &Form,
+    producer: Option<&Instruction>,
+    next: u64,
+    function_size: u64,
+    layout: Layout,
+    tamper: Option<Tamper<'_>>,
+) -> Verdict {
+    let mut config = Config::new();
+    config.set_timeout_msec(u64::from(ESCALATED_TIMEOUT_MS));
+    config.set_param_value("rlimit", &ESCALATED_RESOURCE_LIMIT.to_string());
+    let context = Context::new(&config);
+    let Some(model) = window_model(layout, &context) else {
+        return Verdict::Unchecked("reference_model_unavailable");
+    };
+    let mut window = producer.into_iter().cloned().collect::<Vec<_>>();
+    let position = window.len();
+    let branch_target = match form.op {
+        Op::Ret => None,
+        Op::Jcc { displacement, .. } => {
+            let target = i128::from(next) + i128::from(displacement);
+            let in_range = (0..i128::from(function_size)).contains(&target);
+            let target = target as u64;
+            if !in_range
+                || target == instruction.offset
+                || producer.is_some_and(|producer| producer.offset == target)
+            {
+                return Verdict::Unchecked("branch_target_layout_outside_reference");
+            }
+            Some(target)
+        }
+        _ => None,
+    };
+    window.push(instruction.clone());
+    if !matches!(form.op, Op::Ret) {
+        window.push(retq(next));
+        if let Some(target) = branch_target.filter(|target| *target != next) {
+            window.push(retq(target));
+        }
+    }
+    let mut observer = WindowObserver {
+        seeds: (0..16)
+            .map(|index| {
+                BV::fresh_const(&context, &format!("independent_entry_{}", GPR64[index]), 64)
+            })
+            .collect(),
+        initial_input_memory: None,
+        first_watched: if matches!(form.op, Op::Ret) {
+            position
+        } else {
+            position + 1
+        },
+        visits: BTreeMap::new(),
+    };
+    let lifted = lift_inner(
+        &window,
+        function_size,
+        &model,
+        &BTreeMap::new(),
+        &context,
+        Some(&mut observer),
+    );
+    let Ok(lifted) = lifted else {
+        return Verdict::Unchecked("lifter_rejected_window");
+    };
+    let mut entry = observer.seeds.clone();
+    let mut elements = None;
+    if layout.array == ArrayLayout::LengthRdiPointerRsi {
+        let Some(Some((length, store))) = model.array_params.first() else {
+            return Verdict::Unchecked("reference_model_unavailable");
+        };
+        entry[RDI] = length.clone();
+        elements = Some(store.clone());
+    }
+    let Some(input_memory) = observer.initial_input_memory.clone() else {
+        return Verdict::Unchecked("lifter_rejected_window");
+    };
+    let mut visits = observer.visits;
+    if let Some(tamper) = tamper {
+        for states in visits.values_mut() {
+            for state in states {
+                tamper(instruction, state);
+            }
+        }
+    }
+    let reference = Reference {
+        context: &context,
+        entry: &entry,
+        input_memory: &input_memory,
+        elements: elements.as_ref(),
+    };
+    let prefix_flags = producer.and_then(|producer| match classify(producer, layout) {
+        Ok(Form {
+            op:
+                Op::Binary {
+                    op,
+                    width,
+                    source,
+                    destination,
+                },
+            ..
+        }) => Some(reference.producer_flags(op, width, source, destination)),
+        _ => None,
+    });
+    let mut observables = Vec::new();
+    match form.op {
+        Op::Ret => {
+            let [path] = lifted.paths.as_slice() else {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            };
+            let [value] = path.return_values.as_slice() else {
+                return Verdict::Disagree(vec!["return_shape".to_owned()]);
+            };
+            if value.get_size() != 64 {
+                return Verdict::Disagree(vec!["return_shape".to_owned()]);
+            }
+            observables.push(("return_value".to_owned(), value._eq(&entry[0])));
+        }
+        Op::Jcc { condition, .. } => {
+            let Some(flags) = &prefix_flags else {
+                return Verdict::Unchecked("flag_producer_outside_reference");
+            };
+            let Some(taken) = flags.condition(&context, condition) else {
+                return Verdict::Unchecked("condition_outside_reference");
+            };
+            let fallthrough_index = position + 1;
+            let fallthrough = visits.remove(&fallthrough_index).unwrap_or_default();
+            let target = visits.remove(&(position + 2)).unwrap_or_default();
+            let path_condition = single_path_condition;
+            let mut finals = Vec::new();
+            if target.is_empty() {
+                let [first, second] = fallthrough.as_slice() else {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                };
+                let (Some(first_condition), Some(second_condition)) =
+                    (path_condition(first), path_condition(second))
+                else {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                };
+                let in_order = Bool::and(
+                    &context,
+                    &[
+                        &first_condition._eq(&taken.not()),
+                        &second_condition._eq(&taken),
+                    ],
+                );
+                let swapped = Bool::and(
+                    &context,
+                    &[
+                        &first_condition._eq(&taken),
+                        &second_condition._eq(&taken.not()),
+                    ],
+                );
+                observables.push((
+                    "path_condition".to_owned(),
+                    Bool::or(&context, &[&in_order, &swapped]),
+                ));
+                finals.extend(fallthrough);
+            } else {
+                let ([fallthrough_state], [target_state]) =
+                    (fallthrough.as_slice(), target.as_slice())
+                else {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                };
+                let (Some(fallthrough_condition), Some(target_condition)) = (
+                    path_condition(fallthrough_state),
+                    path_condition(target_state),
+                ) else {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                };
+                observables.push((
+                    "path_condition fallthrough".to_owned(),
+                    fallthrough_condition._eq(&taken.not()),
+                ));
+                observables.push((
+                    "path_condition taken".to_owned(),
+                    target_condition._eq(&taken),
+                ));
+                finals.push(fallthrough_state.clone());
+                finals.push(target_state.clone());
+            }
+            for state in &finals {
+                reference.compare_registers(state, &entry, &mut observables);
+                if let Err(label) = compare_flags(
+                    &context,
+                    prefix_flags.as_ref(),
+                    &state.flags,
+                    &mut observables,
+                ) {
+                    return Verdict::Disagree(vec![label]);
+                }
+            }
+        }
+        op => {
+            let Some(states) = visits.remove(&(position + 1)) else {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            };
+            let [state] = states.as_slice() else {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            };
+            if !state.path_conditions.is_empty() {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            }
+            let expected = match reference.step(op, prefix_flags.as_ref()) {
+                Ok(expected) => expected,
+                Err(reason) => return Verdict::Unchecked(reason),
+            };
+            reference.compare_registers(state, &expected.registers, &mut observables);
+            if expected.reads_input_memory {
+                observables.push((
+                    "input_memory_use".to_owned(),
+                    Bool::from_bool(&context, state.used_input_memory),
+                ));
+            }
+            observables.push((
+                "input_memory".to_owned(),
+                state.input_memory._eq(&input_memory),
+            ));
+            let modeled = !matches!(expected.flags, ExpectedFlags::Unmodeled);
+            let flags = match expected.flags {
+                ExpectedFlags::Preserved => prefix_flags.clone(),
+                ExpectedFlags::Set(flags) => Some(flags),
+                ExpectedFlags::Unmodeled => None,
+            };
+            if modeled {
+                if let Err(label) =
+                    compare_flags(&context, flags.as_ref(), &state.flags, &mut observables)
+                {
+                    return Verdict::Disagree(vec![label]);
+                }
+            }
+        }
+    }
+    decide(&context, &observables)
+}
+
+fn single_path_condition<'ctx>(state: &MachineState<'ctx>) -> Option<Bool<'ctx>> {
+    match state.path_conditions.as_slice() {
+        [condition] => Some(condition.clone()),
+        _ => None,
+    }
+}
+
+fn decide(context: &Context, observables: &[(String, Bool<'_>)]) -> Verdict {
+    let solver = Solver::new(context);
+    let equalities = observables
+        .iter()
+        .map(|(_, equality)| equality)
+        .collect::<Vec<_>>();
+    solver.assert(&Bool::and(context, &equalities).not());
+    match solver.check() {
+        SatResult::Unsat => Verdict::Agree,
+        SatResult::Unknown => Verdict::Unchecked("solver_unknown"),
+        SatResult::Sat => {
+            let model = solver.get_model();
+            let mut labels = observables
+                .iter()
+                .filter(|(_, equality)| {
+                    model
+                        .as_ref()
+                        .and_then(|model| model.eval(equality, true))
+                        .and_then(|value| value.as_bool())
+                        != Some(true)
+                })
+                .map(|(label, _)| label.clone())
+                .collect::<Vec<_>>();
+            if labels.is_empty() {
+                labels.push("unattributed".to_owned());
+            }
+            Verdict::Disagree(labels)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reference semantics.
+// ---------------------------------------------------------------------------
+
+/// Flag state the reference expects, in the shape the lifter records it.
+#[derive(Clone)]
+enum Flags<'ctx> {
+    Unknown,
+    Compare {
+        left: BV<'ctx>,
+        right: BV<'ctx>,
+        width: u32,
+    },
+    Arithmetic {
+        value: BV<'ctx>,
+        carry: Bool<'ctx>,
+        overflow: Bool<'ctx>,
+        width: u32,
+    },
+    Result {
+        value: BV<'ctx>,
+        width: u32,
+    },
+    ZeroFlagResult {
+        value: BV<'ctx>,
+        width: u32,
+    },
+    IncDecResult {
+        value: BV<'ctx>,
+        overflow: Bool<'ctx>,
+        width: u32,
+    },
+}
+
+impl<'ctx> Flags<'ctx> {
+    /// Condition `suffix` (canonical) from the reference definition of the
+    /// flags a `cmp` or `test` leaves.
+    fn condition(&self, context: &'ctx Context, suffix: &str) -> Option<Bool<'ctx>> {
+        match self {
+            Flags::Compare { left, right, width } => {
+                cmp_condition(context, left, right, *width, suffix)
+            }
+            Flags::Result { value, width } => test_condition(context, value, *width, suffix),
+            _ => None,
+        }
+    }
+}
+
+enum ExpectedFlags<'ctx> {
+    Preserved,
+    Set(Flags<'ctx>),
+    Unmodeled,
+}
+
+struct Expected<'ctx> {
+    registers: Vec<BV<'ctx>>,
+    flags: ExpectedFlags<'ctx>,
+    reads_input_memory: bool,
+}
+
+fn sign_bit<'ctx>(context: &'ctx Context, value: &BV<'ctx>, width: u32) -> Bool<'ctx> {
+    value
+        .extract(width - 1, width - 1)
+        ._eq(&BV::from_u64(context, 1, 1))
+}
+
+/// x86 condition codes after `cmp right, left` (AT&T), from the definition
+/// of the subtraction `left - right`: ZF, SF, CF (unsigned borrow) and OF.
+fn cmp_condition<'ctx>(
+    context: &'ctx Context,
+    left: &BV<'ctx>,
+    right: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Option<Bool<'ctx>> {
+    let difference = left.bvsub(right);
+    let zero = left._eq(right);
+    let sign = sign_bit(context, &difference, width);
+    let overflow = Bool::and(
+        context,
+        &[
+            &sign_bit(context, left, width)
+                ._eq(&sign_bit(context, right, width))
+                .not(),
+            &sign._eq(&sign_bit(context, left, width)).not(),
+        ],
+    );
+    let carry = left.bvult(right);
+    let less = sign._eq(&overflow).not();
+    Some(match suffix {
+        "e" => zero,
+        "ne" => zero.not(),
+        "s" => sign,
+        "ns" => sign.not(),
+        "l" => less,
+        "ge" => less.not(),
+        "le" => Bool::or(context, &[&less, &zero]),
+        "g" => Bool::and(context, &[&less.not(), &zero.not()]),
+        "b" => carry,
+        "ae" => carry.not(),
+        "be" => Bool::or(context, &[&carry, &zero]),
+        "a" => Bool::and(context, &[&carry.not(), &zero.not()]),
+        _ => return None,
+    })
+}
+
+/// x86 condition codes after `test`: ZF and SF from the AND result, with CF
+/// and OF architecturally cleared.
+fn test_condition<'ctx>(
+    context: &'ctx Context,
+    value: &BV<'ctx>,
+    width: u32,
+    suffix: &str,
+) -> Option<Bool<'ctx>> {
+    let zero = value._eq(&BV::from_u64(context, 0, width));
+    let sign = sign_bit(context, value, width);
+    Some(match suffix {
+        "e" | "be" => zero,
+        "ne" | "a" => zero.not(),
+        "s" | "l" => sign,
+        "ns" | "ge" => sign.not(),
+        "le" => Bool::or(context, &[&zero, &sign]),
+        "g" => Bool::and(context, &[&zero.not(), &sign.not()]),
+        "b" => Bool::from_bool(context, false),
+        "ae" => Bool::from_bool(context, true),
+        _ => return None,
+    })
+}
+
+struct Reference<'a, 'ctx> {
+    context: &'ctx Context,
+    entry: &'a [BV<'ctx>],
+    input_memory: &'a Array<'ctx>,
+    elements: Option<&'a Array<'ctx>>,
+}
+
+impl<'ctx> Reference<'_, 'ctx> {
+    fn constant(&self, value: u64, width: u32) -> BV<'ctx> {
+        BV::from_u64(self.context, value, 64).extract(width - 1, 0)
+    }
+
+    fn read(&self, operand: Operand, width: u32) -> BV<'ctx> {
+        match operand {
+            Operand::Register { index, .. } => self.entry[index].extract(width - 1, 0),
+            Operand::Immediate(value) => self.constant(value, width),
+            Operand::Memory(_) => unreachable!("memory operands are classified as loads"),
+        }
+    }
+
+    fn register(&self, index: usize, width: u32) -> BV<'ctx> {
+        self.entry[index].extract(width - 1, 0)
+    }
+
+    /// Architectural register write: 64-bit replaces, 32-bit zero-extends,
+    /// 8-bit merges into the low byte.
+    fn write(&self, registers: &mut [BV<'ctx>], index: usize, width: u32, value: BV<'ctx>) {
+        registers[index] = match width {
+            64 => value,
+            32 => value.zero_ext(32),
+            8 => self.entry[index].extract(63, 8).concat(&value),
+            _ => unreachable!("widths are classified"),
+        };
+    }
+
+    fn producer_flags(
+        &self,
+        op: BinaryOp,
+        width: u32,
+        source: Operand,
+        destination: usize,
+    ) -> Flags<'ctx> {
+        let left = self.register(destination, width);
+        let right = self.read(source, width);
+        match op {
+            BinaryOp::Cmp => Flags::Compare { left, right, width },
+            _ => Flags::Result {
+                value: left.bvand(&right),
+                width,
+            },
+        }
+    }
+
+    fn arithmetic(
+        &self,
+        left: &BV<'ctx>,
+        right: &BV<'ctx>,
+        carry_in: &Bool<'ctx>,
+        subtract: bool,
+        width: u32,
+    ) -> Flags<'ctx> {
+        let carry_bit = carry_in.ite(
+            &BV::from_u64(self.context, 1, width + 1),
+            &BV::from_u64(self.context, 0, width + 1),
+        );
+        let wide_left = left.zero_ext(1);
+        let wide_right = right.zero_ext(1);
+        let wide = if subtract {
+            wide_left.bvsub(&wide_right).bvsub(&carry_bit)
+        } else {
+            wide_left.bvadd(&wide_right).bvadd(&carry_bit)
+        };
+        let value = wide.extract(width - 1, 0);
+        let left_sign = sign_bit(self.context, left, width);
+        let right_sign = sign_bit(self.context, right, width);
+        let operand_signs_match = left_sign._eq(&right_sign);
+        let overflow = Bool::and(
+            self.context,
+            &[
+                &if subtract {
+                    operand_signs_match.not()
+                } else {
+                    operand_signs_match
+                },
+                &sign_bit(self.context, &value, width)._eq(&left_sign).not(),
+            ],
+        );
+        Flags::Arithmetic {
+            carry: sign_bit(self.context, &wide.extract(width, width), 1),
+            value,
+            overflow,
+            width,
+        }
+    }
+
+    fn shift(&self, op: ShiftOp, value: &BV<'ctx>, count: &BV<'ctx>) -> BV<'ctx> {
+        match op {
+            ShiftOp::Shl => value.bvshl(count),
+            ShiftOp::Shr => value.bvlshr(count),
+            ShiftOp::Sar => value.bvashr(count),
+        }
+    }
+
+    /// Masked shift count: the immediate (`None` when symbolic) and the
+    /// `width`-bit count term, masked to 5 or 6 bits as x86 does.
+    fn count(&self, count: Count, width: u32) -> (Option<u64>, BV<'ctx>) {
+        let mask_bits = if width == 64 { 6 } else { 5 };
+        match count {
+            Count::Immediate(value) => {
+                let masked = value & ((1 << mask_bits) - 1);
+                (Some(masked), self.constant(masked, width))
+            }
+            Count::Cl => (
+                None,
+                self.entry[1]
+                    .extract(mask_bits - 1, 0)
+                    .zero_ext(width - mask_bits),
+            ),
+        }
+    }
+
+    fn step(&self, op: Op, prefix: Option<&Flags<'ctx>>) -> Result<Expected<'ctx>, &'static str> {
+        let context = self.context;
+        let mut registers = self.entry.to_vec();
+        let mut reads_input_memory = false;
+        let flags = match op {
+            Op::Binary {
+                op,
+                width,
+                source,
+                destination,
+            } => {
+                let left = self.register(destination, width);
+                let right = self.read(source, width);
+                let (value, flags) = match op {
+                    BinaryOp::Add | BinaryOp::Sub => {
+                        let flags = self.arithmetic(
+                            &left,
+                            &right,
+                            &Bool::from_bool(context, false),
+                            op == BinaryOp::Sub,
+                            width,
+                        );
+                        let Flags::Arithmetic { value, .. } = &flags else {
+                            unreachable!()
+                        };
+                        (Some(value.clone()), flags)
+                    }
+                    BinaryOp::Adc | BinaryOp::Sbb => {
+                        let carry_in = prefix
+                            .and_then(|flags| flags.condition(context, "b"))
+                            .ok_or("flag_producer_outside_reference")?;
+                        let flags =
+                            self.arithmetic(&left, &right, &carry_in, op == BinaryOp::Sbb, width);
+                        let Flags::Arithmetic { value, .. } = &flags else {
+                            unreachable!()
+                        };
+                        (Some(value.clone()), flags)
+                    }
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
+                        let value = match op {
+                            BinaryOp::And => left.bvand(&right),
+                            BinaryOp::Or => left.bvor(&right),
+                            _ => left.bvxor(&right),
+                        };
+                        (Some(value.clone()), Flags::Result { value, width })
+                    }
+                    BinaryOp::Cmp => (None, Flags::Compare { left, right, width }),
+                    BinaryOp::Test => (
+                        None,
+                        Flags::Result {
+                            value: left.bvand(&right),
+                            width,
+                        },
+                    ),
+                };
+                if let Some(value) = value {
+                    self.write(&mut registers, destination, width, value);
+                }
+                ExpectedFlags::Set(flags)
+            }
+            Op::Unary {
+                op,
+                width,
+                destination,
+            } => {
+                let value = self.register(destination, width);
+                let one = self.constant(1, width);
+                let zero = self.constant(0, width);
+                let (result, flags) = match op {
+                    UnaryOp::Inc | UnaryOp::Dec => {
+                        let result = if op == UnaryOp::Inc {
+                            value.bvadd(&one)
+                        } else {
+                            value.bvsub(&one)
+                        };
+                        let boundary = if op == UnaryOp::Inc {
+                            1u64 << (width - 1)
+                        } else {
+                            (1u64 << (width - 1)) - 1
+                        };
+                        let overflow = result._eq(&self.constant(boundary, width));
+                        (
+                            result.clone(),
+                            ExpectedFlags::Set(Flags::IncDecResult {
+                                value: result,
+                                overflow,
+                                width,
+                            }),
+                        )
+                    }
+                    UnaryOp::Neg => {
+                        let flags = self.arithmetic(
+                            &zero,
+                            &value,
+                            &Bool::from_bool(context, false),
+                            true,
+                            width,
+                        );
+                        let Flags::Arithmetic { value: result, .. } = &flags else {
+                            unreachable!()
+                        };
+                        (result.clone(), ExpectedFlags::Set(flags))
+                    }
+                    UnaryOp::Not => (value.bvnot(), ExpectedFlags::Preserved),
+                };
+                self.write(&mut registers, destination, width, result);
+                flags
+            }
+            Op::Multiply {
+                width,
+                left,
+                right,
+                destination,
+            } => {
+                let product = self.register(left, width).bvmul(&self.read(right, width));
+                self.write(&mut registers, destination, width, product);
+                ExpectedFlags::Unmodeled
+            }
+            Op::WideMultiply { signed, source } => {
+                let extend = |value: &BV<'ctx>| {
+                    if signed {
+                        value.sign_ext(64)
+                    } else {
+                        value.zero_ext(64)
+                    }
+                };
+                let product = extend(&self.entry[0]).bvmul(&extend(&self.entry[source]));
+                registers[0] = product.extract(63, 0);
+                registers[2] = product.extract(127, 64);
+                ExpectedFlags::Unmodeled
+            }
+            Op::Move {
+                width,
+                source,
+                destination,
+            } => {
+                let value = self.read(source, width);
+                self.write(&mut registers, destination, width, value);
+                ExpectedFlags::Preserved
+            }
+            Op::Extend {
+                signed,
+                from,
+                to,
+                source,
+                destination,
+            } => {
+                let value = self.register(source, from);
+                let value = if signed {
+                    value.sign_ext(to - from)
+                } else {
+                    value.zero_ext(to - from)
+                };
+                self.write(&mut registers, destination, to, value);
+                ExpectedFlags::Preserved
+            }
+            Op::AccumulatorSign { width } => {
+                let sign = self.entry[0]
+                    .extract(width - 1, width - 1)
+                    .sign_ext(width - 1);
+                self.write(&mut registers, 2, width, sign);
+                ExpectedFlags::Preserved
+            }
+            Op::Shift {
+                op,
+                width,
+                count,
+                destination,
+            } => {
+                let (immediate, count) = self.count(count, width);
+                let value = self.shift(op, &self.register(destination, width), &count);
+                self.write(&mut registers, destination, width, value.clone());
+                shift_flags(immediate, value, width)
+            }
+            Op::DoubleShift {
+                left,
+                count,
+                source,
+                destination,
+            } => {
+                let (immediate, count) = self.count(count, 64);
+                let complement = self.constant(64, 64).bvsub(&count);
+                let (kept, filled) = (&self.entry[destination], &self.entry[source]);
+                let value = if left {
+                    kept.bvshl(&count).bvor(&filled.bvlshr(&complement))
+                } else {
+                    kept.bvlshr(&count).bvor(&filled.bvshl(&complement))
+                };
+                registers[destination] = value.clone();
+                shift_flags(immediate, value, 64)
+            }
+            Op::Load {
+                memory,
+                destination,
+            } => {
+                let address_of = || {
+                    let mut address = self.entry[memory.base].bvadd(&BV::from_i64(
+                        context,
+                        memory.displacement,
+                        64,
+                    ));
+                    if let Some(index) = memory.index {
+                        address = address.bvadd(&self.entry[index].bvmul(&BV::from_u64(
+                            context,
+                            memory.scale,
+                            64,
+                        )));
+                    }
+                    address
+                };
+                let value = match self.elements {
+                    Some(elements)
+                        if memory.base == RSI && (memory.index.is_none() || memory.scale == 8) =>
+                    {
+                        if memory.displacement % 8 != 0 {
+                            return Err("array_parameter_layout_outside_reference");
+                        }
+                        let mut element = BV::from_i64(context, memory.displacement / 8, 64);
+                        if let Some(index) = memory.index {
+                            element = element.bvadd(&self.entry[index]);
+                        }
+                        elements.select(&element)
+                    }
+                    _ => {
+                        reads_input_memory = true;
+                        self.input_memory.select(&address_of())
+                    }
+                };
+                let Some(value) = value.as_bv() else {
+                    return Err("reference_model_unavailable");
+                };
+                registers[destination] = value;
+                ExpectedFlags::Preserved
+            }
+            Op::SetCc {
+                condition,
+                destination,
+            } => {
+                let predicate = prefix
+                    .and_then(|flags| flags.condition(context, condition))
+                    .ok_or("flag_producer_outside_reference")?;
+                let byte = predicate.ite(&self.constant(1, 8), &self.constant(0, 8));
+                self.write(&mut registers, destination, 8, byte);
+                ExpectedFlags::Preserved
+            }
+            Op::Cmov {
+                condition,
+                width,
+                source,
+                destination,
+            } => {
+                let predicate = prefix
+                    .and_then(|flags| flags.condition(context, condition))
+                    .ok_or("flag_producer_outside_reference")?;
+                let value = predicate.ite(
+                    &self.register(source, width),
+                    &self.register(destination, width),
+                );
+                self.write(&mut registers, destination, width, value);
+                ExpectedFlags::Preserved
+            }
+            Op::Jcc { .. } | Op::Ret => unreachable!("control flow is checked per path"),
+        };
+        Ok(Expected {
+            registers,
+            flags,
+            reads_input_memory,
+        })
+    }
+
+    fn compare_registers(
+        &self,
+        state: &MachineState<'ctx>,
+        expected: &[BV<'ctx>],
+        observables: &mut Vec<(String, Bool<'ctx>)>,
+    ) {
+        for (index, (actual, expected)) in state.registers.iter().zip(expected).enumerate() {
+            if actual.get_size() != 64 {
+                observables.push((
+                    format!("register %{}", GPR64[index]),
+                    Bool::from_bool(self.context, false),
+                ));
+            } else {
+                observables.push((format!("register %{}", GPR64[index]), actual._eq(expected)));
+            }
+        }
+    }
+}
+
+/// Flags after a shift: a masked-zero immediate count leaves them unchanged,
+/// a nonzero immediate defines ZF/SF from the result, and a register count
+/// (possibly zero) leaves them unknown to the reference.
+fn shift_flags(immediate: Option<u64>, value: BV<'_>, width: u32) -> ExpectedFlags<'_> {
+    match immediate {
+        Some(0) => ExpectedFlags::Preserved,
+        Some(_) => ExpectedFlags::Set(Flags::ZeroFlagResult { value, width }),
+        None => ExpectedFlags::Set(Flags::Unknown),
+    }
+}
+
+/// Compare the lifter's recorded flags with the reference. A preserved
+/// instruction without a known producer must leave the window's initial
+/// (unknown) flags in place. A structurally different record is reported as
+/// the `flags` observable.
+fn compare_flags<'ctx>(
+    context: &'ctx Context,
+    expected: Option<&Flags<'ctx>>,
+    actual: &FlagState<'ctx>,
+    observables: &mut Vec<(String, Bool<'ctx>)>,
+) -> Result<(), String> {
+    let label = || "flags".to_owned();
+    let mut push = |equalities: Vec<Bool<'ctx>>| {
+        observables.push((
+            label(),
+            Bool::and(context, &equalities.iter().collect::<Vec<_>>()),
+        ));
+    };
+    let same_width = |left: &BV<'ctx>, right: &BV<'ctx>| left.get_size() == right.get_size();
+    match (expected.unwrap_or(&Flags::Unknown), actual) {
+        (Flags::Unknown, FlagState::Unknown) => Ok(()),
+        (
+            Flags::Compare { left, right, width },
+            FlagState::Compare {
+                left: actual_left,
+                right: actual_right,
+                width: actual_width,
+            },
+        ) if width == actual_width
+            && same_width(left, actual_left)
+            && same_width(right, actual_right) =>
+        {
+            push(vec![left._eq(actual_left), right._eq(actual_right)]);
+            Ok(())
+        }
+        (
+            Flags::Arithmetic {
+                value,
+                carry,
+                overflow,
+                width,
+            },
+            FlagState::Arithmetic {
+                value: actual_value,
+                carry: actual_carry,
+                overflow: actual_overflow,
+                width: actual_width,
+            },
+        ) if width == actual_width && same_width(value, actual_value) => {
+            push(vec![
+                value._eq(actual_value),
+                carry._eq(actual_carry),
+                overflow._eq(actual_overflow),
+            ]);
+            Ok(())
+        }
+        (
+            Flags::Result { value, width },
+            FlagState::Result {
+                value: actual_value,
+                width: actual_width,
+            },
+        )
+        | (
+            Flags::ZeroFlagResult { value, width },
+            FlagState::ZeroFlagResult {
+                value: actual_value,
+                width: actual_width,
+            },
+        ) if width == actual_width && same_width(value, actual_value) => {
+            push(vec![value._eq(actual_value)]);
+            Ok(())
+        }
+        (
+            Flags::IncDecResult {
+                value,
+                overflow,
+                width,
+            },
+            FlagState::IncDecResult {
+                value: actual_value,
+                overflow: actual_overflow,
+                width: actual_width,
+            },
+        ) if width == actual_width && same_width(value, actual_value) => {
+            push(vec![value._eq(actual_value), overflow._eq(actual_overflow)]);
+            Ok(())
+        }
+        _ => Err(label()),
+    }
+}
+
+#[cfg(test)]
+#[path = "machine_tv_independent_semantics_tests.rs"]
+mod tests;

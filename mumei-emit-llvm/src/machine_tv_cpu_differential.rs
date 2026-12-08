@@ -7,7 +7,7 @@ use z3::{Config, SatResult, Solver};
 #[path = "machine_tv_byte_alias_oracle.rs"]
 mod byte_alias_oracle;
 #[path = "machine_tv_decode_semantics.rs"]
-mod decode_semantics;
+pub(super) mod decode_semantics;
 
 const GPRS: [usize; 6] = [0, 1, 2, 6, 7, 8]; // rax, rcx, rdx, rsi, rdi, r8
 const CF: u64 = 1 << 0;
@@ -41,26 +41,6 @@ pub(super) struct Probe<'ctx> {
 }
 
 impl<'ctx> Probe<'ctx> {
-    pub(super) fn seed_registers(
-        &self,
-        registers: &mut [BV<'ctx>],
-        xmm: &mut [BV<'ctx>],
-        context: &'ctx Context,
-    ) {
-        if let Some(symbolic) = &self.symbolic_registers {
-            for (register, value) in registers.iter_mut().zip(symbolic) {
-                *register = value.clone();
-            }
-            return;
-        }
-        for (index, value) in GPRS.into_iter().zip(self.input.gpr) {
-            registers[index] = BV::from_u64(context, value, 64);
-        }
-        for (register, [low, high]) in xmm.iter_mut().zip(self.input.xmm) {
-            *register = BV::from_u64(context, high, 64).concat(&BV::from_u64(context, low, 64));
-        }
-    }
-
     fn symbolic(end: usize, context: &'ctx Context) -> Self {
         let symbolic_registers = (0..16)
             .map(|index| {
@@ -82,8 +62,30 @@ impl<'ctx> Probe<'ctx> {
             local: None,
         }
     }
+}
 
-    pub(super) fn seed_stack_arguments(
+impl<'ctx> LiftObserver<'ctx> for Probe<'ctx> {
+    fn seed_registers(
+        &self,
+        registers: &mut [BV<'ctx>],
+        xmm: &mut [BV<'ctx>],
+        context: &'ctx Context,
+    ) {
+        if let Some(symbolic) = &self.symbolic_registers {
+            for (register, value) in registers.iter_mut().zip(symbolic) {
+                *register = value.clone();
+            }
+            return;
+        }
+        for (index, value) in GPRS.into_iter().zip(self.input.gpr) {
+            registers[index] = BV::from_u64(context, value, 64);
+        }
+        for (register, [low, high]) in xmm.iter_mut().zip(self.input.xmm) {
+            *register = BV::from_u64(context, high, 64).concat(&BV::from_u64(context, low, 64));
+        }
+    }
+
+    fn seed_stack_arguments(
         &self,
         spilled: &[(usize, bool)],
         arguments: &mut [BV<'ctx>],
@@ -99,7 +101,7 @@ impl<'ctx> Probe<'ctx> {
         }
     }
 
-    pub(super) fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+    fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
         if index == 0 && self.symbolic_registers.is_some() {
             self.initial_input_memory
                 .get_or_insert_with(|| state.input_memory.clone());

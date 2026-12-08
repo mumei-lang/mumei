@@ -1819,6 +1819,40 @@ const MAX_COMPLETED_PATHS: usize = 64;
 #[path = "machine_tv_cpu_differential.rs"]
 mod cpu_differential;
 
+#[path = "machine_tv_independent_semantics.rs"]
+mod independent_semantics;
+
+pub use independent_semantics::{
+    apply_independent_semantics, double_check_independent_semantics,
+    IndependentSemanticsCheckedInstruction, IndependentSemanticsFamily,
+    IndependentSemanticsMismatch, IndependentSemanticsMode, IndependentSemanticsReport,
+    IndependentSemanticsUncheckedInstruction, INDEPENDENT_SEMANTICS_MISMATCH,
+    INDEPENDENT_SEMANTICS_UNCHECKED,
+};
+
+/// Read-only hook into `lift_inner` used by the independent-semantics
+/// double-check and the CPU differential tests: it may seed entry values and
+/// observes the symbolic state before each instruction, but never changes how
+/// an instruction is lifted.
+trait LiftObserver<'ctx> {
+    fn seed_registers(
+        &self,
+        registers: &mut [BV<'ctx>],
+        xmm: &mut [BV<'ctx>],
+        context: &'ctx Context,
+    );
+
+    fn seed_stack_arguments(
+        &self,
+        _spilled: &[(usize, bool)],
+        _arguments: &mut [BV<'ctx>],
+        _context: &'ctx Context,
+    ) {
+    }
+
+    fn observe(&mut self, index: usize, state: &MachineState<'ctx>);
+}
+
 fn lift<'ctx>(
     instructions: &[Instruction],
     function_size: u64,
@@ -1832,7 +1866,6 @@ fn lift<'ctx>(
         model,
         call_targets,
         context,
-        #[cfg(all(test, target_arch = "x86_64"))]
         None,
     )
 }
@@ -1843,7 +1876,7 @@ fn lift_inner<'ctx>(
     model: &PureI64Body<'ctx>,
     call_targets: &BTreeMap<u64, CallTarget>,
     context: &'ctx Context,
-    #[cfg(all(test, target_arch = "x86_64"))] mut probe: Option<&mut cpu_differential::Probe<'ctx>>,
+    mut probe: Option<&mut dyn LiftObserver<'ctx>>,
 ) -> Result<LiftedFunction<'ctx>, FunctionOutcome> {
     let branch_targets = resolve_branch_targets(instructions, function_size, call_targets)?;
     let function_has_calls = instructions.iter().any(|instruction| {
@@ -1877,7 +1910,6 @@ fn lift_inner<'ctx>(
     let xmm_registers = (0..16)
         .map(|_| BV::fresh_const(context, "machine_initial_xmm_register", 128))
         .collect::<Vec<_>>();
-    #[cfg(all(test, target_arch = "x86_64"))]
     let (registers, xmm_registers) = {
         let (mut registers, mut xmm_registers) = (registers, xmm_registers);
         if let Some(probe) = probe.as_deref() {
@@ -1958,7 +1990,6 @@ fn lift_inner<'ctx>(
             input_index += 1;
         }
     }
-    #[cfg(all(test, target_arch = "x86_64"))]
     if let Some(probe) = probe.as_deref() {
         probe.seed_stack_arguments(&stack_argument_leaves, &mut arguments, context);
     }
@@ -2002,7 +2033,6 @@ fn lift_inner<'ctx>(
             let Some(instruction) = instructions.get(index) else {
                 return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
             };
-            #[cfg(all(test, target_arch = "x86_64"))]
             if let Some(probe) = probe.as_deref_mut() {
                 probe.observe(index, &state);
             }
@@ -6742,7 +6772,7 @@ entry:
         (address, bytes)
     }
 
-    fn compiled_function_with_targets(
+    pub(super) fn compiled_function_with_targets(
         ir: &str,
         function_name: &str,
     ) -> (u64, Vec<u8>, BTreeMap<u64, CallTarget>) {

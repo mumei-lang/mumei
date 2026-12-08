@@ -1706,6 +1706,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             source,
             expected_build_id,
             json,
+            independent_semantics,
         } => match recheck_object_pipeline(
             Path::new(&bundle),
             Path::new(&source),
@@ -1718,9 +1719,12 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 eprintln!("{message}");
                 std::process::exit(3);
             }
-            Ok(ObjectRecheckPipeline::Rechecked(data)) => {
-                write_machine_tv(*data, &expected_build_id, json)
-            }
+            Ok(ObjectRecheckPipeline::Rechecked(data)) => write_machine_tv(
+                *data,
+                &expected_build_id,
+                json,
+                independent_semantics_mode(&independent_semantics),
+            ),
         },
         NativeBundleCommand::AcceptObject {
             bundle,
@@ -5256,6 +5260,7 @@ struct MachineTvEvaluation {
     input_domain: String,
     scope: &'static str,
     entry_wrapper_applicable: bool,
+    independent_semantics: BTreeMap<String, machine_tv::IndependentSemanticsReport>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5432,7 +5437,10 @@ fn source_machine_tv_within_profile_line(
     )
 }
 
-fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, &'static str> {
+fn evaluate_machine_tv(
+    data: &ObjectRecheckData,
+    independent_semantics_mode: machine_tv::IndependentSemanticsMode,
+) -> Result<MachineTvEvaluation, &'static str> {
     let source_text = data
         .source_text
         .as_deref()
@@ -5475,6 +5483,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         });
     let mut functions = BTreeMap::new();
     let mut outcomes = BTreeMap::new();
+    let mut independent_semantics = BTreeMap::new();
     let mut equivalent_count = 0usize;
     let mut equivalent_callee_saved_count = 0usize;
     let mut equivalent_callee_saved_preserved_count = 0usize;
@@ -5563,6 +5572,16 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                         &context,
                     );
                     callee_saved_preservation = preservation;
+                    let (outcome, report) = machine_tv::apply_independent_semantics(
+                        independent_semantics_mode,
+                        outcome,
+                        &bytes,
+                        address,
+                        None,
+                    );
+                    if let Some(report) = report {
+                        independent_semantics.insert(function_name.clone(), report);
+                    }
                     outcome
                 } else {
                     FunctionOutcome::OutsideProfile("unsupported_instruction")
@@ -5647,6 +5666,16 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                 };
                 callee_saved_preservation = preservation;
                 frame_memory_use = frame_memory_use_result;
+                let (outcome, report) = machine_tv::apply_independent_semantics(
+                    independent_semantics_mode,
+                    outcome,
+                    &bytes,
+                    address,
+                    Some(model),
+                );
+                if let Some(report) = report {
+                    independent_semantics.insert(function_name.clone(), report);
+                }
                 outcome
             } else {
                 FunctionOutcome::OutsideProfile("unsupported_instruction")
@@ -5822,6 +5851,143 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         input_domain,
         scope,
         entry_wrapper_applicable,
+        independent_semantics,
+    })
+}
+
+fn independent_semantics_mode(value: &str) -> machine_tv::IndependentSemanticsMode {
+    match value {
+        "advisory" => machine_tv::IndependentSemanticsMode::Advisory,
+        "required" => machine_tv::IndependentSemanticsMode::Required,
+        _ => machine_tv::IndependentSemanticsMode::Disabled,
+    }
+}
+
+fn is_independent_semantics_rejection(reason: &str) -> bool {
+    matches!(
+        reason,
+        machine_tv::INDEPENDENT_SEMANTICS_MISMATCH | machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
+    )
+}
+
+fn independent_semantics_totals(
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> (usize, usize, usize) {
+    reports
+        .values()
+        .fold((0, 0, 0), |(checked, unchecked, mismatches), report| {
+            (
+                checked + report.checked.len(),
+                unchecked + report.unchecked.len(),
+                mismatches + report.mismatches.len(),
+            )
+        })
+}
+
+/// Aggregate status over every double-checked function, using the same
+/// vocabulary as `IndependentSemanticsReport::status`.
+fn independent_semantics_status(
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> &'static str {
+    let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
+    if mismatches > 0 {
+        "mismatch_rejected"
+    } else if checked == 0 {
+        "not_performed"
+    } else if unchecked == 0 && reports.values().all(|report| !report.checked.is_empty()) {
+        "checked_all"
+    } else {
+        "checked_partial"
+    }
+}
+
+fn independent_semantics_instruction(mnemonic: &str, operands: &str) -> String {
+    if operands.is_empty() {
+        mnemonic.to_owned()
+    } else {
+        format!("{mnemonic} {operands}")
+    }
+}
+
+fn independent_semantics_diagnostics(
+    function_name: &str,
+    report: &machine_tv::IndependentSemanticsReport,
+    mode: machine_tv::IndependentSemanticsMode,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "independent-semantics double-check rejected {function_name}: {}",
+        report.status()
+    )];
+    for mismatch in &report.mismatches {
+        lines.push(format!(
+            "  mismatch at +{:#x} `{}` ({}): {}",
+            mismatch.offset,
+            independent_semantics_instruction(&mismatch.mnemonic, &mismatch.operands),
+            mismatch.family.as_str(),
+            mismatch.observables.join(", "),
+        ));
+    }
+    if mode == machine_tv::IndependentSemanticsMode::Required {
+        for unchecked in &report.unchecked {
+            lines.push(format!(
+                "  unchecked at +{:#x} `{}`: {}",
+                unchecked.offset,
+                independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
+                unchecked.reason,
+            ));
+        }
+        if report.checked.is_empty() && report.unchecked.is_empty() {
+            lines.push("  no instruction was double-checked".to_owned());
+        }
+    }
+    lines
+}
+
+fn independent_semantics_json(
+    mode: machine_tv::IndependentSemanticsMode,
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> serde_json::Value {
+    let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
+    let unchecked_reasons = reports
+        .values()
+        .flat_map(|report| report.unchecked.iter().map(|unchecked| unchecked.reason))
+        .collect::<BTreeSet<_>>();
+    let functions = reports
+        .iter()
+        .map(|(function_name, report)| {
+            let mut checked_forms = BTreeMap::<&str, usize>::new();
+            for instruction in &report.checked {
+                *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
+            }
+            let value = serde_json::json!({
+                "status": report.status(),
+                "checked_instruction_count": report.checked.len(),
+                "unchecked_instruction_count": report.unchecked.len(),
+                "mismatch_count": report.mismatches.len(),
+                "checked_forms": checked_forms,
+                "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
+                    "offset": unchecked.offset,
+                    "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
+                    "reason": unchecked.reason,
+                })).collect::<Vec<_>>(),
+                "mismatches": report.mismatches.iter().map(|mismatch| serde_json::json!({
+                    "offset": mismatch.offset,
+                    "instruction": independent_semantics_instruction(&mismatch.mnemonic, &mismatch.operands),
+                    "family": mismatch.family.as_str(),
+                    "observables": mismatch.observables,
+                })).collect::<Vec<_>>(),
+            });
+            (function_name.clone(), value)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    serde_json::json!({
+        "mode": mode.as_str(),
+        "status": independent_semantics_status(reports),
+        "checked_instruction_count": checked,
+        "unchecked_instruction_count": unchecked,
+        "unchecked_reasons": unchecked_reasons,
+        "mismatch_count": mismatches,
+        "functions": functions,
     })
 }
 
@@ -5829,8 +5995,9 @@ fn write_machine_tv(
     data: ObjectRecheckData,
     expected_build_id: &str,
     json: bool,
+    independent_semantics_mode: machine_tv::IndependentSemanticsMode,
 ) -> Result<(), BundleError> {
-    let evaluation = match evaluate_machine_tv(&data) {
+    let evaluation = match evaluate_machine_tv(&data, independent_semantics_mode) {
         Ok(evaluation) => evaluation,
         Err(message) => {
             eprintln!("{message}");
@@ -5854,14 +6021,46 @@ fn write_machine_tv(
                 drop(data);
                 std::process::exit(3);
             }
-            FunctionOutcome::OutsideProfile(_)
-                if function_name == "main" && evaluation.entry_wrapper_applicable =>
+            FunctionOutcome::OutsideProfile(reason)
+                if function_name == "main"
+                    && evaluation.entry_wrapper_applicable
+                    && !is_independent_semantics_rejection(reason) =>
             {
                 eprintln!("Machine-code TV inconclusive; entry wrapper is outside the profile.");
                 drop(data);
                 std::process::exit(3);
             }
             _ => (),
+        }
+    }
+    let independent_semantics_status =
+        independent_semantics_status(&evaluation.independent_semantics);
+    if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+        let rejected = evaluation
+            .independent_semantics
+            .iter()
+            .filter_map(|(function_name, report)| {
+                report
+                    .rejection(independent_semantics_mode)
+                    .map(|_| (function_name, report))
+            })
+            .collect::<Vec<_>>();
+        if !rejected.is_empty() {
+            for (function_name, report) in rejected {
+                for line in independent_semantics_diagnostics(
+                    function_name,
+                    report,
+                    independent_semantics_mode,
+                ) {
+                    eprintln!("{line}");
+                }
+            }
+            eprintln!(
+                "Machine-code TV inconclusive; the {} independent-semantics double-check failed closed.",
+                independent_semantics_mode.as_str()
+            );
+            drop(data);
+            std::process::exit(3);
         }
     }
     let result = if json {
@@ -5890,11 +6089,18 @@ fn write_machine_tv(
             checks_not_performed.push("input_memory_frame_separation_validation");
             checks_not_performed.push("input_memory_base_alignment_validation");
         }
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            if independent_semantics_status == "checked_all" {
+                checks_performed.push("machine_tv_independent_semantics");
+            } else {
+                checks_not_performed.push("machine_tv_independent_semantics");
+            }
+        }
         let record = data.object_translation.clone().unwrap_or_else(|| {
             object_translation_parse(&data.object_bytes, &data.executable_bytes)
         });
         let correspondence = object_translation_correspondence_json(&data, &record);
-        let descriptor = serde_json::json!({
+        let mut descriptor = serde_json::json!({
             "schema_version": "mumei.machine-code-tv/v1",
             "scope": evaluation.scope,
             "build_id": expected_build_id,
@@ -5923,6 +6129,12 @@ fn write_machine_tv(
             "checks_performed": checks_performed,
             "checks_not_performed": checks_not_performed,
         });
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            descriptor["independent_semantics"] = independent_semantics_json(
+                independent_semantics_mode,
+                &evaluation.independent_semantics,
+            );
+        }
         serde_json::to_vec_pretty(&descriptor)
             .map_err(|_| BundleError("cannot encode machine-code TV descriptor"))
             .and_then(|mut bytes| {
@@ -5957,6 +6169,14 @@ fn write_machine_tv(
         );
         for line in object_translation_correspondence_text(&data) {
             println!("{line}");
+        }
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            let (checked, unchecked, mismatches) =
+                independent_semantics_totals(&evaluation.independent_semantics);
+            println!(
+                "Independent-semantics double-check ({}): {independent_semantics_status}; {checked} instructions checked, {unchecked} unchecked, {mismatches} mismatches.",
+                independent_semantics_mode.as_str(),
+            );
         }
         Ok(())
     };
@@ -7733,10 +7953,11 @@ fn evaluate_object_acceptance(
         }
         ObjectRecheckPipeline::Rechecked(data) => *data,
     };
-    let evaluation = match evaluate_machine_tv(&data) {
-        Ok(evaluation) => evaluation,
-        Err(message) => return Ok(ObjectAcceptance::Inconclusive(message.to_owned())),
-    };
+    let evaluation =
+        match evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Disabled) {
+            Ok(evaluation) => evaluation,
+            Err(message) => return Ok(ObjectAcceptance::Inconclusive(message.to_owned())),
+        };
     match machine_tv_acceptance_decision(&evaluation.outcomes, evaluation.entry_wrapper_applicable)
     {
         ObjectMachineTvAcceptanceDecision::Accepted => {}
@@ -8862,7 +9083,8 @@ entry:
         };
 
         // IR edges agree with the machine code.
-        let evaluation = evaluate_machine_tv(&make_data(matching_ir.as_bytes().to_vec())).unwrap();
+        let evaluation =
+            evaluate_machine_tv_default(&make_data(matching_ir.as_bytes().to_vec())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Equivalent)
@@ -8870,17 +9092,142 @@ entry:
         // A parseable IR that disagrees with the object: only the
         // IR-edge comparison can produce `Different` here, since the
         // source model and the machine code agree.
-        let evaluation = evaluate_machine_tv(&make_data(divergent_ir.into_bytes())).unwrap();
+        let evaluation =
+            evaluate_machine_tv_default(&make_data(divergent_ir.into_bytes())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Different)
         );
         // Without IR the source-model fallback still proves
         // equivalence (the claim is machine↔source either way).
-        let evaluation = evaluate_machine_tv(&make_data(Vec::new())).unwrap();
+        let evaluation = evaluate_machine_tv_default(&make_data(Vec::new())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Equivalent)
+        );
+    }
+
+    fn evaluate_machine_tv_default(
+        data: &ObjectRecheckData,
+    ) -> Result<MachineTvEvaluation, &'static str> {
+        evaluate_machine_tv(data, machine_tv::IndependentSemanticsMode::Disabled)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn evaluate_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
+        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y };";
+        let ir = r#"target triple = "x86_64-unknown-linux-gnu"
+define i64 @add(i64 %x, i64 %y) {
+entry:
+  %r = add i64 %x, %y
+  ret i64 %r
+}
+define i64 @diff(i64 %x, i64 %y) {
+entry:
+  %r = sub i64 %x, %y
+  ret i64 %r
+}
+"#;
+        let stage = tempfile::tempdir().unwrap();
+        let ir_path = stage.path().join("in.ll");
+        let object_path = stage.path().join("in.o");
+        fs::write(&ir_path, ir).unwrap();
+        mumei_emit_llvm::codegen::compile_llvm_ir_to_object_recorded(&ir_path, &object_path)
+            .unwrap();
+        let object_bytes = fs::read(&object_path).unwrap();
+        let object_surface = object_symbol_surface(&object_bytes).unwrap();
+        let data = ObjectRecheckData {
+            stage: tempfile::tempdir().unwrap(),
+            family: RecordFamily::Single,
+            canonical_argv_hash: None,
+            admission: RefinedAdmission::Reject,
+            ir_surface: tv::IrFunctionSurface {
+                defined: BTreeSet::new(),
+                declared: BTreeSet::new(),
+                calls: BTreeMap::new(),
+                libc_calls: BTreeMap::new(),
+                call_edges_checkable: false,
+            },
+            object_surface,
+            object_link_correspondence: true,
+            llvm_bytes: ir.as_bytes().to_vec(),
+            object_bytes,
+            executable_bytes: Vec::new(),
+            object_translation: None,
+            resolved_call_sites: 0,
+            source_text: Some(source.to_owned()),
+        };
+        let default = evaluate_machine_tv_default(&data).unwrap();
+        assert!(default.independent_semantics.is_empty());
+        assert_eq!(
+            default.outcomes.get("add"),
+            Some(&FunctionOutcome::Equivalent)
+        );
+        assert_eq!(
+            default.outcomes.get("diff"),
+            Some(&FunctionOutcome::Equivalent)
+        );
+
+        // Advisory: same verdicts and function records; `leaq` in `add` is
+        // reported as unchecked instead of passing silently.
+        let advisory =
+            evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Advisory).unwrap();
+        assert_eq!(advisory.outcomes, default.outcomes);
+        assert_eq!(advisory.functions, default.functions);
+        let add = &advisory.independent_semantics["add"];
+        assert_eq!(add.status(), "checked_partial");
+        assert!(add
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "leaq"));
+        assert_eq!(
+            advisory.independent_semantics["diff"].status(),
+            "checked_all"
+        );
+        assert_eq!(
+            independent_semantics_status(&advisory.independent_semantics),
+            "checked_partial"
+        );
+        let descriptor = independent_semantics_json(
+            machine_tv::IndependentSemanticsMode::Advisory,
+            &advisory.independent_semantics,
+        );
+        assert_eq!(descriptor["mode"], "opt_in_advisory");
+        assert_eq!(descriptor["mismatch_count"], 0);
+        assert_eq!(
+            descriptor["unchecked_reasons"][0],
+            "outside_covered_families"
+        );
+        assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
+
+        // Required: the unchecked `leaq` fails closed; `diff` stays proved.
+        let required =
+            evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Required).unwrap();
+        assert_eq!(
+            required.outcomes.get("add"),
+            Some(&FunctionOutcome::OutsideProfile(
+                machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
+            ))
+        );
+        assert_eq!(
+            required.outcomes.get("diff"),
+            Some(&FunctionOutcome::Equivalent)
+        );
+        assert_ne!(
+            machine_tv_acceptance_decision(&required.outcomes, required.entry_wrapper_applicable),
+            ObjectMachineTvAcceptanceDecision::Accepted
+        );
+        let diagnostics = independent_semantics_diagnostics(
+            "add",
+            &required.independent_semantics["add"],
+            machine_tv::IndependentSemanticsMode::Required,
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|line| line.contains("unchecked at") && line.contains("leaq")),
+            "{diagnostics:?}"
         );
     }
 
@@ -11761,6 +12108,7 @@ entry:
             input_domain: String::new(),
             scope: "test",
             entry_wrapper_applicable: false,
+            independent_semantics: BTreeMap::new(),
         };
         let unchecked = source_machine_tv_within_profile_json(
             &evaluation,
