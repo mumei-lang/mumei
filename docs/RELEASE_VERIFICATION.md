@@ -31,11 +31,20 @@ Each release archive and `SHA256SUMS.txt` is attested during the GitHub Actions
 release workflow via `actions/attest-build-provenance@v2` (OIDC `id-token: write`,
 `attestations: write`).
 
-Verify the downloaded archive and checksum manifest with the GitHub CLI (`gh`):
+Verify the downloaded archive and checksum manifest with the GitHub CLI (`gh`),
+pinning the repository, release workflow, and exact release tag ref so that
+artifacts from other workflows or older releases cannot be substituted:
 
 ```bash
-gh attestation verify mumei-<version>-<target>.tar.gz --repo mumei-lang/mumei
-gh attestation verify SHA256SUMS.txt --repo mumei-lang/mumei
+gh attestation verify mumei-<version>-<target>.tar.gz \
+  --repo mumei-lang/mumei \
+  --signer-workflow mumei-lang/mumei/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
+
+gh attestation verify SHA256SUMS.txt \
+  --repo mumei-lang/mumei \
+  --signer-workflow mumei-lang/mumei/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 For offline / air-gapped verification, download the attestation bundle on an
