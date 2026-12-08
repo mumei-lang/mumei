@@ -1,12 +1,13 @@
 use super::{
-    addition_reference, arithmetic_flags, array_fixture_model, cmp_condition_reference,
-    decode_replay_sections, disassemble, lift_inner, subtraction_reference, Array, Ast, Bool,
-    Context, FlagState, Instruction, MachineState, Probe, ReturnClass, Suite, BV,
+    addition_reference, arithmetic_flags as observed_arithmetic_flags, array_fixture_model,
+    cmp_condition_reference, decode_replay_sections, disassemble, lift_inner,
+    subtraction_reference, test_condition_reference, Array, Ast, Bool, Context, FlagState,
+    Instruction, MachineState, Probe, ReturnClass, Suite, BV,
 };
 use std::collections::BTreeMap;
 use z3::{Config, SatResult, Solver};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
     Alu,
     Flags,
@@ -15,6 +16,9 @@ enum Family {
     Sib,
     Return,
 }
+
+const FAMILY_COUNTS: [usize; 6] = [30, 25, 6, 30, 13, 3];
+const SECTION_COUNTS: [usize; 3] = [103, 2, 2];
 
 fn opcode(instruction: &Instruction) -> (&str, u32, Family) {
     use Family::{Alu, Flags, Return, Shift, Sib, Width};
@@ -86,12 +90,15 @@ impl<'ctx> Reference<'_, 'ctx> {
         self.entry[index].extract(width - 1, 0)
     }
 
-    fn compare(&self, instruction: &Instruction, condition: &str) -> Bool<'ctx> {
-        let ("cmp", width, _) = opcode(instruction) else {
-            panic!("expected a decoded CMP producer: {instruction:?}");
+    fn condition(&self, instruction: &Instruction, condition: &str) -> Bool<'ctx> {
+        let (op, width, _) = opcode(instruction);
+        let spec = match op {
+            "cmp" => cmp_condition_reference,
+            "test" => test_condition_reference,
+            _ => panic!("expected a decoded flag producer: {instruction:?}"),
         };
         let (source, destination) = instruction.operands.split_once(", ").unwrap();
-        cmp_condition_reference(
+        spec(
             self.context,
             &self.read(destination, width),
             &self.read(source, width),
@@ -163,13 +170,61 @@ impl<'ctx> Reference<'_, 'ctx> {
     }
 }
 
+fn preserved_flags<'ctx>(
+    reference: &Reference<'_, 'ctx>,
+    state: &MachineState<'ctx>,
+    prefix: &Instruction,
+    label: &str,
+) -> Vec<Bool<'ctx>> {
+    let (op, width, _) = opcode(prefix);
+    let (source, destination) = prefix.operands.split_once(", ").unwrap();
+    let lhs = reference.read(destination, width);
+    let rhs = reference.read(source, width);
+    match (op, &state.flags) {
+        (
+            "cmp",
+            FlagState::Compare {
+                left,
+                right,
+                width: actual,
+            },
+        ) => {
+            assert_eq!(*actual, width, "{label}: preserved CMP flag width");
+            vec![left._eq(&lhs), right._eq(&rhs)]
+        }
+        (
+            "test",
+            FlagState::Result {
+                value,
+                width: actual,
+            },
+        ) => {
+            assert_eq!(*actual, width, "{label}: preserved TEST flag width");
+            vec![value._eq(&lhs.bvand(&rhs))]
+        }
+        _ => panic!("{label}: flags from {prefix:?} were not preserved"),
+    }
+}
+
 fn assert_checks(context: &Context, equalities: &[Bool], wrong: &Bool, label: &str) {
     let solver = Solver::new(context);
     solver.assert(&Bool::and(context, &equalities.iter().collect::<Vec<_>>()).not());
-    assert_eq!(solver.check(), SatResult::Unsat, "{label}: reference");
+    let result = solver.check();
+    assert_eq!(
+        result,
+        SatResult::Unsat,
+        "{label}: reference ({:?})",
+        solver.get_reason_unknown()
+    );
     solver.reset();
     solver.assert(&wrong.not());
-    assert_eq!(solver.check(), SatResult::Sat, "{label}: wrong reference");
+    let result = solver.check();
+    assert_eq!(
+        result,
+        SatResult::Sat,
+        "{label}: wrong reference ({:?})",
+        solver.get_reason_unknown()
+    );
 }
 
 fn check_state<'ctx>(
@@ -179,6 +234,7 @@ fn check_state<'ctx>(
     state: &MachineState<'ctx>,
     memory: &Array<'ctx>,
     elements: Option<&Array<'ctx>>,
+    label: &str,
 ) -> (Vec<Bool<'ctx>>, Bool<'ctx>) {
     let (op, width, family) = opcode(instruction);
     let (r, context) = (reference, reference.context);
@@ -191,7 +247,10 @@ fn check_state<'ctx>(
         };
         let (value, wrong) = r.sib(address, memory, elements);
         expected[index] = value;
-        assert!(state.used_input_memory);
+        assert!(
+            state.used_input_memory,
+            "{label}: expected an input memory read"
+        );
         flags.push(state.input_memory._eq(memory));
         state.registers[index]._eq(&wrong)
     } else {
@@ -228,7 +287,7 @@ fn check_state<'ctx>(
                 else {
                     panic!("expected CMP operand capture: {instruction:?}");
                 };
-                assert_eq!(*actual_width, width);
+                assert_eq!(*actual_width, width, "{label}: flag width");
                 let (lhs, rhs) = (r.read(destination, width), r.read(source, width));
                 flags.extend([left._eq(&lhs), right._eq(&rhs)]);
                 left._eq(&rhs)
@@ -242,7 +301,7 @@ fn check_state<'ctx>(
                 else {
                     panic!("expected TEST flags: {instruction:?}");
                 };
-                assert_eq!(*actual_width, width);
+                assert_eq!(*actual_width, width, "{label}: flag width");
                 flags.push(value._eq(&lhs.bvand(&rhs)));
                 value._eq(&lhs.bvor(&rhs))
             }
@@ -269,7 +328,7 @@ fn check_state<'ctx>(
                             addition_reference
                         };
                         let (value, carry, overflow) = if matches!(op, "adc" | "sbb") {
-                            let incoming = r.compare(prefix.unwrap(), "b");
+                            let incoming = r.condition(prefix.unwrap(), "b");
                             let wide_lhs = lhs.zero_ext(1);
                             let wide_rhs = rhs
                                 .zero_ext(1)
@@ -302,7 +361,7 @@ fn check_state<'ctx>(
                             spec(context, &lhs, &rhs, width)
                         };
                         let (actual_value, actual_carry, actual_overflow) =
-                            arithmetic_flags(state, width);
+                            observed_arithmetic_flags(state, width);
                         flags.extend([
                             actual_value._eq(&value),
                             actual_carry._eq(&carry),
@@ -331,7 +390,7 @@ fn check_state<'ctx>(
                         else {
                             panic!("{instruction:?}")
                         };
-                        assert_eq!(*actual_width, width);
+                        assert_eq!(*actual_width, width, "{label}: flag width");
                         flags.push(value._eq(&expected));
                         (expected, previous)
                     }
@@ -349,7 +408,7 @@ fn check_state<'ctx>(
                         else {
                             panic!("{instruction:?}")
                         };
-                        assert_eq!(*actual_width, width);
+                        assert_eq!(*actual_width, width, "{label}: flag width");
                         flags.extend([actual._eq(&value), actual_overflow._eq(&overflow)]);
                         (value, previous)
                     }
@@ -368,7 +427,7 @@ fn check_state<'ctx>(
                         }
                     }
                     ("cmovl" | "cmovb", [source]) => {
-                        let predicate = r.compare(prefix.unwrap(), &op[4..]);
+                        let predicate = r.condition(prefix.unwrap(), &op[4..]);
                         let source = r.read(source, width);
                         (
                             predicate.ite(&source, &previous),
@@ -376,7 +435,7 @@ fn check_state<'ctx>(
                         )
                     }
                     (set, []) if set.starts_with("set") => {
-                        let predicate = r.compare(prefix.unwrap(), &set[3..]);
+                        let predicate = r.condition(prefix.unwrap(), &set[3..]);
                         (predicate.ite(&one, &zero), predicate.ite(&zero, &one))
                     }
                     ("shl" | "shr" | "sar" | "shld" | "shrd", _) => {
@@ -390,37 +449,38 @@ fn check_state<'ctx>(
                         let raw = r.read(count, 8);
                         let masked = raw.extract(bits - 1, 0).zero_ext(width - bits);
                         let value = r.shift(op, &previous, fill.clone(), &masked);
-                        if count == "%cl" {
-                            assert!(matches!(state.flags, FlagState::Unknown));
-                        } else if masked.simplify().as_u64() == Some(0) {
-                            let FlagState::Compare {
-                                left,
-                                right,
-                                width: 64,
-                            } = &state.flags
-                            else {
-                                panic!("{instruction:?}")
-                            };
-                            let (source, destination) =
-                                prefix.unwrap().operands.split_once(", ").unwrap();
-                            flags.extend([
-                                left._eq(&r.read(destination, 64)),
-                                right._eq(&r.read(source, 64)),
-                            ]);
-                        } else {
-                            let FlagState::ZeroFlagResult {
-                                value: actual,
-                                width: actual_width,
-                            } = &state.flags
-                            else {
-                                panic!("{instruction:?}")
-                            };
-                            assert_eq!(*actual_width, width);
-                            flags.push(actual._eq(&value));
-                        }
-                        // Change the effective count by one to exercise the oracle even
-                        // for an encoding whose architectural count is zero.
-                        let wrong = r.shift(op, &previous, fill, &masked.bvxor(&one));
+                        let wrong_count = match masked.simplify().as_u64() {
+                            None => {
+                                assert!(
+                                    matches!(state.flags, FlagState::Unknown),
+                                    "{label}: mixed-count flags"
+                                );
+                                raw.zero_ext(width - 8)
+                            }
+                            Some(masked_count) => {
+                                if masked_count == 0 {
+                                    flags.extend(preserved_flags(r, state, prefix.unwrap(), label));
+                                } else {
+                                    let FlagState::ZeroFlagResult {
+                                        value: actual,
+                                        width: actual_width,
+                                    } = &state.flags
+                                    else {
+                                        panic!("{label}: expected ZF-only shift result");
+                                    };
+                                    assert_eq!(*actual_width, width, "{label}: flag width");
+                                    flags.push(actual._eq(&value));
+                                }
+                                let raw_count = raw.as_u64().unwrap();
+                                if raw_count == masked_count {
+                                    // The implicit-one encoding has no upper count bits to misread.
+                                    zero.clone()
+                                } else {
+                                    raw.zero_ext(width - 8)
+                                }
+                            }
+                        };
+                        let wrong = r.shift(op, &previous, fill, &wrong_count);
                         (value, wrong)
                     }
                     _ => panic!("unmodeled replay operands: {instruction:?}"),
@@ -437,6 +497,11 @@ fn check_state<'ctx>(
             }
         }
     };
+    if let Some(prefix) = prefix {
+        if matches!(family, Family::Width | Family::Flags | Family::Sib) || op == "not" {
+            flags.extend(preserved_flags(r, state, prefix, label));
+        }
+    }
     flags.extend(
         state
             .registers
@@ -447,19 +512,48 @@ fn check_state<'ctx>(
     (flags, wrong)
 }
 
+fn decode_sections() -> [(Vec<Instruction>, u64); 3] {
+    let mut section = 0;
+    decode_replay_sections().map(|bytes| {
+        let decoded = disassemble(&bytes, 0x1000)
+            .unwrap_or_else(|error| panic!("LLVM 17 replay section {section}: {error:?}"));
+        section += 1;
+        (decoded, bytes.len() as u64)
+    })
+}
+
 #[test]
-fn real_byte_decode_replay_proves_independent_semantics() {
-    let context = Context::new(&Config::new());
+fn real_byte_decode_replay_covers_every_record() {
+    let mut counts = [0; FAMILY_COUNTS.len()];
+    for (section, (decoded, _)) in decode_sections().into_iter().enumerate() {
+        assert_eq!(decoded.len(), SECTION_COUNTS[section], "section {section}");
+        assert_eq!(
+            decoded.last().unwrap().mnemonic,
+            "retq",
+            "section {section}"
+        );
+        for instruction in &decoded {
+            counts[opcode(instruction).2 as usize] += 1;
+        }
+    }
+    assert_eq!(counts, FAMILY_COUNTS, "ALU, flags, width, shifts, SIB, RET");
+}
+
+fn prove_family(selected: Family) {
+    let mut config = Config::new();
+    config.set_timeout_msec(10_000);
+    let context = Context::new(&config);
     let suite = Suite::new(&context, ReturnClass::I64);
     let array_model = array_fixture_model(&context);
-    let mut counts = [0; 6];
-    for (section, bytes) in decode_replay_sections().into_iter().enumerate() {
-        let decoded = disassemble(&bytes, 0x1000).expect("decode LLVM 17 replay bytes");
-        let ret = decoded.last().expect("nonempty replay section");
-        assert_eq!(ret.mnemonic, "retq");
+    let mut checked = 0;
+    for (section, (decoded, function_size)) in decode_sections().into_iter().enumerate() {
+        let ret = decoded.last().expect("nonempty LLVM 17 replay section");
+        assert_eq!(ret.mnemonic, "retq", "section {section}");
         for (index, instruction) in decoded.iter().enumerate() {
             let (op, _, family) = opcode(instruction);
-            counts[family as usize] += 1;
+            if family != selected {
+                continue;
+            }
             let label = format!(
                 "section {section} at {:#x}: {} {}",
                 instruction.offset, instruction.mnemonic, instruction.operands
@@ -470,12 +564,20 @@ fn real_byte_decode_replay_proves_independent_semantics() {
                     .find(|candidate| {
                         candidate.mnemonic == mnemonic && candidate.operands == operands
                     })
-                    .expect("decoded flag producer")
+                    .unwrap_or_else(|| {
+                        panic!("{label}: missing decoded flag producer {mnemonic} {operands}")
+                    })
             };
             let prefix = match (op, family) {
                 ("adc" | "sbb", _) => Some(find_prefix("cmpq", "%r8, %r9")),
                 ("cmovl", _) => Some(find_prefix("cmpl", "%esi, %edi")),
-                ("cmovb" | "je", _) | (_, Family::Shift) => Some(find_prefix("cmpq", "%rsi, %rdi")),
+                ("sete" | "setne" | "sets" | "setns", _) => {
+                    Some(find_prefix("testq", "%rsi, %rdi"))
+                }
+                ("cmovb" | "je" | "not", _) | (_, Family::Shift | Family::Width) => {
+                    Some(find_prefix("cmpq", "%rsi, %rdi"))
+                }
+                (_, Family::Sib) if section == 0 => Some(find_prefix("cmpq", "%rsi, %rdi")),
                 (set, _) if set.starts_with("set") => Some(find_prefix("cmpq", "%rsi, %rdi")),
                 _ => None,
             };
@@ -484,7 +586,10 @@ fn real_byte_decode_replay_proves_independent_semantics() {
             if op == "je" {
                 // Both paths reach the same decoded successor (rel8 = 0).
                 // Keep that successor's byte offset to resolve the branch.
-                assert_eq!(instruction.operands, "0");
+                assert_eq!(
+                    instruction.operands, "0",
+                    "{label}: short branch displacement"
+                );
                 window.push(decoded[index + 1].clone());
             }
             if !matches!(family, Family::Return) {
@@ -504,7 +609,7 @@ fn real_byte_decode_replay_proves_independent_semantics() {
             );
             let lifted = lift_inner(
                 &window,
-                bytes.len() as u64,
+                function_size,
                 model,
                 &BTreeMap::new(),
                 &context,
@@ -524,7 +629,9 @@ fn real_byte_decode_replay_proves_independent_semantics() {
                 entry: &entry,
             };
             let (equalities, wrong) = if op == "je" {
-                let take = reference.compare(prefix.unwrap(), "e");
+                let take = reference.condition(prefix.unwrap(), "e");
+                // lift_inner completes the fallthrough path first, then pops
+                // the queued taken path. Both paths reach the same address.
                 let [fallthrough, taken] = lifted.paths.as_slice() else {
                     panic!("{label}: expected two paths")
                 };
@@ -556,15 +663,43 @@ fn real_byte_decode_replay_proves_independent_semantics() {
                         &probe.final_state.unwrap(),
                         &probe.initial_input_memory.unwrap(),
                         elements,
+                        &label,
                     )
                 }
             };
             assert_checks(&context, &equalities, &wrong, &label);
+            checked += 1;
         }
     }
-    assert_eq!(
-        counts,
-        [30, 25, 6, 30, 13, 3],
-        "ALU, flags, width, shifts, SIB, RET"
-    );
+    assert_eq!(checked, FAMILY_COUNTS[selected as usize], "{selected:?}");
+}
+
+#[test]
+fn real_byte_decode_replay_proves_integer_alu() {
+    prove_family(Family::Alu);
+}
+
+#[test]
+fn real_byte_decode_replay_proves_flags() {
+    prove_family(Family::Flags);
+}
+
+#[test]
+fn real_byte_decode_replay_proves_width_conversion() {
+    prove_family(Family::Width);
+}
+
+#[test]
+fn real_byte_decode_replay_proves_shifts() {
+    prove_family(Family::Shift);
+}
+
+#[test]
+fn real_byte_decode_replay_proves_read_only_sib() {
+    prove_family(Family::Sib);
+}
+
+#[test]
+fn real_byte_decode_replay_proves_return() {
+    prove_family(Family::Return);
 }
