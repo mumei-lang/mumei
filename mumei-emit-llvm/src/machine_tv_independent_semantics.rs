@@ -8,9 +8,14 @@
 //! never calls lifter helpers; it reads lifter state only to compare it.
 //! Instructions outside the covered families are reported as unchecked so a
 //! required (fail-closed) caller can reject them instead of passing silently.
+//!
+//! Stage 3 adds frame (`push`/`pop`/`rsp` arithmetic/`N(%rsp)` slots),
+//! call-boundary and return-boundary checks, which need the real stack
+//! layout: see the `boundary` submodule. Stores through any register other
+//! than `%rsp` stay rejected as `store_lift_prohibited`.
 
 use super::{
-    disassemble, lift_inner, model_result_is_double, sret_result_leaf_count, FlagState,
+    disassemble, lift_inner, model_result_is_double, sret_result_leaf_count, CallTarget, FlagState,
     FunctionOutcome, Instruction, LiftObserver, MachineState, ARGUMENT_REGISTERS,
     ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
 };
@@ -56,6 +61,9 @@ pub enum IndependentSemanticsFamily {
     WidthConversion,
     Shift,
     ReadOnlySib,
+    SibAddress,
+    Frame,
+    CallBoundary,
     Return,
 }
 
@@ -67,6 +75,9 @@ impl IndependentSemanticsFamily {
             Self::WidthConversion => "width_conversion",
             Self::Shift => "shift",
             Self::ReadOnlySib => "read_only_sib",
+            Self::SibAddress => "sib_address",
+            Self::Frame => "frame",
+            Self::CallBoundary => "call_boundary",
             Self::Return => "return",
         }
     }
@@ -139,17 +150,20 @@ impl IndependentSemanticsReport {
 /// downgraded (to `OutsideProfile`); every other outcome is returned as is,
 /// and `Disabled` returns the outcome untouched without running anything.
 /// `model` is `None` for functions without a source model (entry wrappers).
+/// `boundary` enables the Stage 3 frame/call/return-boundary checks; without
+/// it those instructions are unchecked.
 pub fn apply_independent_semantics(
     mode: IndependentSemanticsMode,
     outcome: FunctionOutcome,
     bytes: &[u8],
     address: u64,
     model: Option<&PureI64Body<'_>>,
+    boundary: Option<&IndependentBoundaryInput<'_>>,
 ) -> (FunctionOutcome, Option<IndependentSemanticsReport>) {
     if mode == IndependentSemanticsMode::Disabled {
         return (outcome, None);
     }
-    let report = double_check_independent_semantics(bytes, address, model);
+    let report = double_check_independent_semantics(bytes, address, model, boundary);
     let outcome = match (outcome, report.rejection(mode)) {
         (FunctionOutcome::Equivalent, Some(reason)) => FunctionOutcome::OutsideProfile(reason),
         (outcome, _) => outcome,
@@ -164,6 +178,7 @@ pub fn double_check_independent_semantics(
     bytes: &[u8],
     address: u64,
     model: Option<&PureI64Body<'_>>,
+    boundary: Option<&IndependentBoundaryInput<'_>>,
 ) -> IndependentSemanticsReport {
     let layout = model.map_or(
         Layout {
@@ -173,7 +188,13 @@ pub fn double_check_independent_semantics(
         Layout::of,
     );
     match disassemble(bytes, address) {
-        Ok(instructions) => double_check_decoded(&instructions, bytes.len() as u64, layout, None),
+        Ok(instructions) => double_check_decoded(
+            &instructions,
+            bytes.len() as u64,
+            layout,
+            boundary,
+            Tampers::default(),
+        ),
         Err(_) => IndependentSemanticsReport {
             unchecked: vec![IndependentSemanticsUncheckedInstruction {
                 offset: 0,
@@ -186,12 +207,33 @@ pub fn double_check_independent_semantics(
     }
 }
 
+/// Source model and relocation targets of the function under check. The
+/// boundary checks lift the whole function once in their own Z3 context, so
+/// `model` re-encodes the source model there (the production context keeps
+/// its resource budget untouched).
+pub struct IndependentBoundaryInput<'a> {
+    pub call_targets: &'a BTreeMap<u64, CallTarget>,
+    pub model: &'a dyn for<'c> Fn(&'c Context) -> Option<PureI64Body<'c>>,
+}
+
+/// Pins a closure to the higher-ranked signature `IndependentBoundaryInput`
+/// expects, so its return value may borrow the context it is given.
+pub fn independent_boundary_model<F>(model: F) -> F
+where
+    F: for<'c> Fn(&'c Context) -> Option<PureI64Body<'c>>,
+{
+    model
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArrayLayout {
     None,
-    /// One array parameter first in the signature: length in `rdi`, data
-    /// pointer in `rsi`, matching the reference window model.
-    LengthRdiPointerRsi,
+    /// One read-only array parameter after `preceding` INTEGER leaves:
+    /// length in `ARGUMENT_REGISTERS[preceding]`, data pointer in the next
+    /// argument register, matching the reference window model.
+    Indexed {
+        preceding: usize,
+    },
     /// Any other array layout; loads through this register are unchecked.
     Other(usize),
 }
@@ -200,6 +242,19 @@ enum ArrayLayout {
 struct Layout {
     array: ArrayLayout,
     scalar_return: bool,
+}
+
+impl ArrayLayout {
+    /// `(length register, pointer register)` of an indexed array parameter.
+    fn registers(self) -> Option<(usize, usize)> {
+        match self {
+            ArrayLayout::Indexed { preceding } => Some((
+                ARGUMENT_REGISTERS[preceding],
+                ARGUMENT_REGISTERS[preceding + 1],
+            )),
+            _ => None,
+        }
+    }
 }
 
 impl Layout {
@@ -224,7 +279,7 @@ impl Layout {
                     .count()
                     + usize::from(sret);
                 match ARGUMENT_REGISTERS.get(preceding + 1) {
-                    Some(6) if preceding == 0 => ArrayLayout::LengthRdiPointerRsi,
+                    Some(_) if !sret => ArrayLayout::Indexed { preceding },
                     Some(register) => ArrayLayout::Other(*register),
                     None => ArrayLayout::Other(usize::MAX),
                 }
@@ -243,13 +298,45 @@ impl Layout {
 
 type Tamper<'a> = &'a dyn for<'ctx> Fn(&Instruction, &mut MachineState<'ctx>);
 
+/// Test-only corruption of lifter states: `window` edits the states a window
+/// lift produced after the instruction; `boundary` edits the after-state of
+/// a boundary pair given the before-state.
+#[derive(Clone, Copy, Default)]
+struct Tampers<'a> {
+    window: Option<Tamper<'a>>,
+    boundary: Option<boundary::BoundaryTamper<'a>>,
+}
+
 fn double_check_decoded(
     instructions: &[Instruction],
     function_size: u64,
     layout: Layout,
-    tamper: Option<Tamper<'_>>,
+    boundary_input: Option<&IndependentBoundaryInput<'_>>,
+    tampers: Tampers<'_>,
 ) -> IndependentSemanticsReport {
     let targets = jump_targets(instructions, function_size);
+    let boundary_forms = instructions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, instruction)| match classify(instruction, layout) {
+            Ok(form) if form.op.is_boundary() || matches!(form.op, Op::Ret) => {
+                Some((index, form.op))
+            }
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut boundary_verdicts = if boundary_forms.is_empty() {
+        BTreeMap::new()
+    } else {
+        boundary::check_boundaries(
+            instructions,
+            function_size,
+            &boundary_forms,
+            boundary_input,
+            tampers.boundary,
+        )
+    };
+    let tamper = tampers.window;
     let mut report = IndependentSemanticsReport::default();
     for (index, instruction) in instructions.iter().enumerate() {
         let unchecked = |reason| IndependentSemanticsUncheckedInstruction {
@@ -268,6 +355,12 @@ fn double_check_decoded(
                 continue;
             }
         };
+        let boundary_verdict = boundary_verdicts.remove(&index);
+        if form.op.is_boundary() {
+            let verdict = boundary_verdict.unwrap_or(Verdict::Unchecked("boundary_not_checked"));
+            report.record(instruction, form.family, verdict);
+            continue;
+        }
         let producer = flag_producer(instructions, index, targets.as_ref())
             .and_then(|producer| match classify(&instructions[producer], layout) {
                 Ok(Form {
@@ -288,7 +381,7 @@ fn double_check_decoded(
             continue;
         }
         let producer = producer.filter(|_| form.op.consumes_flags() || form.op.preserves_flags());
-        match check_instruction(
+        let verdict = check_instruction(
             instruction,
             &form,
             producer.as_ref(),
@@ -296,26 +389,60 @@ fn double_check_decoded(
             function_size,
             layout,
             tamper,
-        ) {
-            Verdict::Agree => report.checked.push(IndependentSemanticsCheckedInstruction {
-                offset: instruction.offset,
-                mnemonic: instruction.mnemonic.clone(),
-                operands: instruction.operands.clone(),
-                family: form.family,
-            }),
-            Verdict::Disagree(observables) => {
-                report.mismatches.push(IndependentSemanticsMismatch {
-                    offset: instruction.offset,
-                    mnemonic: instruction.mnemonic.clone(),
-                    operands: instruction.operands.clone(),
-                    family: form.family,
-                    observables,
-                })
+        );
+        // A return must also pass the return-boundary check (callee-saved
+        // registers and the stack pointer restored on every lifted path).
+        let verdict = match (verdict, form.op) {
+            (Verdict::Agree, Op::Ret) => {
+                boundary_verdict.unwrap_or(Verdict::Unchecked("boundary_not_checked"))
             }
-            Verdict::Unchecked(reason) => report.unchecked.push(unchecked(reason)),
-        }
+            (Verdict::Unchecked(_), Op::Ret)
+                if matches!(boundary_verdict, Some(Verdict::Disagree(_))) =>
+            {
+                boundary_verdict.unwrap()
+            }
+            (verdict, _) => verdict,
+        };
+        report.record(instruction, form.family, verdict);
     }
     report
+}
+
+impl IndependentSemanticsReport {
+    fn record(
+        &mut self,
+        instruction: &Instruction,
+        family: IndependentSemanticsFamily,
+        verdict: Verdict,
+    ) {
+        let offset = instruction.offset;
+        let mnemonic = instruction.mnemonic.clone();
+        let operands = instruction.operands.clone();
+        match verdict {
+            Verdict::Agree => self.checked.push(IndependentSemanticsCheckedInstruction {
+                offset,
+                mnemonic,
+                operands,
+                family,
+            }),
+            Verdict::Disagree(observables) => self.mismatches.push(IndependentSemanticsMismatch {
+                offset,
+                mnemonic,
+                operands,
+                family,
+                observables,
+            }),
+            Verdict::Unchecked(reason) => {
+                self.unchecked
+                    .push(IndependentSemanticsUncheckedInstruction {
+                        offset,
+                        mnemonic,
+                        operands,
+                        reason,
+                    })
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +611,208 @@ struct Memory {
     base: usize,
     index: Option<usize>,
     scale: u64,
+}
+
+/// `leaq` address: any 64-bit base (including `%rsp`/`%rbp`, since nothing
+/// is dereferenced), an optional index and scale 1/2/4/8.
+#[derive(Clone, Copy, Debug)]
+struct Address {
+    displacement: i64,
+    base: Option<usize>,
+    index: Option<usize>,
+    scale: u64,
+}
+
+fn parse_address(text: &str) -> Result<Address, &'static str> {
+    let (displacement, rest) = text.split_once('(').ok_or("unsupported_operand")?;
+    let inner = rest.strip_suffix(')').ok_or("unsupported_operand")?;
+    let displacement = if displacement.is_empty() {
+        0
+    } else {
+        parse_signed(displacement).ok_or("unsupported_operand")?
+    };
+    let register = |name: &str| match gpr(name) {
+        Some((index, 64)) => Ok(index),
+        _ => Err("unsupported_operand"),
+    };
+    let parts = inner.split(',').map(str::trim).collect::<Vec<_>>();
+    let base = match parts[0] {
+        "" if parts.len() > 1 => None,
+        name => Some(register(name)?),
+    };
+    let (index, scale) = match parts.as_slice() {
+        [_] => (None, 1),
+        [_, index] => (Some(register(index)?), 1),
+        [_, index, scale] => (
+            Some(register(index)?),
+            scale.parse::<u64>().map_err(|_| "unsupported_operand")?,
+        ),
+        _ => return Err("unsupported_operand"),
+    };
+    if !matches!(scale, 1 | 2 | 4 | 8) || index == Some(RSP) {
+        return Err("unsupported_operand");
+    }
+    Ok(Address {
+        displacement,
+        base,
+        index,
+        scale,
+    })
+}
+
+/// `N(%rsp)` without an index: the displacement. `Err` for an indexed
+/// `%rsp` operand; `Ok(None)` when the operand is not `%rsp`-based.
+fn parse_frame_slot(text: &str) -> Result<Option<i64>, &'static str> {
+    let Some((displacement, rest)) = text.split_once('(') else {
+        return Ok(None);
+    };
+    let Some(inner) = rest.strip_suffix(')') else {
+        return Ok(None);
+    };
+    let base = inner.split(',').next().unwrap_or("").trim();
+    if base != "%rsp" {
+        return Ok(None);
+    }
+    if inner.trim() != "%rsp" {
+        return Err("indexed_frame_outside_reference");
+    }
+    if displacement.is_empty() {
+        Ok(Some(0))
+    } else {
+        parse_signed(displacement)
+            .map(Some)
+            .ok_or("unsupported_operand")
+    }
+}
+
+/// A 64-bit store/push source: a register other than `%rsp`, or an
+/// immediate the encoding sign-extends from 32 bits.
+fn frame_value_source(text: &str) -> Result<Operand, &'static str> {
+    match parse_operand(text)? {
+        Operand::Register { index, width: 64 } => Ok(Operand::Register { index, width: 64 }),
+        Operand::Immediate(value) if i32::try_from(value as i64).is_ok() => {
+            Ok(Operand::Immediate(value))
+        }
+        Operand::Register { .. } => Err("operand_width_outside_reference"),
+        Operand::Memory(_) => Err("stack_argument_outside_reference"),
+        Operand::Immediate(_) => Err("unsupported_operand"),
+    }
+}
+
+/// Stage 3 frame, call and address forms, classified before the Stage 2
+/// families. `None` leaves the instruction to the Stage 2 classifier.
+fn classify_stage3(instruction: &Instruction) -> Option<Result<Form, &'static str>> {
+    use IndependentSemanticsFamily as Family;
+    let mnemonic = instruction.mnemonic.as_str();
+    let texts = split(&instruction.operands);
+    let form = |family, op| Some(Ok(Form { family, op }));
+    let register64 = |text: &str| match gpr(text) {
+        Some((RSP, _)) => Err("stack_pointer_outside_reference"),
+        Some((index, 64)) => Ok(index),
+        Some(_) => Err("operand_width_outside_reference"),
+        None => Err("unsupported_operand"),
+    };
+    match (mnemonic, texts.as_slice()) {
+        ("callq", [target]) => {
+            if target.starts_with('*') {
+                return Some(Err("indirect_call_outside_reference"));
+            }
+            return form(Family::CallBoundary, Op::Call);
+        }
+        ("pushq", [source]) => {
+            return Some(frame_value_source(source).map(|source| Form {
+                family: Family::Frame,
+                op: Op::Push { source },
+            }));
+        }
+        ("popq", [destination]) => {
+            return Some(register64(destination).map(|destination| Form {
+                family: Family::Frame,
+                op: Op::Pop { destination },
+            }));
+        }
+        ("addq" | "subq", [source, "%rsp"]) => {
+            let Some(amount) = source.strip_prefix('$').and_then(parse_signed) else {
+                return Some(Err("stack_pointer_outside_reference"));
+            };
+            let subtract = mnemonic == "subq";
+            if amount.checked_neg().is_none() {
+                return Some(Err("unsupported_operand"));
+            }
+            return form(Family::Frame, Op::StackAdjust { amount, subtract });
+        }
+        ("leaq", [source, destination]) => {
+            let parsed = parse_address(source).and_then(|address| {
+                Ok(Form {
+                    family: Family::SibAddress,
+                    op: Op::Address {
+                        address,
+                        destination: register64(destination)?,
+                    },
+                })
+            });
+            return Some(parsed);
+        }
+        ("leal" | "leaw", _) => return Some(Err("operand_width_outside_reference")),
+        _ => (),
+    }
+    let memory_position = texts.iter().position(|text| text.contains('('))?;
+    let destination_is_memory = memory_position + 1 == texts.len() && texts.len() > 1;
+    let slot = match parse_frame_slot(texts[memory_position]) {
+        Ok(Some(slot)) => slot,
+        Ok(None) => {
+            // Narrow or extending loads read a different byte count than
+            // the 64-bit memory reference models.
+            let narrow_load = matches!(
+                mnemonic,
+                "movb"
+                    | "movw"
+                    | "movl"
+                    | "movzbl"
+                    | "movzbq"
+                    | "movzwl"
+                    | "movzwq"
+                    | "movsbl"
+                    | "movsbq"
+                    | "movswl"
+                    | "movswq"
+                    | "movslq"
+            );
+            return (narrow_load && !destination_is_memory)
+                .then_some(Err("mixed_width_load_outside_reference"));
+        }
+        Err(reason) => return Some(Err(reason)),
+    };
+    if !mnemonic.starts_with("mov") {
+        return Some(Err("frame_memory_operand_outside_reference"));
+    }
+    if mnemonic != "movq" {
+        return Some(Err(if destination_is_memory {
+            "frame_store_width_outside_reference"
+        } else {
+            "frame_load_width_outside_reference"
+        }));
+    }
+    let [source, destination] = texts.as_slice() else {
+        return Some(Err("unsupported_operand"));
+    };
+    if destination_is_memory {
+        Some(frame_value_source(source).map(|source| Form {
+            family: Family::Frame,
+            op: Op::FrameStore {
+                displacement: slot,
+                source,
+            },
+        }))
+    } else {
+        Some(register64(destination).map(|destination| Form {
+            family: Family::Frame,
+            op: Op::FrameLoad {
+                displacement: slot,
+                destination,
+            },
+        }))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -679,6 +1008,31 @@ enum Op {
         memory: Memory,
         destination: usize,
     },
+    /// `leaq`: address arithmetic only, no memory access.
+    Address {
+        address: Address,
+        destination: usize,
+    },
+    Push {
+        source: Operand,
+    },
+    Pop {
+        destination: usize,
+    },
+    /// `addq`/`subq $amount, %rsp`, with `amount` the sign-extended imm32.
+    StackAdjust {
+        amount: i64,
+        subtract: bool,
+    },
+    FrameStore {
+        displacement: i64,
+        source: Operand,
+    },
+    FrameLoad {
+        displacement: i64,
+        destination: usize,
+    },
+    Call,
     SetCc {
         condition: &'static str,
         destination: usize,
@@ -697,6 +1051,19 @@ enum Op {
 }
 
 impl Op {
+    /// Forms checked against the real stack layout of the whole function.
+    fn is_boundary(&self) -> bool {
+        matches!(
+            self,
+            Op::Push { .. }
+                | Op::Pop { .. }
+                | Op::StackAdjust { .. }
+                | Op::FrameStore { .. }
+                | Op::FrameLoad { .. }
+                | Op::Call
+        )
+    }
+
     fn consumes_flags(&self) -> bool {
         matches!(
             self,
@@ -717,6 +1084,7 @@ impl Op {
                 | Op::Extend { .. }
                 | Op::AccumulatorSign { .. }
                 | Op::Load { .. }
+                | Op::Address { .. }
                 | Op::Unary {
                     op: UnaryOp::Not,
                     ..
@@ -788,6 +1156,9 @@ fn covered_mnemonic(mnemonic: &str) -> bool {
 
 fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static str> {
     use IndependentSemanticsFamily as Family;
+    if let Some(form) = classify_stage3(instruction) {
+        return form;
+    }
     let mnemonic = instruction.mnemonic.as_str();
     if !covered_mnemonic(mnemonic) {
         return Err("outside_covered_families");
@@ -919,6 +1290,11 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
             }
         } else if let Operand::Memory(_) = source {
             return Err("memory_operand_outside_reference");
+        }
+        if matches!(destination, Operand::Memory(_))
+            && !matches!(op, BinaryOp::Cmp | BinaryOp::Test)
+        {
+            return Err("store_lift_prohibited");
         }
         let (destination, _) = register_of(destination, &[width])?;
         let family = if matches!(op, BinaryOp::Cmp | BinaryOp::Test) {
@@ -1063,7 +1439,13 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
             (_, Operand::Memory(_)) => Err("store_lift_prohibited"),
             (Operand::Memory(memory), destination) => {
                 if width != 64 {
-                    return Err("operand_width_outside_reference");
+                    return Err("mixed_width_load_outside_reference");
+                }
+                if memory.displacement < 0 {
+                    return Err("negative_displacement_outside_reference");
+                }
+                if memory.displacement % 8 != 0 {
+                    return Err("misaligned_displacement_outside_reference");
                 }
                 if layout.array == ArrayLayout::Other(memory.base)
                     || memory
@@ -1143,12 +1525,15 @@ enum Verdict {
 }
 
 fn window_model<'ctx>(layout: Layout, context: &'ctx Context) -> Option<PureI64Body<'ctx>> {
-    let source = if layout.array == ArrayLayout::LengthRdiPointerRsi {
-        "atom independent_semantics_window(parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: { 0 };"
+    let source = if let ArrayLayout::Indexed { preceding } = layout.array {
+        let scalars = (0..preceding)
+            .map(|index| format!("a{index}: i64, "))
+            .collect::<String>();
+        format!("atom independent_semantics_window({scalars}parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: {{ 0 }};")
     } else {
-        "atom independent_semantics_window(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 requires: true; ensures: true; body: { 0 };"
+        "atom independent_semantics_window(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 requires: true; ensures: true; body: { 0 };".to_owned()
     };
-    encode_pure_i64_module(source, context, true, RefinedAdmission::CompositeV26)
+    encode_pure_i64_module(&source, context, true, RefinedAdmission::CompositeV26)
         .ok()?
         .pop()
 }
@@ -1229,12 +1614,15 @@ fn check_instruction(
     };
     let mut entry = observer.seeds.clone();
     let mut elements = None;
-    if layout.array == ArrayLayout::LengthRdiPointerRsi {
-        let Some(Some((length, store))) = model.array_params.first() else {
+    let mut array_pointer = usize::MAX;
+    if let Some((length_register, pointer_register)) = layout.array.registers() {
+        let Some(Some((length, store))) = model.array_params.iter().find(|array| array.is_some())
+        else {
             return Verdict::Unchecked("reference_model_unavailable");
         };
-        entry[RDI] = length.clone();
+        entry[length_register] = length.clone();
         elements = Some(store.clone());
+        array_pointer = pointer_register;
     }
     let Some(input_memory) = observer.initial_input_memory.clone() else {
         return Verdict::Unchecked("lifter_rejected_window");
@@ -1252,6 +1640,7 @@ fn check_instruction(
         entry: &entry,
         input_memory: &input_memory,
         elements: elements.as_ref(),
+        array_pointer,
     };
     let prefix_flags = producer.and_then(|producer| match classify(producer, layout) {
         Ok(Form {
@@ -1570,6 +1959,8 @@ struct Reference<'a, 'ctx> {
     entry: &'a [BV<'ctx>],
     input_memory: &'a Array<'ctx>,
     elements: Option<&'a Array<'ctx>>,
+    /// Register holding the array data pointer when `elements` is set.
+    array_pointer: usize,
 }
 
 impl<'ctx> Reference<'_, 'ctx> {
@@ -1898,7 +2289,8 @@ impl<'ctx> Reference<'_, 'ctx> {
                 };
                 let value = match self.elements {
                     Some(elements)
-                        if memory.base == RSI && (memory.index.is_none() || memory.scale == 8) =>
+                        if memory.base == self.array_pointer
+                            && (memory.index.is_none() || memory.scale == 8) =>
                     {
                         if memory.displacement % 8 != 0 {
                             return Err("array_parameter_layout_outside_reference");
@@ -1920,6 +2312,30 @@ impl<'ctx> Reference<'_, 'ctx> {
                 registers[destination] = value;
                 ExpectedFlags::Preserved
             }
+            Op::Address {
+                address,
+                destination,
+            } => {
+                let mut value = BV::from_i64(context, address.displacement, 64);
+                if let Some(base) = address.base {
+                    value = value.bvadd(&self.entry[base]);
+                }
+                if let Some(index) = address.index {
+                    value = value.bvadd(&self.entry[index].bvmul(&BV::from_u64(
+                        context,
+                        address.scale,
+                        64,
+                    )));
+                }
+                registers[destination] = value;
+                ExpectedFlags::Preserved
+            }
+            Op::Push { .. }
+            | Op::Pop { .. }
+            | Op::StackAdjust { .. }
+            | Op::FrameStore { .. }
+            | Op::FrameLoad { .. }
+            | Op::Call => unreachable!("boundary forms are checked against the lifted function"),
             Op::SetCc {
                 condition,
                 destination,
@@ -2076,6 +2492,9 @@ fn compare_flags<'ctx>(
         _ => Err(label()),
     }
 }
+
+#[path = "machine_tv_independent_boundary_semantics.rs"]
+mod boundary;
 
 #[cfg(test)]
 #[path = "machine_tv_independent_semantics_tests.rs"]

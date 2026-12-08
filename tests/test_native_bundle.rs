@@ -1670,28 +1670,35 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
     let evidence = &advisory["independent_semantics"];
     assert_eq!(evidence["mode"], "opt_in_advisory");
     assert_eq!(evidence["mismatch_count"], 0);
-    for function in ["lt", "half"] {
+    // Stage 3: the user entry's call into `half` and its return are now
+    // checked against the independent call-boundary and return semantics.
+    for function in ["lt", "half", "__mumei_user_main"] {
         assert_eq!(
             evidence["functions"][function]["status"], "checked_all",
             "{evidence:#}"
         );
     }
-    assert_eq!(
-        evidence["functions"]["__mumei_user_main"]["status"],
-        "checked_partial"
-    );
     assert_eq!(evidence["functions"]["main"]["status"], "not_performed");
+    assert_eq!(
+        evidence["functions"]["__mumei_user_main"]["checked_forms"]["call_boundary"],
+        1
+    );
     assert_eq!(evidence["status"], "checked_partial");
-    assert!(evidence["unchecked_reasons"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!("outside_covered_families")));
+    // The C `main` wrapper has no source model, so its frame, call and
+    // return boundaries stay explicitly unchecked.
+    assert_eq!(
+        evidence["unchecked_reasons"],
+        serde_json::json!([
+            "boundary_model_unavailable",
+            "return_shape_outside_reference"
+        ])
+    );
     assert!(advisory["checks_not_performed"]
         .as_array()
         .unwrap()
         .contains(&serde_json::json!("machine_tv_independent_semantics")));
 
-    // Required fails closed on the entry wrapper's uncovered call and return.
+    // Required fails closed on the entry wrapper's unmodelled call and return.
     let required = consume(
         "recheck-machine-tv --json --independent-semantics required",
         &source,
@@ -1704,12 +1711,56 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
     assert!(
         stderr.contains("independent-semantics double-check rejected main")
             && stderr.contains("unchecked at")
-            && stderr.contains("outside_covered_families")
+            && stderr.contains("boundary_model_unavailable")
             && stderr.contains("required_fail_closed"),
         "{stderr}"
     );
     assert!(!stderr.contains("rejected lt"), "{stderr}");
     assert!(!stderr.contains("rejected half"), "{stderr}");
+}
+
+#[test]
+fn recheck_machine_tv_independent_semantics_checks_call_chain_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), CALL_CHAIN);
+    let default_output = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&default_output);
+    let default: serde_json::Value = serde_json::from_slice(&default_output.stdout).unwrap();
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    assert_eq!(advisory["functions"], default["functions"]);
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+    for function in ["chain_leaf", "chain_two", "chain_three", "chain_four"] {
+        assert_eq!(
+            evidence["functions"][function]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    for function in ["chain_two", "chain_three", "chain_four"] {
+        assert!(
+            evidence["functions"][function]["checked_forms"]["call_boundary"]
+                .as_u64()
+                .is_some_and(|count| count >= 1),
+            "{evidence:#}"
+        );
+    }
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_eq!(required.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&required.stderr);
+    assert!(stderr.contains("rejected main"), "{stderr}");
+    assert!(!stderr.contains("rejected chain_"), "{stderr}");
 }
 
 #[test]
