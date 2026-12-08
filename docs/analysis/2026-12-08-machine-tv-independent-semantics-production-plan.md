@@ -50,6 +50,33 @@ fail-closed、`required` は未照合の命令が 1 件でもあれば同様に 
 store 命令は `store_lift_prohibited` として未照合に分類し、`PY02-D05` と既定のポリシー
 バージョンは変更しない（既定 verdict が変わらないため `VERIFIER_POLICY_VERSION` は据え置き）。
 
+**Stage 3 実装済み（opt-in のみ）**: 同じ `--independent-semantics advisory|required` 経路に
+次の独立参照チェックを追加した（新しいフラグ・環境変数はない）。
+
+- `sib_address`: `leaq disp(%base,%index,scale)`（scale 1/2/4/8）を `base + index*scale + disp`
+  （mod 2^64）として照合し、フラグ不変も確認する。
+- 読取専用入力メモリ: 先行スカラー引数がある配列パラメータ（長さ・ポインタが `%rdi`/`%rsi` 以外）
+  にも scale 8 の要素束縛を広げた。幅混在ロード・負オフセット・非 8 バイト整列オフセットは
+  `mixed_width_load_outside_reference` / `negative_displacement_outside_reference` /
+  `misaligned_displacement_outside_reference` として明示的に未照合とする。
+- `frame`: `pushq`/`popq`、`addq`/`subq $imm, %rsp`、`movq` による `N(%rsp)` スロットの
+  読み書き（red zone を含む）。本番リフターの全パス実行状態を新しい Z3 コンテキストで
+  記録し、命令ごとに前状態から x86-64 の定義（qword の push/pop、64 ビット加減算とフラグ、
+  入口相対オフセットのスロット）で期待後状態を独立に計算して比較する。
+- `call_boundary`: 直接 `callq` 前後で callee-saved（`%rbx`/`%rbp`/`%r12`–`%r15`）と `%rsp` の保存、
+  フラグの破棄、結果を運ばない caller-saved レジスタ（`%rsi`/`%rdi`/`%r8`–`%r11`/`%xmm2`–`%xmm15`）
+  の非保持、呼出元スロットを捏造しないこと、入力メモリ・配列ストアの不変を照合する。
+- `return`: 既存のスカラー戻り値照合に加え、全到達パスで callee-saved と `%rsp` が入口値に戻り、
+  スタックが空であることを照合する。
+
+呼出結果（`%rax`/`%rdx`/`%rcx`、`%xmm0`/`%xmm1`）と引数義務は Machine-TV 本体がソース呼出点へ
+束縛するため再導出しない。間接呼出・sret 呼出・スタック引数スロット・インデックス付き `%rsp`
+オペランド・`%rbp` 相対メモリ・メモリ源の ALU は明示的な理由付きで未照合とし、`required` では
+fail-closed のままとする。ソースモデルのない C `main` ラッパーは `boundary_model_unavailable` となる。
+store は従来どおり `store_lift_prohibited` で、caller-memory store lift は無効、`PY02-D05` は非受理、
+既定 `disabled` の出力・判定・`VERIFIER_POLICY_VERSION` は不変である。出口条件のうち 58/61
+到達可能母集団（mumei-demo 側ベンチマーク）での実測は本変更に含まれず、Stage 4 判断の前に別途行う。
+
 ## 4. `native-bundle verify` / Evidence 契約への反映（Stage 2 以降の案）
 
 `mumei native-bundle verify` は既に未検証境界を `checks_not_performed` として明示している。本番二重照合の統合後も、以下の通り「何を独立確認し、何を確認していないか」を分離する。

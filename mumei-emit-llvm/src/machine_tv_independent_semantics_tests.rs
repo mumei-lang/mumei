@@ -1,20 +1,50 @@
 use super::*;
+use crate::machine_tv::check_function;
 use crate::machine_tv::tests::compiled_function_with_targets;
 
-fn scalar_model<'ctx>(context: &'ctx Context, parameters: usize) -> PureI64Body<'ctx> {
+fn scalar_source(parameters: usize) -> String {
     let parameters = (0..parameters)
         .map(|index| format!("p{index}: i64"))
         .collect::<Vec<_>>()
         .join(", ");
-    encode_pure_i64_module(
-        &format!("atom helper({parameters}) -> i64 requires: true; ensures: true; body: {{ 0 }};"),
-        context,
-        true,
-        RefinedAdmission::CompositeV26,
+    format!("atom helper({parameters}) -> i64 requires: true; ensures: true; body: {{ 0 }};")
+}
+
+fn source_model<'ctx>(source: &str, context: &'ctx Context) -> Option<PureI64Body<'ctx>> {
+    encode_pure_i64_module(source, context, true, RefinedAdmission::CompositeV26)
+        .ok()?
+        .into_iter()
+        .find(|model| model.function_name == "helper")
+}
+
+fn scalar_model<'ctx>(context: &'ctx Context, parameters: usize) -> PureI64Body<'ctx> {
+    source_model(&scalar_source(parameters), context).unwrap()
+}
+
+/// Double-check `helper` with the Stage 3 boundary input built from
+/// `source` (re-encoded in the boundary checker's own context).
+fn check_with_boundary(
+    bytes: &[u8],
+    address: u64,
+    source: &str,
+    call_targets: &BTreeMap<u64, CallTarget>,
+    tampers: Tampers<'_>,
+) -> IndependentSemanticsReport {
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let input = IndependentBoundaryInput {
+        call_targets,
+        model: &boundary_model,
+    };
+    let instructions = disassemble(bytes, address).unwrap();
+    double_check_decoded(
+        &instructions,
+        bytes.len() as u64,
+        Layout::of(&model),
+        Some(&input),
+        tampers,
     )
-    .unwrap()
-    .pop()
-    .unwrap()
 }
 
 fn compiled(ir: &str) -> (u64, Vec<u8>) {
@@ -121,10 +151,18 @@ other:
 fn required_double_check_passes_on_llvm17_objects_for_covered_families() {
     let context = Context::new(&Config::new());
     let mut seen = BTreeSet::new();
+    let source = scalar_source(3);
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
     for ir in COVERED_IR {
         let (address, bytes) = compiled(ir);
         let model = scalar_model(&context, 3);
-        let report = double_check_independent_semantics(&bytes, address, Some(&model));
+        let report =
+            double_check_independent_semantics(&bytes, address, Some(&model), Some(&boundary));
         let listing = decoded(&bytes, address);
         assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
         assert!(report.unchecked.is_empty(), "{listing:?}: {report:?}");
@@ -141,6 +179,7 @@ fn required_double_check_passes_on_llvm17_objects_for_covered_families() {
             &bytes,
             address,
             Some(&model),
+            Some(&boundary),
         );
         assert_eq!(outcome, FunctionOutcome::Equivalent, "{listing:?}");
         assert_eq!(attached.as_ref(), Some(&report));
@@ -164,7 +203,7 @@ fn required_double_check_passes_on_llvm17_objects_for_covered_families() {
 fn double_check_covers_every_stage1_replay_family_without_mismatch() {
     let layouts = [
         Layout {
-            array: ArrayLayout::LengthRdiPointerRsi,
+            array: ArrayLayout::Indexed { preceding: 0 },
             scalar_return: true,
         },
         SCALAR,
@@ -177,13 +216,15 @@ fn double_check_covers_every_stage1_replay_family_without_mismatch() {
             .into_iter()
             .zip(layouts)
     {
-        let report = double_check_decoded(&instructions, size, layout, None);
+        let report = double_check_decoded(&instructions, size, layout, None, Tampers::default());
         assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
         for unchecked in &report.unchecked {
             assert!(
                 matches!(
                     unchecked.reason,
-                    "flag_producer_outside_reference" | "outside_covered_families"
+                    "flag_producer_outside_reference"
+                        | "outside_covered_families"
+                        | "boundary_model_unavailable"
                 ),
                 "{unchecked:?}"
             );
@@ -191,7 +232,18 @@ fn double_check_covers_every_stage1_replay_family_without_mismatch() {
         checked += report.checked.len();
         seen.extend(families(&report));
     }
-    assert_eq!(seen.len(), 6, "{seen:?}");
+    // Returns are Stage 3 boundary forms: without the real function model
+    // they stay explicitly unchecked here and are checked by the object tests.
+    assert_eq!(
+        seen,
+        BTreeSet::from([
+            IndependentSemanticsFamily::IntegerAlu,
+            IndependentSemanticsFamily::Flags,
+            IndependentSemanticsFamily::WidthConversion,
+            IndependentSemanticsFamily::Shift,
+            IndependentSemanticsFamily::ReadOnlySib,
+        ]),
+    );
     assert!(checked >= 90, "checked {checked} of 107 replay records");
 }
 
@@ -213,7 +265,16 @@ fn tampered_lifted_register_is_rejected_as_mismatch_in_every_enabled_mode() {
             }
         }
     };
-    let report = double_check_decoded(&instructions, bytes.len() as u64, SCALAR, Some(&tamper));
+    let report = double_check_decoded(
+        &instructions,
+        bytes.len() as u64,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&tamper),
+            boundary: None,
+        },
+    );
     let [mismatch] = report.mismatches.as_slice() else {
         panic!("expected one mismatch: {report:?}");
     };
@@ -247,7 +308,16 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
             }
         }
     };
-    let report = double_check_decoded(&instructions, bytes.len() as u64, SCALAR, Some(&flip_flags));
+    let report = double_check_decoded(
+        &instructions,
+        bytes.len() as u64,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&flip_flags),
+            boundary: None,
+        },
+    );
     assert!(
         report
             .mismatches
@@ -266,7 +336,16 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
             }
         }
     };
-    let report = double_check_decoded(&instructions, bytes.len() as u64, SCALAR, Some(&invert));
+    let report = double_check_decoded(
+        &instructions,
+        bytes.len() as u64,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&invert),
+            boundary: None,
+        },
+    );
     let [mismatch] = report.mismatches.as_slice() else {
         panic!("expected one branch mismatch: {report:?}");
     };
@@ -283,38 +362,45 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
 
 #[test]
 fn instructions_outside_the_covered_set_fail_closed_only_in_required_mode() {
-    let (address, bytes, _) = compiled_function_with_targets(
+    let (address, bytes, targets) = compiled_function_with_targets(
         r#"
-declare i64 @callee(i64)
-
 define i64 @helper(i64 %a, i64 %b) {
 entry:
   %s = add i64 %a, %b
-  %r = call i64 @callee(i64 %s)
-  %t = add i64 %r, 1
-  ret i64 %t
+  %q = udiv i64 %s, %b
+  ret i64 %q
 }
 "#,
         "helper",
     );
+    let source = scalar_source(2);
     let context = Context::new(&Config::new());
     let model = scalar_model(&context, 2);
-    let report = double_check_independent_semantics(&bytes, address, Some(&model));
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &targets,
+        model: &boundary_model,
+    };
+    let report = double_check_independent_semantics(&bytes, address, Some(&model), Some(&boundary));
     let listing = decoded(&bytes, address);
     assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
     assert!(
         report
             .unchecked
             .iter()
-            .any(|unchecked| unchecked.mnemonic == "callq"
+            .any(|unchecked| unchecked.mnemonic == "divq"
                 && unchecked.reason == "outside_covered_families"),
         "{listing:?}: {report:?}"
     );
+    // Machine-TV's lifter rejects the division too, so the return boundary
+    // cannot be re-derived and is reported rather than skipped.
     assert!(
-        report
-            .unchecked
-            .iter()
-            .all(|unchecked| unchecked.reason == "outside_covered_families"),
+        report.unchecked.iter().all(|unchecked| matches!(
+            unchecked.reason,
+            "outside_covered_families"
+                | "flag_producer_outside_reference"
+                | "lifter_rejected_function"
+        )),
         "{listing:?}: {report:?}"
     );
     assert_eq!(report.status(), "checked_partial");
@@ -329,6 +415,7 @@ entry:
         &bytes,
         address,
         Some(&model),
+        Some(&boundary),
     );
     assert_eq!(
         required.0,
@@ -340,23 +427,79 @@ entry:
         &bytes,
         address,
         Some(&model),
+        Some(&boundary),
     );
     assert_eq!(advisory.0, FunctionOutcome::Equivalent);
     assert_eq!(advisory.1.unwrap().unchecked, report.unchecked);
 }
 
 #[test]
+fn boundary_forms_without_a_boundary_input_fail_closed_in_required_mode() {
+    let (source, ir) = STAGE3_IR[1];
+    let (address, bytes, _) = compiled_function_with_targets(ir, "helper");
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let report = double_check_independent_semantics(&bytes, address, Some(&model), None);
+    let listing = decoded(&bytes, address);
+    let unchecked = report
+        .unchecked
+        .iter()
+        .map(|unchecked| (unchecked.mnemonic.as_str(), unchecked.reason))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unchecked,
+        [
+            ("pushq", "boundary_model_unavailable"),
+            ("callq", "boundary_model_unavailable"),
+            ("popq", "boundary_model_unavailable"),
+            ("retq", "boundary_model_unavailable"),
+        ],
+        "{listing:?}"
+    );
+    assert!(report.mismatches.is_empty());
+    assert_eq!(
+        apply_independent_semantics(
+            IndependentSemanticsMode::Required,
+            FunctionOutcome::Equivalent,
+            &bytes,
+            address,
+            Some(&model),
+            None,
+        )
+        .0,
+        FunctionOutcome::OutsideProfile(INDEPENDENT_SEMANTICS_UNCHECKED)
+    );
+}
+
+#[test]
 fn store_frame_and_uncovered_forms_report_explicit_reasons() {
     let (instructions, size) = synthetic(&[
         "movq %rax, (%rdi)",
-        "movq 8(%rsp), %rax",
-        "leaq (%rdi,%rsi), %rax",
+        "addq %rax, 8(%rdi)",
+        "movl %eax, (%rdi)",
+        "movq %rax, -8(%rbp)",
+        "movq 8(%rsp,%rdi,8), %rax",
+        "movl 8(%rsp), %eax",
+        "movl %eax, -8(%rsp)",
+        "addq 8(%rsp), %rax",
+        "movl (%rdi), %eax",
+        "movslq 8(%rdi), %rax",
+        "movzbl (%rdi,%rsi), %eax",
+        "movq -8(%rdi), %rax",
+        "movq 4(%rdi), %rax",
+        "leal (%rdi,%rsi), %eax",
+        "leaq (%rdi,%rsi,3), %rax",
+        "callq *%rax",
+        "pushq 8(%rsp)",
+        "pushq %eax",
+        "addq %rax, %rsp",
         "sete %al",
         "addw %si, %di",
         "jmpq *%rax",
+        "leaq 16(%rdi,%rsi,8), %rax",
         "retq",
     ]);
-    let report = double_check_decoded(&instructions, size, SCALAR, None);
+    let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
     let reasons = report
         .unchecked
         .iter()
@@ -366,22 +509,43 @@ fn store_frame_and_uncovered_forms_report_explicit_reasons() {
         reasons,
         [
             ("movq", "store_lift_prohibited"),
+            ("addq", "store_lift_prohibited"),
+            ("movl", "store_lift_prohibited"),
             ("movq", "frame_memory_outside_reference"),
-            ("leaq", "outside_covered_families"),
+            ("movq", "indexed_frame_outside_reference"),
+            ("movl", "frame_load_width_outside_reference"),
+            ("movl", "frame_store_width_outside_reference"),
+            ("addq", "frame_memory_operand_outside_reference"),
+            ("movl", "mixed_width_load_outside_reference"),
+            ("movslq", "mixed_width_load_outside_reference"),
+            ("movzbl", "mixed_width_load_outside_reference"),
+            ("movq", "negative_displacement_outside_reference"),
+            ("movq", "misaligned_displacement_outside_reference"),
+            ("leal", "operand_width_outside_reference"),
+            ("leaq", "unsupported_operand"),
+            ("callq", "indirect_call_outside_reference"),
+            ("pushq", "frame_memory_outside_reference"),
+            ("pushq", "operand_width_outside_reference"),
+            ("addq", "stack_pointer_outside_reference"),
             ("sete", "flag_producer_outside_reference"),
             ("addw", "outside_covered_families"),
             ("jmpq", "outside_covered_families"),
+            ("retq", "boundary_model_unavailable"),
         ]
     );
-    assert_eq!(report.checked.len(), 1, "{report:?}");
+    let [checked] = report.checked.as_slice() else {
+        panic!("expected only the SIB address to check: {report:?}");
+    };
+    assert_eq!(checked.family, IndependentSemanticsFamily::SibAddress);
     let without_scalar_return = double_check_decoded(
-        &instructions[6..],
+        &instructions[23..],
         size,
         Layout {
             array: ArrayLayout::None,
             scalar_return: false,
         },
         None,
+        Tampers::default(),
     );
     assert_eq!(
         without_scalar_return.unchecked[0].reason,
@@ -404,7 +568,7 @@ fn flag_consumers_after_a_join_or_non_reference_producer_are_unchecked() {
         "setb %cl",
         "retq",
     ]);
-    let report = double_check_decoded(&instructions, size, SCALAR, None);
+    let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
     let unchecked = report
         .unchecked
         .iter()
@@ -415,6 +579,7 @@ fn flag_consumers_after_a_join_or_non_reference_producer_are_unchecked() {
         [
             ("setl", "flag_producer_outside_reference"),
             ("setb", "flag_producer_outside_reference"),
+            ("retq", "boundary_model_unavailable"),
         ]
     );
     assert!(report.mismatches.is_empty(), "{report:?}");
@@ -436,10 +601,34 @@ fn disabled_mode_returns_every_outcome_unchanged_without_running() {
                 &bytes,
                 address,
                 None,
+                None,
             ),
             (outcome, None)
         );
     }
+    // A boundary input does not make the disabled mode run anything.
+    let (source, ir) = STAGE3_IR[1];
+    let (call_address, call_bytes, targets) = compiled_function_with_targets(ir, "helper");
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|_| -> Option<PureI64Body<'_>> {
+        panic!("the disabled mode must not lift the function")
+    });
+    let boundary = IndependentBoundaryInput {
+        call_targets: &targets,
+        model: &boundary_model,
+    };
+    assert_eq!(
+        apply_independent_semantics(
+            IndependentSemanticsMode::Disabled,
+            FunctionOutcome::Equivalent,
+            &call_bytes,
+            call_address,
+            Some(&model),
+            Some(&boundary),
+        ),
+        (FunctionOutcome::Equivalent, None)
+    );
     assert_eq!(
         IndependentSemanticsMode::default(),
         IndependentSemanticsMode::Disabled
@@ -456,8 +645,609 @@ fn disabled_mode_returns_every_outcome_unchanged_without_running() {
             &bytes,
             address,
             None,
+            None,
         );
         assert_eq!(after, outcome);
         assert!(report.is_some());
     }
+}
+
+const CALL_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64, b: i64) -> i64 requires: true; ensures: true; body: { callee(a) + b };";
+const CALL_ONE_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64) -> i64 requires: true; ensures: true; body: { callee(a) + 1 };";
+const ARRAY_SOURCE: &str = "atom helper(k: i64, parts: [i64], i: i64) -> i64 requires: len(parts) >= 4 && 0 <= i && i < len(parts); ensures: true; body: { parts[i] };";
+const STACK_ARGUMENT_SOURCE: &str = "atom seven(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64 requires: true; ensures: true; body: { a + b + c + d + e + f + g };\natom helper(a: i64) -> i64 requires: true; ensures: true; body: { seven(a, 2, 3, 4, 5, 6, 7) };";
+const CALL_THEN_SLOT_SOURCE: &str = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };\natom helper(a: i64, b: i64) -> i64 requires: true; ensures: true; body: { callee(a); b };";
+
+const STAGE3_IR: [(&str, &str); 7] = [
+    (
+        "atom helper(a: i64) -> i64 requires: true; ensures: true; body: { a };",
+        r#"
+define i64 @helper(i64 %a) {
+entry:
+  %p = alloca i64, align 8
+  store volatile i64 %a, ptr %p, align 8
+  %v = load volatile i64, ptr %p, align 8
+  ret i64 %v
+}
+"#,
+    ),
+    (
+        CALL_SOURCE,
+        r#"
+declare i64 @callee(i64)
+define i64 @helper(i64 %a, i64 %b) {
+entry:
+  %r = call i64 @callee(i64 %a)
+  %s = add i64 %r, %b
+  ret i64 %s
+}
+"#,
+    ),
+    (
+        CALL_ONE_SOURCE,
+        r#"
+declare i64 @callee(i64)
+define i64 @helper(i64 %a) {
+entry:
+  %r = call i64 @callee(i64 %a)
+  %s = add i64 %r, 1
+  ret i64 %s
+}
+"#,
+    ),
+    (
+        CALL_THEN_SLOT_SOURCE,
+        r#"
+declare i64 @callee(i64)
+define i64 @helper(i64 %a, i64 %b) {
+entry:
+  %buf = alloca [4 x i64], align 16
+  %p1 = getelementptr inbounds [4 x i64], ptr %buf, i64 0, i64 1
+  store volatile i64 %b, ptr %p1, align 8
+  %r = call i64 @callee(i64 %a)
+  %v = load volatile i64, ptr %p1, align 8
+  ret i64 %v
+}
+"#,
+    ),
+    (
+        ARRAY_SOURCE,
+        r#"
+define i64 @helper(i64 %k, i64 %n, ptr %p, i64 %i) {
+entry:
+  %slot = getelementptr inbounds i64, ptr %p, i64 %i
+  %v = load i64, ptr %slot, align 8
+  ret i64 %v
+}
+"#,
+    ),
+    (
+        "atom helper(a: i64, b: i64) -> i64 requires: true; ensures: true; body: { a + b * 8 + 24 };",
+        r#"
+define i64 @helper(i64 %a, i64 %b) {
+entry:
+  %s = shl i64 %b, 3
+  %t = add i64 %a, %s
+  %u = add i64 %t, 24
+  ret i64 %u
+}
+"#,
+    ),
+    (
+        STACK_ARGUMENT_SOURCE,
+        r#"
+declare i64 @seven(i64, i64, i64, i64, i64, i64, i64)
+define i64 @helper(i64 %a) {
+entry:
+  %r = call i64 @seven(i64 %a, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7)
+  ret i64 %r
+}
+"#,
+    ),
+];
+
+/// Pins a tamper closure to the single-context signature the boundary
+/// checker passes it.
+fn boundary_tamper<F>(tamper: F) -> F
+where
+    F: for<'ctx> Fn(&Instruction, &MachineState<'ctx>, &mut MachineState<'ctx>),
+{
+    tamper
+}
+
+fn flip<'ctx>(value: &BV<'ctx>) -> BV<'ctx> {
+    value.bvxor(&BV::from_u64(value.get_ctx(), 1, value.get_size()))
+}
+
+#[test]
+fn stage3_frame_call_and_return_forms_pass_advisory_and_required_on_llvm17_objects() {
+    let mut seen = BTreeSet::new();
+    let mut mnemonics = BTreeSet::new();
+    for (source, ir) in STAGE3_IR {
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let listing = decoded(&bytes, address);
+        let context = Context::new(&Config::new());
+        let model = source_model(source, &context).unwrap();
+        let machine_tv = check_function(&bytes, address, &model, &targets, &context);
+        assert_eq!(machine_tv, FunctionOutcome::Equivalent, "{listing:?}");
+        let boundary_model = independent_boundary_model(|context| source_model(source, context));
+        let boundary = IndependentBoundaryInput {
+            call_targets: &targets,
+            model: &boundary_model,
+        };
+        let report =
+            double_check_independent_semantics(&bytes, address, Some(&model), Some(&boundary));
+        assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
+        assert!(report.unchecked.is_empty(), "{listing:?}: {report:?}");
+        assert_eq!(report.checked.len(), listing.len(), "{listing:?}");
+        assert_eq!(report.status(), "checked_all");
+        for mode in [
+            IndependentSemanticsMode::Advisory,
+            IndependentSemanticsMode::Required,
+        ] {
+            let (outcome, attached) = apply_independent_semantics(
+                mode,
+                machine_tv,
+                &bytes,
+                address,
+                Some(&model),
+                Some(&boundary),
+            );
+            assert_eq!(outcome, FunctionOutcome::Equivalent, "{mode:?} {listing:?}");
+            assert_eq!(attached.as_ref(), Some(&report));
+        }
+        seen.extend(families(&report));
+        mnemonics.extend(listing.iter().map(|line| {
+            line.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        }));
+        if listing.iter().any(|line| line.contains("(%rsp)")) {
+            assert!(
+                report
+                    .checked
+                    .iter()
+                    .any(|checked| checked.family == IndependentSemanticsFamily::Frame),
+                "{listing:?}"
+            );
+        }
+    }
+    for family in [
+        IndependentSemanticsFamily::Frame,
+        IndependentSemanticsFamily::CallBoundary,
+        IndependentSemanticsFamily::Return,
+        IndependentSemanticsFamily::SibAddress,
+        IndependentSemanticsFamily::ReadOnlySib,
+    ] {
+        assert!(seen.contains(&family), "{family:?} not covered: {seen:?}");
+    }
+    for mnemonic in ["pushq", "popq", "callq", "subq", "leaq", "retq"] {
+        assert!(mnemonics.contains(mnemonic), "{mnemonic} not exercised");
+    }
+}
+
+#[test]
+fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
+    type Case<'a> = (
+        usize,
+        &'static str,
+        IndependentSemanticsFamily,
+        &'static str,
+        boundary::BoundaryTamper<'a>,
+    );
+    let push_slot = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "pushq" {
+            if let Some((_, value)) = after.stack.last_mut() {
+                *value = flip(value);
+            }
+        }
+    });
+    // The word a callee may have overwritten must stay unknown after the
+    // caller pops it.
+    let pop_released_argument = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "popq" && !before.outgoing_cleanup_slots.is_empty() {
+            after.registers[1] = BV::from_u64(after.registers[1].get_ctx(), 7, 64);
+        }
+    });
+    let pop_register = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "popq" {
+            after.registers[3] = flip(&after.registers[3]);
+        }
+    });
+    let call_callee_saved = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[3] = flip(&after.registers[3]);
+        }
+    });
+    let call_retains_argument = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[RDI] = before.registers[RDI].clone();
+        }
+    });
+    let call_keeps_flags = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            after.flags = FlagState::Result {
+                value: after.registers[0].clone(),
+                width: 64,
+            };
+        }
+    });
+    let call_writes_caller_memory = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after.input_memory = after
+                .input_memory
+                .store(&before.registers[RDI], &before.registers[RSI]);
+        }
+    });
+    let call_invents_slot = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after
+                .stack
+                .push((before.rsp_offset - 64, after.registers[0].clone()));
+        }
+    });
+    let return_callee_saved = &boundary_tamper(|instruction, _, state| {
+        if instruction.mnemonic == "retq" {
+            state.registers[3] = flip(&state.registers[3]);
+        }
+    });
+    let red_zone_store = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "movq" && instruction.operands.ends_with("(%rsp)") {
+            after.frame_memory = before.frame_memory.clone();
+        }
+    });
+    let red_zone_load = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands.starts_with('-') {
+            after.registers[0] = flip(&after.registers[0]);
+        }
+    });
+    let adjust_flags = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "subq" {
+            after.flags = FlagState::Unknown;
+        }
+    });
+    let adjust_offset = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "addq" && instruction.operands.ends_with("%rsp") {
+            after.rsp_offset += 8;
+        }
+    });
+    let frame_slot = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands.ends_with("(%rsp)") {
+            for (_, value) in &mut after.stack {
+                *value = flip(value);
+            }
+        }
+    });
+    let cases: [Case<'_>; 14] = [
+        (
+            1,
+            "pushq",
+            IndependentSemanticsFamily::Frame,
+            "stack slot",
+            push_slot,
+        ),
+        (
+            1,
+            "popq",
+            IndependentSemanticsFamily::Frame,
+            "register %rbx",
+            pop_register,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "callee_saved %rbx",
+            call_callee_saved,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "register %rdi retained across call",
+            call_retains_argument,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "flags",
+            call_keeps_flags,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "input_memory",
+            call_writes_caller_memory,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "stack slot",
+            call_invents_slot,
+        ),
+        (
+            1,
+            "retq",
+            IndependentSemanticsFamily::Return,
+            "callee_saved %rbx",
+            return_callee_saved,
+        ),
+        (
+            0,
+            "movq",
+            IndependentSemanticsFamily::Frame,
+            "red_zone_frame_memory",
+            red_zone_store,
+        ),
+        (
+            0,
+            "movq",
+            IndependentSemanticsFamily::Frame,
+            "register %rax",
+            red_zone_load,
+        ),
+        (
+            3,
+            "subq",
+            IndependentSemanticsFamily::Frame,
+            "flags",
+            adjust_flags,
+        ),
+        (
+            6,
+            "popq",
+            IndependentSemanticsFamily::Frame,
+            "register %rcx",
+            pop_released_argument,
+        ),
+        (
+            3,
+            "addq",
+            IndependentSemanticsFamily::Frame,
+            "rsp_offset",
+            adjust_offset,
+        ),
+        (
+            3,
+            "movq",
+            IndependentSemanticsFamily::Frame,
+            "stack slot",
+            frame_slot,
+        ),
+    ];
+    for (fixture, mnemonic, family, label, tamper) in cases {
+        let (source, ir) = STAGE3_IR[fixture];
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let report = check_with_boundary(
+            &bytes,
+            address,
+            source,
+            &targets,
+            Tampers {
+                window: None,
+                boundary: Some(tamper),
+            },
+        );
+        assert!(
+            report
+                .mismatches
+                .iter()
+                .any(|mismatch| mismatch.mnemonic == mnemonic
+                    && mismatch.family == family
+                    && mismatch
+                        .observables
+                        .iter()
+                        .any(|observable| observable.starts_with(label))),
+            "{fixture} {mnemonic} {label}: {report:?}"
+        );
+        assert_eq!(report.status(), "mismatch_rejected");
+        for mode in [
+            IndependentSemanticsMode::Advisory,
+            IndependentSemanticsMode::Required,
+        ] {
+            assert_eq!(report.rejection(mode), Some(INDEPENDENT_SEMANTICS_MISMATCH));
+        }
+    }
+}
+
+#[test]
+fn store_lifting_stays_prohibited_and_py02_d05_shaped_loops_stay_non_accepted() {
+    let (address, bytes, targets) = compiled_function_with_targets(
+        r#"
+define i64 @helper(ptr %p, i64 %v) {
+entry:
+  store i64 %v, ptr %p, align 8
+  ret i64 %v
+}
+"#,
+        "helper",
+    );
+    let listing = decoded(&bytes, address);
+    let source = scalar_source(2);
+    let context = Context::new(&Config::new());
+    let model = scalar_model(&context, 2);
+    let machine_tv = check_function(&bytes, address, &model, &targets, &context);
+    assert_ne!(machine_tv, FunctionOutcome::Equivalent, "{listing:?}");
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &targets,
+        model: &boundary_model,
+    };
+    let report = double_check_independent_semantics(&bytes, address, Some(&model), Some(&boundary));
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "movq"
+                && unchecked.reason == "store_lift_prohibited"),
+        "{listing:?}: {report:?}"
+    );
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        Some(INDEPENDENT_SEMANTICS_UNCHECKED)
+    );
+    // Even a store Machine-TV had (wrongly) accepted is refused in required
+    // mode; no mode turns a rejected store into an accepted one.
+    assert_eq!(
+        apply_independent_semantics(
+            IndependentSemanticsMode::Required,
+            FunctionOutcome::Equivalent,
+            &bytes,
+            address,
+            Some(&model),
+            Some(&boundary),
+        )
+        .0,
+        FunctionOutcome::OutsideProfile(INDEPENDENT_SEMANTICS_UNCHECKED)
+    );
+    for mode in [
+        IndependentSemanticsMode::Disabled,
+        IndependentSemanticsMode::Advisory,
+        IndependentSemanticsMode::Required,
+    ] {
+        let (outcome, _) = apply_independent_semantics(
+            mode,
+            machine_tv,
+            &bytes,
+            address,
+            Some(&model),
+            Some(&boundary),
+        );
+        assert_eq!(outcome, machine_tv, "{mode:?}");
+    }
+
+    // PY02-D05 (`overtime_minutes`) shape: a loop over caller memory that
+    // skips the first day. Machine-TV keeps it non-accepted and no
+    // independent-semantics mode changes that.
+    let (address, bytes, targets) = compiled_function_with_targets(
+        r#"
+define i64 @helper(ptr %days, i64 %n, i64 %limit) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 1, %entry ], [ %next, %body ]
+  %acc = phi i64 [ 0, %entry ], [ %sum, %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %slot = getelementptr inbounds i64, ptr %days, i64 %i
+  %minutes = load i64, ptr %slot, align 8
+  %over = sub i64 %minutes, %limit
+  %positive = icmp sgt i64 %over, 0
+  %extra = select i1 %positive, i64 %over, i64 0
+  %sum = add i64 %acc, %extra
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  ret i64 %acc
+}
+"#,
+        "helper",
+    );
+    let source = "atom helper(days: [i64], limit: i64) -> i64 requires: len(days) >= 1; ensures: true; body: { 0 };";
+    let model = source_model(source, &context).unwrap();
+    let machine_tv = check_function(&bytes, address, &model, &targets, &context);
+    assert_ne!(machine_tv, FunctionOutcome::Equivalent);
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &targets,
+        model: &boundary_model,
+    };
+    for mode in [
+        IndependentSemanticsMode::Disabled,
+        IndependentSemanticsMode::Advisory,
+        IndependentSemanticsMode::Required,
+    ] {
+        let (outcome, _) = apply_independent_semantics(
+            mode,
+            machine_tv,
+            &bytes,
+            address,
+            Some(&model),
+            Some(&boundary),
+        );
+        assert_eq!(outcome, machine_tv, "{mode:?}");
+    }
+}
+
+#[test]
+fn stack_adjustment_flags_follow_the_written_operation() {
+    // `addq $-16` and `subq $16` move `%rsp` alike but set CF differently.
+    let (instructions, size) = synthetic(&[
+        "addq $-16, %rsp",
+        "subq $-16, %rsp",
+        "movq %rdi, %rax",
+        "retq",
+    ]);
+    let source = scalar_source(1);
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    let swap_operation = boundary_tamper(|instruction, before, after| {
+        if instruction.operands == "$-16, %rsp" && instruction.mnemonic == "addq" {
+            let reference = Reference {
+                context: before.registers[0].get_ctx(),
+                entry: &before.registers,
+                input_memory: &before.input_memory,
+                elements: None,
+                array_pointer: usize::MAX,
+            };
+            let context = reference.context;
+            let flags = reference.arithmetic(
+                &before.registers[RSP],
+                &BV::from_u64(context, 16, 64),
+                &Bool::from_bool(context, false),
+                true,
+                64,
+            );
+            let Flags::Arithmetic {
+                value,
+                carry,
+                overflow,
+                width,
+            } = flags
+            else {
+                unreachable!("arithmetic always yields arithmetic flags")
+            };
+            after.flags = FlagState::Arithmetic {
+                value,
+                carry,
+                overflow,
+                width,
+            };
+        }
+    });
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        Some(&boundary),
+        Tampers {
+            window: None,
+            boundary: Some(&swap_operation),
+        },
+    );
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "addq" && mismatch.observables == ["flags"]),
+        "{report:?}"
+    );
 }

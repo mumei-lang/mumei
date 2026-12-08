@@ -1823,8 +1823,8 @@ mod cpu_differential;
 mod independent_semantics;
 
 pub use independent_semantics::{
-    apply_independent_semantics, double_check_independent_semantics,
-    IndependentSemanticsCheckedInstruction, IndependentSemanticsFamily,
+    apply_independent_semantics, double_check_independent_semantics, independent_boundary_model,
+    IndependentBoundaryInput, IndependentSemanticsCheckedInstruction, IndependentSemanticsFamily,
     IndependentSemanticsMismatch, IndependentSemanticsMode, IndependentSemanticsReport,
     IndependentSemanticsUncheckedInstruction, INDEPENDENT_SEMANTICS_MISMATCH,
     INDEPENDENT_SEMANTICS_UNCHECKED,

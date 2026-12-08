@@ -5578,6 +5578,7 @@ fn evaluate_machine_tv(
                         &bytes,
                         address,
                         None,
+                        None,
                     );
                     if let Some(report) = report {
                         independent_semantics.insert(function_name.clone(), report);
@@ -5666,12 +5667,33 @@ fn evaluate_machine_tv(
                 };
                 callee_saved_preservation = preservation;
                 frame_memory_use = frame_memory_use_result;
+                // The boundary checks re-encode the source model in their
+                // own Z3 context so this context's resource budget, and
+                // with it every default verdict, is untouched.
+                let boundary_model = machine_tv::independent_boundary_model(|boundary_context| {
+                    semantic_contract::encode_pure_i64_module(
+                        source_text,
+                        boundary_context,
+                        true,
+                        data.admission,
+                    )
+                    .ok()?
+                    .into_iter()
+                    .find(|candidate| {
+                        tv::native_function_name(&candidate.function_name) == function_name
+                    })
+                });
+                let boundary = machine_tv::IndependentBoundaryInput {
+                    call_targets: &call_targets,
+                    model: &boundary_model,
+                };
                 let (outcome, report) = machine_tv::apply_independent_semantics(
                     independent_semantics_mode,
                     outcome,
                     &bytes,
                     address,
                     Some(model),
+                    Some(&boundary),
                 );
                 if let Some(report) = report {
                     independent_semantics.insert(function_name.clone(), report);
@@ -9116,7 +9138,7 @@ entry:
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn evaluate_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
-        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y };";
+        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y }; atom quot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y };";
         let ir = r#"target triple = "x86_64-unknown-linux-gnu"
 define i64 @add(i64 %x, i64 %y) {
 entry:
@@ -9126,6 +9148,11 @@ entry:
 define i64 @diff(i64 %x, i64 %y) {
 entry:
   %r = sub i64 %x, %y
+  ret i64 %r
+}
+define i64 @quot(i64 %x, i64 %y) {
+entry:
+  %r = sdiv i64 %x, %y
   ret i64 %r
 }
 "#;
@@ -9164,23 +9191,31 @@ entry:
             default.outcomes.get("add"),
             Some(&FunctionOutcome::Equivalent)
         );
-        assert_eq!(
-            default.outcomes.get("diff"),
-            Some(&FunctionOutcome::Equivalent)
-        );
+        for function in ["diff", "quot"] {
+            assert_eq!(
+                default.outcomes.get(function),
+                Some(&FunctionOutcome::Equivalent),
+                "{function}"
+            );
+        }
 
-        // Advisory: same verdicts and function records; `leaq` in `add` is
-        // reported as unchecked instead of passing silently.
+        // Advisory: same verdicts and function records; the division in
+        // `quot` is reported as unchecked instead of passing silently, and
+        // `leaq` in `add` is checked as a Stage 3 SIB address.
         let advisory =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Advisory).unwrap();
         assert_eq!(advisory.outcomes, default.outcomes);
         assert_eq!(advisory.functions, default.functions);
         let add = &advisory.independent_semantics["add"];
-        assert_eq!(add.status(), "checked_partial");
-        assert!(add
+        assert_eq!(add.status(), "checked_all");
+        assert!(add.checked.iter().any(|checked| checked.mnemonic == "leaq"
+            && checked.family == machine_tv::IndependentSemanticsFamily::SibAddress));
+        let quot = &advisory.independent_semantics["quot"];
+        assert_eq!(quot.status(), "checked_partial");
+        assert!(quot
             .unchecked
             .iter()
-            .any(|unchecked| unchecked.mnemonic == "leaq"));
+            .any(|unchecked| unchecked.mnemonic.ends_with("divq")));
         assert_eq!(
             advisory.independent_semantics["diff"].status(),
             "checked_all"
@@ -9195,38 +9230,42 @@ entry:
         );
         assert_eq!(descriptor["mode"], "opt_in_advisory");
         assert_eq!(descriptor["mismatch_count"], 0);
-        assert_eq!(
-            descriptor["unchecked_reasons"][0],
-            "outside_covered_families"
-        );
+        assert!(descriptor["unchecked_reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("outside_covered_families")));
         assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
 
-        // Required: the unchecked `leaq` fails closed; `diff` stays proved.
+        // Required: the unchecked division fails closed; `add` and `diff`
+        // stay proved.
         let required =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Required).unwrap();
         assert_eq!(
-            required.outcomes.get("add"),
+            required.outcomes.get("quot"),
             Some(&FunctionOutcome::OutsideProfile(
                 machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
             ))
         );
-        assert_eq!(
-            required.outcomes.get("diff"),
-            Some(&FunctionOutcome::Equivalent)
-        );
+        for function in ["add", "diff"] {
+            assert_eq!(
+                required.outcomes.get(function),
+                Some(&FunctionOutcome::Equivalent),
+                "{function}"
+            );
+        }
         assert_ne!(
             machine_tv_acceptance_decision(&required.outcomes, required.entry_wrapper_applicable),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
         let diagnostics = independent_semantics_diagnostics(
-            "add",
-            &required.independent_semantics["add"],
+            "quot",
+            &required.independent_semantics["quot"],
             machine_tv::IndependentSemanticsMode::Required,
         );
         assert!(
             diagnostics
                 .iter()
-                .any(|line| line.contains("unchecked at") && line.contains("leaq")),
+                .any(|line| line.contains("unchecked at") && line.contains("divq")),
             "{diagnostics:?}"
         );
     }
