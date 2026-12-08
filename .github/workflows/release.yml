@@ -51,6 +51,12 @@ jobs:
             exit 1
           fi
           echo "Tag ${TAG} matches Cargo.toml version ${actual} and is on main."
+          if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ] \
+            && git cat-file -p "refs/tags/${TAG}" 2>/dev/null | grep -qE '^-----BEGIN (PGP|SSH) SIGNATURE-----$'; then
+            echo "Tag ${TAG} carries a cryptographic signature header."
+          else
+            echo "::warning::Tag ${TAG} is not a cryptographically signed tag (GPG/SSH). Consumers should still verify release archives via GitHub Artifact Attestations (gh attestation verify) and SHA256SUMS.txt."
+          fi
 
   build:
     needs: check-tag-version
@@ -735,6 +741,10 @@ jobs:
     needs: [build, artifact-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     # Skip the GitHub Release upload on workflow_dispatch dry runs so the
     # Windows / musl build jobs can be validated without cutting a tag.
     if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
@@ -742,12 +752,40 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          mkdir -p release-files
+          shopt -s nullglob
+          archives=(artifacts/*/*.tar.gz artifacts/*/*.zip)
+          if [ "${#archives[@]}" -eq 0 ]; then
+            echo "::error::No release archives found under artifacts/"
+            exit 1
+          fi
+          for f in "${archives[@]}"; do
+            cp "$f" release-files/
+          done
+          (
+            cd release-files
+            shopt -s nullglob
+            files=(*.tar.gz *.zip)
+            printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -r sha256sum -- > ../SHA256SUMS.txt
+          )
+          cat SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-files/*.tar.gz
+            release-files/*.zip
+            SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            artifacts/**/*.tar.gz
-            artifacts/**/*.zip
+            release-files/*.tar.gz
+            release-files/*.zip
+            SHA256SUMS.txt
           generate_release_notes: true
 
   redeploy-pages:
