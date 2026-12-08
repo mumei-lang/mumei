@@ -50,7 +50,7 @@ opentelemetry_sdk = { version = "0.33", optional = true }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"], optional = true }
 
 [dev-dependencies]
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 libc = "0.2"
 
 [features]
