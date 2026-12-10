@@ -56,6 +56,17 @@ Four positive input patterns were measured for each pinned case (8 positive invo
 
 All six negative-control kinds were run for both cases (12 controls total). The three pre-call faults rejected before executing the target; the three post-call faults executed the target and rejected the observation. No negative control was accepted.
 
+The controls distinguish the object-contract properties as follows. Lifetime is not given a destructive negative control: deliberately unmapping before capture would be undefined process behavior rather than a reliable control, so lifetime remains established only by the controlled construction that keeps the mapping live through capture.
+
+| fault | primary checked property | required response |
+|---|---|---|
+| `unaligned_object_base` | object alignment / writable-object contract | reject before call |
+| `truncated_object_extent` | exact object extent / ownership boundary | reject before call |
+| `overlapping_controlled_region` | controlled-region disjointness | reject before call |
+| `guard_byte_mismatch` | ownership boundary / disjointness observability | reject observation |
+| `returned_pointer_mismatch` | boundary integrity / returned-pointer observability | reject observation |
+| `missing_post_return_capture` | immediate post-return observability | reject observation |
+
 ## Boundary artifact facts
 
 - Trampoline symbol `sret_invoke6`: 48 bytes.
@@ -64,9 +75,9 @@ All six negative-control kinds were run for both cases (12 controls total). The 
 - Original object `transfer` bytes and linked executable `transfer` bytes: byte-identical.
 - Linker-defined `sret_target` and `transfer` virtual addresses: equal.
 - Exact trampoline encoding match: true.
-- Adapter executable SHA-256: `cfaea6831267e083185946555ee12b08b997c76100996027487cbb17af4022c9` for both cases.
-- Boundary artifact SHA-256: `df1c7b1d70b63ea8c4d0846f2d86707184cf996e21512de44f4274ea8393055b` for both cases.
-- Adapter source bundle SHA-256: `319ef5e5aa387e6dfe1d4338af8569c551ec26618d171dc9fd5fb8e1c74f4519` for both cases.
+- Adapter executable SHA-256: `5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce` for both cases.
+- Boundary artifact SHA-256: `646849b238412c3d5f867de55abf653df0468234f0832c44e6ce479694b9e97c` for both cases.
+- Adapter source bundle SHA-256: `ddd652b2cbea90fdd4e8a857efa67b5d273ec3ca5a60bb80cd113ccf8ef058d0` for both cases.
 
 The boundary artifact is byte/decoded-layout evidence only. It does not prove the compiler or linker correctly translated the C/assembly source.
 
@@ -76,14 +87,14 @@ Complete per-file pins are in `docs/evidence/machine-tv/2026-12-10-sret-controll
 
 | artifact | PY03-D01 | PY03-D06 |
 |---|---|---|
-| runtime evidence record | `493f2521951eda366db73030cbffc8199a005952090341cf2a9ca2f3a0054cf5` | `1e1b1ae8f3da83677e100909bc7ba59d4d857fdd849d4297b9d2ad573a7308f4` |
+| runtime evidence record | `bd1cc863dc0eea85c582cf5012694ffbdcdfcf53ca3016b5f401034f36037d6c` | `e5da6a2ecde79d5af10564466e5e9393a2a74073df1841a3272d6b2320a3c89e` |
 | native bundle / build id | `8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0` | `c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5` |
 | source artifact | `3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241` | `d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f` |
 | LLVM snapshot | `3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824` | same |
 | object | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` | same |
 | reproduced executable | `75bbaa378f9bb9ca598ba025f1e3d79bb63bee05ff811032addde8688d02197e` | same |
-| negative-control summary | `d45feb64877299934c262a871b8f864724dea2a3919868b1b438473d0f692df1` | `c432665c747d2091e9d6b05e950327e85bf57e22cfacdd3a7985c81032894d70` |
-| measurement summary | `7ef9324fcd615e0b308ef3aac12ddf6c071544958cf4b9ee4c9441966709f937` | `690f426835413f3cdadcfb97320f6352901cffc0cbf0daadde9dc38c4f143476` |
+| negative-control summary | `9b52f21338854ddc397cbe84357a764e4481ec7db64bbf907559de3574702227` | `b99f59103e1d8d646e4b98fd95d9ae4fdd8daf5d2c2ed676f2075374fc1e0ac5` |
+| measurement summary | `5dcf4110d62e36482e6010844adeeac1c9f86cafced3bb9d786352f9aff1bd3d` | `d2b55e50d6375d5a3f819c7c639b93d5c216a214076202cf2fa7861deff7e3c4` |
 
 ## Independent re-verification
 

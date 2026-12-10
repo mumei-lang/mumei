@@ -124,6 +124,8 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
             source_bundle = None
             errors.append("adapter source bundle: invalid JSON")
         if isinstance(source_bundle, dict):
+            if source_bundle.get("compiler") != adapter["compiler"]:
+                errors.append("adapter source bundle: compiler identity does not match the record")
             files = source_bundle.get("files", [])
             if not isinstance(files, list) or not files:
                 errors.append("adapter source bundle: missing canonical file list")
@@ -160,6 +162,9 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
             errors.append("boundary decode artifact: embedded executable digest does not match the adapter pin")
         if executable.get("sha256") != adapter["adapter_executable_sha256"]:
             errors.append("boundary decode artifact: executable sha field does not match the adapter pin")
+        elf_layout = boundary.get("elf_layout", {})
+        if not elf_layout.get("sections") or not elf_layout.get("program_headers"):
+            errors.append("boundary decode artifact: ELF section/program-header layout is incomplete")
         original_object = boundary.get("original_object", {})
         if original_object.get("sha256") != artifact["object_sha256"]:
             errors.append("boundary decode artifact: original object digest does not match the record pin")

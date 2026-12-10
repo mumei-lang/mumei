@@ -44,7 +44,7 @@ The adapter source artifact is canonicalized as a byte-exact JSON source bundle 
 
 The adapter executable itself takes no command-line arguments, receives an empty environment, has stdin closed, and runs in its executable directory. A measurement runner writes a binary configuration artifact in that directory before invocation. The configuration has a fixed magic/version header and little-endian qword fields for leaf count, object size, allocation layout, guard/init patterns, ordinary input count, fault selector, and input bit patterns.
 
-Each invocation writes a binary raw-output artifact. The raw artifact contains the observed object base, returned pointer, pre-call object bytes, post-call object bytes, guard bytes, controlled region table, call-execution bit, and adapter status. Because positive invocations may use different input bit patterns, the schema record must pin both of the following per positive invocation:
+Each invocation writes a binary raw-output artifact. The raw artifact contains the observed object base, returned pointer, pre-call object bytes, post-call object bytes, guard bytes, exact allocation extents/offsets sufficient to reconstruct the controlled region table deterministically, call-execution bit, and adapter status. Because positive invocations may use different input bit patterns, the schema record must pin both of the following per positive invocation:
 
 - `configuration_artifact_sha256`;
 - `raw_output_artifact_sha256`.

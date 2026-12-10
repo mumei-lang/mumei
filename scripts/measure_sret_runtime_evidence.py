@@ -491,6 +491,11 @@ def main(argv: list[str]) -> int:
                 },
             ],
             "compile_commands": compile_commands,
+            "compiler": {
+                "name": "cc",
+                "version": compiler_version,
+                "target_triple": compiler_target,
+            },
             "link_symbol_definition": f"sret_target={args.object_symbol}",
             "object_symbol_transformation": "copy original object and redefine only main=mumei_program_main",
         }
@@ -505,6 +510,32 @@ def main(argv: list[str]) -> int:
                 "sha256": sha256_bytes(adapter_bytes),
                 "size_bytes": len(adapter_bytes),
                 "bytes_hex": adapter_bytes.hex(),
+            },
+            "elf_layout": {
+                "sections": [
+                    {
+                        "name": section["name"],
+                        "type": section["type"],
+                        "flags_hex": hex(section["flags"]),
+                        "virtual_address_hex": hex(section["address"]),
+                        "file_offset_hex": hex(section["offset"]),
+                        "size_bytes": section["size"],
+                        "alignment_bytes": section["alignment"],
+                    }
+                    for section in adapter_elf.sections
+                ],
+                "program_headers": [
+                    {
+                        "type": header["type"],
+                        "flags": header["flags"],
+                        "file_offset_hex": hex(header["offset"]),
+                        "virtual_address_hex": hex(header["virtual_address"]),
+                        "file_size_bytes": header["file_size"],
+                        "memory_size_bytes": header["memory_size"],
+                        "alignment_bytes": header["alignment"],
+                    }
+                    for header in adapter_elf.program_headers
+                ],
             },
             "original_object": {
                 "sha256": sha256_bytes(original_object_bytes),
