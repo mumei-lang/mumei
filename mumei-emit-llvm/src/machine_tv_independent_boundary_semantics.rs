@@ -12,7 +12,10 @@
 //! register, and a return requires the callee-saved registers and `rsp` to
 //! hold their entry values. Register `idivq`/`divl` update only the
 //! architecturally defined quotient/remainder registers on the non-trapping
-//! domain. Only lifter state is read, never lifter helpers.
+//! domain. Unsigned `divq` follows the same boundary with `rdx:rax` as an
+//! unsigned 128-bit dividend. Signed and unsigned qword division also admit
+//! read-only input-memory divisors in the same aligned SIB subset as explicit
+//! input loads. Only lifter state is read, never lifter helpers.
 //!
 //! The reference treats slots below a released `rsp` as dead, so a lifter
 //! that keeps them is reported. Call results (`rax`/`rdx`/`rcx`, `xmm0`/
@@ -22,8 +25,8 @@
 
 use super::{
     compare_flags, decide, decide_with_assumptions, lift_inner, FlagState,
-    IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Op, Operand, Reference,
-    Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
+    IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Memory, Op, Operand,
+    Reference, Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
 };
 use mumei_core::semantic_contract::PureI64Body;
 use std::cell::RefCell;
@@ -398,6 +401,55 @@ fn unknown_word<'ctx>(value: &BV<'ctx>, seeds: &[BV<'ctx>], before: &MachineStat
             .all(|known| known != value)
 }
 
+/// Resolve the same read-only qword input-memory operand shape the object
+/// profile admits: non-negative qword-aligned displacement, non-frame base,
+/// optional scaled index. The effective address is wrapping architectural
+/// arithmetic. An array-parameter base with an element-aligned index reads
+/// the array store cell; every other admitted address reads the constant
+/// input-memory array. No caller memory is written or lifted.
+fn independent_input_memory_value<'ctx>(
+    memory: Memory,
+    before: &MachineState<'ctx>,
+    context: &'ctx Context,
+) -> Option<BV<'ctx>> {
+    if memory.displacement < 0 || memory.displacement % 8 != 0 {
+        return None;
+    }
+    let mut address = before.registers[memory.base].clone();
+    if let Some(index) = memory.index {
+        address =
+            address.bvadd(&before.registers[index].bvmul(&BV::from_u64(context, memory.scale, 64)));
+    }
+    address = address.bvadd(&BV::from_i64(context, memory.displacement, 64));
+    let array_element_index = memory.index.and_then(|index| {
+        (memory.scale == 8).then(|| {
+            before.registers[index].bvadd(&BV::from_i64(context, memory.displacement / 8, 64))
+        })
+    });
+    let value = if let (Some(array_base), Some(array_store)) =
+        (before.array_base.as_ref(), before.array_store.as_ref())
+    {
+        let element_index = match array_element_index {
+            Some(index) => Some(index),
+            None if memory.index.is_none() => {
+                Some(BV::from_i64(context, memory.displacement / 8, 64))
+            }
+            None => None,
+        };
+        match element_index {
+            Some(element_index)
+                if before.registers[memory.base].get_z3_ast() == array_base.get_z3_ast() =>
+            {
+                array_store.select(&element_index).as_bv()?
+            }
+            _ => before.input_memory.select(&address).as_bv()?,
+        }
+    } else {
+        before.input_memory.select(&address).as_bv()?
+    };
+    Some(value)
+}
+
 /// Source-domain and path assumptions, folded onto the machine argument
 /// seeds exactly once. Division is the only boundary form that needs them:
 /// the lifter may use a narrower quotient recurrence when the source domain
@@ -574,12 +626,30 @@ fn division_step<'ctx>(
     else {
         unreachable!("only division reaches the division step")
     };
+    let (source_register, memory_source) = match source {
+        Operand::Register {
+            index,
+            width: actual_width,
+        } if actual_width == width => (Some(index), None),
+        Operand::Memory(memory) if width == 64 => (None, Some(memory)),
+        _ => return Verdict::Unchecked("division_shape_outside_reference"),
+    };
+    let divisor64 = match (source_register, memory_source) {
+        (Some(index), None) => before.registers[index].clone(),
+        (None, Some(memory)) => {
+            let Some(value) = independent_input_memory_value(memory, before, context) else {
+                return Verdict::Unchecked("memory_operand_outside_reference");
+            };
+            value
+        }
+        _ => return Verdict::Unchecked("division_shape_outside_reference"),
+    };
     let mut expected = before.registers.clone();
     let mut assumptions = model_assumptions(model, arguments, before);
     let path_assumptions = machine_path_assumptions(model, arguments, before);
     match (signed, width) {
         (true, 64) => {
-            let divisor = before.registers[source].clone();
+            let divisor = divisor64;
             let dividend64 = before.registers[0].clone();
             let sign_bit = dividend64.extract(63, 63)._eq(&BV::from_u64(context, 1, 1));
             let sign_filled_rdx = sign_bit.ite(
@@ -626,7 +696,39 @@ fn division_step<'ctx>(
                 expected[2] = remainder.extract(63, 0);
             }
         }
+        (false, 64) => {
+            let divisor = divisor64;
+            let nonzero = divisor._eq(&BV::from_u64(context, 0, 64)).not();
+            let high_half_zero = before.registers[2]._eq(&BV::from_u64(context, 0, 64));
+            if assumptions_imply_layered(context, &path_assumptions, &assumptions, &high_half_zero)
+            {
+                // When `rdx` is zero, the architectural `rdx:rax` dividend is
+                // exactly the zero extension of `rax`; the quotient then
+                // cannot overflow 64 bits on the non-zero-divisor domain.
+                // This is an algebraic refinement of the wide encoding, not
+                // a lifter shortcut.
+                let dividend64 = before.registers[0].clone();
+                assumptions.push(nonzero);
+                expected[0] = dividend64.bvudiv(&divisor);
+                expected[2] = dividend64.bvurem(&divisor);
+            } else {
+                let dividend = before.registers[2].concat(&before.registers[0]);
+                let wide_divisor = divisor.zero_ext(64);
+                let quotient = dividend.bvudiv(&wide_divisor);
+                let remainder = dividend.bvurem(&wide_divisor);
+                let quotient_high = quotient.extract(127, 64);
+                assumptions.push(Bool::and(
+                    context,
+                    &[&nonzero, &quotient_high._eq(&BV::from_u64(context, 0, 64))],
+                ));
+                expected[0] = quotient.extract(63, 0);
+                expected[2] = remainder.extract(63, 0);
+            }
+        }
         (false, 32) => {
+            let Some(source) = source_register else {
+                return Verdict::Unchecked("division_shape_outside_reference");
+            };
             let divisor = before.registers[source].extract(31, 0);
             let nonzero = divisor._eq(&BV::from_u64(context, 0, 32)).not();
             let zero = BV::from_u64(context, 0, 32);
@@ -720,6 +822,12 @@ fn division_step<'ctx>(
         after.frame_memory._eq(&before.frame_memory),
     ));
     compare_sret_stores(context, before, after, &mut observables);
+    if memory_source.is_some() {
+        observables.push((
+            "input_memory_use".to_owned(),
+            Bool::from_bool(context, after.used_input_memory),
+        ));
+    }
     untouched_memory(context, before, after, &mut observables);
     decide_with_assumptions(context, &assumptions, &observables)
 }
