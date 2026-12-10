@@ -1793,6 +1793,10 @@ struct MachineState<'ctx> {
     /// `(byte offset inside the result buffer, value)` — the last
     /// store to an offset wins.
     sret_stores: Vec<(i64, BV<'ctx>)>,
+    /// Branch-edge lineage used only by observers to distinguish otherwise
+    /// identical path-condition vectors. It is instrumentation metadata, not
+    /// a semantic machine value.
+    path_edges: Vec<(usize, usize, bool)>,
     /// Caller-side `sret` result buffers recorded on this path: one entry
     /// per call whose result shape needs the memory-class convention,
     /// holding the pointer BV the call was made with and the buffer's
@@ -2024,6 +2028,7 @@ fn lift_inner<'ctx>(
         },
         path_conditions: Vec::new(),
         sret_pointer,
+        path_edges: Vec::new(),
         sret_stores: Vec::new(),
         sret_call_buffers: Vec::new(),
     }];
@@ -2055,13 +2060,16 @@ fn lift_inner<'ctx>(
                 let target = *branch_targets
                     .get(&index)
                     .ok_or(FunctionOutcome::OutsideProfile("branch_target"))?;
+                let branch_visit = state.instruction_visits[index];
                 let mut taken = state.clone();
                 taken.path_conditions.push(condition.clone());
+                taken.path_edges.push((index, branch_visit, true));
                 taken.instruction_index = target;
                 let taken_is_feasible =
                     path_feasibility_status(model, &taken.path_conditions, &arguments, context)
                         != SatResult::Unsat;
                 state.path_conditions.push(condition.not());
+                state.path_edges.push((index, branch_visit, false));
                 state.instruction_index = index + 1;
                 if taken_is_feasible {
                     pending.push(taken);

@@ -1713,9 +1713,8 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
     assert_eq!(required_evidence["status"], "checked_all");
     assert_eq!(required_evidence["unchecked_instruction_count"], 0);
 
-    // The same CLI still fails closed on a hard boundary: memory-class
-    // aggregate results need result stores, and store lifting remains
-    // prohibited rather than silently modeled.
+    // The pre-registered exact-cover qword lane is now checked rather than
+    // rejected. Keep this as a CLI-level regression for the pinned lane shape.
     let sret_root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_source(
         sret_root.path(),
@@ -1729,12 +1728,37 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
         &bundle,
         &id,
     );
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    assert_eq!(
+        required_json["independent_semantics"]["functions"]["make4"]["checked_forms"]
+            ["sret_byte_content"],
+        4
+    );
+
+    // F0 is leaf-function only. A memory-class result function containing a
+    // call must fail closed even when every result store is an exact aligned
+    // qword; accepting it here would silently widen the pinned lane.
+    let call_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        call_root.path(),
+        "atom choose(x: i64) -> i64 requires: true; ensures: result == x; body: { x };\n\
+         struct Q { a: i64, b: i64, c: i64, d: i64 }\n\
+         atom make4(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { let x = choose(a); Q { a: x, b: b, c: c, d: d } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
     assert_eq!(required.status.code(), Some(3));
     assert!(required.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&required.stderr);
     assert!(
         stderr.contains("independent-semantics double-check rejected make4")
-            && stderr.contains("store_lift_prohibited")
+            && stderr.contains("sret_call_outside_f0")
             && stderr.contains("required_fail_closed"),
         "{stderr}"
     );
