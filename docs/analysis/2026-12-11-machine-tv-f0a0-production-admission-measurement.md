@@ -15,6 +15,8 @@ This measurement covers only the pre-registered **F0-A0 admission-local canonica
 
 The neutral arithmetic instruction is **not skipped**. Production and independent semantics execute it normally, including flags. The canonicalizer is not a solver query, not broad Z3 simplification, not path-dependent equality, not arithmetic congruence, and not memory-dependent equality. It does not include identity `leaq`, bitwise identities, cancellation or distribution.
 
+The independent checker now reconstructs a producer-prefix input state only for forms that consume flags; non-flag-consuming forms are checked in their own input state. This checker-side precision change is global rather than F0-A0-specific, but it does not widen any production admission or independent instruction-shape boundary.
+
 Unchanged boundaries:
 
 - independent semantics remains default `disabled`;
