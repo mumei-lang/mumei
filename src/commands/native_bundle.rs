@@ -5324,6 +5324,7 @@ struct MachineTvEvaluation {
     scope: &'static str,
     entry_wrapper_applicable: bool,
     independent_semantics: BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+    production_admissions: BTreeMap<String, Vec<machine_tv::SretStoreAdmission>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5547,6 +5548,7 @@ fn evaluate_machine_tv(
     let mut functions = BTreeMap::new();
     let mut outcomes = BTreeMap::new();
     let mut independent_semantics = BTreeMap::new();
+    let mut production_admissions = BTreeMap::new();
     let mut equivalent_count = 0usize;
     let mut equivalent_callee_saved_count = 0usize;
     let mut equivalent_callee_saved_preserved_count = 0usize;
@@ -5723,9 +5725,9 @@ fn evaluate_machine_tv(
                 } else {
                     None
                 };
-                let (outcome, preservation, frame_memory_use_result) = match ir_encoding {
+                let detailed = match ir_encoding {
                     Some((ir_returns, ir_definedness)) => {
-                        machine_tv::check_function_with_frame_memory_against_ir(
+                        machine_tv::check_function_with_frame_memory_against_ir_detailed(
                             &bytes,
                             address,
                             model,
@@ -5735,7 +5737,7 @@ fn evaluate_machine_tv(
                             &context,
                         )
                     }
-                    None => machine_tv::check_function_with_frame_memory(
+                    None => machine_tv::check_function_with_frame_memory_detailed(
                         &bytes,
                         address,
                         model,
@@ -5743,8 +5745,13 @@ fn evaluate_machine_tv(
                         &context,
                     ),
                 };
-                callee_saved_preservation = preservation;
-                frame_memory_use = frame_memory_use_result;
+                let outcome = detailed.outcome;
+                callee_saved_preservation = detailed.preservation;
+                frame_memory_use = detailed.frame_memory;
+                production_admissions.insert(
+                    function_name.clone(),
+                    detailed.sret_store_admissions.clone(),
+                );
                 // The boundary checks re-encode the source model in their
                 // own Z3 context so this context's resource budget, and
                 // with it every default verdict, is untouched.
@@ -5956,6 +5963,7 @@ fn evaluate_machine_tv(
         scope,
         entry_wrapper_applicable,
         independent_semantics,
+        production_admissions,
     })
 }
 
@@ -6045,6 +6053,103 @@ fn independent_semantics_diagnostics(
         }
     }
     lines
+}
+
+fn production_admission_json(
+    admissions: &BTreeMap<String, Vec<machine_tv::SretStoreAdmission>>,
+) -> serde_json::Value {
+    let stores = admissions
+        .iter()
+        .flat_map(|(function_name, admissions)| {
+            admissions.iter().map(move |admission| {
+                serde_json::json!({
+                    "function": function_name,
+                    "instruction_offset": admission.instruction_offset,
+                    "instruction": admission.instruction,
+                    "displacement": admission.displacement,
+                    "recognition": admission.recognition.as_str(),
+                    "rewrite_operations": admission
+                        .rewrite_operations
+                        .iter()
+                        .map(|operation| operation.as_str())
+                        .collect::<Vec<_>>(),
+                    "path_occurrences": admission.path_occurrences,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let direct_count = stores
+        .iter()
+        .filter(|store| store["recognition"].as_str() == Some("direct_exact_ast"))
+        .count();
+    let canonicalized_count = stores
+        .iter()
+        .filter(|store| {
+            store["recognition"].as_str() == Some("f0a0_canonicalized_exact_right_zero")
+        })
+        .count();
+    let bvadd_count = stores
+        .iter()
+        .flat_map(|store| {
+            store["rewrite_operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|operation| operation.as_str() == Some("bvadd"))
+        })
+        .count();
+    let bvsub_count = stores
+        .iter()
+        .flat_map(|store| {
+            store["rewrite_operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|operation| operation.as_str() == Some("bvsub"))
+        })
+        .count();
+    let path_occurrence_count = stores
+        .iter()
+        .map(|store| store["path_occurrences"].as_u64().unwrap_or_default())
+        .sum::<u64>();
+    let distinct_static_store_site_count = stores
+        .iter()
+        .map(|store| {
+            serde_json::json!([
+                store["function"],
+                store["instruction_offset"],
+                store["instruction"],
+                store["displacement"],
+            ])
+            .to_string()
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
+    serde_json::json!({
+        "schema_version": "mumei.machine-tv-production-admission/v1",
+        "scope": "f0_scalar_qword_callee_sret_result_store_admission",
+        "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+        "count_semantics": {
+            "stores": "grouped_admission_rows_not_unique_static_store_sites",
+            "rewrite_operations": "row_attributions_not_path_occurrences",
+        },
+        "fallback_provenance": {
+            "memory_source_arithmetic": "not_canonicalized",
+            "memory_loads": "opaque_to_canonicalized_fallback",
+            "direct_exact_ast": "unchanged_by_fallback_provenance",
+        },
+        "stores": stores,
+        "counts": {
+            "store_count": direct_count + canonicalized_count,
+            "distinct_static_store_site_count": distinct_static_store_site_count,
+            "direct_exact_ast_store_count": direct_count,
+            "f0a0_canonicalized_exact_right_zero_store_count": canonicalized_count,
+            "zero_right_rewrite_count": bvadd_count + bvsub_count,
+            "bvadd_zero_right_rewrite_count": bvadd_count,
+            "bvsub_zero_right_rewrite_count": bvsub_count,
+            "path_occurrence_count": path_occurrence_count,
+        },
+    })
 }
 
 fn independent_semantics_json(
@@ -6211,6 +6316,7 @@ fn write_machine_tv(
             "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
             "input_domain": evaluation.input_domain,
             "functions": evaluation.functions,
+            "production_admission": production_admission_json(&evaluation.production_admissions),
             "object_translation": object_translation_json(
                 &data,
                 if machine_tv_acceptance_decision(
@@ -12220,6 +12326,49 @@ entry:
     }
 
     #[test]
+    fn production_admission_counts_distinguish_rows_from_static_sites() {
+        let row = |recognition, rewrites| machine_tv::SretStoreAdmission {
+            instruction_offset: 16,
+            instruction: "movq %rsi, (%rax)".to_owned(),
+            displacement: 0,
+            recognition,
+            rewrite_operations: rewrites,
+            path_occurrences: 1,
+        };
+        let mut admissions = BTreeMap::new();
+        admissions.insert(
+            "make".to_owned(),
+            vec![
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::DirectExactAst,
+                    Vec::new(),
+                ),
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero,
+                    vec![machine_tv::F0A0ZeroRewriteOperation::Bvadd],
+                ),
+            ],
+        );
+        let json = production_admission_json(&admissions);
+        assert_eq!(
+            json["count_semantics"],
+            serde_json::json!({
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            })
+        );
+        assert_eq!(json["counts"]["store_count"], 2);
+        assert_eq!(json["counts"]["distinct_static_store_site_count"], 1);
+        assert_eq!(json["counts"]["direct_exact_ast_store_count"], 1);
+        assert_eq!(
+            json["counts"]["f0a0_canonicalized_exact_right_zero_store_count"],
+            1
+        );
+        assert_eq!(json["counts"]["zero_right_rewrite_count"], 1);
+        assert_eq!(json["counts"]["path_occurrence_count"], 2);
+    }
+
+    #[test]
     fn source_machine_tv_names_link_edge_status_separately() {
         // The gate covers source↔machine equivalence only — its `checked`
         // status must never be read as covering the link edge. With the
@@ -12259,6 +12408,7 @@ entry:
             scope: "test",
             entry_wrapper_applicable: false,
             independent_semantics: BTreeMap::new(),
+            production_admissions: BTreeMap::new(),
         };
         let unchecked = source_machine_tv_within_profile_json(
             &evaluation,

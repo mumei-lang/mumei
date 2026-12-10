@@ -483,6 +483,7 @@ type Tamper<'a> = &'a dyn for<'ctx> Fn(&Instruction, &mut MachineState<'ctx>);
 struct Tampers<'a> {
     window: Option<Tamper<'a>>,
     boundary: Option<boundary::BoundaryTamper<'a>>,
+    boundary_before: Option<Tamper<'a>>,
 }
 
 fn double_check_decoded(
@@ -513,6 +514,7 @@ fn double_check_decoded(
             &boundary_forms,
             boundary_input,
             tampers.boundary,
+            tampers.boundary_before,
         )
     };
     let tamper = tampers.window;
@@ -565,8 +567,12 @@ fn double_check_decoded(
             report.record(instruction, form.family, verdict);
             continue;
         }
-        let producer =
-            flag_producer(instructions, index, targets.as_ref(), layout).filter(|producer| {
+        let producer = form
+            .op
+            .consumes_flags()
+            .then(|| flag_producer(instructions, index, targets.as_ref(), layout))
+            .flatten()
+            .filter(|producer| {
                 // Reconstructing the consumer input state is only meaningful on
                 // the straight-line prefix. A control-flow instruction inside
                 // that prefix can produce several reaching states, so the chain

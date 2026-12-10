@@ -397,3 +397,233 @@ def test_f0_measurement_verifier_rejects_build_binding_mutations(
     completed = run_f0_verifier(tmp_path)
     assert completed.returncode == 1
     assert expected_error in completed.stderr
+
+
+F0A0_EVIDENCE_DIR = ROOT / "docs/evidence/machine-tv/2026-12-11-f0a0-production-admission"
+
+
+def copy_f0a0_evidence(tmp_path: Path) -> None:
+    for name in (
+        "manifest.json",
+        "machine_tv_bench.json",
+        "f0a0_independent_semantics.json",
+        "synthetic_positive_f0a0.json",
+    ):
+        (tmp_path / name).write_bytes((F0A0_EVIDENCE_DIR / name).read_bytes())
+
+
+def update_f0a0_manifest_digests(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for spec in manifest["artifacts"].values():
+        artifact_path = tmp_path / spec["path"]
+        spec["sha256"] = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+    write_json_exact(manifest_path, manifest)
+
+
+def mutate_f0a0_independent(tmp_path: Path, mutate) -> None:
+    artifact_path = tmp_path / "f0a0_independent_semantics.json"
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    mutate(artifact)
+    write_json_exact(artifact_path, artifact)
+    update_f0a0_manifest_digests(tmp_path)
+
+
+def mutate_f0a0_synthetic(tmp_path: Path, mutate) -> None:
+    artifact_path = tmp_path / "synthetic_positive_f0a0.json"
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    mutate(artifact)
+    write_json_exact(artifact_path, artifact)
+    update_f0a0_manifest_digests(tmp_path)
+
+
+def run_f0a0_verifier(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(F0_VERIFIER), str(tmp_path / "manifest.json")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_f0a0_measurement_evidence_verifier_accepts_committed_bytes() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(F0_VERIFIER),
+            str(F0A0_EVIDENCE_DIR / "manifest.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "F0 measurement evidence verified" in completed.stdout
+
+
+def test_f0a0_verifier_rejects_production_key_set_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        admission = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]
+        admission["producer_note"] = "unvalidated"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "production_admission: key set mismatch" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_canonical_direct_exclusivity_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        case = next(
+            case
+            for case in artifact["cases"]
+            if case["advisory"]["stdout_json"]["production_admission"]["stores"]
+        )
+        store = case["advisory"]["stdout_json"]["production_admission"]["stores"][0]
+        store["recognition"] = "f0a0_canonicalized_exact_right_zero"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "canonicalized admission has no zero-right rewrite attribution" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_production_count_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        counts = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]["counts"]
+        counts["direct_exact_ast_store_count"] += 1
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "counts.direct_exact_ast_store_count" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_count_semantics_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        admission = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]
+        admission["count_semantics"]["stores"] = "unique_static_store_sites"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "count_semantics.stores" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_fallback_provenance_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        admission = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]
+        admission["fallback_provenance"]["memory_source_arithmetic"] = "canonicalized"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "fallback_provenance.memory_source_arithmetic" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_distinct_static_site_count_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        counts = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]["counts"]
+        counts["distinct_static_store_site_count"] += 1
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "counts.distinct_static_store_site_count" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_duplicate_grouped_admission_row(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        case = next(
+            case
+            for case in artifact["cases"]
+            if case["advisory"]["stdout_json"]["production_admission"]["stores"]
+        )
+        stores = case["advisory"]["stdout_json"]["production_admission"]["stores"]
+        stores.append(deepcopy(stores[0]))
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "duplicate grouped admission row" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_advisory_required_provenance_split(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        case = next(
+            case
+            for case in artifact["cases"]
+            if case["required"]["stdout_json"]["production_admission"]["stores"]
+        )
+        required = case["required"]["stdout_json"]["production_admission"]
+        required["stores"][0]["path_occurrences"] += 1
+        required["counts"]["path_occurrence_count"] += 1
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "production_admission advisory/required equality" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_invalid_synthetic_operation_enum(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        artifact["expected_admissions"][0]["rewrite_operations"] = ["bvand"]
+
+    mutate_f0a0_synthetic(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "rewrite_operations: not a bvadd/bvsub enum list" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_inert_synthetic_positive(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        for admission in artifact["expected_admissions"]:
+            admission["recognition"] = "direct_exact_ast"
+            admission["rewrite_operations"] = []
+
+    mutate_f0a0_synthetic(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "canonicalization did not fire" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_manifest_schema_downgrade(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = "mumei.machine-tv-f0-measurement-manifest/v1"
+    write_json_exact(manifest_path, manifest)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "manifest: key set mismatch" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_measured_binary_binding_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["measured_implementation"]["binary_sha256"] = "0" * 64
+    write_json_exact(manifest_path, manifest)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "measured_implementation.binary_sha256" in completed.stderr

@@ -388,6 +388,7 @@ pub(super) fn check_boundaries(
     forms: &BTreeMap<usize, Op>,
     input: Option<&IndependentBoundaryInput<'_>>,
     tamper: Option<BoundaryTamper<'_>>,
+    before_tamper: Option<super::Tamper<'_>>,
 ) -> BTreeMap<usize, Verdict> {
     let all = |reason: &'static str| {
         forms
@@ -528,6 +529,13 @@ pub(super) fn check_boundaries(
                     if let Some(tamper) = tamper {
                         tamper(instruction, before, &mut after);
                     }
+                    let mut injected_before = None;
+                    if let Some(before_tamper) = before_tamper {
+                        let mut state = (*before).clone();
+                        before_tamper(instruction, &mut state);
+                        injected_before = Some(state);
+                    }
+                    let before = injected_before.as_ref().unwrap_or(before);
                     if matches!(op, Op::Call) {
                         call_boundary(&context, before, &after)
                     } else if matches!(op, Op::Division { .. }) {

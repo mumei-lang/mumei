@@ -1,0 +1,160 @@
+{
+  "artifacts": {
+    "independent_semantics": {
+      "path": "f0a0_independent_semantics.json",
+      "sha256": "df72a9c69de3da86479d1d62e91e232b7814cc2a08ec210f592038a6971f32b8"
+    },
+    "machine_tv_bench": {
+      "path": "machine_tv_bench.json",
+      "sha256": "d4bdbda4577ee27560faac73b6a5d93a710d9f3484072dc6606ac0a6368eb8fe"
+    },
+    "synthetic_positive": {
+      "path": "synthetic_positive_f0a0.json",
+      "sha256": "954e0a8d8c5e864d5dac59edbb1fe729eca012e633649a76f7dbde57ba33df1e"
+    }
+  },
+  "expected": {
+    "benchmark": {
+      "buggy_outcomes": {
+        "source_outside_profile": 2,
+        "source_refuted": 69
+      },
+      "fixed_outcomes": {
+        "accepted": 58,
+        "inconclusive": 1,
+        "source_outside_profile": 2,
+        "source_recheck_refuted": 10
+      }
+    },
+    "independent": {
+      "accepted_cases": 58,
+      "advisory": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      },
+      "required": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      },
+      "schema_version": "mumei.machine-tv-f0-independent-semantics/v1"
+    },
+    "production_admission": {
+      "advisory": {
+        "bvadd_zero_right_rewrite_count": 0,
+        "bvsub_zero_right_rewrite_count": 0,
+        "direct_exact_ast_store_count": 8,
+        "distinct_static_store_site_count": 8,
+        "f0a0_canonicalized_exact_right_zero_store_count": 0,
+        "path_occurrence_count": 40,
+        "store_count": 8,
+        "zero_right_rewrite_count": 0
+      },
+      "required": {
+        "bvadd_zero_right_rewrite_count": 0,
+        "bvsub_zero_right_rewrite_count": 0,
+        "direct_exact_ast_store_count": 8,
+        "distinct_static_store_site_count": 8,
+        "f0a0_canonicalized_exact_right_zero_store_count": 0,
+        "path_occurrence_count": 40,
+        "store_count": 8,
+        "zero_right_rewrite_count": 0
+      }
+    },
+    "synthetic_positive": {
+      "bvadd_zero_right_rewrite_count": 4,
+      "bvsub_zero_right_rewrite_count": 0,
+      "direct_exact_ast_store_count": 0,
+      "distinct_static_store_site_count": 4,
+      "f0a0_canonicalized_exact_right_zero_store_count": 4,
+      "path_occurrence_count": 4,
+      "store_count": 4,
+      "zero_right_rewrite_count": 4
+    }
+  },
+  "measured_implementation": {
+    "binary_sha256": "141010a95513cd1da428ed86b1aefd8061e4c29fdaf8ae8e7a9816642a508ec2",
+    "commit": "7546e9029d2588fa224c9ebe7277d188ea486403",
+    "dirty": false
+  },
+  "schema_version": "mumei.machine-tv-f0a0-measurement-manifest/v1"
+}

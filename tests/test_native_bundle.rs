@@ -993,6 +993,34 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
         "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert_eq!(
+        descriptor["production_admission"],
+        serde_json::json!({
+            "schema_version": "mumei.machine-tv-production-admission/v1",
+            "scope": "f0_scalar_qword_callee_sret_result_store_admission",
+            "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            },
+            "fallback_provenance": {
+                "memory_source_arithmetic": "not_canonicalized",
+                "memory_loads": "opaque_to_canonicalized_fallback",
+                "direct_exact_ast": "unchanged_by_fallback_provenance",
+            },
+            "stores": [],
+            "counts": {
+                "store_count": 0,
+                "distinct_static_store_site_count": 0,
+                "direct_exact_ast_store_count": 0,
+                "f0a0_canonicalized_exact_right_zero_store_count": 0,
+                "zero_right_rewrite_count": 0,
+                "bvadd_zero_right_rewrite_count": 0,
+                "bvsub_zero_right_rewrite_count": 0,
+                "path_occurrence_count": 0,
+            },
+        })
+    );
+    assert_eq!(
         descriptor["functions"],
         serde_json::json!({
             "__mumei_user_main": {
