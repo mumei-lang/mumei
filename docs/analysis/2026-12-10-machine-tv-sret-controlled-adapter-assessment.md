@@ -31,7 +31,7 @@ The pinned `transfer` cases use six ordinary input qwords and four result qwords
 | artifact identity | `established_controlled` | native bundle/source/LLVM/object/executable digests match; object SHA is `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` for both cases |
 | object ownership/writability | `established_controlled` | private anonymous read/write `mmap`; full object initialized and captured before/after the call |
 | object alignment | `established_controlled` | all eight positive object bases are 8-byte aligned; validator enforces alignment |
-| exact object extent | `established_controlled` | exactly 32 bytes captured for four qword leaves; truncated-extent control rejects before call |
+| exact object extent | `established_controlled` | exactly 32 bytes captured for four qword leaves; exact allocation/config/raw-output extents are re-verified byte-derivedly |
 | controlled disjointness | `established_controlled` | exact contiguous before-guard/object/after-guard layout; controlled regions are pairwise disjoint; guards remain unchanged |
 | lifetime through capture | `established_controlled` | mapping remains live until after immediate post-return capture |
 | post-return observability | `established_controlled` | raw binary output artifacts contain object bytes, guard bytes, object base, returned pointer, status, and capture-complete bit |
