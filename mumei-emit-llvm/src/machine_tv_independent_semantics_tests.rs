@@ -70,7 +70,7 @@ fn families(report: &IndependentSemanticsReport) -> BTreeSet<IndependentSemantic
 
 const SCALAR: Layout = Layout {
     array: ArrayLayout::None,
-    scalar_return: true,
+    return_shape: ReturnShape::ScalarI64,
 };
 
 fn synthetic(assembly: &[&str]) -> (Vec<Instruction>, u64) {
@@ -148,6 +148,40 @@ other:
 ];
 
 #[test]
+fn array_backed_f64_window_model_supports_return_check() {
+    let context = Context::new(&Config::new());
+    let layout = Layout {
+        array: ArrayLayout::Indexed { preceding: 1 },
+        return_shape: ReturnShape::ScalarF64,
+    };
+    assert!(window_model(layout, &context).is_some());
+
+    let source = "atom helper(x: f64) -> f64 requires: true; ensures: true; body: { x };";
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let (instructions, size) = synthetic(&["retq"]);
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "retq"),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn required_double_check_passes_on_llvm17_objects_for_covered_families() {
     let context = Context::new(&Config::new());
     let mut seen = BTreeSet::new();
@@ -204,7 +238,7 @@ fn double_check_covers_every_stage1_replay_family_without_mismatch() {
     let layouts = [
         Layout {
             array: ArrayLayout::Indexed { preceding: 0 },
-            scalar_return: true,
+            return_shape: ReturnShape::ScalarI64,
         },
         SCALAR,
         SCALAR,
@@ -529,7 +563,7 @@ fn store_frame_and_uncovered_forms_report_explicit_reasons() {
             ("addq", "stack_pointer_outside_reference"),
             ("sete", "flag_producer_outside_reference"),
             ("addw", "outside_covered_families"),
-            ("jmpq", "outside_covered_families"),
+            ("jmpq", "indirect_jump_outside_reference"),
             ("retq", "boundary_model_unavailable"),
         ]
     );
@@ -542,7 +576,7 @@ fn store_frame_and_uncovered_forms_report_explicit_reasons() {
         size,
         Layout {
             array: ArrayLayout::None,
-            scalar_return: false,
+            return_shape: ReturnShape::Unsupported,
         },
         None,
         Tampers::default(),
@@ -578,11 +612,17 @@ fn flag_consumers_after_a_join_or_non_reference_producer_are_unchecked() {
         unchecked,
         [
             ("setl", "flag_producer_outside_reference"),
-            ("setb", "flag_producer_outside_reference"),
             ("retq", "boundary_model_unavailable"),
         ]
     );
     assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "setb"),
+        "add must now be a reference flag producer: {report:?}"
+    );
 }
 
 #[test]
@@ -1248,6 +1288,545 @@ fn stack_adjustment_flags_follow_the_written_operation() {
             .mismatches
             .iter()
             .any(|mismatch| mismatch.mnemonic == "addq" && mismatch.observables == ["flags"]),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn arithmetic_logic_and_shift_producers_cover_conditional_jumps() {
+    let cases: [(&str, &str); 7] = [
+        ("subq %rsi, %rdi", "jge"),
+        ("addq %rsi, %rdi", "je"),
+        ("decq %rdi", "jne"),
+        ("negq %rdi", "jl"),
+        ("andq %rsi, %rdi", "je"),
+        ("xorq %rsi, %rdi", "jne"),
+        ("shlq $1, %rdi", "je"),
+    ];
+    for (producer, jump) in cases {
+        let (instructions, size) =
+            synthetic(&[producer, &format!("{jump} 4"), "movq %rdi, %rax", "retq"]);
+        let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+        assert!(
+            report.mismatches.is_empty(),
+            "{producer} {jump}: {report:?}"
+        );
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == jump),
+            "{producer} {jump} was not checked: {report:?}"
+        );
+        assert!(
+            !report.unchecked.iter().any(|unchecked| {
+                unchecked.mnemonic == jump && unchecked.reason == "flag_producer_outside_reference"
+            }),
+            "{producer} {jump}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn mutating_producer_state_crosses_intervening_flag_preserving_moves() {
+    let (instructions, size) = synthetic(&[
+        "addq %rsi, %rdi",
+        "movq %rdi, %rax",
+        "je 4",
+        "movq %rdi, %rax",
+        "retq",
+    ]);
+    let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "je"),
+        "{report:?}"
+    );
+    assert!(
+        !report.unchecked.iter().any(|unchecked| {
+            unchecked.mnemonic == "je" && unchecked.reason == "flag_producer_outside_reference"
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn flag_preserving_moves_use_the_mutating_producer_state() {
+    let (instructions, size) = synthetic(&["addq %rsi, %rdi", "movq %rdi, %rax", "retq"]);
+    let source = scalar_source(2);
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "movq"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn carry_consuming_and_masked_zero_shift_producers_stay_unchecked() {
+    for (producer, consumer) in [
+        ("adcq %rsi, %rdi", "setb %al"),
+        ("sbbq %rsi, %rdi", "setb %al"),
+        ("shlq $64, %rdi", "je 4"),
+        ("shlq $0, %rdi", "je 4"),
+    ] {
+        let (instructions, size) = synthetic(&[producer, consumer, "retq"]);
+        let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+        assert!(
+            report.unchecked.iter().any(|unchecked| {
+                unchecked.mnemonic == consumer.split(' ').next().unwrap()
+                    && unchecked.reason == "flag_producer_outside_reference"
+            }),
+            "{producer} before {consumer}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn unconditional_direct_jumps_are_checked_and_shape_tampers_are_rejected() {
+    let (instructions, size) = synthetic(&["jmp 4", "movq %rdi, %rax", "retq"]);
+    let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "jmp"
+                && checked.family == IndependentSemanticsFamily::ControlFlow),
+        "{report:?}"
+    );
+
+    let tamper = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "jmp" {
+            state.registers[0] = flip(&state.registers[0]);
+        }
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&tamper),
+            boundary: None,
+        },
+    );
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "jmp"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|label| label == "register %rax")),
+        "{report:?}"
+    );
+}
+
+fn aggregate_source(leaf_count: usize) -> String {
+    let fields = (0..leaf_count)
+        .map(|index| format!("f{index}: i64"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = (0..leaf_count)
+        .map(|index| format!("f{index}: 0"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "struct Pair {{ {fields} }}\natom helper(a: i64, b: i64) -> Pair requires: true; ensures: true; body: {{ Pair {{ {values} }} }};"
+    )
+}
+
+fn multi_return_shape_layout(leaf_count: usize) -> (String, Layout) {
+    let source = aggregate_source(leaf_count);
+    let context = Context::new(&Config::new());
+    let model = source_model(&source, &context).unwrap();
+    (source, Layout::of(&model))
+}
+
+#[test]
+fn register_resident_aggregate_returns_cover_multiple_retq_sites() {
+    let (instructions, size) = synthetic(&[
+        "cmpq %rsi, %rdi",
+        "je 8",
+        "movq %rdi, %rax",
+        "retq",
+        "movq %rsi, %rax",
+        "retq",
+    ]);
+    for leaf_count in 1..=3 {
+        let (source, layout) = multi_return_shape_layout(leaf_count);
+        let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+        let no_calls = BTreeMap::new();
+        let boundary = IndependentBoundaryInput {
+            call_targets: &no_calls,
+            model: &boundary_model,
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            layout,
+            Some(&boundary),
+            Tampers::default(),
+        );
+        assert!(report.mismatches.is_empty(), "{leaf_count}: {report:?}");
+        assert!(
+            !report
+                .unchecked
+                .iter()
+                .any(|unchecked| unchecked.reason == "return_shape_outside_reference"),
+            "{leaf_count}: {report:?}"
+        );
+        assert_eq!(
+            report
+                .checked
+                .iter()
+                .filter(|checked| checked.mnemonic == "retq")
+                .count(),
+            2,
+            "{leaf_count}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn scalar_wide_and_mixed_aggregate_return_shapes_are_classified() {
+    let cases = [
+        (
+            "atom helper(x: f64) -> f64 requires: true; ensures: true; body: { x };",
+            ReturnShape::ScalarF64,
+        ),
+        (
+            "atom helper(x: i128) -> i128 requires: true; ensures: true; body: { x };",
+            ReturnShape::ScalarI128,
+        ),
+        (
+            "struct Mix { v: f64, t: i64 }
+atom helper(x: f64, t: i64) -> Mix requires: true; ensures: true; body: { Mix{v: x, t: t} };",
+            ReturnShape::RegisterAggregate {
+                leaf_count: 2,
+                double_mask: 1,
+            },
+        ),
+        (
+            "struct Mix { t: i64, v: f64 }
+atom helper(x: f64, t: i64) -> Mix requires: true; ensures: true; body: { Mix{t: t, v: x} };",
+            ReturnShape::RegisterAggregate {
+                leaf_count: 2,
+                double_mask: 2,
+            },
+        ),
+    ];
+    for (source, expected_shape) in cases {
+        let context = Context::new(&Config::new());
+        let model = source_model(source, &context).unwrap();
+        let layout = Layout::of(&model);
+        assert_eq!(layout.return_shape, expected_shape, "{source}");
+        let (instructions, size) = synthetic(&["retq"]);
+        let boundary_model = independent_boundary_model(|context| source_model(source, context));
+        let no_calls = BTreeMap::new();
+        let boundary = IndependentBoundaryInput {
+            call_targets: &no_calls,
+            model: &boundary_model,
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            layout,
+            Some(&boundary),
+            Tampers::default(),
+        );
+        assert!(report.mismatches.is_empty(), "{source}: {report:?}");
+        assert!(report.unchecked.is_empty(), "{source}: {report:?}");
+    }
+}
+
+#[test]
+fn sret_return_shape_is_classified_without_lifting_the_result_stores() {
+    let (instructions, size) = synthetic(&["movq %rdi, %rax", "retq"]);
+    let (source, layout) = multi_return_shape_layout(4);
+    assert!(matches!(
+        layout.return_shape,
+        ReturnShape::Sret { leaf_count: 4 }
+    ));
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        !report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "return_shape_outside_reference"),
+        "{report:?}"
+    );
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "retq"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn llvm17_aggregate_objects_have_no_return_shape_gap() {
+    let source = aggregate_source(2);
+    let ir = r#"
+define { i64, i64 } @helper(i64 %a) {
+entry:
+  %zero = icmp eq i64 %a, 0
+  br i1 %zero, label %zero_case, label %nonzero_case
+zero_case:
+  ret { i64, i64 } { i64 0, i64 0 }
+nonzero_case:
+  %partial = insertvalue { i64, i64 } undef, i64 %a, 0
+  %result = insertvalue { i64, i64 } %partial, i64 1, 1
+  ret { i64, i64 } %result
+}
+"#;
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    let listing = decoded(&bytes, address);
+    let report = check_with_boundary(&bytes, address, &source, &targets, Tampers::default());
+    assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
+    assert!(
+        !report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "return_shape_outside_reference"),
+        "{listing:?}: {report:?}"
+    );
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "retq"),
+        "{listing:?}: {report:?}"
+    );
+}
+
+fn division_source() -> &'static str {
+    "atom helper(total: i64, days: i64) -> i64 requires: total >= 0; ensures: true; body: { if days <= 0 { 0 } else { total / days } };"
+}
+
+const DIVISION_IR: &str = r#"
+define i64 @helper(i64 %total, i64 %days) {
+entry:
+  %cmp_tmp = icmp sle i64 %days, 0
+  %bool_tmp = zext i1 %cmp_tmp to i64
+  %if_cond = icmp ne i64 %bool_tmp, 0
+  br i1 %if_cond, label %then, label %else
+
+then:
+  br label %merge
+
+else:
+  %div_tmp = sdiv i64 %total, %days
+  br label %merge
+
+merge:
+  %if_result = phi i64 [ 0, %then ], [ %div_tmp, %else ]
+  ret i64 %if_result
+}
+"#;
+
+fn check_compiled_division(ir: &str, source: &str) -> (Vec<String>, IndependentSemanticsReport) {
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    let listing = decoded(&bytes, address);
+    let report = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+    (listing, report)
+}
+
+#[test]
+fn signed_and_unsigned_division_boundaries_pass_on_their_defined_domain() {
+    let (listing, report) = check_compiled_division(DIVISION_IR, division_source());
+    assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
+    for mnemonic in ["idivq", "divl"] {
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == mnemonic),
+            "{mnemonic}: {listing:?}: {report:?}"
+        );
+    }
+    assert!(report.unchecked.is_empty(), "{listing:?}: {report:?}");
+}
+
+#[test]
+fn wide_division_fallbacks_pass_when_the_narrow_operand_refinement_is_unavailable() {
+    for (instructions, source, mnemonic) in [
+        (
+            vec![
+                "movl $1, %edx",
+                "xorl %eax, %eax",
+                "movabsq $4611686018427387904, %rsi",
+                "idivq %rsi",
+                "retq",
+            ],
+            "atom helper(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { 0 };",
+            "idivq",
+        ),
+        (
+            vec![
+                "movl $1, %edx",
+                "xorl %eax, %eax",
+                "movl $2, %esi",
+                "divl %esi",
+                "retq",
+            ],
+            "atom helper(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { 0 };",
+            "divl",
+        ),
+    ] {
+        let (instructions, size) = synthetic(&instructions);
+        let boundary_model = independent_boundary_model(|context| source_model(source, context));
+        let no_calls = BTreeMap::new();
+        let boundary = IndependentBoundaryInput {
+            call_targets: &no_calls,
+            model: &boundary_model,
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            SCALAR,
+            Some(&boundary),
+            Tampers::default(),
+        );
+        assert!(report.mismatches.is_empty(), "{mnemonic}: {report:?}");
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == mnemonic),
+            "{mnemonic}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn tampered_division_results_are_rejected_as_mismatches() {
+    let (address, bytes, targets) = compiled_function_with_targets(DIVISION_IR, "helper");
+    let source = division_source();
+    for (mnemonic, register, label) in [
+        ("idivq", 0usize, "register %rax"),
+        ("idivq", 2usize, "register %rdx"),
+        ("divl", 0usize, "register %rax"),
+    ] {
+        let corrupt_result = boundary_tamper(move |instruction, _, after| {
+            if instruction.mnemonic == mnemonic {
+                after.registers[register] = flip(&after.registers[register]);
+            }
+        });
+        let report = check_with_boundary(
+            &bytes,
+            address,
+            source,
+            &targets,
+            Tampers {
+                window: None,
+                boundary: Some(&corrupt_result),
+            },
+        );
+        assert!(
+            report
+                .mismatches
+                .iter()
+                .any(|mismatch| mismatch.mnemonic == mnemonic
+                    && mismatch.observables.iter().any(|actual| actual == label)),
+            "{mnemonic} {label}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn c_entry_wrapper_boundary_model_checks_push_call_pop_and_return() {
+    let bytes = [0x50, 0xe8, 0, 0, 0, 0, 0x59, 0xc3];
+    let call_targets = BTreeMap::from([(
+        2,
+        CallTarget {
+            name: "__mumei_user_main".to_owned(),
+            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+            relocation_size: 32,
+            addend: -4,
+        },
+    )]);
+    let context = Context::new(&Config::new());
+    let model = independent_entry_wrapper_model(&context);
+    let boundary_model =
+        independent_boundary_model(|context| Some(independent_entry_wrapper_model(context)));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &call_targets,
+        model: &boundary_model,
+    };
+    let report = double_check_independent_semantics(&bytes, 0, Some(&model), Some(&boundary));
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert_eq!(report.status(), "checked_all");
+    for mnemonic in ["pushq", "callq", "popq", "retq"] {
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == mnemonic),
+            "{mnemonic}: {report:?}"
+        );
+    }
+
+    let corrupt_pop = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "popq" {
+            after.registers[1] = flip(&after.registers[1]);
+        }
+    });
+    let instructions = disassemble(&bytes, 0).unwrap();
+    let report = double_check_decoded(
+        &instructions,
+        bytes.len() as u64,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers {
+            window: None,
+            boundary: Some(&corrupt_pop),
+        },
+    );
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "popq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|label| label == "register %rcx")),
         "{report:?}"
     );
 }
