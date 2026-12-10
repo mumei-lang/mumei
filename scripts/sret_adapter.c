@@ -222,6 +222,10 @@ int main(void) {
         fputs("reject_before_call: invalid controlled adapter configuration\n", stderr);
         return EXIT_REJECT_BEFORE_CALL;
     }
+    if (config.fault == 2 || config.fault == 3) {
+        fputs("reject_before_call: pre-call fault selector is active\n", stderr);
+        return EXIT_REJECT_BEFORE_CALL;
+    }
 
     unsigned char *mapping = mmap(
         NULL,

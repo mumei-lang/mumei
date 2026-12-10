@@ -111,7 +111,8 @@ def run_checked(command: list[str], cwd: Path | None = None) -> subprocess.Compl
         timeout=30,
     )
     if completed.returncode != 0:
-        raise RuntimeError(f"command failed with exit {completed.returncode}: {command[0]}")
+        detail = completed.stderr.strip() or completed.stdout.strip() or "no compiler output"
+        raise RuntimeError(f"command failed with exit {completed.returncode}: {command[0]}: {detail}")
     return completed
 
 
@@ -403,8 +404,8 @@ def main(argv: list[str]) -> int:
             raise RuntimeError("objcopy symbol transformation changed the object .text bytes")
 
         compile_commands = [
-            ["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", "scripts/sret_adapter.c", "-o", "sret_adapter.o"],
-            ["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", "scripts/sret_adapter_trampoline.s", "-o", "sret_adapter_trampoline.o"],
+            ["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "scripts/sret_adapter.c", "-o", "sret_adapter.o"],
+            ["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "scripts/sret_adapter_trampoline.s", "-o", "sret_adapter_trampoline.o"],
             [
                 "cc",
                 "-no-pie",
@@ -416,8 +417,8 @@ def main(argv: list[str]) -> int:
                 "sret-adapter",
             ],
         ]
-        run_checked(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", str(ADAPTER_C), "-o", str(workdir / "sret_adapter.o")])
-        run_checked(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-c", str(TRAMPOLINE_S), "-o", str(workdir / "sret_adapter_trampoline.o")])
+        run_checked(["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", str(ADAPTER_C), "-o", str(workdir / "sret_adapter.o")])
+        run_checked(["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", str(TRAMPOLINE_S), "-o", str(workdir / "sret_adapter_trampoline.o")])
         run_checked(
             [
                 "cc",
