@@ -14,9 +14,39 @@ from pathlib import Path
 
 import jsonschema
 
+MAX_JSON_DOCUMENT_BYTES = 16 * 1024 * 1024
+
+
+def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def reject_nonfinite_json_constant(_value: str) -> None:
+    raise ValueError("non-finite JSON constant")
+
+
+def strict_json_loads(text: str) -> object:
+    return json.loads(text, object_pairs_hook=reject_duplicate_keys, parse_constant=reject_nonfinite_json_constant)
+
+
+def strict_json_load_bytes(data: bytes, max_bytes: int = MAX_JSON_DOCUMENT_BYTES) -> object:
+    if len(data) > max_bytes:
+        raise ValueError("JSON document exceeds byte cap")
+    return strict_json_loads(data.decode("utf-8"))
+
+
+def strict_json_load_path(path: Path, max_bytes: int = MAX_JSON_DOCUMENT_BYTES) -> object:
+    return strict_json_load_bytes(path.read_bytes(), max_bytes)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "schema" / "native-sret-runtime-evidence.schema.json"
-SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+SCHEMA = strict_json_load_path(SCHEMA_PATH)
 VALIDATOR = jsonschema.Draft202012Validator(SCHEMA)
 UINT64_MODULUS = 1 << 64
 
@@ -48,8 +78,8 @@ CHECKS_NOT_PERFORMED = {
 
 PRE_CALL_FAULTS = {
     "unaligned_object_base",
-    "truncated_object_extent",
-    "overlapping_controlled_region",
+    "malformed_truncated_extent_config",
+    "malformed_overlapping_region_config",
 }
 POST_CALL_FAULTS = {
     "guard_byte_mismatch",
@@ -85,6 +115,7 @@ def validate_semantics(doc: dict) -> list[str]:
         fail(errors, "function.result_leaf_doubles", "length must equal result_leaf_count")
     if object_size != leaf_count * 8:
         fail(errors, "function.object_size_bytes", "must equal result_leaf_count * 8")
+    ordinary_input_count = function["ordinary_input_leaf_count"]
 
     adapter = doc["adapter"]
     allocation = adapter["allocation"]
@@ -96,10 +127,10 @@ def validate_semantics(doc: dict) -> list[str]:
     guard_after_len = allocation["guard_bytes_after"]
     object_offset = allocation["object_offset_bytes"]
     object_end_offset = object_offset + object_size
-    if object_offset < guard_before_len:
-        fail(errors, "adapter.allocation.object_offset_bytes", "does not leave room for the before-guard")
-    if object_end_offset + guard_after_len > allocation["allocation_size_bytes"]:
-        fail(errors, "adapter.allocation", "object plus guards exceeds the allocation extent")
+    if object_offset != guard_before_len:
+        fail(errors, "adapter.allocation.object_offset_bytes", "must equal the before-guard extent for the exact contiguous v1 layout")
+    if object_end_offset + guard_after_len != allocation["allocation_size_bytes"]:
+        fail(errors, "adapter.allocation", "allocation size must exactly equal before-guard plus object plus after-guard")
 
     if set(doc["checks_performed"]) != CHECKS_PERFORMED:
         fail(errors, "checks_performed", "must exactly match the v1 controlled-adapter check set")
@@ -124,6 +155,8 @@ def validate_semantics(doc: dict) -> list[str]:
 
     for index, invocation in enumerate(doc["invocations"]):
         path = f"invocations[{index}]"
+        if len(invocation["ordinary_input_leaf_bit_patterns_hex"]) != ordinary_input_count:
+            fail(errors, f"{path}.ordinary_input_leaf_bit_patterns_hex", "length must equal function.ordinary_input_leaf_count")
         object_base = parse_address(invocation["object_base_address"])
         if object_base == 0:
             fail(errors, f"{path}.object_base_address", "must be non-null")
@@ -226,9 +259,12 @@ def main(argv: list[str]) -> int:
         return 2
     path = Path(argv[1])
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        doc = strict_json_load_path(path)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         print(f"invalid input: {exc.__class__.__name__}", file=sys.stderr)
+        return 1
+    if not isinstance(doc, dict):
+        print("invalid input: top-level JSON value is not an object", file=sys.stderr)
         return 1
     errors = validate_document(doc)
     if errors:

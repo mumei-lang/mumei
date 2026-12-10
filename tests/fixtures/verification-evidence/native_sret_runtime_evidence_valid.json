@@ -5,13 +5,13 @@
     "adapter_source_artifact_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
     "allocation": {
       "alignment_bytes": 8,
-      "allocation_size_bytes": 128,
+      "allocation_size_bytes": 96,
       "guard_bytes_after": 32,
       "guard_bytes_before": 32,
       "guard_pattern_byte_hex": "c3",
       "initialization_pattern_byte_hex": "a5",
       "mechanism": "mmap_private_anonymous_readwrite",
-      "object_offset_bytes": 64
+      "object_offset_bytes": 32
     },
     "boundary_decode_artifact_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
     "boundary_mechanism": "machine_level_call_trampoline",
@@ -28,7 +28,8 @@
     "llvm_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
     "object_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
     "reproduced_executable_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
-    "source_artifact_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    "source_artifact_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "native_bundle_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
   },
   "checks_not_performed": [
     "producer_authenticity",
@@ -67,7 +68,8 @@
       false,
       false
     ],
-    "return_pointer_register": "rax"
+    "return_pointer_register": "rax",
+    "ordinary_input_leaf_count": 6
   },
   "host": {
     "arch": "x86_64",
@@ -80,7 +82,8 @@
     "environment": "empty",
     "stdin": "closed",
     "timeout_ms": 30000,
-    "working_directory": "executable_directory"
+    "working_directory": "executable_directory",
+    "channel_cap_enforcement": "stdout/stderr per-file RLIMIT_FSIZE plus post-exit extent validation"
   },
   "invocations": [
     {
@@ -122,7 +125,9 @@
         "post_call_object_hex": "0100000000000000020000000000000003000000000000000400000000000000",
         "returned_pointer_address": "0x700000100040"
       },
-      "pre_call_object_hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      "pre_call_object_hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+      "configuration_artifact_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "raw_output_artifact_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
     }
   ],
   "negative_controls": [
@@ -137,14 +142,14 @@
       "call_executed": false,
       "control_id": "truncated-extent",
       "expected_adapter_response": "reject_before_call",
-      "injected_fault": "truncated_object_extent",
+      "injected_fault": "malformed_truncated_extent_config",
       "observed_adapter_response": "reject_before_call"
     },
     {
       "call_executed": false,
       "control_id": "overlap",
       "expected_adapter_response": "reject_before_call",
-      "injected_fault": "overlapping_controlled_region",
+      "injected_fault": "malformed_overlapping_region_config",
       "observed_adapter_response": "reject_before_call"
     },
     {

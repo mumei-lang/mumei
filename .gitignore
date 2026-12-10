@@ -47,3 +47,8 @@ cross_spec.json
 # `<source stem>.proof.json` into whichever directory they are run from.
 *.proof.json
 mumei-core/report.json
+
+# Byte-pinned Machine-TV controlled-adapter evidence is self-contained; keep
+# the copied LLVM snapshot artifacts even though generated *.ll files are
+# normally ignored.
+!docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/**/program.ll
