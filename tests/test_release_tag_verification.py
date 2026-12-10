@@ -124,6 +124,28 @@ def test_tag_commit_must_be_on_origin_main(signed_repo: tuple[Path, Path]) -> No
     assert any("not on origin/main" in problem for problem in problems)
 
 
+def test_tampered_signed_tag_object_fails_even_with_signature_header(signed_repo: tuple[Path, Path]) -> None:
+    repo, _key = signed_repo
+    original = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-p", "refs/tags/v0.7.5"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    tampered = original.replace("release", "forged", 1)
+    assert tampered != original
+    object_id = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "tag", "-w", "--stdin"],
+        input=tampered,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    git(repo, "update-ref", "refs/tags/v0.7.5", object_id)
+    problems = validate(repo, "v0.7.5")
+    assert any("does not verify against trusted release signing keys" in problem for problem in problems)
+
+
 def test_signature_must_verify_against_main_trusted_keys(signed_repo: tuple[Path, Path], tmp_path: Path) -> None:
     repo, _key = signed_repo
     _other_key, other_allowed = generate_key(tmp_path, "other-key")
