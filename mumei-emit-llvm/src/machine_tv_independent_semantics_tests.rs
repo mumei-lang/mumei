@@ -2352,6 +2352,30 @@ atom helper(p0: i64) -> Four requires: true; ensures: true; body: { callee(p0); 
 }
 
 #[test]
+fn f0_missing_return_fallthrough_fails_closed() {
+    let report = synthetic_boundary_report(
+        &sret_source_with_parameters(1),
+        &["movq %rdi, %rax"],
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "movq"
+                && unchecked.reason == "sret_missing_return_outside_f0"),
+        "{report:?}"
+    );
+    assert_ne!(report.status(), "checked_all", "{report:?}");
+    assert!(
+        report
+            .rejection(IndependentSemanticsMode::Required)
+            .is_some(),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn f0_tail_call_exit_without_store_or_retq_fails_closed() {
     let (instructions, size) = synthetic(&["jmp 0"]);
     let jump = instructions.last().expect("tail jump");

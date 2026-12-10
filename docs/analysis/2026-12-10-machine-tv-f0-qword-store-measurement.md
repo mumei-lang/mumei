@@ -1,7 +1,7 @@
 # Machine-TV F0 Exact-Cover Qword-Store Measurement
 
 - **Date**: 2026-12-10
-- **Implementation commits**: `8d6aeece` (semantics) and `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e` (test-only adversarial strengthening; measured clean `HEAD`). The first evidence/verifier commit did not change the measured Rust implementation. Later review-hardening commits tighten relocation-marked tail-call rejection and consumer cohort/binding validation; the raw measurements below remain pinned to the measured implementation commits and are not claimed as a fresh measurement of those later hardening commits.
+- **Implementation commits**: `8d6aeece` (semantics) and `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e` (test-only adversarial strengthening; measured clean `HEAD`). The first evidence/verifier commit did not change the measured Rust implementation. Later review-hardening commits tighten relocation-marked tail-call/no-return rejection and consumer cohort/binding validation; the raw measurements below remain pinned to the measured implementation commits and are not claimed as a fresh measurement of those later hardening commits.
 - **Measured verifier**: `mumei 0.7.4`, binary SHA-256 `4d33d314d0beabd797c19bc3b2c5ae71d83901bc795d0f9a9763c8643d17ffd4`; benchmark-recorded source commit `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e`, clean worktree
 - **Demo harness**: `mumei-demo` at `68dcb08be1ee356140aa29cfc9f5ab4f21979762` (`scripts/run_machine_tv_bench.py`, `--jobs 8 --timeout 300`, 0 LLM calls)
 - **Toolchain**: `x86_64-pc-linux-gnu`, linked LLVM `17.0.6`, linked Z3 `4.14.1.0`, `cc 11.4.0`, `gnu-ld 2.38`

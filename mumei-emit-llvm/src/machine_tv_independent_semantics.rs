@@ -524,6 +524,7 @@ fn double_check_decoded(
             ..
         }
     );
+    let f0_has_return_boundary = boundary_forms.values().any(|op| matches!(op, Op::Ret));
     for (index, instruction) in instructions.iter().enumerate() {
         let unchecked = |reason| IndependentSemanticsUncheckedInstruction {
             offset: instruction.offset,
@@ -531,13 +532,21 @@ fn double_check_decoded(
             operands: instruction.operands.clone(),
             reason,
         };
-        // A relocation-marked tail jump is a function exit through a call,
-        // not an intra-function jump. F0 is a leaf-function lane, so reject
-        // it even when the function has no store or `retq` boundary form.
-        if f0_memory_class_lane
-            && boundary_input.is_some_and(|input| is_tail_call(instruction, input.call_targets))
-        {
-            report.unchecked.push(unchecked("sret_call_outside_f0"));
+        // F0 has no local exit other than `retq`: a missing return cannot
+        // establish exact coverage, and a relocation-marked tail jump is a
+        // call rather than an intra-function jump.
+        let f0_missing_return = f0_memory_class_lane && !f0_has_return_boundary && index == 0;
+        let f0_tail_call = f0_memory_class_lane
+            && boundary_input.is_some_and(|input| is_tail_call(instruction, input.call_targets));
+        if f0_missing_return || f0_tail_call {
+            if f0_missing_return {
+                report
+                    .unchecked
+                    .push(unchecked("sret_missing_return_outside_f0"));
+            }
+            if f0_tail_call {
+                report.unchecked.push(unchecked("sret_call_outside_f0"));
+            }
             continue;
         }
         let next = instructions
