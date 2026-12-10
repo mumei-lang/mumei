@@ -743,7 +743,7 @@ fn integer() {
         };
     }
     binary!(Flags::All, "%rsi", "%rax"; "adcq", "addq", "andq", "cmpq", "movq", "orq", "sbbq", "subq", "testq", "xorq");
-    binary!(Flags::All, "%esi", "%eax"; "andl", "cmpl", "movl", "orl", "testl", "xorl");
+    binary!(Flags::All, "%esi", "%eax"; "adcl", "andl", "cmpl", "movl", "orl", "sbbl", "testl", "xorl");
     binary!(Flags::All, "%sil", "%al"; "cmpb", "testb");
     binary!(Flags::Unmodeled, "%rsi", "%rax"; "imulq");
     form!(
@@ -4009,7 +4009,6 @@ fn scalar_pilot_rejects_unmodeled_forms_and_flag_consumers() {
     let context = Context::new(&Config::new());
     let suite = Suite::new(&context, ReturnClass::I64);
     for (assembly, why) in [
-        (&["adcl %esi, %edi"][..], "unsupported_instruction"),
         (&["sbbq %esi, %rdi"][..], "unsupported_instruction"),
         (&["shrl %dl, %edi"][..], "unsupported_instruction"),
         (&["shrdl %cl, %esi, %edi"][..], "unsupported_instruction"),

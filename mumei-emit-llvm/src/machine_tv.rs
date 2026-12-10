@@ -2540,7 +2540,10 @@ fn lift_inner<'ctx>(
                     return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
                 }
                 state.flags = arithmetic_flags(&left, &right, None, is_subtraction, context);
-            } else if matches!(instruction.mnemonic.as_str(), "adcq" | "sbbq") {
+            } else if matches!(
+                instruction.mnemonic.as_str(),
+                "adcq" | "adcl" | "sbbq" | "sbbl"
+            ) {
                 let carry_in = match &state.flags {
                     FlagState::Compare { left, right, .. } => left.bvult(right),
                     FlagState::Arithmetic { carry, .. } => carry.clone(),
@@ -2549,7 +2552,7 @@ fn lift_inner<'ctx>(
                 let width = instruction_width(&instruction.mnemonic)?;
                 let (left, right) =
                     binary_operands(&instruction.operands, &state.registers, context, width)?;
-                let is_subtraction = instruction.mnemonic == "sbbq";
+                let is_subtraction = instruction.mnemonic.starts_with("sbb");
                 let operands = split_operands(&instruction.operands);
                 let [_, destination] = operands.as_slice() else {
                     return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
@@ -4411,27 +4414,17 @@ fn parse_input_memory_operand(operand: &str) -> Option<InputMemoryOperand> {
     })
 }
 
-/// Load through a pointer base register from read-only input memory: the
-/// effective address is the wrapping sum of base and constant displacement,
-/// the value comes from the constant `input_memory` array — read-only by
-/// construction, disjoint from frame memory by the documented separation
-/// assumption, base alignment delegated to the caller contract.
-fn lift_input_memory_load<'ctx>(
-    instruction: &Instruction,
-    state: &mut MachineState<'ctx>,
+/// Resolve a read-only qword input-memory operand. The effective address is
+/// the wrapping architectural sum of base, scaled index and displacement.
+/// When the base is exactly the array-parameter pointer seed and the index
+/// is element-aligned, the value is the array-store cell itself; otherwise
+/// it is the free byte-indexed input-memory array. This helper is used by
+/// both explicit loads and read-only memory operands of other instructions.
+fn input_memory_operand_value<'ctx>(
+    operand: &InputMemoryOperand,
+    state: &MachineState<'ctx>,
     context: &'ctx Context,
-) -> Result<(), FunctionOutcome> {
-    let operands = split_operands(&instruction.operands);
-    let [source, destination] = operands.as_slice() else {
-        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
-    };
-    let operand = parse_input_memory_operand(source)
-        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-    let (register, width) = parse_register(destination)
-        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-    if width != 64 || register == 4 {
-        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
-    }
+) -> Result<BV<'ctx>, FunctionOutcome> {
     // Architectural effective-address computation: the wrapping sum of base,
     // scaled index and displacement — the same wrapping arithmetic the
     // hardware performs, composed with bit-vector addition and multiplication
@@ -4442,7 +4435,7 @@ fn lift_input_memory_load<'ctx>(
         address = address.bvadd(&scaled);
     }
     address = address.bvadd(&BV::from_i64(context, operand.displacement, 64));
-    // A load whose base is exactly the array-parameter pointer register's
+    // A read whose base is exactly the array-parameter pointer register's
     // initial value reads the array store directly — element-indexed, the
     // same term the IR encoding selects — so machine and IR reads of one
     // logical cell are literally the same Z3 term and need no congruence
@@ -4497,6 +4490,31 @@ fn lift_input_memory_load<'ctx>(
             .as_bv()
             .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
     };
+    Ok(value)
+}
+
+/// Load through a pointer base register from read-only input memory: the
+/// effective address is the wrapping sum of base, scaled index and constant
+/// displacement; the value comes from the constant `input_memory` array —
+/// read-only by construction, disjoint from frame memory by the documented separation
+/// assumption, base alignment delegated to the caller contract.
+fn lift_input_memory_load<'ctx>(
+    instruction: &Instruction,
+    state: &mut MachineState<'ctx>,
+    context: &'ctx Context,
+) -> Result<(), FunctionOutcome> {
+    let operands = split_operands(&instruction.operands);
+    let [source, destination] = operands.as_slice() else {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    };
+    let operand = parse_input_memory_operand(source)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    let (register, width) = parse_register(destination)
+        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+    if width != 64 || register == 4 {
+        return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
+    }
+    let value = input_memory_operand_value(&operand, state, context)?;
     if !write_register(&mut state.registers, register, value, 64) {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     }
@@ -5643,6 +5661,13 @@ fn prove_division_safe<'ctx>(
     let substitutions = input_substitutions(model, arguments);
     let counterexample_status = check_query_with_escalated_fallback(context, |solver| {
         assert_path_context(solver, model, path_conditions, arguments);
+        // Division safety is a contract-domain proof: a caller-side requires
+        // clause may be exactly what establishes a nonzero divisor. Path
+        // exploration itself remains unrestricted so unreachable machine
+        // instructions are not hidden inside the contract domain.
+        for assumption in model.requires_domain.iter().chain(&model.array_len_domain) {
+            solver.assert(&assumption.substitute(&substitutions));
+        }
         solver.assert(&safety.substitute(&substitutions).not());
     });
     division_safety_outcome(counterexample_status)
@@ -5662,8 +5687,14 @@ fn lift_division<'ctx>(
 
     match instruction.mnemonic.as_str() {
         "idivq" => {
-            let divisor = register_value(operand, &state.registers, 64)
-                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+            let divisor = if let Some(divisor) = register_value(operand, &state.registers, 64) {
+                divisor
+            } else {
+                let memory = parse_input_memory_operand(operand)
+                    .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+                state.used_input_memory = true;
+                input_memory_operand_value(&memory, state, context)?
+            };
             let sign_filled_rax = most_significant_bit(&state.registers[0], 64, context).ite(
                 &BV::from_i64(context, -1, 64),
                 &BV::from_i64(context, 0, 64),
@@ -5712,8 +5743,14 @@ fn lift_division<'ctx>(
             }
         }
         "divq" => {
-            let divisor = register_value(operand, &state.registers, 64)
-                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+            let divisor = if let Some(divisor) = register_value(operand, &state.registers, 64) {
+                divisor
+            } else {
+                let memory = parse_input_memory_operand(operand)
+                    .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
+                state.used_input_memory = true;
+                input_memory_operand_value(&memory, state, context)?
+            };
             let dividend = state.registers[2].concat(&state.registers[0]);
             let wide_divisor = divisor.zero_ext(64);
             let quotient = dividend.bvudiv(&wide_divisor);

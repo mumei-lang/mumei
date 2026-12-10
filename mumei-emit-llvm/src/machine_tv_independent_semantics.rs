@@ -479,25 +479,22 @@ fn double_check_decoded(
             report.record(instruction, form.family, verdict);
             continue;
         }
-        let producer = flag_producer(instructions, index, targets.as_ref()).filter(|producer| {
-            match classify(&instructions[*producer], layout) {
-                Ok(form) if reference_flag_producer(&form.op) => {}
-                _ => return false,
-            };
-            // Reconstructing the consumer input state is only meaningful on
-            // the straight-line prefix. A control-flow instruction inside
-            // that prefix can produce several reaching states, so the chain
-            // is left outside the reference rather than approximated.
-            instructions[*producer..index].iter().all(|prefix| {
-                !matches!(
-                    classify(prefix, layout),
-                    Ok(Form {
-                        op: Op::Jcc { .. } | Op::Jmp { .. } | Op::Ret | Op::Call,
-                        ..
-                    })
-                )
-            })
-        });
+        let producer =
+            flag_producer(instructions, index, targets.as_ref(), layout).filter(|producer| {
+                // Reconstructing the consumer input state is only meaningful on
+                // the straight-line prefix. A control-flow instruction inside
+                // that prefix can produce several reaching states, so the chain
+                // is left outside the reference rather than approximated.
+                instructions[*producer..index].iter().all(|prefix| {
+                    !matches!(
+                        classify(prefix, layout),
+                        Ok(Form {
+                            op: Op::Jcc { .. } | Op::Jmp { .. } | Op::Ret | Op::Call,
+                            ..
+                        })
+                    )
+                })
+            });
         if form.op.consumes_flags() && producer.is_none() {
             report
                 .unchecked
@@ -657,13 +654,16 @@ fn flag_effect(instruction: &Instruction) -> FlagEffect {
     }
 }
 
-/// The nearest earlier instruction that writes the flags live at `index`,
-/// provided every instruction in between preserves them and no jump can
-/// enter the range after the producer.
+/// The earliest instruction in the straight-line flag chain live at `index`.
+/// Carry-consuming writers and masked-zero shifts depend on the preceding
+/// flags, so the scan continues through them to the nearest writer the
+/// reference can evaluate without an incoming flag state. Jump targets and
+/// flag barriers still close the chain.
 fn flag_producer(
     instructions: &[Instruction],
     index: usize,
     targets: Option<&BTreeSet<u64>>,
+    layout: Layout,
 ) -> Option<usize> {
     let targets = targets?;
     let mut cursor = index;
@@ -673,16 +673,52 @@ fn flag_producer(
         }
         cursor -= 1;
         match flag_effect(&instructions[cursor]) {
-            FlagEffect::Writes => return Some(cursor),
+            FlagEffect::Writes => {
+                let form = classify(&instructions[cursor], layout).ok()?;
+                if reference_flag_producer(&form.op) {
+                    return Some(cursor);
+                }
+                if !flag_chain_dependent_writer(&form.op) {
+                    return None;
+                }
+            }
             FlagEffect::Preserves => (),
             FlagEffect::Barrier => return None,
         }
     }
 }
 
-/// Whether the reference can reconstruct the flags left by this form without
-/// following a longer flag-def-use chain. Forms that write only CF/OF, write
-/// unknown flags, or consume an incoming carry remain outside the reference.
+/// Whether this flag-writing form also depends on the preceding flags.
+/// `adc`/`sbb` consume CF, while a shift whose architectural masked count is
+/// zero leaves all flags unchanged. Given an earlier independent anchor, the
+/// straight-line prefix reconstruction evaluates both exactly.
+fn flag_chain_dependent_writer(op: &Op) -> bool {
+    match op {
+        Op::Binary {
+            op: BinaryOp::Adc | BinaryOp::Sbb,
+            ..
+        } => true,
+        Op::Shift {
+            count: Count::Immediate(count),
+            width,
+            ..
+        } => {
+            let mask_bits = if *width == 64 { 6 } else { 5 };
+            count & ((1u64 << mask_bits) - 1) == 0
+        }
+        Op::DoubleShift {
+            count: Count::Immediate(count),
+            ..
+        } => count & 63 == 0,
+        _ => false,
+    }
+}
+
+/// Whether the reference can use this form as the independent anchor of a
+/// flag chain without following flags from any earlier instruction. Forms
+/// that write only CF/OF, write unknown flags, or consume an incoming carry
+/// cannot be anchors, although carry-consuming forms may appear inside a
+/// reconstructed chain after an independent anchor.
 fn reference_flag_producer(op: &Op) -> bool {
     match op {
         Op::Binary { op, .. } => matches!(
@@ -1212,7 +1248,7 @@ enum Op {
     Division {
         signed: bool,
         width: u32,
-        source: usize,
+        source: Operand,
     },
     Ret,
 }
@@ -1274,6 +1310,7 @@ fn covered_mnemonic(mnemonic: &str) -> bool {
             | "jmp"
             | "jmpq"
             | "idivq"
+            | "divq"
             | "divl"
     ) || mnemonic.starts_with("set")
         || mnemonic.starts_with("cmov")
@@ -1345,17 +1382,29 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
         let displacement = parse_signed(target).ok_or("unsupported_operand")?;
         return form(Family::ControlFlow, Op::Jmp { displacement });
     }
-    if matches!(mnemonic, "idivq" | "divl") {
+    if matches!(mnemonic, "idivq" | "divq" | "divl") {
         let [source] = texts.as_slice() else {
             return Err("unsupported_operand");
         };
-        let width = if mnemonic == "idivq" { 64 } else { 32 };
-        let Some((source, actual_width)) = gpr(source) else {
-            return Err("unsupported_operand");
+        let width = if mnemonic == "divl" { 32 } else { 64 };
+        let source = match parse_operand(source)? {
+            Operand::Register {
+                index,
+                width: actual_width,
+            } if actual_width == width => Operand::Register {
+                index,
+                width: actual_width,
+            },
+            Operand::Register { .. } => return Err("operand_width_outside_reference"),
+            Operand::Memory(memory) if width == 64 => {
+                if memory.displacement < 0 || memory.displacement % 8 != 0 {
+                    return Err("memory_operand_outside_reference");
+                }
+                Operand::Memory(memory)
+            }
+            Operand::Memory(_) => return Err("operand_width_outside_reference"),
+            Operand::Immediate(_) => return Err("unsupported_operand"),
         };
-        if actual_width != width {
-            return Err("operand_width_outside_reference");
-        }
         return form(
             Family::IntegerAlu,
             Op::Division {

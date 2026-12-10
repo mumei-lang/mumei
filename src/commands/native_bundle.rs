@@ -9216,9 +9216,9 @@ entry:
         }
 
         // Advisory: same verdicts and function records; `idivq` in `quot`
-        // is now checked against the architectural division boundary, while
-        // the still-uncovered unsigned wide `divq` in `uquot` remains
-        // explicitly unchecked. `leaq` in `add` is checked as a SIB address.
+        // and unsigned wide `divq` in `uquot` are checked against the
+        // architectural division boundary. `leaq` in `add` is checked as a
+        // SIB address.
         let advisory =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Advisory).unwrap();
         assert_eq!(advisory.outcomes, default.outcomes);
@@ -9234,19 +9234,18 @@ entry:
             .iter()
             .any(|checked| checked.mnemonic == "idivq"));
         let uquot = &advisory.independent_semantics["uquot"];
-        assert_eq!(uquot.status(), "checked_partial");
+        assert_eq!(uquot.status(), "checked_all");
         assert!(uquot
-            .unchecked
+            .checked
             .iter()
-            .any(|unchecked| unchecked.mnemonic == "divq"
-                && unchecked.reason == "outside_covered_families"));
+            .any(|checked| checked.mnemonic == "divq"));
         assert_eq!(
             advisory.independent_semantics["diff"].status(),
             "checked_all"
         );
         assert_eq!(
             independent_semantics_status(&advisory.independent_semantics),
-            "checked_partial"
+            "checked_all"
         );
         let descriptor = independent_semantics_json(
             machine_tv::IndependentSemanticsMode::Advisory,
@@ -9254,30 +9253,25 @@ entry:
         );
         assert_eq!(descriptor["mode"], "opt_in_advisory");
         assert_eq!(descriptor["mismatch_count"], 0);
-        assert!(descriptor["unchecked_reasons"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("outside_covered_families")));
+        assert_eq!(descriptor["unchecked_reasons"], serde_json::json!([]));
         assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
 
-        // Required: the unchecked wide unsigned division fails closed; the
-        // checked signed division, `add` and `diff` stay proved.
+        // Required: signed and unsigned division, `add` and `diff` all stay
+        // proved once the unsigned wide division boundary is covered.
         let required =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Required).unwrap();
-        assert_eq!(
-            required.outcomes.get("uquot"),
-            Some(&FunctionOutcome::OutsideProfile(
-                machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
-            ))
-        );
-        for function in ["add", "diff", "quot"] {
+        for function in ["add", "diff", "quot", "uquot"] {
             assert_eq!(
                 required.outcomes.get(function),
                 Some(&FunctionOutcome::Equivalent),
                 "{function}"
             );
         }
-        assert_ne!(
+        assert_eq!(
+            independent_semantics_status(&required.independent_semantics),
+            "checked_all"
+        );
+        assert_eq!(
             machine_tv_acceptance_decision(&required.outcomes, required.entry_wrapper_applicable),
             ObjectMachineTvAcceptanceDecision::Accepted
         );
@@ -9287,7 +9281,7 @@ entry:
             machine_tv::IndependentSemanticsMode::Required,
         );
         assert!(
-            diagnostics
+            !diagnostics
                 .iter()
                 .any(|line| line.contains("unchecked at") && line.contains("divq")),
             "{diagnostics:?}"

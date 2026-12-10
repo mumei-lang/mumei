@@ -395,7 +395,7 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
 }
 
 #[test]
-fn instructions_outside_the_covered_set_fail_closed_only_in_required_mode() {
+fn unchecked_instructions_fail_closed_only_in_required_mode() {
     let (address, bytes, targets) = compiled_function_with_targets(
         r#"
 define i64 @helper(i64 %a, i64 %b) {
@@ -423,11 +423,12 @@ entry:
             .unchecked
             .iter()
             .any(|unchecked| unchecked.mnemonic == "divq"
-                && unchecked.reason == "outside_covered_families"),
+                && unchecked.reason == "lifter_rejected_function"),
         "{listing:?}: {report:?}"
     );
-    // Machine-TV's lifter rejects the division too, so the return boundary
-    // cannot be re-derived and is reported rather than skipped.
+    // Machine-TV's lifter rejects the division because the unconstrained
+    // divisor cannot be proved nonzero, so the return boundary cannot be
+    // re-derived and is reported rather than skipped.
     assert!(
         report.unchecked.iter().all(|unchecked| matches!(
             unchecked.reason,
@@ -1382,7 +1383,160 @@ fn flag_preserving_moves_use_the_mutating_producer_state() {
 }
 
 #[test]
-fn carry_consuming_and_masked_zero_shift_producers_stay_unchecked() {
+fn carry_consuming_and_masked_zero_shift_chains_use_an_independent_anchor() {
+    for (instructions, consumer) in [
+        (
+            vec!["cmpq %rsi, %rdi", "adcq %rdx, %rdi", "setb %al", "retq"],
+            "setb",
+        ),
+        (
+            vec!["cmpq %rsi, %rdi", "sbbq %rdx, %rdi", "setb %al", "retq"],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shlq $64, %rdi",
+                "je 4",
+                "movq %rdi, %rax",
+                "retq",
+            ],
+            "je",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shlq $0, %rdi",
+                "je 4",
+                "movq %rdi, %rax",
+                "retq",
+            ],
+            "je",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "adcq %rdx, %rdi",
+                "adcq %rcx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "sbbq %rdx, %rdi",
+                "shlq $64, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shlq $64, %rdi",
+                "shlq $0, %rdi",
+                "je 4",
+                "movq %rdi, %rax",
+                "retq",
+            ],
+            "je",
+        ),
+        (
+            vec!["cmpq %rsi, %rdi", "adcl %edx, %edi", "setb %al", "retq"],
+            "setb",
+        ),
+        (
+            vec!["cmpq %rsi, %rdi", "sbbl %edx, %edi", "setb %al", "retq"],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shll $32, %edi",
+                "je 4",
+                "movq %rdi, %rax",
+                "retq",
+            ],
+            "je",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shldq $64, %rdx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shrdq $64, %rdx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+    ] {
+        let (instructions, size) = synthetic(&instructions);
+        let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+        assert!(report.mismatches.is_empty(), "{consumer}: {report:?}");
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == consumer),
+            "{consumer}: {report:?}"
+        );
+        for carry_consumer in instructions
+            .iter()
+            .map(|instruction| instruction.mnemonic.as_str())
+            .filter(|mnemonic| mnemonic.starts_with("adc") || mnemonic.starts_with("sbb"))
+        {
+            assert!(
+                report
+                    .checked
+                    .iter()
+                    .any(|checked| checked.mnemonic == carry_consumer),
+                "{carry_consumer}: {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tampered_carry_chain_state_is_rejected_as_a_mismatch() {
+    let (instructions, size) =
+        synthetic(&["cmpq %rsi, %rdi", "adcq %rdx, %rdi", "setb %al", "retq"]);
+    let tamper = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "adcq" {
+            state.registers[7] = flip(&state.registers[7]);
+        }
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&tamper),
+            boundary: None,
+        },
+    );
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "adcq"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn carry_consuming_and_masked_zero_shift_producers_without_an_anchor_stay_unchecked() {
     for (producer, consumer) in [
         ("adcq %rsi, %rdi", "setb %al"),
         ("sbbq %rsi, %rdi", "setb %al"),
@@ -1718,6 +1872,227 @@ fn signed_and_unsigned_division_boundaries_pass_on_their_defined_domain() {
 }
 
 #[test]
+fn array_backed_memory_divisors_are_checked_without_store_lift() {
+    let instructions = vec!["xorl %edx, %edx", "movl $8, %eax", "divq (%rsi)", "retq"];
+    let source = "atom helper(parts: [i64]) -> i64 requires: len(parts) >= 1 && parts[0] >= 1; ensures: true; body: { 0 };";
+    let (instructions, size) = synthetic(&instructions);
+    let layout = Layout {
+        array: ArrayLayout::Indexed { preceding: 0 },
+        return_shape: ReturnShape::ScalarI64,
+    };
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "divq"),
+        "{report:?}"
+    );
+
+    for (assembly, source, mnemonic) in [
+        (
+            vec![
+                "xorl %edx, %edx",
+                "movl $8, %eax",
+                "divq 8(%rsi)",
+                "retq",
+            ],
+            "atom helper(parts: [i64]) -> i64 requires: len(parts) >= 2 && parts[1] >= 1; ensures: true; body: { 0 };",
+            "divq",
+        ),
+        (
+            vec![
+                "xorl %edx, %edx",
+                "movl $8, %eax",
+                "movl $1, %ecx",
+                "divq (%rsi,%rcx,8)",
+                "retq",
+            ],
+            "atom helper(parts: [i64]) -> i64 requires: len(parts) >= 2 && parts[1] >= 1; ensures: true; body: { 0 };",
+            "divq",
+        ),
+        (
+            vec![
+                "xorl %edx, %edx",
+                "movl $8, %eax",
+                "idivq (%rsi)",
+                "retq",
+            ],
+            "atom helper(parts: [i64]) -> i64 requires: len(parts) >= 1 && parts[0] >= 1; ensures: true; body: { 0 };",
+            "idivq",
+        ),
+    ] {
+        let (instructions, size) = synthetic(&assembly);
+        let boundary_model = independent_boundary_model(|context| source_model(source, context));
+        let boundary = IndependentBoundaryInput {
+            call_targets: &no_calls,
+            model: &boundary_model,
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            layout,
+            Some(&boundary),
+            Tampers::default(),
+        );
+        assert!(report.mismatches.is_empty(), "{assembly:?}: {report:?}");
+        assert!(
+            report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == mnemonic),
+            "{assembly:?}: {report:?}"
+        );
+    }
+
+    let unconstrained_source =
+        "atom helper(parts: [i64]) -> i64 requires: true; ensures: true; body: { 0 };";
+    let boundary_model =
+        independent_boundary_model(|context| source_model(unconstrained_source, context));
+    let unconstrained_boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let (instructions, size) =
+        synthetic(&["xorl %edx, %edx", "movl $8, %eax", "divq (%rsi)", "retq"]);
+    let unconstrained = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&unconstrained_boundary),
+        Tampers::default(),
+    );
+    assert!(
+        unconstrained
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "divq"
+                && unchecked.reason == "lifter_rejected_function"),
+        "{unconstrained:?}"
+    );
+
+    let corrupt_quotient = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "divq" {
+            after.registers[0] = flip(&after.registers[0]);
+        }
+    });
+    let tampered = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers {
+            window: None,
+            boundary: Some(&corrupt_quotient),
+        },
+    );
+    assert!(
+        tampered
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "divq"),
+        "{tampered:?}"
+    );
+
+    let hide_memory_use = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "divq" {
+            after.used_input_memory = false;
+        }
+    });
+    let hidden_use = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers {
+            window: None,
+            boundary: Some(&hide_memory_use),
+        },
+    );
+    assert!(
+        hidden_use.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "divq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "input_memory_use")
+        }),
+        "{hidden_use:?}"
+    );
+}
+
+#[test]
+fn free_input_memory_divisor_can_use_a_machine_path_nonzero_guard() {
+    let assembly = [
+        "xorl %edx, %edx",
+        "movl $8, %eax",
+        "movq (%rsi), %rcx",
+        "testq %rcx, %rcx",
+        "je 8",
+        "divq (%rsi)",
+        "retq",
+        "retq",
+    ];
+    let (instructions, size) = synthetic(&assembly);
+    let source = scalar_source(2);
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "divq"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn memory_divisors_outside_the_input_memory_model_stay_unchecked() {
+    for operand in ["-8(%rsi)", "3(%rsi)", "(%rsp)", "(%rbp)"] {
+        let instruction = format!("divq {operand}");
+        let (instructions, size) = synthetic(&["xorl %edx, %edx", &instruction, "retq"]);
+        let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+        assert!(
+            report.unchecked.iter().any(|unchecked| {
+                unchecked.mnemonic == "divq"
+                    && matches!(
+                        unchecked.reason,
+                        "memory_operand_outside_reference"
+                            | "frame_memory_outside_reference"
+                            | "frame_memory_operand_outside_reference"
+                    )
+            }),
+            "{operand}: {report:?}"
+        );
+    }
+}
+
+#[test]
 fn wide_division_fallbacks_pass_when_the_narrow_operand_refinement_is_unavailable() {
     for (instructions, source, mnemonic) in [
         (
@@ -1741,6 +2116,17 @@ fn wide_division_fallbacks_pass_when_the_narrow_operand_refinement_is_unavailabl
             ],
             "atom helper(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { 0 };",
             "divl",
+        ),
+        (
+            vec![
+                "movl $1, %edx",
+                "xorl %eax, %eax",
+                "movl $2, %esi",
+                "divq %rsi",
+                "retq",
+            ],
+            "atom helper(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { 0 };",
+            "divq",
         ),
     ] {
         let (instructions, size) = synthetic(&instructions);
