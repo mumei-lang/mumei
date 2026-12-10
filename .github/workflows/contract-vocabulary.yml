@@ -15,6 +15,11 @@ on:
       - 'src/cli.rs'
       - 'scripts/check_contract_vocabulary.py'
       - 'scripts/validate_sret_runtime_evidence.py'
+      - 'scripts/verify_sret_runtime_evidence_artifacts.py'
+      - 'scripts/measure_sret_runtime_evidence.py'
+      - 'scripts/sret_adapter_format.py'
+      - 'scripts/sret_adapter.c'
+      - 'scripts/sret_adapter_trampoline.s'
       - 'schema/bridge_lemma_catalog.json'
       - 'schema/verification-evidence.schema.json'
       - 'schema/native-object-acceptance.schema.json'
@@ -24,6 +29,7 @@ on:
       - 'tests/test_producer_signature_schema.py'
       - 'tests/test_native_object_acceptance_schema.py'
       - 'tests/test_native_sret_runtime_evidence_schema.py'
+      - 'tests/test_native_sret_adapter_harness.py'
       - 'tests/fixtures/proof-cert/**'
       - 'tests/test_proof_cert_schema.py'
       - 'tests/fixtures/verification-evidence/**'
@@ -54,6 +60,11 @@ on:
       - 'src/cli.rs'
       - 'scripts/check_contract_vocabulary.py'
       - 'scripts/validate_sret_runtime_evidence.py'
+      - 'scripts/verify_sret_runtime_evidence_artifacts.py'
+      - 'scripts/measure_sret_runtime_evidence.py'
+      - 'scripts/sret_adapter_format.py'
+      - 'scripts/sret_adapter.c'
+      - 'scripts/sret_adapter_trampoline.s'
       - 'schema/bridge_lemma_catalog.json'
       - 'schema/verification-evidence.schema.json'
       - 'schema/native-object-acceptance.schema.json'
@@ -63,6 +74,7 @@ on:
       - 'tests/test_producer_signature_schema.py'
       - 'tests/test_native_object_acceptance_schema.py'
       - 'tests/test_native_sret_runtime_evidence_schema.py'
+      - 'tests/test_native_sret_adapter_harness.py'
       - 'tests/fixtures/proof-cert/**'
       - 'tests/test_proof_cert_schema.py'
       - 'tests/fixtures/verification-evidence/**'
@@ -107,4 +119,4 @@ jobs:
           check_command: |
             python3 scripts/check_contract_vocabulary.py
             python3 scripts/check_mcp_tool_contract.py
-            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_proof_cert_schema.py tests/test_producer_signature_schema.py -v
+            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_producer_signature_schema.py -v

@@ -85,6 +85,7 @@ def validate_semantics(doc: dict) -> list[str]:
         fail(errors, "function.result_leaf_doubles", "length must equal result_leaf_count")
     if object_size != leaf_count * 8:
         fail(errors, "function.object_size_bytes", "must equal result_leaf_count * 8")
+    ordinary_input_count = function["ordinary_input_leaf_count"]
 
     adapter = doc["adapter"]
     allocation = adapter["allocation"]
@@ -96,10 +97,10 @@ def validate_semantics(doc: dict) -> list[str]:
     guard_after_len = allocation["guard_bytes_after"]
     object_offset = allocation["object_offset_bytes"]
     object_end_offset = object_offset + object_size
-    if object_offset < guard_before_len:
-        fail(errors, "adapter.allocation.object_offset_bytes", "does not leave room for the before-guard")
-    if object_end_offset + guard_after_len > allocation["allocation_size_bytes"]:
-        fail(errors, "adapter.allocation", "object plus guards exceeds the allocation extent")
+    if object_offset != guard_before_len:
+        fail(errors, "adapter.allocation.object_offset_bytes", "must equal the before-guard extent for the exact contiguous v1 layout")
+    if object_end_offset + guard_after_len != allocation["allocation_size_bytes"]:
+        fail(errors, "adapter.allocation", "allocation size must exactly equal before-guard plus object plus after-guard")
 
     if set(doc["checks_performed"]) != CHECKS_PERFORMED:
         fail(errors, "checks_performed", "must exactly match the v1 controlled-adapter check set")
@@ -124,6 +125,8 @@ def validate_semantics(doc: dict) -> list[str]:
 
     for index, invocation in enumerate(doc["invocations"]):
         path = f"invocations[{index}]"
+        if len(invocation["ordinary_input_leaf_bit_patterns_hex"]) != ordinary_input_count:
+            fail(errors, f"{path}.ordinary_input_leaf_bit_patterns_hex", "length must equal function.ordinary_input_leaf_count")
         object_base = parse_address(invocation["object_base_address"])
         if object_base == 0:
             fail(errors, f"{path}.object_base_address", "must be non-null")

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/native-sret-runtime-evidence.schema.json",
   "title": "Mumei Native Sret Runtime Evidence v1",
-  "description": "Closed representation contract for mumei.native-sret-runtime-evidence/v1 records. The record is raw controlled-adapter evidence for the object contract of one memory-class (`sret`) result. `source_artifact_sha256` is the SHA-256 of the canonical source-artifact byte representation used for reproduction; `adapter_source_artifact_sha256` is the same kind of pin for the canonical adapter-source artifact. Validation establishes representation and internal consistency only; it does not authenticate the producer, validate general SysV ABI or OS runtime semantics, verify the adapter implementation end to end, prove byte-content semantic equivalence, or promote a Seal Grade.",
+  "description": "Closed representation contract for mumei.native-sret-runtime-evidence/v1 records. The record is raw controlled-adapter evidence for the object contract of one memory-class (`sret`) result. `source_artifact_sha256` is the SHA-256 of the canonical source-artifact byte representation used for reproduction; `adapter_source_artifact_sha256` is the same kind of pin for the canonical adapter-source artifact. Each positive invocation pins its binary configuration artifact and raw output artifact. Validation establishes representation and internal consistency only; it does not authenticate the producer, validate general SysV ABI or OS runtime semantics, verify the adapter implementation end to end, prove byte-content semantic equivalence, or promote a Seal Grade.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -49,6 +49,7 @@
         "object_symbol",
         "result_leaf_count",
         "result_leaf_doubles",
+        "ordinary_input_leaf_count",
         "memory_input_region_count",
         "object_size_bytes",
         "hidden_pointer_register",
@@ -64,6 +65,7 @@
           "maxItems": 16,
           "items": { "const": false }
         },
+        "ordinary_input_leaf_count": { "type": "integer", "minimum": 0, "maximum": 6 },
         "memory_input_region_count": { "type": "integer", "minimum": 0 },
         "object_size_bytes": { "type": "integer", "minimum": 32, "maximum": 128, "multipleOf": 8 },
         "hidden_pointer_register": { "const": "rdi" },
@@ -223,6 +225,8 @@
       "additionalProperties": false,
       "required": [
         "invocation_index",
+        "configuration_artifact_sha256",
+        "raw_output_artifact_sha256",
         "ordinary_input_leaf_bit_patterns_hex",
         "object_base_address",
         "pre_call_object_hex",
@@ -232,6 +236,8 @@
       ],
       "properties": {
         "invocation_index": { "type": "integer", "minimum": 0 },
+        "configuration_artifact_sha256": { "$ref": "#/$defs/sha256" },
+        "raw_output_artifact_sha256": { "$ref": "#/$defs/sha256" },
         "ordinary_input_leaf_bit_patterns_hex": {
           "type": "array",
           "items": { "$ref": "#/$defs/qword_hex" }

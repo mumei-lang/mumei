@@ -66,6 +66,20 @@ def test_unknown_top_level_field_is_rejected() -> None:
     assert not VALIDATOR.is_valid(doc)
 
 
+@pytest.mark.parametrize("field", ["configuration_artifact_sha256", "raw_output_artifact_sha256"])
+def test_invocation_artifact_pins_are_required(field: str) -> None:
+    doc = record()
+    del doc["invocations"][0][field]
+    assert not VALIDATOR.is_valid(doc)
+
+
+@pytest.mark.parametrize("field", ["configuration_artifact_sha256", "raw_output_artifact_sha256"])
+def test_invocation_artifact_pins_must_be_sha256(field: str) -> None:
+    doc = record()
+    doc["invocations"][0][field] = "not-a-sha256"
+    assert not VALIDATOR.is_valid(doc)
+
+
 def test_declared_disjoint_memory_input_region_is_accepted() -> None:
     doc = record()
     doc["function"]["memory_input_region_count"] = 1
@@ -106,6 +120,7 @@ def test_cli_schema_error_does_not_echo_invalid_field_value(tmp_path: Path) -> N
         lambda d: d["artifact"].__setitem__("object_sha256", "A" * 64),
         lambda d: d["function"].__setitem__("result_leaf_count", 3),
         lambda d: d["function"]["result_leaf_doubles"].__setitem__(0, True),
+        lambda d: d["function"].__setitem__("ordinary_input_leaf_count", 7),
         lambda d: d["function"].__setitem__("hidden_pointer_register", "rax"),
         lambda d: d["adapter"].__setitem__("boundary_mechanism", "uninspected_call"),
         lambda d: d["adapter"]["allocation"].__setitem__("mechanism", "caller_stack_frame"),
@@ -129,6 +144,9 @@ def test_invalid_representations_are_rejected(mutator) -> None:
         (lambda d: d["adapter"]["allocation"].__setitem__("initialization_pattern_byte_hex", "00"), "must be nonzero"),
         (lambda d: d["adapter"]["allocation"].__setitem__("guard_pattern_byte_hex", "a5"), "must be distinct"),
         (lambda d: d["adapter"]["allocation"].__setitem__("allocation_size_bytes", (1 << 64) - 1), "allocation end wraps"),
+        (lambda d: d["adapter"]["allocation"].__setitem__("object_offset_bytes", 40), "exact contiguous v1 layout"),
+        (lambda d: d["adapter"]["allocation"].__setitem__("allocation_size_bytes", 104), "exactly equal before-guard plus object plus after-guard"),
+        (lambda d: d["invocations"][0]["ordinary_input_leaf_bit_patterns_hex"].pop(), "ordinary_input_leaf_count"),
         (lambda d: d["invocations"][0].__setitem__("object_base_address", "0x700000100041"), "declared alignment"),
         (lambda d: d["invocations"][0].__setitem__("pre_call_object_hex", "00" * 32), "initialization pattern"),
         (lambda d: d["invocations"][0]["post_return"].__setitem__("post_call_object_hex", "00" * 31), "exactly the result-object extent"),
