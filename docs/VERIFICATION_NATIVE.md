@@ -2995,10 +2995,11 @@ pointer in `rax` when the bounded lifter models such a result. Descriptors
 saved before that correction omit the suffix and therefore fail exact replay as
 different from a fresh acceptance, even though `evidence_fingerprint` does not
 include the convention string and remains bound to the same attempt inputs.
-That fail-closed invalidation is intentional: regenerate the descriptor rather
-than editing the saved bytes, and regenerate any detached producer signature
-because it binds the exact descriptor bytes. Historical evidence artifacts
-keep their historical wording and are not rewritten.
+The acceptance schema version is unchanged because the field remains a nonempty
+string. That fail-closed invalidation is intentional: regenerate the descriptor
+rather than editing the saved bytes, and regenerate any detached producer
+signature because it binds the exact descriptor bytes. Historical evidence
+artifacts keep their historical wording and are not rewritten.
 
 The consumer can additionally pin a detached producer signature with the same
 `--signature` / `--producer-key` chain flags used by Evidence acceptance. The
