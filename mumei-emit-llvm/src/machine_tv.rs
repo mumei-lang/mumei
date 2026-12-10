@@ -16015,10 +16015,10 @@ entry:
         let model = f0a0_source_model(&context);
 
         // Pin the representation boundary explicitly: even when x86 bitwise
-        // semantics would make `xorq %rbx,%rbx` zero, the lifter term remains
-        // a bitwise BV term. F0-A0 recognizes only an exact constant-zero BV
-        // numeral as the right child of qword add/sub; it does not perform
-        // bitwise cancellation or any other bitwise identity rewrite.
+        // semantics would make `xorq %rbx,%rbx` zero, a bitwise BV term is not
+        // an exact constant-zero numeral. F0-A0 recognizes only an exact
+        // constant-zero BV numeral as the right child of qword add/sub; it does
+        // not perform bitwise cancellation or any other bitwise identity rewrite.
         let base = BV::fresh_const(&context, "f0a0_identity_base", 64);
         let value = BV::fresh_const(&context, "f0a0_identity_value", 64);
         for bitwise in [value.bvxor(&value), value.bvor(&value), value.bvand(&value)] {
@@ -16096,7 +16096,12 @@ entry:
         memory_destination.extend(tail);
         assert_outside(&memory_destination);
 
-        for non_gpr in ["movq %xmm0, %rbx", "movq %rax, %xmm0", "movq %mm0, %rbx"] {
+        for non_gpr in [
+            "movq %xmm0, %rbx",
+            "movq %rax, %xmm0",
+            "movq %xmm0, (%rax)",
+            "movq %mm0, %rbx",
+        ] {
             let mut assembly = vec!["movq %rdi, %rax", non_gpr, "movq %rsi, (%rax)"];
             assembly.extend(tail);
             assert_outside(&assembly);

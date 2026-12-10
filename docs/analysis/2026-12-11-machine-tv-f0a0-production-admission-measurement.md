@@ -1,11 +1,11 @@
 # Machine-TV F0-A0 Production Admission Measurement
 
 - **Date**: 2026-12-11
-- **Implementation commit measured**: `89fd11e3e98958b060e28c610a226abb2bb71683`; the benchmark-recorded worktree was clean at measurement time. Later commits in the implementation PR add tests/evidence/docs only and are not claimed as the measured binary unless explicitly rebuilt and remeasured.
-- **Measured verifier**: `mumei 0.7.4`, binary SHA-256 `5f3fff1d24842cc62361a9a6d84b3e21a57b923995cc5021f834d055b09876ad`
+- **Implementation commit measured**: `7546e9029d2588fa224c9ebe7277d188ea486403`; the benchmark-recorded worktree was clean at measurement time. Later commits in the implementation PR add tests/evidence/docs only and are not claimed as the measured binary unless explicitly rebuilt and remeasured.
+- **Measured verifier**: `mumei 0.7.4`, binary SHA-256 `141010a95513cd1da428ed86b1aefd8061e4c29fdaf8ae8e7a9816642a508ec2`
 - **Demo harness**: `mumei-demo` at `68dcb08be1ee356140aa29cfc9f5ab4f21979762` (`scripts/run_machine_tv_bench.py`, `--jobs 8 --timeout 300`, 0 LLM calls)
 - **Toolchain**: `x86_64-pc-linux-gnu`, linked LLVM `17.0.6`, linked Z3 `4.14.1.0`
-- **Wall-clock runtime**: `115.937`s for the 71-case default benchmark and `192.856`s for 58 × 2 independent-semantics rechecks on the shared 2-core VM; wall time is provenance, not a performance gate
+- **Wall-clock runtime**: `118.455`s for the 71-case default benchmark and `213.320`s for 58 × 2 independent-semantics rechecks on the shared 2-core VM; wall time is provenance, not a performance gate
 - **Pre-registration**: [`2026-12-10-machine-tv-f0-production-admission-preregistration.md`](2026-12-10-machine-tv-f0-production-admission-preregistration.md)
 - **Predecessor F0 measurement**: [`2026-12-10-machine-tv-f0-qword-store-measurement.md`](2026-12-10-machine-tv-f0-qword-store-measurement.md); its raw artifacts under `docs/evidence/machine-tv/2026-12-10-f0-qword-store/` are immutable and were not overwritten
 
@@ -60,9 +60,10 @@ Machine-TV JSON now emits `production_admission` with exact recognition attribut
 
 | Recognition/count | Advisory | Required |
 |---|---:|---:|
-| static admitted store sites | 8 | 8 |
-| direct exact-AST store sites | **8** | **8** |
-| F0-A0 canonicalized store sites | **0** | **0** |
+| grouped admission rows | 8 | 8 |
+| distinct static store sites | 8 | 8 |
+| direct exact-AST grouped rows | **8** | **8** |
+| F0-A0 canonicalized grouped rows | **0** | **0** |
 | zero-right rewrites (`bvadd`) | 0 | 0 |
 | zero-right rewrites (`bvsub`) | 0 | 0 |
 | completed-path store admissions | 40 | 40 |
@@ -71,14 +72,17 @@ Thus the natural cohort contains no observed F0-A0 canonicalization firing. This
 
 | Synthetic positive fixture | Count |
 |---|---:|
-| static admitted store sites | 4 |
-| direct exact-AST store sites | 0 |
-| F0-A0 canonicalized store sites | **4** |
+| grouped admission rows | 4 |
+| distinct static store sites | 4 |
+| direct exact-AST grouped rows | 0 |
+| F0-A0 canonicalized grouped rows | **4** |
 | `bvadd` zero-right rewrites | **4** |
 | `bvsub` zero-right rewrites | 0 |
 | completed-path store admissions | 4 |
 
 The pinned synthetic bytes rewrite the hidden-pointer register with `addq $0` and store four qwords through that register. The Rust integration test `tests/test_machine_tv_f0a0_provenance.rs` executes the production admission path directly without enabling independent semantics, so a production admission regression cannot be hidden by advisory mode.
+
+The conservative fallback provenance did not change the natural-cohort production counts relative to the previous F0-A0 measurement: direct rows, canonical rows, operation counts and completed-path admissions are unchanged. This is expected because the natural cohort had no canonicalization firing before the fix; it does not prove that no future natural input is affected by the conservative incompleteness documented in section 6.1.
 
 A read-only immediate-operand scan of the 69 retained fixed `program.o` files found no literal zero `add`/`sub` lines. That scan is only a lexical impact-assessment subset; the machine-readable semantic provenance above is the measurement consumer should use for actual canonicalization counts in admitted F0 store bases.
 
@@ -98,7 +102,7 @@ Focused tests cover:
 - grouped-admission-row versus distinct-static-site count semantics at a joined branch;
 - depth-cap overflow and nonzero add/sub fail-closed behavior;
 - immediate identity forms (`leaq`, `andq`, `orq`, `xorq`) and register identity forms (`orq %rbx,%rbx`, `andq %rbx,%rbx`, `xorq %rbx,%rbx`) receiving no F0-A0 rewrite;
-- explicit pinning that the current lifter represents xor/or/and register forms as bitwise BV terms rather than exact zero numerals, with no bitwise cancellation rewrite;
+- explicit pinning that bitwise BV xor/or/and forms are not exact-zero right operands for the canonicalizer, plus the production `xorq %rbx,%rbx` outcome, with no bitwise cancellation rewrite;
 - memory-source zero arithmetic, including the reviewed frame-backed `movq $0,(%rsp); addq (%rsp),%rax` probe, copy propagation and memory roundtrip provenance failing closed;
 - narrow `addl`/`subl`, memory-source arithmetic through the result-object base, wrong base registers, indexed stores, memory-destination zero arithmetic, non-GPR/XMM/MMX `movq` forms and vector stores failing closed;
 - mixed-class result stores not being widened, including no provenance leakage into that lane;
@@ -113,7 +117,7 @@ Focused tests cover:
 
 `production_admission.stores` is a list of **grouped admission rows**, not a list of unique static store sites. Rows are grouped by `(function, instruction_offset, instruction, displacement, recognition, rewrite_operations)`. Therefore, when direct and canonicalized branch paths rejoin before the same static store, that one static site contributes two rows. The v1 schema makes this explicit in `count_semantics.stores = grouped_admission_rows_not_unique_static_store_sites` and adds `counts.distinct_static_store_site_count`; legacy `counts.store_count` remains the grouped-row count and must not be read as a unique static-site count.
 
-`zero_right_rewrite_count`, `bvadd_zero_right_rewrite_count` and `bvsub_zero_right_rewrite_count` count rewrite attributions on grouped rows. They are not path-multiplicity-weighted counts; `path_occurrence_count` is the separate completed-path admission count. `count_semantics.rewrite_operations = row_attributions_not_path_occurrences` pins that interpretation. The production unit test `f0a0_joined_branch_rows_are_grouped_admission_rows_not_unique_sites` pins eight grouped rows but only four distinct static sites for the joined direct/canonical branch shape. The verifier rejects duplicate fully grouped rows, count-semantics mutation and distinct-static-site count mutation.
+`zero_right_rewrite_count`, `bvadd_zero_right_rewrite_count` and `bvsub_zero_right_rewrite_count` count rewrite attributions on grouped rows. They are not path-multiplicity-weighted counts; `path_occurrence_count` is the separate completed-path admission count. `count_semantics.rewrite_operations = row_attributions_not_path_occurrences` pins that interpretation. The production unit test `f0a0_joined_branch_rows_are_grouped_admission_rows_not_unique_sites` pins eight grouped rows but only four distinct static sites; `production_admission_counts_distinguish_rows_from_static_sites` pins the same distinction in the emitted JSON counts for the joined direct/canonical branch shape. The verifier rejects duplicate fully grouped rows, count-semantics mutation and distinct-static-site count mutation.
 
 F0-A0 also carries conservative per-register provenance for the fallback only. Memory loads and memory-source arithmetic make the current register value opaque to canonicalization; qword copies propagate that opacity, and memory roundtrips cannot launder it. Direct exact-AST admission deliberately does not consult this marker. The v1 JSON surface states this limitation in `fallback_provenance.memory_source_arithmetic`, `fallback_provenance.memory_loads` and `fallback_provenance.direct_exact_ast`. This is stricter than necessary: for example, a clean base loaded from memory and then rewritten by an immediate zero add is also blocked. The incompleteness is acceptable for this slice because it preserves the prohibition on memory-dependent equality without weakening the direct lane. Natural-cohort impact is reported in section 4.
 
@@ -155,9 +159,9 @@ F0-A0 also carries conservative per-register provenance for the fallback only. M
 | vector/wide stores | `movups` case in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
 | missing store | `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
 | duplicate store | `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` plus producer-count duplication tamper in `f0_tampered_producer_store_fields_are_exposed_as_mismatches` |
-| wrong displacement / unaligned / out-of-range | `movq %rsi,4(%rax)` and `movq %rsi,32(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| wrong displacement / unaligned / out-of-range | aligned wrong displacement `movq %r8,16(%rax)`, unaligned `movq %rsi,4(%rax)` and out-of-range `movq %rsi,32(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
 | narrow store | `movl %esi,24(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
-| immediate/wide non-copy qword store shape | `movq $0,24(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| immediate non-copy qword store shape | `movq $0,24(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
 | result-object reads before/after writes | `f0_object_read_wrong_base_wrong_return_and_path_dependent_write_fail_closed`; zero-rewrite specific `f0a0_zero_rewritten_result_object_reads_remain_fail_closed` |
 | calls / tail calls / missing return | `f0_direct_calls_fail_closed_even_when_the_lifter_can_model_the_call`; `f0_tail_calls_are_treated_as_calls_and_fail_closed`; `f0_tail_call_exit_without_store_or_retq_fails_closed`; `f0_missing_return_fallthrough_fails_closed` |
 | mixed-class result stores | `f0a0_canonicalization_does_not_expand_mixed_class_result_stores` |
@@ -209,7 +213,7 @@ At evidence generation time this printed `F0 measurement evidence verified`.
 
 The verifier uses strict JSON parsing, recomputes artifact SHA-256 pins, checks benchmark/independent digest binding, validates case-ID uniqueness and exact fixed-accepted cohort membership, cross-checks case/build/stdout bindings, recomputes benchmark and independent aggregate tables, validates exact production-admission key sets/schema constants/enums/count consistency/direct-vs-canonical exclusivity/advisory-required equality, cross-checks the manifest measured-binary commit/dirty/hash identity against the benchmark and independent artifacts, validates pinned synthetic-positive firing, and compares all expected counts with the committed bytes.
 
-Verifier negative tests cover production key-set mutation, direct/canonical exclusivity mutation, count mutation, advisory/required provenance split, invalid synthetic operation enum and an inert synthetic positive. Earlier cohort, digest and build-binding negative tests remain in force.
+Verifier negative tests cover production key-set mutation, direct/canonical exclusivity mutation, count mutation, count-semantics mutation, fallback-provenance mutation, distinct-static-site count mutation, duplicate fully grouped admission rows, advisory/required provenance split, invalid synthetic operation enum and an inert synthetic positive. Earlier cohort, digest and build-binding negative tests remain in force.
 
 The verifier does not authenticate the producer, reconstruct the measured binary, re-execute the benchmark, re-run Z3, decode machine semantics itself, or prove that the synthetic fixture bytes implement the source text. The Rust integration test pins implementation behavior for that fixture, but measurement provenance remains producer-generated runtime evidence rather than an independent semantic proof.
 
@@ -217,11 +221,11 @@ The verifier does not authenticate the producer, reconstruct the measured binary
 
 | Artifact | SHA-256 |
 |---|---|
-| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/machine_tv_bench.json` | `cd51428f578b5b76a1429d7d374296253b81411d219363fe872c4ff9e9d378a4` |
-| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/f0a0_independent_semantics.json` | `ef234a0e846dc82910159acd032eb05b24531a1a51f3facd3db126f5fa4c106d` |
+| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/machine_tv_bench.json` | `d4bdbda4577ee27560faac73b6a5d93a710d9f3484072dc6606ac0a6368eb8fe` |
+| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/f0a0_independent_semantics.json` | `df72a9c69de3da86479d1d62e91e232b7814cc2a08ec210f592038a6971f32b8` |
 | `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/synthetic_positive_f0a0.json` | `954e0a8d8c5e864d5dac59edbb1fe729eca012e633649a76f7dbde57ba33df1e` |
-| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/manifest.json` | `cfb84f411e89cd68ca7f5d85970da00778db1e735c5ef6bafcaa5ce1afdfe081` |
-| measured `target/debug/mumei` binary (not committed) | `5f3fff1d24842cc62361a9a6d84b3e21a57b923995cc5021f834d055b09876ad` |
+| `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/manifest.json` | `9c579e87cd31e14b1f8d4e46bb9ceb1bf50eebb5865d4b154e63f4d1344c8161` |
+| measured `target/debug/mumei` binary (not committed) | `141010a95513cd1da428ed86b1aefd8061e4c29fdaf8ae8e7a9816642a508ec2` |
 | immutable predecessor benchmark artifact | `e160ebd82953b042000491479b855dfb4746f492ca8977614598af2f46e1789b` |
 | immutable predecessor independent artifact | `d052a02e9f5f21fdd788ccf6e60ab570dc1bd50045d70108d71e8fe7fed9860e` |
 

@@ -2309,6 +2309,15 @@ fn f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed() {
             "{instruction}: {report:?}"
         );
     }
+
+    let wrong_aligned_displacement =
+        f0_report(&[&base[..], &["movq %r8, 16(%rax)", "retq"]].concat());
+    let reasons = unchecked_reasons(&wrong_aligned_displacement);
+    assert!(
+        reasons.contains("sret_duplicate_write_outside_f0")
+            || reasons.contains("sret_exact_coverage_outside_f0"),
+        "{wrong_aligned_displacement:?}"
+    );
 }
 
 #[test]
@@ -2554,6 +2563,10 @@ fn f0a0_indexed_memory_destination_and_non_gpr_store_shapes_fail_closed_independ
         (
             "xmm movq",
             vec!["movq %rdi, %rax", "movq %xmm0, %rbx", "movq %rsi, (%rax)"],
+        ),
+        (
+            "xmm store movq",
+            vec!["movq %rdi, %rax", "movq %xmm0, (%rax)"],
         ),
         (
             "mmx movq",

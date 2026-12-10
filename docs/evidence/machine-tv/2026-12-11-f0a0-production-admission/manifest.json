@@ -2,11 +2,11 @@
   "artifacts": {
     "independent_semantics": {
       "path": "f0a0_independent_semantics.json",
-      "sha256": "ef234a0e846dc82910159acd032eb05b24531a1a51f3facd3db126f5fa4c106d"
+      "sha256": "df72a9c69de3da86479d1d62e91e232b7814cc2a08ec210f592038a6971f32b8"
     },
     "machine_tv_bench": {
       "path": "machine_tv_bench.json",
-      "sha256": "cd51428f578b5b76a1429d7d374296253b81411d219363fe872c4ff9e9d378a4"
+      "sha256": "d4bdbda4577ee27560faac73b6a5d93a710d9f3484072dc6606ac0a6368eb8fe"
     },
     "synthetic_positive": {
       "path": "synthetic_positive_f0a0.json",
@@ -123,6 +123,7 @@
         "bvadd_zero_right_rewrite_count": 0,
         "bvsub_zero_right_rewrite_count": 0,
         "direct_exact_ast_store_count": 8,
+        "distinct_static_store_site_count": 8,
         "f0a0_canonicalized_exact_right_zero_store_count": 0,
         "path_occurrence_count": 40,
         "store_count": 8,
@@ -132,6 +133,7 @@
         "bvadd_zero_right_rewrite_count": 0,
         "bvsub_zero_right_rewrite_count": 0,
         "direct_exact_ast_store_count": 8,
+        "distinct_static_store_site_count": 8,
         "f0a0_canonicalized_exact_right_zero_store_count": 0,
         "path_occurrence_count": 40,
         "store_count": 8,
@@ -142,6 +144,7 @@
       "bvadd_zero_right_rewrite_count": 4,
       "bvsub_zero_right_rewrite_count": 0,
       "direct_exact_ast_store_count": 0,
+      "distinct_static_store_site_count": 4,
       "f0a0_canonicalized_exact_right_zero_store_count": 4,
       "path_occurrence_count": 4,
       "store_count": 4,
@@ -149,8 +152,8 @@
     }
   },
   "measured_implementation": {
-    "binary_sha256": "5f3fff1d24842cc62361a9a6d84b3e21a57b923995cc5021f834d055b09876ad",
-    "commit": "89fd11e3e98958b060e28c610a226abb2bb71683",
+    "binary_sha256": "141010a95513cd1da428ed86b1aefd8061e4c29fdaf8ae8e7a9816642a508ec2",
+    "commit": "7546e9029d2588fa224c9ebe7277d188ea486403",
     "dirty": false
   },
   "schema_version": "mumei.machine-tv-f0a0-measurement-manifest/v1"

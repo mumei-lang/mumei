@@ -4,7 +4,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 9.219,
+        "seconds": 11.813,
         "stderr": "",
         "stdout_json": {
           "build_id": "a7477b3e3502dac3c2d9f73bb63e03c33a07e4299e5bd04dfaeb83a91ac3dce7",
@@ -261,14 +261,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -304,7 +314,7 @@
       "manifest_sha256": "a7477b3e3502dac3c2d9f73bb63e03c33a07e4299e5bd04dfaeb83a91ac3dce7",
       "required": {
         "exit": 0,
-        "seconds": 12.01,
+        "seconds": 13.631,
         "stderr": "",
         "stdout_json": {
           "build_id": "a7477b3e3502dac3c2d9f73bb63e03c33a07e4299e5bd04dfaeb83a91ac3dce7",
@@ -561,14 +571,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -602,7 +622,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.0,
+        "seconds": 2.291,
         "stderr": "",
         "stdout_json": {
           "build_id": "e5448566916d33ff965584ab323f41767648f699f8b40bd3870df13cf67c3435",
@@ -858,14 +878,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -901,7 +931,7 @@
       "manifest_sha256": "e5448566916d33ff965584ab323f41767648f699f8b40bd3870df13cf67c3435",
       "required": {
         "exit": 0,
-        "seconds": 1.856,
+        "seconds": 1.988,
         "stderr": "",
         "stdout_json": {
           "build_id": "e5448566916d33ff965584ab323f41767648f699f8b40bd3870df13cf67c3435",
@@ -1157,14 +1187,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -1198,7 +1238,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.826,
+        "seconds": 1.14,
         "stderr": "",
         "stdout_json": {
           "build_id": "7398979a1600caee402f36b72032374dd966f5d20ac93e21d1ad97b42cda13e4",
@@ -1453,14 +1493,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -1496,7 +1546,7 @@
       "manifest_sha256": "7398979a1600caee402f36b72032374dd966f5d20ac93e21d1ad97b42cda13e4",
       "required": {
         "exit": 0,
-        "seconds": 0.934,
+        "seconds": 0.961,
         "stderr": "",
         "stdout_json": {
           "build_id": "7398979a1600caee402f36b72032374dd966f5d20ac93e21d1ad97b42cda13e4",
@@ -1751,14 +1801,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -1792,7 +1852,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 15.488,
+        "seconds": 17.43,
         "stderr": "",
         "stdout_json": {
           "build_id": "f4da8dd9a2c9c3e442e417b795b9a972e5ab7b9f069f559abcb632e6f86e78b6",
@@ -2048,14 +2108,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -2091,7 +2161,7 @@
       "manifest_sha256": "f4da8dd9a2c9c3e442e417b795b9a972e5ab7b9f069f559abcb632e6f86e78b6",
       "required": {
         "exit": 0,
-        "seconds": 15.63,
+        "seconds": 21.869,
         "stderr": "",
         "stdout_json": {
           "build_id": "f4da8dd9a2c9c3e442e417b795b9a972e5ab7b9f069f559abcb632e6f86e78b6",
@@ -2347,14 +2417,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -2388,7 +2468,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.569,
+        "seconds": 1.081,
         "stderr": "",
         "stdout_json": {
           "build_id": "35cb3cf0f6d9a9d96b15befd9ca8cbd781891a3128e6147e10ed314da913739a",
@@ -2677,14 +2757,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -2720,7 +2810,7 @@
       "manifest_sha256": "35cb3cf0f6d9a9d96b15befd9ca8cbd781891a3128e6147e10ed314da913739a",
       "required": {
         "exit": 0,
-        "seconds": 1.1,
+        "seconds": 1.273,
         "stderr": "",
         "stdout_json": {
           "build_id": "35cb3cf0f6d9a9d96b15befd9ca8cbd781891a3128e6147e10ed314da913739a",
@@ -3009,14 +3099,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -3050,7 +3150,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.169,
+        "seconds": 2.88,
         "stderr": "",
         "stdout_json": {
           "build_id": "30c05c88a58a89ea428d292c3fb7f4e1b13ba49850b80bcbcea3364c72c07258",
@@ -3354,14 +3454,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -3396,7 +3506,7 @@
       "manifest_sha256": "30c05c88a58a89ea428d292c3fb7f4e1b13ba49850b80bcbcea3364c72c07258",
       "required": {
         "exit": 0,
-        "seconds": 2.092,
+        "seconds": 2.179,
         "stderr": "",
         "stdout_json": {
           "build_id": "30c05c88a58a89ea428d292c3fb7f4e1b13ba49850b80bcbcea3364c72c07258",
@@ -3700,14 +3810,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -3740,7 +3860,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 17.449,
+        "seconds": 18.619,
         "stderr": "",
         "stdout_json": {
           "build_id": "e47fb2c8752bae40dad846091c47655df927ce6c1d4f97456eb7e1dabd3eadb0",
@@ -3996,14 +4116,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -4039,7 +4169,7 @@
       "manifest_sha256": "e47fb2c8752bae40dad846091c47655df927ce6c1d4f97456eb7e1dabd3eadb0",
       "required": {
         "exit": 0,
-        "seconds": 17.479,
+        "seconds": 22.984,
         "stderr": "",
         "stdout_json": {
           "build_id": "e47fb2c8752bae40dad846091c47655df927ce6c1d4f97456eb7e1dabd3eadb0",
@@ -4295,14 +4425,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -4336,7 +4476,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.8,
+        "seconds": 1.766,
         "stderr": "",
         "stdout_json": {
           "build_id": "3ef0930b191b6afef4bb558ad5a13b3dc06c6b3f2c39fef059bebe315ae436a2",
@@ -4638,14 +4778,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -4680,7 +4830,7 @@
       "manifest_sha256": "3ef0930b191b6afef4bb558ad5a13b3dc06c6b3f2c39fef059bebe315ae436a2",
       "required": {
         "exit": 0,
-        "seconds": 1.394,
+        "seconds": 1.923,
         "stderr": "",
         "stdout_json": {
           "build_id": "3ef0930b191b6afef4bb558ad5a13b3dc06c6b3f2c39fef059bebe315ae436a2",
@@ -4982,14 +5132,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -5022,7 +5182,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.766,
+        "seconds": 1.09,
         "stderr": "",
         "stdout_json": {
           "build_id": "4ca7c0558cf445b27569853cf9249fd0538cc26196027ff6f31a8c09bebd83a1",
@@ -5277,14 +5437,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -5321,7 +5491,7 @@
       "manifest_sha256": "4ca7c0558cf445b27569853cf9249fd0538cc26196027ff6f31a8c09bebd83a1",
       "required": {
         "exit": 0,
-        "seconds": 0.821,
+        "seconds": 1.042,
         "stderr": "",
         "stdout_json": {
           "build_id": "4ca7c0558cf445b27569853cf9249fd0538cc26196027ff6f31a8c09bebd83a1",
@@ -5576,14 +5746,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -5618,7 +5798,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.904,
+        "seconds": 0.93,
         "stderr": "",
         "stdout_json": {
           "build_id": "6502bb62e0b14d8466a3a0b0aa943397dc45601e96aa4ba4351a8b2e408b873d",
@@ -5907,14 +6087,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -5950,7 +6140,7 @@
       "manifest_sha256": "6502bb62e0b14d8466a3a0b0aa943397dc45601e96aa4ba4351a8b2e408b873d",
       "required": {
         "exit": 0,
-        "seconds": 1.009,
+        "seconds": 1.004,
         "stderr": "",
         "stdout_json": {
           "build_id": "6502bb62e0b14d8466a3a0b0aa943397dc45601e96aa4ba4351a8b2e408b873d",
@@ -6239,14 +6429,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -6280,7 +6480,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 8.007,
+        "seconds": 8.979,
         "stderr": "",
         "stdout_json": {
           "build_id": "d9de93ef1a02001bbca5814819175bbc8812b6c27952964ee572e7873dcd61b1",
@@ -6536,14 +6736,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -6579,7 +6789,7 @@
       "manifest_sha256": "d9de93ef1a02001bbca5814819175bbc8812b6c27952964ee572e7873dcd61b1",
       "required": {
         "exit": 0,
-        "seconds": 9.955,
+        "seconds": 8.844,
         "stderr": "",
         "stdout_json": {
           "build_id": "d9de93ef1a02001bbca5814819175bbc8812b6c27952964ee572e7873dcd61b1",
@@ -6835,14 +7045,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -6876,7 +7096,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.927,
+        "seconds": 0.955,
         "stderr": "",
         "stdout_json": {
           "build_id": "8cf811930f7c1beaef70c809ce6c018153258044fe0487375c13a8da1c0ef89c",
@@ -7130,14 +7350,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -7174,7 +7404,7 @@
       "manifest_sha256": "8cf811930f7c1beaef70c809ce6c018153258044fe0487375c13a8da1c0ef89c",
       "required": {
         "exit": 0,
-        "seconds": 0.98,
+        "seconds": 1.017,
         "stderr": "",
         "stdout_json": {
           "build_id": "8cf811930f7c1beaef70c809ce6c018153258044fe0487375c13a8da1c0ef89c",
@@ -7428,14 +7658,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -7470,7 +7710,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.9,
+        "seconds": 1.186,
         "stderr": "",
         "stdout_json": {
           "build_id": "f0c9e13e3cc14789a8f18b842b19990eaea7919e474160ede9e663b95ecc2589",
@@ -7726,14 +7966,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -7769,7 +8019,7 @@
       "manifest_sha256": "f0c9e13e3cc14789a8f18b842b19990eaea7919e474160ede9e663b95ecc2589",
       "required": {
         "exit": 0,
-        "seconds": 1.056,
+        "seconds": 1.115,
         "stderr": "",
         "stdout_json": {
           "build_id": "f0c9e13e3cc14789a8f18b842b19990eaea7919e474160ede9e663b95ecc2589",
@@ -8025,14 +8275,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -8066,7 +8326,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 13.513,
+        "seconds": 15.127,
         "stderr": "",
         "stdout_json": {
           "build_id": "e0b47eb7a519bfc380ac6d59ab7f510cc5ee279ddcd1340758a37cdb945f7644",
@@ -8322,14 +8582,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -8365,7 +8635,7 @@
       "manifest_sha256": "e0b47eb7a519bfc380ac6d59ab7f510cc5ee279ddcd1340758a37cdb945f7644",
       "required": {
         "exit": 0,
-        "seconds": 13.262,
+        "seconds": 19.992,
         "stderr": "",
         "stdout_json": {
           "build_id": "e0b47eb7a519bfc380ac6d59ab7f510cc5ee279ddcd1340758a37cdb945f7644",
@@ -8621,14 +8891,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -8662,7 +8942,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.175,
+        "seconds": 1.26,
         "stderr": "",
         "stdout_json": {
           "build_id": "3d15d0ede2561f1d691365dfdb1f056a23899cf5ca132c924507aabdb3c4658c",
@@ -8921,14 +9201,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -8966,7 +9256,7 @@
       "manifest_sha256": "3d15d0ede2561f1d691365dfdb1f056a23899cf5ca132c924507aabdb3c4658c",
       "required": {
         "exit": 0,
-        "seconds": 1.048,
+        "seconds": 1.549,
         "stderr": "",
         "stdout_json": {
           "build_id": "3d15d0ede2561f1d691365dfdb1f056a23899cf5ca132c924507aabdb3c4658c",
@@ -9225,14 +9515,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -9268,7 +9568,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 61.859,
+        "seconds": 67.104,
         "stderr": "",
         "stdout_json": {
           "build_id": "ab1d6fff05025e227115cbd24d246b4b971b171077e7459fc93a9415676d6118",
@@ -9525,14 +9825,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -9568,7 +9878,7 @@
       "manifest_sha256": "ab1d6fff05025e227115cbd24d246b4b971b171077e7459fc93a9415676d6118",
       "required": {
         "exit": 0,
-        "seconds": 25.614,
+        "seconds": 25.55,
         "stderr": "",
         "stdout_json": {
           "build_id": "ab1d6fff05025e227115cbd24d246b4b971b171077e7459fc93a9415676d6118",
@@ -9825,14 +10135,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -9866,7 +10186,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 3.12,
+        "seconds": 4.138,
         "stderr": "",
         "stdout_json": {
           "build_id": "8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0",
@@ -10126,14 +10446,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 4,
+              "distinct_static_store_site_count": 4,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 20,
               "store_count": 4,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -10206,7 +10536,7 @@
       "manifest_sha256": "8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0",
       "required": {
         "exit": 0,
-        "seconds": 3.047,
+        "seconds": 3.584,
         "stderr": "",
         "stdout_json": {
           "build_id": "8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0",
@@ -10466,14 +10796,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 4,
+              "distinct_static_store_site_count": 4,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 20,
               "store_count": 4,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -10544,7 +10884,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.892,
+        "seconds": 0.955,
         "stderr": "",
         "stdout_json": {
           "build_id": "27e9e5a7c18266bdfb34f2e2c2c0d26a0c33714af869bbb860067eacdc78205a",
@@ -10800,14 +11140,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -10843,7 +11193,7 @@
       "manifest_sha256": "27e9e5a7c18266bdfb34f2e2c2c0d26a0c33714af869bbb860067eacdc78205a",
       "required": {
         "exit": 0,
-        "seconds": 0.902,
+        "seconds": 0.959,
         "stderr": "",
         "stdout_json": {
           "build_id": "27e9e5a7c18266bdfb34f2e2c2c0d26a0c33714af869bbb860067eacdc78205a",
@@ -11099,14 +11449,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -11140,7 +11500,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.804,
+        "seconds": 2.202,
         "stderr": "",
         "stdout_json": {
           "build_id": "1a6b7fd0a1501b541f05e80c02334c38cfcf21d92fc569c99aa0198f0e5c804b",
@@ -11397,14 +11757,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -11440,7 +11810,7 @@
       "manifest_sha256": "1a6b7fd0a1501b541f05e80c02334c38cfcf21d92fc569c99aa0198f0e5c804b",
       "required": {
         "exit": 0,
-        "seconds": 1.72,
+        "seconds": 1.745,
         "stderr": "",
         "stdout_json": {
           "build_id": "1a6b7fd0a1501b541f05e80c02334c38cfcf21d92fc569c99aa0198f0e5c804b",
@@ -11697,14 +12067,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -11738,7 +12118,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 3.881,
+        "seconds": 3.187,
         "stderr": "",
         "stdout_json": {
           "build_id": "c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5",
@@ -11998,14 +12378,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 4,
+              "distinct_static_store_site_count": 4,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 20,
               "store_count": 4,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -12078,7 +12468,7 @@
       "manifest_sha256": "c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5",
       "required": {
         "exit": 0,
-        "seconds": 4.102,
+        "seconds": 4.089,
         "stderr": "",
         "stdout_json": {
           "build_id": "c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5",
@@ -12338,14 +12728,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 4,
+              "distinct_static_store_site_count": 4,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 20,
               "store_count": 4,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -12416,7 +12816,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.544,
+        "seconds": 1.466,
         "stderr": "",
         "stdout_json": {
           "build_id": "2e551d52858b3e68e906bb56d0f6ac838b67f8949f9e6de308ef9d0b9ec05196",
@@ -12705,14 +13105,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -12748,7 +13158,7 @@
       "manifest_sha256": "2e551d52858b3e68e906bb56d0f6ac838b67f8949f9e6de308ef9d0b9ec05196",
       "required": {
         "exit": 0,
-        "seconds": 1.596,
+        "seconds": 1.329,
         "stderr": "",
         "stdout_json": {
           "build_id": "2e551d52858b3e68e906bb56d0f6ac838b67f8949f9e6de308ef9d0b9ec05196",
@@ -13037,14 +13447,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -13078,7 +13498,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.089,
+        "seconds": 1.676,
         "stderr": "",
         "stdout_json": {
           "build_id": "19319505330c6740d4aed0bd9908ac76a64312719b923143c4b53fa7b6f002b0",
@@ -13333,14 +13753,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -13376,7 +13806,7 @@
       "manifest_sha256": "19319505330c6740d4aed0bd9908ac76a64312719b923143c4b53fa7b6f002b0",
       "required": {
         "exit": 0,
-        "seconds": 1.556,
+        "seconds": 2.353,
         "stderr": "",
         "stdout_json": {
           "build_id": "19319505330c6740d4aed0bd9908ac76a64312719b923143c4b53fa7b6f002b0",
@@ -13631,14 +14061,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -13672,7 +14112,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.837,
+        "seconds": 4.26,
         "stderr": "",
         "stdout_json": {
           "build_id": "6e38cd49374b568cd51467e099496c10eb40c4a3ba4f24a0eb147a66230609ca",
@@ -13928,14 +14368,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -13971,7 +14421,7 @@
       "manifest_sha256": "6e38cd49374b568cd51467e099496c10eb40c4a3ba4f24a0eb147a66230609ca",
       "required": {
         "exit": 0,
-        "seconds": 3.069,
+        "seconds": 4.488,
         "stderr": "",
         "stdout_json": {
           "build_id": "6e38cd49374b568cd51467e099496c10eb40c4a3ba4f24a0eb147a66230609ca",
@@ -14227,14 +14677,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -14268,7 +14728,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 12.534,
+        "seconds": 17.944,
         "stderr": "",
         "stdout_json": {
           "build_id": "4906c6a0d22337dba65c3b23e75887a7082857ebe8d3e59a4c55dcbabc03073f",
@@ -14525,14 +14985,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -14568,7 +15038,7 @@
       "manifest_sha256": "4906c6a0d22337dba65c3b23e75887a7082857ebe8d3e59a4c55dcbabc03073f",
       "required": {
         "exit": 0,
-        "seconds": 17.775,
+        "seconds": 16.212,
         "stderr": "",
         "stdout_json": {
           "build_id": "4906c6a0d22337dba65c3b23e75887a7082857ebe8d3e59a4c55dcbabc03073f",
@@ -14825,14 +15295,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -14866,7 +15346,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.588,
+        "seconds": 1.846,
         "stderr": "",
         "stdout_json": {
           "build_id": "9aa4416fedcf17cdd5fc07d961ec15e402c2d84de312d88d32f5f3539971152b",
@@ -15168,14 +15648,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -15210,7 +15700,7 @@
       "manifest_sha256": "9aa4416fedcf17cdd5fc07d961ec15e402c2d84de312d88d32f5f3539971152b",
       "required": {
         "exit": 0,
-        "seconds": 1.431,
+        "seconds": 2.275,
         "stderr": "",
         "stdout_json": {
           "build_id": "9aa4416fedcf17cdd5fc07d961ec15e402c2d84de312d88d32f5f3539971152b",
@@ -15512,14 +16002,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -15552,7 +16052,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 3.07,
+        "seconds": 4.525,
         "stderr": "",
         "stdout_json": {
           "build_id": "6016abf26a26af23b2e45b084f2d4e154e59f277f1eb526df0e308a52425ecc8",
@@ -15808,14 +16308,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -15851,7 +16361,7 @@
       "manifest_sha256": "6016abf26a26af23b2e45b084f2d4e154e59f277f1eb526df0e308a52425ecc8",
       "required": {
         "exit": 0,
-        "seconds": 2.778,
+        "seconds": 3.332,
         "stderr": "",
         "stdout_json": {
           "build_id": "6016abf26a26af23b2e45b084f2d4e154e59f277f1eb526df0e308a52425ecc8",
@@ -16107,14 +16617,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -16148,7 +16668,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.888,
+        "seconds": 1.99,
         "stderr": "",
         "stdout_json": {
           "build_id": "c66024ffe7ddeccf08767f70b46ba3f48f35a9404371f0457750ed24cdfd7653",
@@ -16403,14 +16923,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -16446,7 +16976,7 @@
       "manifest_sha256": "c66024ffe7ddeccf08767f70b46ba3f48f35a9404371f0457750ed24cdfd7653",
       "required": {
         "exit": 0,
-        "seconds": 0.876,
+        "seconds": 1.389,
         "stderr": "",
         "stdout_json": {
           "build_id": "c66024ffe7ddeccf08767f70b46ba3f48f35a9404371f0457750ed24cdfd7653",
@@ -16701,14 +17231,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -16742,7 +17282,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.526,
+        "seconds": 1.827,
         "stderr": "",
         "stdout_json": {
           "build_id": "a0ba14dad831550564e434f5f14bf5dda8f82c38c7bfef28078e1646ed5341a4",
@@ -17054,14 +17594,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -17096,7 +17646,7 @@
       "manifest_sha256": "a0ba14dad831550564e434f5f14bf5dda8f82c38c7bfef28078e1646ed5341a4",
       "required": {
         "exit": 0,
-        "seconds": 1.557,
+        "seconds": 1.273,
         "stderr": "",
         "stdout_json": {
           "build_id": "a0ba14dad831550564e434f5f14bf5dda8f82c38c7bfef28078e1646ed5341a4",
@@ -17408,14 +17958,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -17448,7 +18008,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.608,
+        "seconds": 1.67,
         "stderr": "",
         "stdout_json": {
           "build_id": "e43c2052e98a5cca1525b0120f73926a8981e33eea69fd75f0bf78d4a2f58d43",
@@ -17704,14 +18264,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -17747,7 +18317,7 @@
       "manifest_sha256": "e43c2052e98a5cca1525b0120f73926a8981e33eea69fd75f0bf78d4a2f58d43",
       "required": {
         "exit": 0,
-        "seconds": 1.859,
+        "seconds": 1.71,
         "stderr": "",
         "stdout_json": {
           "build_id": "e43c2052e98a5cca1525b0120f73926a8981e33eea69fd75f0bf78d4a2f58d43",
@@ -18003,14 +18573,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -18044,7 +18624,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 13.238,
+        "seconds": 15.948,
         "stderr": "",
         "stdout_json": {
           "build_id": "d97d4d4753a1c6c0a09caa188552e3adab7302371e3af067a6828ceb5120e015",
@@ -18301,14 +18881,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -18344,7 +18934,7 @@
       "manifest_sha256": "d97d4d4753a1c6c0a09caa188552e3adab7302371e3af067a6828ceb5120e015",
       "required": {
         "exit": 0,
-        "seconds": 17.683,
+        "seconds": 15.847,
         "stderr": "",
         "stdout_json": {
           "build_id": "d97d4d4753a1c6c0a09caa188552e3adab7302371e3af067a6828ceb5120e015",
@@ -18601,14 +19191,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -18642,7 +19242,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 38.229,
+        "seconds": 38.611,
         "stderr": "",
         "stdout_json": {
           "build_id": "b40ad8f895ba1897c1a59eaf023790b63e4be42ed3cf15ba10b34cea244abe3c",
@@ -18899,14 +19499,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -18942,7 +19552,7 @@
       "manifest_sha256": "b40ad8f895ba1897c1a59eaf023790b63e4be42ed3cf15ba10b34cea244abe3c",
       "required": {
         "exit": 0,
-        "seconds": 19.907,
+        "seconds": 19.579,
         "stderr": "",
         "stdout_json": {
           "build_id": "b40ad8f895ba1897c1a59eaf023790b63e4be42ed3cf15ba10b34cea244abe3c",
@@ -19199,14 +19809,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -19240,7 +19860,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.15,
+        "seconds": 2.685,
         "stderr": "",
         "stdout_json": {
           "build_id": "7839c9367ca68d934a9b0145530e949f4a2ef90161ae9bbc499912f9fa2b3b54",
@@ -19496,14 +20116,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -19539,7 +20169,7 @@
       "manifest_sha256": "7839c9367ca68d934a9b0145530e949f4a2ef90161ae9bbc499912f9fa2b3b54",
       "required": {
         "exit": 0,
-        "seconds": 2.104,
+        "seconds": 2.743,
         "stderr": "",
         "stdout_json": {
           "build_id": "7839c9367ca68d934a9b0145530e949f4a2ef90161ae9bbc499912f9fa2b3b54",
@@ -19795,14 +20425,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -19836,7 +20476,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.747,
+        "seconds": 1.019,
         "stderr": "",
         "stdout_json": {
           "build_id": "d8a99cf5d590b88197b4c3388b9cc0a867a47afaeda12fe5fbca06ba59071e4c",
@@ -20090,14 +20730,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -20134,7 +20784,7 @@
       "manifest_sha256": "d8a99cf5d590b88197b4c3388b9cc0a867a47afaeda12fe5fbca06ba59071e4c",
       "required": {
         "exit": 0,
-        "seconds": 0.929,
+        "seconds": 0.873,
         "stderr": "",
         "stdout_json": {
           "build_id": "d8a99cf5d590b88197b4c3388b9cc0a867a47afaeda12fe5fbca06ba59071e4c",
@@ -20388,14 +21038,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -20430,7 +21090,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.851,
+        "seconds": 1.068,
         "stderr": "",
         "stdout_json": {
           "build_id": "be3ccd96b34eced8b74b57170b06ca8782c54ef5544b37ed946256cbaedee12f",
@@ -20684,14 +21344,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -20728,7 +21398,7 @@
       "manifest_sha256": "be3ccd96b34eced8b74b57170b06ca8782c54ef5544b37ed946256cbaedee12f",
       "required": {
         "exit": 0,
-        "seconds": 0.852,
+        "seconds": 1.005,
         "stderr": "",
         "stdout_json": {
           "build_id": "be3ccd96b34eced8b74b57170b06ca8782c54ef5544b37ed946256cbaedee12f",
@@ -20982,14 +21652,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -21024,7 +21704,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.688,
+        "seconds": 2.065,
         "stderr": "",
         "stdout_json": {
           "build_id": "fca902eb3a8690f8903981f3567997bc2fd9551d179111a476bad9dce1d9dd71",
@@ -21280,14 +21960,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -21323,7 +22013,7 @@
       "manifest_sha256": "fca902eb3a8690f8903981f3567997bc2fd9551d179111a476bad9dce1d9dd71",
       "required": {
         "exit": 0,
-        "seconds": 2.105,
+        "seconds": 1.626,
         "stderr": "",
         "stdout_json": {
           "build_id": "fca902eb3a8690f8903981f3567997bc2fd9551d179111a476bad9dce1d9dd71",
@@ -21579,14 +22269,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -21620,7 +22320,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 4.189,
+        "seconds": 4.918,
         "stderr": "",
         "stdout_json": {
           "build_id": "d0e6a24ce2a2b7729732984924fc37c299d0593cdb5e248edfc84b6eefda27d2",
@@ -21875,14 +22575,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -21918,7 +22628,7 @@
       "manifest_sha256": "d0e6a24ce2a2b7729732984924fc37c299d0593cdb5e248edfc84b6eefda27d2",
       "required": {
         "exit": 0,
-        "seconds": 4.574,
+        "seconds": 4.169,
         "stderr": "",
         "stdout_json": {
           "build_id": "d0e6a24ce2a2b7729732984924fc37c299d0593cdb5e248edfc84b6eefda27d2",
@@ -22173,14 +22883,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -22214,7 +22934,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.096,
+        "seconds": 1.379,
         "stderr": "",
         "stdout_json": {
           "build_id": "2be920344e36543f37fe466c9f082e7c493e873ba6742dcbcc90c2acc34b6af8",
@@ -22468,14 +23188,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -22511,7 +23241,7 @@
       "manifest_sha256": "2be920344e36543f37fe466c9f082e7c493e873ba6742dcbcc90c2acc34b6af8",
       "required": {
         "exit": 0,
-        "seconds": 0.815,
+        "seconds": 1.735,
         "stderr": "",
         "stdout_json": {
           "build_id": "2be920344e36543f37fe466c9f082e7c493e873ba6742dcbcc90c2acc34b6af8",
@@ -22765,14 +23495,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -22806,7 +23546,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.611,
+        "seconds": 2.577,
         "stderr": "",
         "stdout_json": {
           "build_id": "676928c58b511f02adf69ff54c5b5b47a5376fecd319b2ca9e1fdd50f497b35c",
@@ -23061,14 +23801,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -23104,7 +23854,7 @@
       "manifest_sha256": "676928c58b511f02adf69ff54c5b5b47a5376fecd319b2ca9e1fdd50f497b35c",
       "required": {
         "exit": 0,
-        "seconds": 1.602,
+        "seconds": 1.916,
         "stderr": "",
         "stdout_json": {
           "build_id": "676928c58b511f02adf69ff54c5b5b47a5376fecd319b2ca9e1fdd50f497b35c",
@@ -23359,14 +24109,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -23400,7 +24160,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.038,
+        "seconds": 1.346,
         "stderr": "",
         "stdout_json": {
           "build_id": "47da36ab989132fa4fea064513863ebeacc752138fe7bf1c9e14e4c3a454fe40",
@@ -23656,14 +24416,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -23699,7 +24469,7 @@
       "manifest_sha256": "47da36ab989132fa4fea064513863ebeacc752138fe7bf1c9e14e4c3a454fe40",
       "required": {
         "exit": 0,
-        "seconds": 1.165,
+        "seconds": 1.063,
         "stderr": "",
         "stdout_json": {
           "build_id": "47da36ab989132fa4fea064513863ebeacc752138fe7bf1c9e14e4c3a454fe40",
@@ -23955,14 +24725,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -23996,7 +24776,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 3.837,
+        "seconds": 4.205,
         "stderr": "",
         "stdout_json": {
           "build_id": "40b5ee094465164ac06d41b61c923f7aa79fca44bac77be9e7d7e994176e036c",
@@ -24252,14 +25032,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -24295,7 +25085,7 @@
       "manifest_sha256": "40b5ee094465164ac06d41b61c923f7aa79fca44bac77be9e7d7e994176e036c",
       "required": {
         "exit": 0,
-        "seconds": 5.352,
+        "seconds": 4.177,
         "stderr": "",
         "stdout_json": {
           "build_id": "40b5ee094465164ac06d41b61c923f7aa79fca44bac77be9e7d7e994176e036c",
@@ -24551,14 +25341,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -24592,7 +25392,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.925,
+        "seconds": 0.872,
         "stderr": "",
         "stdout_json": {
           "build_id": "8329c248ae8eb38718e9c8ce3726753186176ab7b0b20c0c85681d43194be13a",
@@ -24845,14 +25645,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -24889,7 +25699,7 @@
       "manifest_sha256": "8329c248ae8eb38718e9c8ce3726753186176ab7b0b20c0c85681d43194be13a",
       "required": {
         "exit": 0,
-        "seconds": 0.891,
+        "seconds": 0.968,
         "stderr": "",
         "stdout_json": {
           "build_id": "8329c248ae8eb38718e9c8ce3726753186176ab7b0b20c0c85681d43194be13a",
@@ -25142,14 +25952,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -25184,7 +26004,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.224,
+        "seconds": 1.031,
         "stderr": "",
         "stdout_json": {
           "build_id": "9b46676388af317f0427a057f60ad6fcbaf6437340467597b346d2f55abdec3c",
@@ -25440,14 +26260,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -25483,7 +26313,7 @@
       "manifest_sha256": "9b46676388af317f0427a057f60ad6fcbaf6437340467597b346d2f55abdec3c",
       "required": {
         "exit": 0,
-        "seconds": 1.066,
+        "seconds": 1.0,
         "stderr": "",
         "stdout_json": {
           "build_id": "9b46676388af317f0427a057f60ad6fcbaf6437340467597b346d2f55abdec3c",
@@ -25739,14 +26569,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -25780,7 +26620,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 0.914,
+        "seconds": 1.09,
         "stderr": "",
         "stdout_json": {
           "build_id": "0d97edc391df77c3f79e2e1f3d0bd728eb2f78b02d8b6e06521319b9926be578",
@@ -26034,14 +26874,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -26077,7 +26927,7 @@
       "manifest_sha256": "0d97edc391df77c3f79e2e1f3d0bd728eb2f78b02d8b6e06521319b9926be578",
       "required": {
         "exit": 0,
-        "seconds": 1.023,
+        "seconds": 1.008,
         "stderr": "",
         "stdout_json": {
           "build_id": "0d97edc391df77c3f79e2e1f3d0bd728eb2f78b02d8b6e06521319b9926be578",
@@ -26331,14 +27181,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -26372,7 +27232,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.195,
+        "seconds": 0.905,
         "stderr": "",
         "stdout_json": {
           "build_id": "3f5ce03e5626ce03e404e8d4b1a4d17507c5b85326d0caec8fb412d7d4ba5996",
@@ -26626,14 +27486,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -26669,7 +27539,7 @@
       "manifest_sha256": "3f5ce03e5626ce03e404e8d4b1a4d17507c5b85326d0caec8fb412d7d4ba5996",
       "required": {
         "exit": 0,
-        "seconds": 1.514,
+        "seconds": 1.12,
         "stderr": "",
         "stdout_json": {
           "build_id": "3f5ce03e5626ce03e404e8d4b1a4d17507c5b85326d0caec8fb412d7d4ba5996",
@@ -26923,14 +27793,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -26964,7 +27844,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.005,
+        "seconds": 1.426,
         "stderr": "",
         "stdout_json": {
           "build_id": "c1e9b0ba941382b63f91a12d1c5b5649579c806e17de28234a81c5cd08046c42",
@@ -27220,14 +28100,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -27263,7 +28153,7 @@
       "manifest_sha256": "c1e9b0ba941382b63f91a12d1c5b5649579c806e17de28234a81c5cd08046c42",
       "required": {
         "exit": 0,
-        "seconds": 0.994,
+        "seconds": 1.536,
         "stderr": "",
         "stdout_json": {
           "build_id": "c1e9b0ba941382b63f91a12d1c5b5649579c806e17de28234a81c5cd08046c42",
@@ -27519,14 +28409,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -27560,7 +28460,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 15.727,
+        "seconds": 11.919,
         "stderr": "",
         "stdout_json": {
           "build_id": "493f423c646404d926a6ce487bea2e32bd6bbe6dbe074f0f5f2d8d2e6f02da4e",
@@ -27815,14 +28715,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -27858,7 +28768,7 @@
       "manifest_sha256": "493f423c646404d926a6ce487bea2e32bd6bbe6dbe074f0f5f2d8d2e6f02da4e",
       "required": {
         "exit": 0,
-        "seconds": 6.181,
+        "seconds": 8.511,
         "stderr": "",
         "stdout_json": {
           "build_id": "493f423c646404d926a6ce487bea2e32bd6bbe6dbe074f0f5f2d8d2e6f02da4e",
@@ -28113,14 +29023,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -28154,7 +29074,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.536,
+        "seconds": 1.103,
         "stderr": "",
         "stdout_json": {
           "build_id": "38c68c1a611964fcf8bda6f66d1d202dfc097dd47abed12678d8cbf09d41cf2e",
@@ -28408,14 +29328,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -28451,7 +29381,7 @@
       "manifest_sha256": "38c68c1a611964fcf8bda6f66d1d202dfc097dd47abed12678d8cbf09d41cf2e",
       "required": {
         "exit": 0,
-        "seconds": 1.544,
+        "seconds": 1.274,
         "stderr": "",
         "stdout_json": {
           "build_id": "38c68c1a611964fcf8bda6f66d1d202dfc097dd47abed12678d8cbf09d41cf2e",
@@ -28705,14 +29635,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -28746,7 +29686,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.502,
+        "seconds": 0.899,
         "stderr": "",
         "stdout_json": {
           "build_id": "227445d1c252323e7d2e30923305896622b1be7091d582f8bc4e9296ebbb80ea",
@@ -28999,14 +29939,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -29043,7 +29993,7 @@
       "manifest_sha256": "227445d1c252323e7d2e30923305896622b1be7091d582f8bc4e9296ebbb80ea",
       "required": {
         "exit": 0,
-        "seconds": 1.318,
+        "seconds": 0.966,
         "stderr": "",
         "stdout_json": {
           "build_id": "227445d1c252323e7d2e30923305896622b1be7091d582f8bc4e9296ebbb80ea",
@@ -29296,14 +30246,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -29338,7 +30298,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.07,
+        "seconds": 1.299,
         "stderr": "",
         "stdout_json": {
           "build_id": "aea97705039f3ca8415023a34402fcf07a497c127e37acbadb93d6f38e2bd2b0",
@@ -29593,14 +30553,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -29636,7 +30606,7 @@
       "manifest_sha256": "aea97705039f3ca8415023a34402fcf07a497c127e37acbadb93d6f38e2bd2b0",
       "required": {
         "exit": 0,
-        "seconds": 1.737,
+        "seconds": 1.427,
         "stderr": "",
         "stdout_json": {
           "build_id": "aea97705039f3ca8415023a34402fcf07a497c127e37acbadb93d6f38e2bd2b0",
@@ -29891,14 +30861,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -29932,7 +30912,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.618,
+        "seconds": 1.144,
         "stderr": "",
         "stdout_json": {
           "build_id": "bad0432520f4d1ce8d60fc9fd5184b0610c2dae919a01e6b52f74531818e2aff",
@@ -30188,14 +31168,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -30231,7 +31221,7 @@
       "manifest_sha256": "bad0432520f4d1ce8d60fc9fd5184b0610c2dae919a01e6b52f74531818e2aff",
       "required": {
         "exit": 0,
-        "seconds": 1.43,
+        "seconds": 1.217,
         "stderr": "",
         "stdout_json": {
           "build_id": "bad0432520f4d1ce8d60fc9fd5184b0610c2dae919a01e6b52f74531818e2aff",
@@ -30487,14 +31477,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -30528,7 +31528,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 3.534,
+        "seconds": 3.498,
         "stderr": "",
         "stdout_json": {
           "build_id": "e7a864ef090cd790bf2795ec67aeb059fd93edc062d45e7ba9b29e74d8ec6b1f",
@@ -30784,14 +31784,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -30827,7 +31837,7 @@
       "manifest_sha256": "e7a864ef090cd790bf2795ec67aeb059fd93edc062d45e7ba9b29e74d8ec6b1f",
       "required": {
         "exit": 0,
-        "seconds": 3.46,
+        "seconds": 3.479,
         "stderr": "",
         "stdout_json": {
           "build_id": "e7a864ef090cd790bf2795ec67aeb059fd93edc062d45e7ba9b29e74d8ec6b1f",
@@ -31083,14 +32093,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -31124,7 +32144,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.202,
+        "seconds": 1.272,
         "stderr": "",
         "stdout_json": {
           "build_id": "108e1850c712178ecd5503ffbfa62d2874cc122c95694a3adba5e9e2029b500f",
@@ -31413,14 +32433,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -31456,7 +32486,7 @@
       "manifest_sha256": "108e1850c712178ecd5503ffbfa62d2874cc122c95694a3adba5e9e2029b500f",
       "required": {
         "exit": 0,
-        "seconds": 1.113,
+        "seconds": 1.154,
         "stderr": "",
         "stdout_json": {
           "build_id": "108e1850c712178ecd5503ffbfa62d2874cc122c95694a3adba5e9e2029b500f",
@@ -31745,14 +32775,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -31786,7 +32826,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 2.109,
+        "seconds": 2.149,
         "stderr": "",
         "stdout_json": {
           "build_id": "455aaae5e1c1def4925cfddc027f50703453782391475cb47abfd927ba0c1f27",
@@ -32043,14 +33083,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -32086,7 +33136,7 @@
       "manifest_sha256": "455aaae5e1c1def4925cfddc027f50703453782391475cb47abfd927ba0c1f27",
       "required": {
         "exit": 0,
-        "seconds": 2.304,
+        "seconds": 2.094,
         "stderr": "",
         "stdout_json": {
           "build_id": "455aaae5e1c1def4925cfddc027f50703453782391475cb47abfd927ba0c1f27",
@@ -32343,14 +33393,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -32384,7 +33444,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 80.957,
+        "seconds": 85.72,
         "stderr": "",
         "stdout_json": {
           "build_id": "42770e8d2fa3dcbd152a11dea141f9e381ac13a2f5f410508e98192c5e634f83",
@@ -32640,14 +33700,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -32683,7 +33753,7 @@
       "manifest_sha256": "42770e8d2fa3dcbd152a11dea141f9e381ac13a2f5f410508e98192c5e634f83",
       "required": {
         "exit": 0,
-        "seconds": 61.803,
+        "seconds": 72.313,
         "stderr": "",
         "stdout_json": {
           "build_id": "42770e8d2fa3dcbd152a11dea141f9e381ac13a2f5f410508e98192c5e634f83",
@@ -32939,14 +34009,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -32980,7 +34060,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.076,
+        "seconds": 0.967,
         "stderr": "",
         "stdout_json": {
           "build_id": "2775a0020008b9fa94c2cce04235f5ee6ca2cc263da5d71d91edbe7b40e2e58b",
@@ -33233,14 +34313,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -33277,7 +34367,7 @@
       "manifest_sha256": "2775a0020008b9fa94c2cce04235f5ee6ca2cc263da5d71d91edbe7b40e2e58b",
       "required": {
         "exit": 0,
-        "seconds": 0.811,
+        "seconds": 0.936,
         "stderr": "",
         "stdout_json": {
           "build_id": "2775a0020008b9fa94c2cce04235f5ee6ca2cc263da5d71d91edbe7b40e2e58b",
@@ -33530,14 +34620,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -33572,7 +34672,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.215,
+        "seconds": 1.236,
         "stderr": "",
         "stdout_json": {
           "build_id": "4d75adfe3669965b0cf391aae1358873467c3e914aee39581f7ff6bf5d89facf",
@@ -33862,14 +34962,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -33905,7 +35015,7 @@
       "manifest_sha256": "4d75adfe3669965b0cf391aae1358873467c3e914aee39581f7ff6bf5d89facf",
       "required": {
         "exit": 0,
-        "seconds": 1.358,
+        "seconds": 1.292,
         "stderr": "",
         "stdout_json": {
           "build_id": "4d75adfe3669965b0cf391aae1358873467c3e914aee39581f7ff6bf5d89facf",
@@ -34195,14 +35305,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -34236,7 +35356,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 4.354,
+        "seconds": 4.452,
         "stderr": "",
         "stdout_json": {
           "build_id": "79ff065703f7196b8bfd39f7f1b6799a375bf5768839eb37fc1a6abcd2080aeb",
@@ -34492,14 +35612,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -34535,7 +35665,7 @@
       "manifest_sha256": "79ff065703f7196b8bfd39f7f1b6799a375bf5768839eb37fc1a6abcd2080aeb",
       "required": {
         "exit": 0,
-        "seconds": 2.965,
+        "seconds": 3.336,
         "stderr": "",
         "stdout_json": {
           "build_id": "79ff065703f7196b8bfd39f7f1b6799a375bf5768839eb37fc1a6abcd2080aeb",
@@ -34791,14 +35921,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -34832,7 +35972,7 @@
     {
       "advisory": {
         "exit": 0,
-        "seconds": 1.08,
+        "seconds": 1.032,
         "stderr": "",
         "stdout_json": {
           "build_id": "c202f9875066ac64ee9edb910a8f4d91da368cd0f1cc17c4b605921e2e44ae0d",
@@ -35088,14 +36228,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -35131,7 +36281,7 @@
       "manifest_sha256": "c202f9875066ac64ee9edb910a8f4d91da368cd0f1cc17c4b605921e2e44ae0d",
       "required": {
         "exit": 0,
-        "seconds": 1.015,
+        "seconds": 1.108,
         "stderr": "",
         "stdout_json": {
           "build_id": "c202f9875066ac64ee9edb910a8f4d91da368cd0f1cc17c4b605921e2e44ae0d",
@@ -35387,14 +36537,24 @@
           },
           "production_admission": {
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+              "rewrite_operations": "row_attributions_not_path_occurrences",
+              "stores": "grouped_admission_rows_not_unique_static_store_sites"
+            },
             "counts": {
               "bvadd_zero_right_rewrite_count": 0,
               "bvsub_zero_right_rewrite_count": 0,
               "direct_exact_ast_store_count": 0,
+              "distinct_static_store_site_count": 0,
               "f0a0_canonicalized_exact_right_zero_store_count": 0,
               "path_occurrence_count": 0,
               "store_count": 0,
               "zero_right_rewrite_count": 0
+            },
+            "fallback_provenance": {
+              "direct_exact_ast": "unchanged_by_fallback_provenance",
+              "memory_loads": "opaque_to_canonicalized_fallback",
+              "memory_source_arithmetic": "not_canonicalized"
             },
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
@@ -35426,11 +36586,11 @@
       }
     }
   ],
-  "machine_tv_bench_sha256": "cd51428f578b5b76a1429d7d374296253b81411d219363fe872c4ff9e9d378a4",
-  "mumei_binary_sha256": "5f3fff1d24842cc62361a9a6d84b3e21a57b923995cc5021f834d055b09876ad",
-  "recorded_at": "2026-12-10T17:11:27.661633+00:00",
+  "machine_tv_bench_sha256": "d4bdbda4577ee27560faac73b6a5d93a710d9f3484072dc6606ac0a6368eb8fe",
+  "mumei_binary_sha256": "141010a95513cd1da428ed86b1aefd8061e4c29fdaf8ae8e7a9816642a508ec2",
+  "recorded_at": "2026-12-10T18:44:06.664767+00:00",
   "schema_version": "mumei.machine-tv-f0-independent-semantics/v1",
-  "seconds": 192.856,
+  "seconds": 213.32,
   "summary": {
     "advisory": {
       "cases_passing": 58,
