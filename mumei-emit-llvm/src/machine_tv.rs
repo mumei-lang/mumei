@@ -1919,6 +1919,11 @@ struct MachineState<'ctx> {
     /// result stores accepted on this path. Entries are instrumentation
     /// metadata only; they do not change the store semantics.
     sret_store_admissions: Vec<SretStoreAdmission>,
+    /// Conservative provenance for the F0-A0 fallback only: `true` means
+    /// the register's current value may depend on memory or on an opaque
+    /// (non-copy/non-add-sub) operation. Direct exact-AST admission does
+    /// not consult this metadata; it only closes the canonicalized fallback.
+    f0a0_register_provenance_invalid: [bool; 16],
     /// Whether this signature is the F0 qword-only memory-class result
     /// lane whose scalar store admission may use the F0-A0 local
     /// canonicalizer. Mixed-class, caller-side, load, vector and non-F0
@@ -2162,6 +2167,7 @@ fn lift_inner<'ctx>(
         path_edges: Vec::new(),
         sret_stores: Vec::new(),
         sret_store_admissions: Vec::new(),
+        f0a0_register_provenance_invalid: [false; 16],
         f0a0_scalar_sret_admission: sret_result_leaf_count(model).is_some()
             && model
                 .result_leaf_doubles
@@ -2280,6 +2286,8 @@ fn lift_inner<'ctx>(
                     .first()
                     .and_then(|source| parse_register(source))
                     .is_some_and(|(index, width)| width == 32 && state.known_upper_32_zero[index]);
+            let prior_registers = state.registers.clone();
+            let prior_f0a0_register_provenance_invalid = state.f0a0_register_provenance_invalid;
             if instruction.mnemonic == "cqto" {
                 lift_cqto(instruction, &mut state.registers, context)?;
             } else if instruction.mnemonic == "cltd" {
@@ -2817,6 +2825,12 @@ fn lift_inner<'ctx>(
                     state.flags = FlagState::Unknown;
                 }
             }
+            update_f0a0_register_provenance(
+                instruction,
+                &prior_registers,
+                prior_f0a0_register_provenance_invalid,
+                &mut state,
+            );
             state.known_upper_32_zero = [false; 16];
             match instruction.mnemonic.as_str() {
                 "divl" => {
@@ -3903,6 +3917,68 @@ struct SretStoreAdmissionDecision {
     rewrite_operations: Vec<F0A0ZeroRewriteOperation>,
 }
 
+/// Update the conservative per-register provenance used only by the
+/// F0-A0 canonicalized fallback. The update is deliberately simple:
+/// qword register/immediate writes are clean, qword register copies
+/// propagate provenance, qword add/sub combine input provenance and mark
+/// memory-source forms invalid, and every other register write becomes
+/// opaque. Memory loads are invalid even when their stored bytes are
+/// exactly known, because using those bytes as the zero operand would be
+/// memory-dependent equality rather than the pre-registered fragment.
+fn update_f0a0_register_provenance<'ctx>(
+    instruction: &Instruction,
+    prior_registers: &[BV<'ctx>],
+    prior_invalid: [bool; 16],
+    state: &mut MachineState<'ctx>,
+) {
+    let mut invalid = prior_invalid;
+    for (index, register) in state.registers.iter().enumerate() {
+        if register.get_z3_ast() != prior_registers[index].get_z3_ast() {
+            invalid[index] = true;
+        }
+    }
+
+    let operands = split_operands(&instruction.operands);
+    if let [source, destination] = operands.as_slice() {
+        if let Some((destination_index, destination_width)) = parse_register(destination) {
+            match instruction.mnemonic.as_str() {
+                "movq" | "movabsq" if destination_width == 64 => {
+                    invalid[destination_index] = if source.contains('(') {
+                        true
+                    } else if source.starts_with('$') {
+                        false
+                    } else if let Some((source_index, 64)) = parse_register(source) {
+                        prior_invalid[source_index]
+                    } else {
+                        true
+                    };
+                }
+                "addq" | "subq" if destination_width == 64 => {
+                    let source_invalid = if source.contains('(') {
+                        true
+                    } else if source.starts_with('$') {
+                        false
+                    } else if let Some((source_index, 64)) = parse_register(source) {
+                        prior_invalid[source_index]
+                    } else {
+                        true
+                    };
+                    invalid[destination_index] = prior_invalid[destination_index] || source_invalid;
+                }
+                "cmpb" | "cmpl" | "cmpq" | "testb" | "testl" | "testq" => {}
+                _ => {
+                    invalid[destination_index] = true;
+                }
+            }
+        }
+    } else if let [destination] = operands.as_slice() {
+        if let Some((destination_index, _)) = parse_register(destination) {
+            invalid[destination_index] = true;
+        }
+    }
+    state.f0a0_register_provenance_invalid = invalid;
+}
+
 /// Admission check for the F0 scalar-qword callee-side result-store lane
 /// only. Direct exact-AST admission is unchanged. The F0-A0 fallback
 /// canonicalizes the candidate representation locally; it does not rewrite
@@ -3927,7 +4003,7 @@ fn scalar_sret_store_admission<'ctx>(
             rewrite_operations: Vec::new(),
         });
     }
-    if !state.f0a0_scalar_sret_admission {
+    if !state.f0a0_scalar_sret_admission || state.f0a0_register_provenance_invalid[register_index] {
         return None;
     }
     let (candidate, rewrite_operations) = canonicalize_f0a0_exact_right_zero(value)?;
@@ -16028,6 +16104,78 @@ entry:
     }
 
     #[test]
+    fn f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        let stores = [
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "addq $8, %rsp",
+            "retq",
+        ];
+        let assert_outside = |assembly: &[&str]| {
+            let instructions = synthetic_instructions(assembly);
+            assert!(
+                lift(
+                    &instructions,
+                    4 * instructions.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                )
+                .is_err(),
+                "{assembly:?}"
+            );
+        };
+
+        // The reviewed probe shape: the exact zero numeral comes from a
+        // frame-memory cell and the write-back arithmetic is memory-source.
+        let mut review_probe = vec![
+            "movq %rdi, %rax",
+            "subq $8, %rsp",
+            "movq $0, (%rsp)",
+            "addq (%rsp), %rax",
+        ];
+        review_probe.extend(stores);
+        assert_outside(&review_probe);
+
+        // The invalid provenance propagates through qword copies even when
+        // the copied register carries an exact zero numeral.
+        let mut copied = vec![
+            "movq %rdi, %rax",
+            "subq $8, %rsp",
+            "movq $0, (%rsp)",
+            "movq $0, %rbx",
+            "addq (%rsp), %rbx",
+            "movq %rbx, %r10",
+            "addq %r10, %rax",
+        ];
+        copied.extend(stores);
+        assert_outside(&copied);
+
+        // Storing the tainted value and reloading it into another register
+        // cannot launder the provenance either; every memory load is opaque
+        // to the F0-A0 fallback.
+        let mut roundtrip = vec![
+            "movq %rdi, %rax",
+            "subq $8, %rsp",
+            "movq $0, (%rsp)",
+            "movq $0, %rbx",
+            "addq (%rsp), %rbx",
+            "movq %rbx, (%rsp)",
+            "movq (%rsp), %r10",
+            "addq %r10, %rax",
+        ];
+        roundtrip.extend(stores);
+        assert_outside(&roundtrip);
+    }
+
+    #[test]
     fn f0a0_depth_cap_and_excluded_identity_forms_fail_closed() {
         let mut config = Config::new();
         config.set_timeout_msec(u64::from(TIMEOUT_MS));
@@ -16257,6 +16405,7 @@ entry:
             sret_pointer: None,
             sret_stores: Vec::new(),
             sret_store_admissions: Vec::new(),
+            f0a0_register_provenance_invalid: [false; 16],
             f0a0_scalar_sret_admission: false,
             path_edges: Vec::new(),
             sret_call_buffers: vec![SretCallBuffer {
@@ -16289,6 +16438,21 @@ entry:
             rewritten.registers[0] = operation;
             assert_eq!(sret_memory_offset("(%rax)", &rewritten), None);
         }
+
+        // Provenance closes only the F0-A0 fallback. An exact-AST candidate
+        // remains direct even if the conservative provenance marker is set;
+        // a rewritten candidate with the same marker is not canonicalized.
+        let mut provenance_marked = callee_side.clone();
+        provenance_marked.f0a0_scalar_sret_admission = true;
+        provenance_marked.f0a0_register_provenance_invalid[0] = true;
+        let direct = scalar_sret_store_admission("(%rax)", &provenance_marked, 5)
+            .expect("direct exact-AST admission must not consult fallback provenance");
+        assert_eq!(
+            direct.recognition,
+            SretStoreAdmissionRecognition::DirectExactAst
+        );
+        provenance_marked.registers[0] = pointer.bvadd(&BV::from_u64(&context, 0, 64));
+        assert!(scalar_sret_store_admission("(%rax)", &provenance_marked, 5).is_none());
 
         // Array input memory: the exact array base in %rsi reads the array
         // store. After zero addition the lane must not canonicalize the base
