@@ -15848,6 +15848,63 @@ entry:
     }
 
     #[test]
+    fn f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        let stores = [
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ];
+        let assert_outside = |assembly: &[&str]| {
+            let instructions = synthetic_instructions(assembly);
+            assert!(
+                lift(
+                    &instructions,
+                    4 * instructions.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                )
+                .is_err(),
+                "{assembly:?}"
+            );
+        };
+
+        for narrowed in ["addl $0, %eax", "subl $0, %eax"] {
+            let mut assembly = vec!["movq %rdi, %rax", narrowed];
+            assembly.extend(stores);
+            assert_outside(&assembly);
+        }
+
+        let mut wrong_base = vec!["movq %rdi, %rax", "addq $0, %rbx"];
+        wrong_base.extend([
+            "movq %rsi, (%rbx)",
+            "movq %rdx, 8(%rbx)",
+            "movq %rcx, 16(%rbx)",
+            "movq %r8, 24(%rbx)",
+            "retq",
+        ]);
+        assert_outside(&wrong_base);
+
+        let mut memory_arithmetic = vec!["movq %rdi, %rax", "addq (%rax), %rax"];
+        memory_arithmetic.extend(stores);
+        assert_outside(&memory_arithmetic);
+
+        assert_outside(&[
+            "movq %rdi, %rax",
+            "addq $0, %rax",
+            "movups %xmm0, (%rax)",
+            "retq",
+        ]);
+    }
+
+    #[test]
     fn f0a0_canonicalization_does_not_expand_mixed_class_result_stores() {
         let mut config = Config::new();
         config.set_timeout_msec(u64::from(TIMEOUT_MS));

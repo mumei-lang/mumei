@@ -1,0 +1,4734 @@
+{
+  "schema_version": "mumei-demo.machine-tv-bench/v1",
+  "recorded_at": "2026-12-10T17:06:01+00:00",
+  "demo": {
+    "commit": "68dcb08be1ee356140aa29cfc9f5ab4f21979762",
+    "dirty": false
+  },
+  "verifier": {
+    "version": "mumei 0.7.4",
+    "commit": "89fd11e3e98958b060e28c610a226abb2bb71683",
+    "dirty": false
+  },
+  "environment": {
+    "start": {
+      "sampled_at": "2026-12-10T17:06:01+00:00",
+      "os": "linux",
+      "arch": "x86_64",
+      "cpu_count": 2,
+      "loadavg_1m": 1.54,
+      "loadavg_5m": 1.22,
+      "loadavg_15m": 0.64
+    },
+    "end": {
+      "sampled_at": "2026-12-10T17:07:57+00:00",
+      "os": "linux",
+      "arch": "x86_64",
+      "cpu_count": 2,
+      "loadavg_1m": 3.04,
+      "loadavg_5m": 2.3,
+      "loadavg_15m": 1.13
+    }
+  },
+  "toolchain": {
+    "status": "observed",
+    "observation": {
+      "host": {
+        "arch": "x86_64",
+        "family": "unix",
+        "os": "linux"
+      },
+      "link": {
+        "driver": "cc",
+        "driver_target": "x86_64-linux-gnu",
+        "driver_version": "11.4.0",
+        "linker": "gnu-ld",
+        "linker_version": "2.38"
+      },
+      "llvm": {
+        "binding": "linked",
+        "version": "17.0.6"
+      },
+      "schema_version": "mumei.native-toolchain-observation/v1",
+      "scope": "effective_toolchain_identity_observation_only/no_environment_or_artifact_semantic_attestation",
+      "solvers": {
+        "z3": {
+          "binding": "linked",
+          "version": "4.14.1.0"
+        }
+      },
+      "target_triple": "x86_64-pc-linux-gnu"
+    }
+  },
+  "settings": {
+    "jobs": 8,
+    "timeout_seconds": 300,
+    "model_calls": 0
+  },
+  "seconds": 115.937,
+  "summary": {
+    "cases": 71,
+    "source_contract": {
+      "buggy_refuted": 71,
+      "fixed_proven": 71,
+      "vacuity": {
+        "ok": 71
+      }
+    },
+    "native": {
+      "buggy": {
+        "outcomes": {
+          "accepted": 0,
+          "source_refuted": 69,
+          "source_recheck_refuted": 0,
+          "llvm_different": 0,
+          "object_different": 0,
+          "source_outside_profile": 2,
+          "machine_outside_profile": 0,
+          "inconclusive": 0,
+          "environment_error": 0,
+          "timeout": 0
+        },
+        "rejected": 69,
+        "outside_profile": 2,
+        "false_acceptance": 0,
+        "false_positive": 0,
+        "machine_boundary_refutation": 0,
+        "translation_mismatch": 0,
+        "unsupported": 2,
+        "inconclusive": 0,
+        "environment_failure": 0,
+        "budget_exhausted": 0,
+        "z3_vs_native": {
+          "refuted": {
+            "source_outside_profile": 2,
+            "source_refuted": 69
+          },
+          "proven": {},
+          "inconclusive": {}
+        },
+        "unresolved_reasons": {
+          "unsupported": {
+            "unsupported or invalid module source": 2
+          },
+          "inconclusive": {},
+          "environment_failure": {},
+          "budget_exhausted": {}
+        }
+      },
+      "fixed": {
+        "outcomes": {
+          "accepted": 58,
+          "source_refuted": 0,
+          "source_recheck_refuted": 10,
+          "llvm_different": 0,
+          "object_different": 0,
+          "source_outside_profile": 2,
+          "machine_outside_profile": 0,
+          "inconclusive": 1,
+          "environment_error": 0,
+          "timeout": 0
+        },
+        "rejected": 10,
+        "outside_profile": 2,
+        "false_acceptance": 0,
+        "false_positive": 0,
+        "machine_boundary_refutation": 10,
+        "translation_mismatch": 0,
+        "unsupported": 2,
+        "inconclusive": 1,
+        "environment_failure": 0,
+        "budget_exhausted": 0,
+        "z3_vs_native": {
+          "refuted": {},
+          "proven": {
+            "accepted": 58,
+            "inconclusive": 1,
+            "source_outside_profile": 2,
+            "source_recheck_refuted": 10
+          },
+          "inconclusive": {}
+        },
+        "unresolved_reasons": {
+          "unsupported": {
+            "unsupported or invalid module source": 2
+          },
+          "inconclusive": {
+            "source/LLVM recheck inconclusive": 1
+          },
+          "environment_failure": {},
+          "budget_exhausted": {}
+        }
+      }
+    },
+    "measurement": {
+      "source_verification": {
+        "seconds": 90.6,
+        "timed_calls": 213,
+        "expected_calls": 213,
+        "budget_seconds": 63900.0,
+        "budgeted_calls": 213
+      },
+      "native_pipeline": {
+        "seconds": 446.7,
+        "timed_calls": 211,
+        "expected_calls": 211,
+        "budget_seconds": 63300.0,
+        "budgeted_calls": 211
+      },
+      "native_pipeline_by_stage": {
+        "accept_object": {
+          "seconds": 348.0,
+          "timed_calls": 69,
+          "expected_calls": 69,
+          "budget_seconds": 20700.0,
+          "budgeted_calls": 69
+        },
+        "build": {
+          "seconds": 98.7,
+          "timed_calls": 142,
+          "expected_calls": 142,
+          "budget_seconds": 42600.0,
+          "budgeted_calls": 142
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "GO01-D02",
+      "atom": "restockHandler",
+      "language": "go",
+      "case_hash": "a1c6e43469a4f68e929600b544f00669617e1d5273c7abafa80b56b5472e5c1d",
+      "source_hash": "4ef81c00d8561763d065ed3cf2f46a46d6012120bd901be88194fbfd6e4723c4",
+      "port_hashes": {
+        "buggy": "700554978483538ac1795ae33eb391d68d95cad52429380ab3951a5cefd77dc1",
+        "fixed": "a15611ca58c135b08e49c2365a1cf086493aa954c673060350ad92fe6063aa2c"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 2.476,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 2.865,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 2.854,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 5.25,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 8.666,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "a7477b3e3502dac3c2d9f73bb63e03c33a07e4299e5bd04dfaeb83a91ac3dce7",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.123,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO01-D03",
+      "atom": "releaseHandler",
+      "language": "go",
+      "case_hash": "7b167fbb1b9e6c7a14557669341b5150695b9db4faad6c0bcd371e599f81a078",
+      "source_hash": "4ef81c00d8561763d065ed3cf2f46a46d6012120bd901be88194fbfd6e4723c4",
+      "port_hashes": {
+        "buggy": "19120010e678d49d9ac108767b21a74d3a8d6fcccae740b428a408215f336c91",
+        "fixed": "a5458d44921f8e374a4ab00ce84db0e38ce1e31125c4bf1ca4972fee1b13b427"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.428,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.332,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.331,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.79,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.066,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "e5448566916d33ff965584ab323f41767648f699f8b40bd3870df13cf67c3435",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.185,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO01-D04",
+      "atom": "itemHandler",
+      "language": "go",
+      "case_hash": "683f69ef1dfb97a0d5e58655a56c8fc54f6a72145cb2bc6ad7f83888a4084d0c",
+      "source_hash": "4ef81c00d8561763d065ed3cf2f46a46d6012120bd901be88194fbfd6e4723c4",
+      "port_hashes": {
+        "buggy": "7b5a84a81948d9d50de426b4d202327e6ec1d5982a1b03f176b0ee6d9697d073",
+        "fixed": "e808bf927abbfecd3587689c64adbd8de5f61324e6377780e854e6d69a585718"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.347,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.289,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.278,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.672,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.536,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "7398979a1600caee402f36b72032374dd966f5d20ac93e21d1ad97b42cda13e4",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v29"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.161,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO01-D05",
+      "atom": "reorderPoint",
+      "language": "go",
+      "case_hash": "ad556a4e388fa788ec01b5fe3bd303184adc1b0f4fb48168d6fa8b06ff50b376",
+      "source_hash": "7aaab891517e70405546d30db8524d7a0b025174c2c56b6b8c5c4cd92b2984be",
+      "port_hashes": {
+        "buggy": "5b7de1694010d93cfdde7f522bf193a93f779ac5a8a379dbf6de21a72fef8de2",
+        "fixed": "310b51b608958240af543219e1775bb253c720ccb80297f1be940f28873f7cb3"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.386,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.35,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.21,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.676,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 15.347,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "f4da8dd9a2c9c3e442e417b795b9a972e5ab7b9f069f559abcb632e6f86e78b6",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.176,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO01-D06",
+      "atom": "viewItem",
+      "language": "go",
+      "case_hash": "324764f0653090a3988c5020631dd7cbf00ddf40cf044ebcbf3a293ade09e83c",
+      "source_hash": "4ef81c00d8561763d065ed3cf2f46a46d6012120bd901be88194fbfd6e4723c4",
+      "port_hashes": {
+        "buggy": "0ccad0478d712b072374ce097e41f1a370c91e58b89ebeb2de95c2cf71f3b061",
+        "fixed": "03f4e8c01b72da71b0e5abe5b6e6b58ca4d8b8f97ef01673a468686f614959a5"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.26,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.238,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.315,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.792,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.627,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "35cb3cf0f6d9a9d96b15befd9ca8cbd781891a3128e6147e10ed314da913739a",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.293,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO01-D07",
+      "atom": "reportHandler",
+      "language": "go",
+      "case_hash": "90c0bdd3ae4505cbc262bf6f220c0b0adde0b84244eacc063fe21dd5bb96c5b0",
+      "source_hash": "4ef81c00d8561763d065ed3cf2f46a46d6012120bd901be88194fbfd6e4723c4",
+      "port_hashes": {
+        "buggy": "6e8f2bcd0b68470d5c07dcc3040fb0161e9fd89e2f02bed7f9dbe9d1b31dca6c",
+        "fixed": "6c9a483fc441aecd288f2f80d18b1ab8fc85b0a2b90653e0e077c23f79fdfab1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.447,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.37,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.209,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.809,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.233,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "30c05c88a58a89ea428d292c3fb7f4e1b13ba49850b80bcbcea3364c72c07258",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.242,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO02-D01",
+      "atom": "percentileAt",
+      "language": "go",
+      "case_hash": "d48a85d0a82e1e9ab702d621f678e7220a15bf6f1d0a18741ace3b579b9dfdfa",
+      "source_hash": "da739c0438177efbfe12dac80fb065abaa62f2b1ac81b3ba24a36ae4e1f8d26a",
+      "port_hashes": {
+        "buggy": "42427477ef710ca4fbb8a4e5989cba88c9e0b5dcb8cf9a4d2a82b50990952c69",
+        "fixed": "84012287945f0014603dfb54516cc828c7b97fd8b5497802b2472519427fa781"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 3.365,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 3.127,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 3.065,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "inconclusive",
+          "reason": "source/LLVM recheck inconclusive",
+          "stages": {
+            "build": {
+              "seconds": 7.055,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 22.008,
+              "exit": 3,
+              "budget_seconds": 300
+            }
+          },
+          "failure_kind": "inconclusive",
+          "build_id": "c853362b1550c8d8470878d332e29f7f76720099548f808c8d9e681867767297",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.287,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO02-D02",
+      "atom": "formatSummary",
+      "language": "go",
+      "case_hash": "d5ef00897dcb8142f7006c85722384a7e2668da09166222a8fcaec4018832fc3",
+      "source_hash": "da739c0438177efbfe12dac80fb065abaa62f2b1ac81b3ba24a36ae4e1f8d26a",
+      "port_hashes": {
+        "buggy": "467def49e57df6d99100491e69efd40522e24152ae709e8144a0d1513281ada2",
+        "fixed": "eb174b1c9671cb09a5e3d34700c88dd5fdf3d4783338524cc787b69ab150bfc9"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.405,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.386,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.355,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.814,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 17.593,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "e47fb2c8752bae40dad846091c47655df927ce6c1d4f97456eb7e1dabd3eadb0",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.194,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO02-D03",
+      "atom": "formatSummary",
+      "language": "go",
+      "case_hash": "60687a523a7e622188a330108c7e847d65a164bd71442c36ae8ec1353f057f5c",
+      "source_hash": "da739c0438177efbfe12dac80fb065abaa62f2b1ac81b3ba24a36ae4e1f8d26a",
+      "port_hashes": {
+        "buggy": "b4ebe65b2ae47ba6c741057d545fed07c6d3ec38a2e41b51961bc9476f47f7f6",
+        "fixed": "c8211c280a577aaa1d4a1a85ce8104da5ba7e83a308c1c73e3366e7a52bddc83"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.245,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.4,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.331,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.81,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.962,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "3ef0930b191b6afef4bb558ad5a13b3dc06c6b3f2c39fef059bebe315ae436a2",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.304,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO03-D06",
+      "atom": "rotateHandler",
+      "language": "go",
+      "case_hash": "f73128848a1fefdc33c26b17f42fb9b32638246ebb78109912b77bc144822fac",
+      "source_hash": "542c8cc01fe104143bd2042d5b16e535949ea101e31718a1a675b746776b0aad",
+      "port_hashes": {
+        "buggy": "b70b03501c6fde08ecf66b34a79977f8c15115400828948efb8ff6e6abebecc2",
+        "fixed": "6e6de5aeb137177a0b45192b0596aa0af6526a3faad7ac456252678fddd5989d"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.229,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.294,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.309,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.529,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.505,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "4ca7c0558cf445b27569853cf9249fd0538cc26196027ff6f31a8c09bebd83a1",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v6"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.186,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "GO03-D07",
+      "atom": "loginHandler",
+      "language": "go",
+      "case_hash": "ec21923e94ae0bed84e70558d815fe2ffdcc2042c62816ed820dea8b1c4e55ba",
+      "source_hash": "542c8cc01fe104143bd2042d5b16e535949ea101e31718a1a675b746776b0aad",
+      "port_hashes": {
+        "buggy": "57add068e3148cd63f34982cab7dbcbba6d4fb9e7f2b1ee6300af90567871bb0",
+        "fixed": "55249b8dfbcb4f7dc9db861bde2ac9a31589a08b83f78e9d10670f20c5fcbdcb"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.322,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.246,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.166,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.627,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.635,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "6502bb62e0b14d8466a3a0b0aa943397dc45601e96aa4ba4351a8b2e408b873d",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.232,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY01-D03",
+      "atom": "daily_average",
+      "language": "python",
+      "case_hash": "0098d0618259ced34f3fdd98b051aeb0ab8c6af0a4ac9f508c9571c14467ef1e",
+      "source_hash": "49af59d52908f05cc9955856b6151310888ba62319bb83db1138f9094faf8473",
+      "port_hashes": {
+        "buggy": "c69c6612a04f265da15e7635d47182235c138b46025a0cdf4af4a50634d6a478",
+        "fixed": "a2ca86b48f4be7968235fb9f9267138f8759a28428d73140629de413ddeb4e8d"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.412,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.348,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.344,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.829,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 8.154,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "d9de93ef1a02001bbca5814819175bbc8812b6c27952964ee572e7873dcd61b1",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.13,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY01-D05",
+      "atom": "is_over_budget",
+      "language": "python",
+      "case_hash": "843855191e50338dbd7ce22c84a70a1cfebfcb448f86ab0fa2a91363ed21dc6e",
+      "source_hash": "49af59d52908f05cc9955856b6151310888ba62319bb83db1138f9094faf8473",
+      "port_hashes": {
+        "buggy": "2f0c00b5175b359c50528ae6b0eb25462f4c870b4402f2c7cb7f6ee7855abc79",
+        "fixed": "9b511af95d2b4f92147deb63b2ea8dcdc4b1ab44a7c426906f0277fbe44dde60"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.258,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.264,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.266,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.582,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.484,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "8cf811930f7c1beaef70c809ce6c018153258044fe0487375c13a8da1c0ef89c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.181,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY01-D08",
+      "atom": "subcategory",
+      "language": "python",
+      "case_hash": "b52fd157399bc8644d86442476e52e15467805c679e128434d2eacc4ccf9531e",
+      "source_hash": "49af59d52908f05cc9955856b6151310888ba62319bb83db1138f9094faf8473",
+      "port_hashes": {
+        "buggy": "070d6ccfb4997b8caf09fe9672b8eba5f36139249c13a74455b9c7da232e4d3e",
+        "fixed": "5c4c1fdc28970df837b6c4225b683ebbeac2c41b412a45ba8a9cc16e4d6f322b"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.716,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_outside_profile",
+          "reason": "unsupported or invalid module source",
+          "stages": {
+            "build": {
+              "seconds": 0.067,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "failure_kind": "unsupported"
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.67,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_outside_profile",
+          "reason": "unsupported or invalid module source",
+          "stages": {
+            "build": {
+              "seconds": 0.058,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "failure_kind": "unsupported"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.553,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY01-D10",
+      "atom": "parse_amount",
+      "language": "python",
+      "case_hash": "ef1b299ee4dd476a04de6c9257b9e9cdd5c6c6840513e9d4ebe004ba749bf6ac",
+      "source_hash": "49af59d52908f05cc9955856b6151310888ba62319bb83db1138f9094faf8473",
+      "port_hashes": {
+        "buggy": "383f6bf99d80328ce95dff163cdad1f51e53a00fd3be53ee88ab8eab1c262903",
+        "fixed": "1cc1c0797039b7a8fd5b39bfe7ffc483d7f52a822bd212b3c003f7e52ec6269f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.323,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.225,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.232,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.652,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.622,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "f0c9e13e3cc14789a8f18b842b19990eaea7919e474160ede9e663b95ecc2589",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.159,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY02-D02",
+      "atom": "share_of_total",
+      "language": "python",
+      "case_hash": "f594c174d0b0bafe0e94f6f08820dbed4f7fb8bc407d86410d0571f24ce340b7",
+      "source_hash": "03cc294ee9ac75ba2a0ce62e94c7dea0e26a69b1d85e3d7f2495d02acc360537",
+      "port_hashes": {
+        "buggy": "7badfa1e35777435bb2229b3f8eebf3a0d0732364b2f8556f0f0f80831b47382",
+        "fixed": "00d427b5fefacb5535b13444941a23d1b8c9bc9f7ac16db51919439bb005b4d4"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.268,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.266,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.242,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.649,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 14.249,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "e0b47eb7a519bfc380ac6d59ab7f510cc5ee279ddcd1340758a37cdb945f7644",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.168,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY02-D04",
+      "atom": "parse_row",
+      "language": "python",
+      "case_hash": "ef2d814b60e2db6e16ca0d90c19466b3dd71afc0a37524518f28c32c697c9fd2",
+      "source_hash": "2a318c32b546c55dfdb6f56563fb58976166114824eae8b52d5c845c4b15fb67",
+      "port_hashes": {
+        "buggy": "23866754c20fbe1765897b383edb823a75bfd01880a41805825eb96071d7a80d",
+        "fixed": "d457f482a6b1b1462a64d8459bf911daeed18dfd82b213ab73ff059b51507f64"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.306,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.324,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.336,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.763,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.684,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "3d15d0ede2561f1d691365dfdb1f056a23899cf5ca132c924507aabdb3c4658c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v29"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.184,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY02-D05",
+      "atom": "overtime_minutes",
+      "language": "python",
+      "case_hash": "ed9729fdcc17f2eef9535f62ff2bb8f7efbbaa675da043ea91f19786e53f566f",
+      "source_hash": "03cc294ee9ac75ba2a0ce62e94c7dea0e26a69b1d85e3d7f2495d02acc360537",
+      "port_hashes": {
+        "buggy": "2f19fcb1879485e8db1128bd19b44561220a2c5d314952331116e6bcf0e0450f",
+        "fixed": "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 7.964,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_outside_profile",
+          "reason": "unsupported or invalid module source",
+          "stages": {
+            "build": {
+              "seconds": 0.065,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "failure_kind": "unsupported"
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 8.853,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_outside_profile",
+          "reason": "unsupported or invalid module source",
+          "stages": {
+            "build": {
+              "seconds": 0.077,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "failure_kind": "unsupported"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.214,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY02-D08",
+      "atom": "parse_duration",
+      "language": "python",
+      "case_hash": "bd7d49a5e9e9b628479e2a72a1876b7736560037d2239533681a010d66ff2ae8",
+      "source_hash": "03cc294ee9ac75ba2a0ce62e94c7dea0e26a69b1d85e3d7f2495d02acc360537",
+      "port_hashes": {
+        "buggy": "167e2ce98dd9beda00c88582007a80c5f625a826513530731c70ec29a9f535a5",
+        "fixed": "a1315a4638caf7061718de064248c60bce818b2783a228acc37d7a8d3d5ba8b6"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.31,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.379,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.346,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.906,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 55.16,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "ab1d6fff05025e227115cbd24d246b4b971b171077e7459fc93a9415676d6118",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.058,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY03-D01",
+      "atom": "transfer",
+      "language": "python",
+      "case_hash": "5572dbeda3623cbab8d0407ddbafbc5dee75b4783eb704f9127a28d04d11ad10",
+      "source_hash": "f67b622f2102f07e81268f4d6b13cda06733b01f4b0eed49a1d53e6a6027d1f4",
+      "port_hashes": {
+        "buggy": "c3bcd8cb7a49c5ba7bf0cb5fc2d8c1e948901657b3e2fa21c9c13c19d6e60a5e",
+        "fixed": "82f45c419980c54f742fc490d083dadf68e3b38cbebe5de14f99c1547c0faa68"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.281,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.418,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.399,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.96,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.57,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.188,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY03-D02",
+      "atom": "transfer",
+      "language": "python",
+      "case_hash": "afb1c1c03026ef07504de74f9b274b9225bd74914ae69f0028ff787b1cca5c97",
+      "source_hash": "f67b622f2102f07e81268f4d6b13cda06733b01f4b0eed49a1d53e6a6027d1f4",
+      "port_hashes": {
+        "buggy": "c3a79fe38c59f8d022600c7ae6b0a03e7ef9a8b3ea03bba48e2b681dc27a13d0",
+        "fixed": "532ef937992f4fb9c695547a0c1df0e6eb58238fd2df3eb22c4fe3ea45e0a3b1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.422,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.407,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.421,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.918,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.412,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "5060eddc57400018ae4cd1766b0e2e01d839af6c1694abfff7a0405241dcc3d1",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.204,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY03-D03",
+      "atom": "close_account",
+      "language": "python",
+      "case_hash": "3e8b49393838322fc343db6935da734b4c47ebd86163ce44242f9b1380aeab53",
+      "source_hash": "f67b622f2102f07e81268f4d6b13cda06733b01f4b0eed49a1d53e6a6027d1f4",
+      "port_hashes": {
+        "buggy": "8f21cf8f1c238f8692a147c887cdc3f2257be5b869f6aa7a011ef3803eda7521",
+        "fixed": "3298501fe77050fea0a70a46979ee107ac1244d8cce3ef50ca41840880e68d4f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.293,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.261,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.235,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.705,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.625,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "27e9e5a7c18266bdfb34f2e2c2c0d26a0c33714af869bbb860067eacdc78205a",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.18,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY03-D05",
+      "atom": "page",
+      "language": "python",
+      "case_hash": "a5aeaa40ced7ad37ea12ec5a89499c0671c4dabe2abc28f239a5a84a044d546c",
+      "source_hash": "f67b622f2102f07e81268f4d6b13cda06733b01f4b0eed49a1d53e6a6027d1f4",
+      "port_hashes": {
+        "buggy": "5d43d6d2cf62c62e2903bfb8e8619adc5908769fd1feeb9a24d7bca91ab6e70d",
+        "fixed": "30f8f7731e105f050410b04928d6bc45739c8a8a9b0d4ccda31869b5f987f094"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.261,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.329,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.287,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.762,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.027,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "1a6b7fd0a1501b541f05e80c02334c38cfcf21d92fc569c99aa0198f0e5c804b",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.258,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY03-D06",
+      "atom": "transfer",
+      "language": "python",
+      "case_hash": "62e19675a46c7740c996aa61a531e189a2b0c283d7b07b831e6461f891fd453a",
+      "source_hash": "f67b622f2102f07e81268f4d6b13cda06733b01f4b0eed49a1d53e6a6027d1f4",
+      "port_hashes": {
+        "buggy": "c84b6fb8d53dc64d3a975d541fb78c95868a195a1bd9041d113fa78865f29ea9",
+        "fixed": "4668803d8bc81acb51bb42aff5710af89e7758784e6475634c95c8e20d615e93"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.392,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.364,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.384,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.833,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.125,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.205,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY04-D10",
+      "atom": "share_expiry",
+      "language": "python",
+      "case_hash": "7977080cd82906ee9e7e6e3e72edc57b05983ceebda1dd84dca447151d29c5eb",
+      "source_hash": "23ea165fb6acc38af4eee181f7a7cfea95c1167ba237c5038756390189571cda",
+      "port_hashes": {
+        "buggy": "31d7c382fd4d09cdf4b2f722b0fe9af1fc1ae6b190b0971b328ea134b96f3d97",
+        "fixed": "1ee8b851d02b6b02c215335188c3064efb85fc585a2450d1e696e35a05433f65"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.301,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.294,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.274,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.802,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.28,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "01d0bcf66c2a473e11bbc1093dd604d715a30934fe16fd43c1b8cc19c13581da",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.145,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "PY04-D11",
+      "atom": "can_read",
+      "language": "python",
+      "case_hash": "36932b0d43d53584cbe31f99bcbf4b9bf61eee0f15ded9804d887e48d3cf9bd4",
+      "source_hash": "23ea165fb6acc38af4eee181f7a7cfea95c1167ba237c5038756390189571cda",
+      "port_hashes": {
+        "buggy": "995f51956ea91cec6dbec1f91ed35083238a1d708698fcd33e83283366f67d59",
+        "fixed": "edfba5d19403bf5dfa8d0f3bb5424b0d1829a3f98f8a5874dd8dd7a5c476d57b"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.382,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.381,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.352,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.731,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.903,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "2e551d52858b3e68e906bb56d0f6ac838b67f8949f9e6de308ef9d0b9ec05196",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.237,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D02",
+      "atom": "remaining_daily_allowance",
+      "language": "rust",
+      "case_hash": "95f0490292a136b83150de48c3d8cc56bf38ba8d8d1e5c118d23b18597a76e68",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "58190f96b345bdcc14b6a70adf2e81ebc1aaf783cfa270a3a800f16b816f776a",
+        "fixed": "87ea16af794780ed7d466869da7fb4a36327f3b1c8a781e5956b568f4b266d2e"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.258,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.273,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.214,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.911,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.095,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "19319505330c6740d4aed0bd9908ac76a64312719b923143c4b53fa7b6f002b0",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.135,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D03",
+      "atom": "request_transfer",
+      "language": "rust",
+      "case_hash": "b6b24b74fd91b044528f8f5822ae5441cd22d653bf36d6dbf7ed2db9a56f90af",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "b1f828698e80cadecc4832b505a5dc998b074023f2b26656589633d360b62301",
+        "fixed": "87a8ed20dbb1b11525dcef9702d789fe8cad28b8d1d37ce40252f7b25c59765f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.287,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.394,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.304,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 1.055,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.438,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "6e38cd49374b568cd51467e099496c10eb40c4a3ba4f24a0eb147a66230609ca",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.158,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D04",
+      "atom": "split_payment",
+      "language": "rust",
+      "case_hash": "d1969c949d00acee0b8d401037a25a1a33a0913454d491afc400df362515db78",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "3819f503839cd05ebab51f65dea5ec451e1d9ae0ce3f6b9c353229de4dca3d13",
+        "fixed": "4d920823330910cd3e927ba9d5e9b4193b6d6d39d85be8770751c80de0b93ce1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.264,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.168,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.28,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.773,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 14.048,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "4906c6a0d22337dba65c3b23e75887a7082857ebe8d3e59a4c55dcbabc03073f",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.175,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D05",
+      "atom": "account_at",
+      "language": "rust",
+      "case_hash": "6605f2027ff01bcae26d914a1e1432f823c0377b01c1b3d0dfbb5649036451b2",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "e6e1fa35774deea7b109d21185ecdddfbd9e72771b0f5984411631bcfbbb275d",
+        "fixed": "b7d71541503dcafb6e3f8e9cb07fd40126a0849b1f3e595a3993433cbdc8e165"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.305,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.328,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.385,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.768,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.809,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "9aa4416fedcf17cdd5fc07d961ec15e402c2d84de312d88d32f5f3539971152b",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.304,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D06",
+      "atom": "request_transfer",
+      "language": "rust",
+      "case_hash": "6a55ea3e7d8b335419cdf666fecfbea7053c242865a6459b9654a2fb0c8bc171",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "13e2bd6d5e1154fde3609e96eca9cb3d16829a5443d6b2923d42dc516a01c813",
+        "fixed": "fc6670d90270b28838e121098145f7e4c4b66765891ab42aeff0b15e090c0902"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.51,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.432,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.338,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.565,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.628,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "6016abf26a26af23b2e45b084f2d4e154e59f277f1eb526df0e308a52425ecc8",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.143,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D07",
+      "atom": "close_account",
+      "language": "rust",
+      "case_hash": "1ce9259c461ccd15b49ea3fdafb99e63a0ad54769d666238acfae6d8f9cee98b",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "7c83384a9eca3eb038c8d993adf2cde429b6f85f74bac4d9f9b99a00429768ec",
+        "fixed": "c9829d0c0f1d206a1e5106115cab9adf3b9fb94a6319725f636a008e81d4ed67"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.396,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.286,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.302,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.76,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.616,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "c66024ffe7ddeccf08767f70b46ba3f48f35a9404371f0457750ed24cdfd7653",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.164,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS01-D12",
+      "atom": "charge_fee",
+      "language": "rust",
+      "case_hash": "ed42faa623786e9b45e20df158a2e0dd55297de3c7f9cded500a657ec552b438",
+      "source_hash": "225c2ea0f931137a8a347c4366f9fe8179088275dcfb3568ffa0075f8f30b6e3",
+      "port_hashes": {
+        "buggy": "566aaa58b168038f66fa2f255b4b09c21d69ad56c7e3b0168bac30f1b03d1a05",
+        "fixed": "38da398c55f09e5c6cb23c31ff5713ba2a4a6133858a9be03535b90579d3e6b2"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.205,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.33,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.24,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.987,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.257,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "f33c64d5a88591c251b6abcda4b85b73da67229b824a7255447afda70d6dbf9c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.19,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS02-D01",
+      "atom": "read_request",
+      "language": "rust",
+      "case_hash": "3858fa0e53a8143078211250f49d4f5fc253ced560ef53fa63bab9b3439e322b",
+      "source_hash": "1a62e18505c6419f597149cdf2cd1cc2a5e2c4f207d66778976ea74d7dd7aaf3",
+      "port_hashes": {
+        "buggy": "fc01b1352613c92d337210e4d976af9f6ecda8903c541dbd8e3d682d9b4bb9bb",
+        "fixed": "67b14ba9b04e21735ff85d7cec8af9f865ed7cc5d389d3bb59e8bcf1b5f68df0"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.256,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.245,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.274,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.736,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.706,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "a0ba14dad831550564e434f5f14bf5dda8f82c38c7bfef28078e1646ed5341a4",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.326,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS02-D05",
+      "atom": "incr",
+      "language": "rust",
+      "case_hash": "8ac6012e31ee8dbde59cc7a5c4d427a4de651c100625c94de0ca480da23e747e",
+      "source_hash": "1a62e18505c6419f597149cdf2cd1cc2a5e2c4f207d66778976ea74d7dd7aaf3",
+      "port_hashes": {
+        "buggy": "25d19007bbfc3912ac16e513deca41037b8f40659084e18b5a58e71fec2ec9d5",
+        "fixed": "d58034b2a2217f5907211cacbafd9deeeac7310fc8fa75b0f2bb2ec0069bf0d7"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.25,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.446,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.456,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.919,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.205,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "e43c2052e98a5cca1525b0120f73926a8981e33eea69fd75f0bf78d4a2f58d43",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.302,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS03-D01",
+      "atom": "at",
+      "language": "rust",
+      "case_hash": "de9964b80a97e218ea8dbe52d6183d02daa8b7b30e8627753eb2e5049930efe8",
+      "source_hash": "a5ad00e3f5f8f5e784dbeb2764f2397df3b6eee066ddeb70939248588d2916f3",
+      "port_hashes": {
+        "buggy": "00123dfbf86f8e2f47ed01d3ec937702a3be8ccc60d648b3ffacd9e58e8f3cdf",
+        "fixed": "543d8505dd67d21244581fd824c1c56f58dccba1bf1ba6a0850baa311c8431cd"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.372,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.414,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.357,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 1.087,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 2.593,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "367c3e5e0a3c668de2475ea34dffc89a364453e8bc2a221bf9f3a81f2f74fb0b",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.622,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS03-D02",
+      "atom": "mean",
+      "language": "rust",
+      "case_hash": "81cb05e5515d97dd53ce975eb7b3e6a59ab8ce11b369f0cb536b8bdb9e035404",
+      "source_hash": "a5ad00e3f5f8f5e784dbeb2764f2397df3b6eee066ddeb70939248588d2916f3",
+      "port_hashes": {
+        "buggy": "9f82259f0757e38ebf75db990e9d4739b5026b4e3ec71bd084f555b1e9266b3a",
+        "fixed": "9872ee65e80a1ac3d73ca6e1ed92bcaa6f1cdd3d6154e5314ef6bceca50d1efc"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.256,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.226,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.202,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.825,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 13.63,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "d97d4d4753a1c6c0a09caa188552e3adab7302371e3af067a6828ceb5120e015",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.152,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS03-D03",
+      "atom": "invert2x2",
+      "language": "rust",
+      "case_hash": "c9b7105b0e71e7b65608764f336132858c56afd530667850e118bf7c9360e5bb",
+      "source_hash": "a5ad00e3f5f8f5e784dbeb2764f2397df3b6eee066ddeb70939248588d2916f3",
+      "port_hashes": {
+        "buggy": "de54b521740543d2cf6c954349664b49577b02a7c689ac1a890e4e4b0c82339d",
+        "fixed": "b2f870ea331ae28f997cbd94d86116a99af3631d6a379e88b47557a28f17f8e1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.271,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.389,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.251,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.913,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 28.157,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "b40ad8f895ba1897c1a59eaf023790b63e4be42ed3cf15ba10b34cea244abe3c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.079,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS03-D04",
+      "atom": "scale",
+      "language": "rust",
+      "case_hash": "0ac2dab50e8869cd5036aac1c03340ef3ef3674b899c895817c27a075cc4021a",
+      "source_hash": "a5ad00e3f5f8f5e784dbeb2764f2397df3b6eee066ddeb70939248588d2916f3",
+      "port_hashes": {
+        "buggy": "95969cc57424f183f7304771dc209605cef62d18e637651020d1ea5bb53cdc30",
+        "fixed": "fd8e2d50b1fe2dc827f6247b4ec25a17f1d062417554465a11644c93fdb5f50e"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 2.899,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 3.052,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 2.155,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 4.336,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.817,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "7839c9367ca68d934a9b0145530e949f4a2ef90161ae9bbc499912f9fa2b3b54",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.204,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "RS03-D08",
+      "atom": "transpose",
+      "language": "rust",
+      "case_hash": "e4cb017512a60f31567c7c8006308fb044b7b8b48bbcd028dad92d28dbd2443b",
+      "source_hash": "a5ad00e3f5f8f5e784dbeb2764f2397df3b6eee066ddeb70939248588d2916f3",
+      "port_hashes": {
+        "buggy": "40d21baadb3f0a804ca836f2f4b28889058612010c906bf699f45631c7ad7338",
+        "fixed": "0547d550954dacd91866c01e42f72488c6532c1e8ba098deb0cc35cabfaed057"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.38,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.235,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.268,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.788,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.632,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "d8a99cf5d590b88197b4c3388b9cc0a867a47afaeda12fe5fbca06ba59071e4c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v6"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.186,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D01",
+      "atom": "withdraw",
+      "language": "solidity",
+      "case_hash": "fa8c8288ceb39be21b43eae1d6149f89869f7f3ecc0e482371347d4e3c7d4ec5",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "d99dc2e459d851374a8e68c0c2a73a74b63571828970912e91b7f5bb20900bb5",
+        "fixed": "26e1b3b7d62b536707bf0a595383ee836f6218859df4bccf78e99de1afca6296"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.595,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.438,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.363,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.584,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.527,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "be3ccd96b34eced8b74b57170b06ca8782c54ef5544b37ed946256cbaedee12f",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.199,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D02",
+      "atom": "transferFrom",
+      "language": "solidity",
+      "case_hash": "0e9e6e09bf0cc6c7966b9dc3a708618973763a3b2382259b62eaa4ea3f6b2dc5",
+      "source_hash": "6aa4101cf8607b0342f4f3fa8dd039b896271db8546b0d67f0e9aa9e4df87757",
+      "port_hashes": {
+        "buggy": "f2f806f3eb1fa4b237dde35fd4faad9eec1c5a0aa6ca03a1142f0d9029f84149",
+        "fixed": "90fae362b44eb5b1a792b42835ffaecca916fced08a85416b51f27e39203e72b"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.434,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.437,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.324,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.768,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.975,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "fca902eb3a8690f8903981f3567997bc2fd9551d179111a476bad9dce1d9dd71",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.18,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D03",
+      "atom": "sharePrice",
+      "language": "solidity",
+      "case_hash": "52632a29db1405c1a6db9790c1b1ca5f41374cd9a8ef0013fa32c21e4cfa35db",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "c2bcfa8e8595e3b8ee750c617c8109297694edf6f92dac0b7fcf3892890d60af",
+        "fixed": "c534b3432b9746d633a1c0db088718f12a5f8486da7abc1ed5048687be6be06f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.364,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.337,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.366,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.766,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 3.028,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "d0e6a24ce2a2b7729732984924fc37c299d0593cdb5e248edfc84b6eefda27d2",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.179,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D05",
+      "atom": "setFeeRecipient",
+      "language": "solidity",
+      "case_hash": "9b90897833c1937ab5acfed6e665f1177e6085aa76f70b6c5b48fb30a90471fe",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "743684d22721d07e532c975495c8dc2b77eec4bef3d011189cf880ae6ff79a6b",
+        "fixed": "12b60e6bce4b629617839da3774ec82098256fb0cf3820c7f6e6de5c1d2a5c0a"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.319,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.325,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.301,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.861,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.627,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "2be920344e36543f37fe466c9f082e7c493e873ba6742dcbcc90c2acc34b6af8",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.179,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D06",
+      "atom": "setWithdrawFeeBps",
+      "language": "solidity",
+      "case_hash": "54126c6ab63e5ad00f9bae133902c186ced7209583b2936a62c37d121c54e87c",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "5cbbbc17f1ad97ce29550303efcfcc9d2fe75d40f4e1fffbe9f4bc8076983220",
+        "fixed": "c08e746ee32280bad210e50e6f2a5e4bdf91753c1cf3a34d90f266c7472222a8"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.262,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.275,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.307,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.746,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.183,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "676928c58b511f02adf69ff54c5b5b47a5376fecd319b2ca9e1fdd50f497b35c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.196,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D07",
+      "atom": "_payFee",
+      "language": "solidity",
+      "case_hash": "d351fe8c5ce5cd45ecd43c59830d3a6ec6f0eac6be73625d5f2afa62689dc415",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "3d5069dabcad32e3b70947950625313c1b038f15ef85abde10da9174ed99c1c1",
+        "fixed": "9c372fecaf1ba57992f036206da738731d300a95679faa173d3f932d426d8e6b"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.305,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.32,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.233,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.68,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.587,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "47da36ab989132fa4fea064513863ebeacc752138fe7bf1c9e14e4c3a454fe40",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.224,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL01-D08",
+      "atom": "deposit",
+      "language": "solidity",
+      "case_hash": "8e0598a76d7db5be7e3c1aac19757c9fe0cc32972841ca44b500e8578e1bd8e8",
+      "source_hash": "be5095ff76f3d6cd375e3d3a931af401d779ec1a6cf74b1cb5b1f528da2efdbc",
+      "port_hashes": {
+        "buggy": "24cd6e3da8e2b089ba78d0b4fc2f8a7a91357762637b5e3ee2c35fc842a74e8f",
+        "fixed": "161c1e7e5aa943df281d11c011723f3df8a0bc556c0b5c18afb84247735a44f7"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.324,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.326,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.335,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.871,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 3.084,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "40b5ee094465164ac06d41b61c923f7aa79fca44bac77be9e7d7e994176e036c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.159,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D02",
+      "atom": "withdraw",
+      "language": "solidity",
+      "case_hash": "ba4079f0a48d39aa639eb2a9059cb5cc11913f1c37ede5eed0934fa0c0eb8e5d",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "6a78429e1e3f4dda891e94d4c69cb90e804429d5469fca5fbea4250b27c451fd",
+        "fixed": "74eb7cc1fda2abeeb7def01a75f4d3bea9b24e365c93cf3e0344260f98089acb"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.28,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.242,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.166,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.695,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.534,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "8329c248ae8eb38718e9c8ce3726753186176ab7b0b20c0c85681d43194be13a",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.128,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D03",
+      "atom": "finalize",
+      "language": "solidity",
+      "case_hash": "9309b2d58b20346c2a8d1e088a836b615a7a9a54f04031360c8c89d4aff452c0",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "f12a01536e80a390c9ade046286aa1cb6946b422372daccd6a8b7bb679b9e8e1",
+        "fixed": "e5ca7bc46ff903de4a9dc263f8276383cdc95befe0d666b357d00d05d7bbbb36"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.237,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.232,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.235,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.725,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.562,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "9b46676388af317f0427a057f60ad6fcbaf6437340467597b346d2f55abdec3c",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.188,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D06",
+      "atom": "cancelBid",
+      "language": "solidity",
+      "case_hash": "cd1bbd3ce5f049fd3c8d939e09eaa21be351747d095a2d97b57bf4eb5a58a414",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "552922601028e4ad5592ccbf33cd26010e97face2937ddd16bee94cff9b46d03",
+        "fixed": "20945c7896e71343ab04943a6161028404ada28f560caa444b69d297e30ce140"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.309,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.25,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.237,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.606,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.823,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "0d97edc391df77c3f79e2e1f3d0bd728eb2f78b02d8b6e06521319b9926be578",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.155,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D07",
+      "atom": "init",
+      "language": "solidity",
+      "case_hash": "fedb7d325cedaf08a9167fa56064ac527f90e2ed7e370eb4d35e79b5131e5ff8",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "83a030ce513af708825a501b079132b7b131bfa0209dd1be924a9df24e21407e",
+        "fixed": "5edf334c8b6fa53d39742536964913be9dd83fcb5b3f2513b2dfb1072fbf996a"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.287,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.24,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.271,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.634,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.554,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "3f5ce03e5626ce03e404e8d4b1a4d17507c5b85326d0caec8fb412d7d4ba5996",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.184,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D08",
+      "atom": "init",
+      "language": "solidity",
+      "case_hash": "c0f9ffb77dc2352dc3b468ec17a7bcbde40cc7f6563b1b2b346f25b0984c14bb",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "242d080b165e0a23aabd20b02eb2f87885b598b7190f8dd679b748efd858156c",
+        "fixed": "f83d9c967bd1bc3f85a26db7707107bf616a77b77fc88310703d20d5a409000a"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.435,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.399,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.396,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.975,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.272,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "c1f3c1d18991219a6b78885fab825b7336901bab0ba4460db180f80b8b49033b",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.156,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL02-D11",
+      "atom": "bid",
+      "language": "solidity",
+      "case_hash": "d3d8dbda3f34254cfdf239ac6e42ffed2050c80381af5eab03e3d6e4d02dc380",
+      "source_hash": "fec90a5af9f6bacc7d6436bd60afa2146ace8be3072247b5ee8037fe69882122",
+      "port_hashes": {
+        "buggy": "c9b44d25009e1b13260841af533fe6e0e2755a67889ab7e51f670cc90f35a86a",
+        "fixed": "f566e24538a7720d1fb78a72eabfaa5f5395b5b0833bb73bae8d947ff2589a08"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.221,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.431,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.325,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.864,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.743,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "c1e9b0ba941382b63f91a12d1c5b5649579c806e17de28234a81c5cd08046c42",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.202,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D01",
+      "atom": "rewardPerToken",
+      "language": "solidity",
+      "case_hash": "e9872f5dbf198aa692ff7140b85195503a29f57cedebf3234a12650a5b9d8224",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "748b47da629bf0ee05528845ca990b12a695760a7d302c7f816ff088edfd3ecd",
+        "fixed": "8ea01b3c18e470577d1727b0c44b9f5a61c1c1bc47b387221a230fca2273d768"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.247,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.36,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.503,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.937,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 8.33,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "493f423c646404d926a6ce487bea2e32bd6bbe6dbe074f0f5f2d8d2e6f02da4e",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.198,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D02",
+      "atom": "earned",
+      "language": "solidity",
+      "case_hash": "6854192b2d3694a89ea4250ea3f985c58f366a878c0b5024411bf5913ebca3a3",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "58a0457a802c002ef0dc5b94d70112734b3dd027dd5a5c078ae9570ea93dca03",
+        "fixed": "434c6b96daf313e939132015fdd3b2b1b2dfbf15d1716f4deb56e47729b428b1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.399,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.568,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.375,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.77,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.515,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "be46314563dc5575cbbdb2bbac47401990fae9af4eb6a0e621d9c4f40d5061d0",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.191,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D03",
+      "atom": "notifyRewardAmount",
+      "language": "solidity",
+      "case_hash": "cdb2fe24b83ae5508eb6618e9074f0fb825b4889f4c6f830f42292035653ac3a",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "1cfe88c70e3e5a6afa1514023e570ad8ff3f5bf478c3f93e9e8ffa679a593b94",
+        "fixed": "16a1932c3296291bade0c63adeebb803e1c194d0cd0a50cb79ea1cde5879f3b1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.52,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.281,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.304,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.654,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.54,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "38c68c1a611964fcf8bda6f66d1d202dfc097dd47abed12678d8cbf09d41cf2e",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.124,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D05",
+      "atom": "emergencyWithdraw",
+      "language": "solidity",
+      "case_hash": "4905e26cf80bc13ca9ce4e5c5a4c13009b423938a698c5217246c16be1648ada",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "8fa7c0b3e960921f60a1a1329d8e15e82944d8b8afa0c3b4b2f3ff83f4390434",
+        "fixed": "f7b7ba96951ed7694e67148c822e61e06998fb4f16f20c5be4f03fef20fc8f2c"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.287,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.205,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.223,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.512,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.538,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "227445d1c252323e7d2e30923305896622b1be7091d582f8bc4e9296ebbb80ea",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.197,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D07",
+      "atom": "constructor",
+      "language": "solidity",
+      "case_hash": "b8884e6756411b37d327b1323aecadaa92513c8c89b6f7fce51a4719ab09d645",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "efbb46c608abecc80e38af6fbe948ab841036fc5a3985d540fb4a532052e1051",
+        "fixed": "ef69669415b3c1a24a121175e59c5b5092f375704b63900728dc148bef26c79f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.272,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.219,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.145,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.632,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.739,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "aea97705039f3ca8415023a34402fcf07a497c127e37acbadb93d6f38e2bd2b0",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.176,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "SOL03-D08",
+      "atom": "getReward",
+      "language": "solidity",
+      "case_hash": "ba049ebef0f46342a37f12c83a209916dfed769d127da86ddf4808106c99257b",
+      "source_hash": "ca56c70ead935fed304a2ee97299723fd5af2cade04f6d7a60293ab194072e30",
+      "port_hashes": {
+        "buggy": "7f36933f090c70ba56f9c698cc7e615757c96ef16af94ae1c6876a59694c6e3a",
+        "fixed": "bc25b7cb6f9c66995d4c1f8e36f6349d5db19c589445bb6ba043e3998f1ddba1"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.3,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.35,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.207,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.599,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.642,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "bad0432520f4d1ce8d60fc9fd5184b0610c2dae919a01e6b52f74531818e2aff",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.143,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS01-D01",
+      "atom": "canMove",
+      "language": "typescript",
+      "case_hash": "febecd81a602cb75e0e970bf03e684b4bbe9b23729fdd211e550e744588406fa",
+      "source_hash": "4a4c0a7df9d16f39c9662509455736245b51b3eb5bd8ed986d344353961e1b0d",
+      "port_hashes": {
+        "buggy": "559f6670bddd8ad9cf6b9445257c2ec43c1e88e0fe3604f5b524c477dc1552b4",
+        "fixed": "af12e600a6c4eb797ea372e42cb21f96ce04f108c832527ade7b5f3fd2155a4a"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.366,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.314,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.259,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.795,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.467,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "e7a864ef090cd790bf2795ec67aeb059fd93edc062d45e7ba9b29e74d8ec6b1f",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.212,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS01-D03",
+      "atom": "moveTask",
+      "language": "typescript",
+      "case_hash": "b0227601b432f0e42e1212890459ebd34cf12c180396d8899fdb62ba697a996c",
+      "source_hash": "4a4c0a7df9d16f39c9662509455736245b51b3eb5bd8ed986d344353961e1b0d",
+      "port_hashes": {
+        "buggy": "aa8f988bcb402c995659aee0abc81644b81c8b789e097b588fa9c7214d3ad298",
+        "fixed": "46a041bfcd8e2b6f4cc19e1ea84ede9c261f2e3d8d4d937748bf70168e399a6f"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.316,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.283,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.231,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.533,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.668,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "108e1850c712178ecd5503ffbfa62d2874cc122c95694a3adba5e9e2029b500f",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.256,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS01-D04",
+      "atom": "completionPercent",
+      "language": "typescript",
+      "case_hash": "3f2fff97941be23e1729d44a5e5e0e16eb7ddabc99382997ee043847b4d53610",
+      "source_hash": "4a4c0a7df9d16f39c9662509455736245b51b3eb5bd8ed986d344353961e1b0d",
+      "port_hashes": {
+        "buggy": "75a40aa14cfa734c4d90bb09f164d031caed86d8c52989636676a24a73a5e458",
+        "fixed": "ec1ee0ec52ff344a1baa57904130435cc724c2f46ec189713fa63180bf841d66"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.419,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.308,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.25,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.847,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 2.444,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "acb198b1f76bdfff51bb8f2527e1fad611df065b6127ee9eb35a0058e49beec9",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.156,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS01-D07",
+      "atom": "parsePriority",
+      "language": "typescript",
+      "case_hash": "1f553205296490c35108818b93d6dcdc213955feb742475f5590f811524af473",
+      "source_hash": "4a4c0a7df9d16f39c9662509455736245b51b3eb5bd8ed986d344353961e1b0d",
+      "port_hashes": {
+        "buggy": "bc52ce531372b19cf94ef52d5141908a4f3610b36613d9d359f8e586b0713667",
+        "fixed": "0218c2c6215a4d7b3d7cc4de41f14d50dfdb3aeff962c220de5c3be1efa44706"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.4,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.486,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.327,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.825,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.989,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "455aaae5e1c1def4925cfddc027f50703453782391475cb47abfd927ba0c1f27",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.163,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS01-D12",
+      "atom": "paginate",
+      "language": "typescript",
+      "case_hash": "e0ca6648bf6a6395b15ed17a6b1532d762c15947f7fafd9a1b260776e82c1da2",
+      "source_hash": "4a4c0a7df9d16f39c9662509455736245b51b3eb5bd8ed986d344353961e1b0d",
+      "port_hashes": {
+        "buggy": "7e648f9a51a01f00d9f93ed3ecb05edbf5c6796e47140b2dd303506200723abf",
+        "fixed": "d6304620e6d0581d2a4e0aa2cbe222c0831eed2345a1b567bb7e931b473a241d"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.361,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.477,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.523,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 1.17,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 11.402,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "f71be843b29e56988754030cc5a66aa01849f271d8deee29bf065efa361d6185",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.149,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS02-D05",
+      "atom": "clicksPerDay",
+      "language": "typescript",
+      "case_hash": "140e8f7b1eca2cb94165807f3b2b1e44c811b49353a2da324e2719a988c9d400",
+      "source_hash": "ed04b730fa2fd8fa6fd43f833f1287943c97b3b9d82f945e8cbe20d80e19875a",
+      "port_hashes": {
+        "buggy": "93f014225c2659bfe22aceb58990058afaffee5c1a822e749492e3b4e9024b76",
+        "fixed": "51cabc9edf08dbe6f6d672d9fdb62936b535ed4a9e22ed184421fb2b66db0381"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.305,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.308,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.255,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.622,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 65.583,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "42770e8d2fa3dcbd152a11dea141f9e381ac13a2f5f410508e98192c5e634f83",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.038,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS02-D08",
+      "atom": "normalizeAlias",
+      "language": "typescript",
+      "case_hash": "07d7d4fffe9dda5c9180caf4e0387e513ddcb562e484b1c3ba54859dea7998ba",
+      "source_hash": "ed04b730fa2fd8fa6fd43f833f1287943c97b3b9d82f945e8cbe20d80e19875a",
+      "port_hashes": {
+        "buggy": "e0c6af9b558e3f81f27256426592b2a863e415b4609c7992ae5cfd5e744d4671",
+        "fixed": "e4c70a6c15a605bf7210d307a7171a9092217ec2cc048db69ac0ff4a7be762fe"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.251,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.232,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.24,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.647,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.574,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "2775a0020008b9fa94c2cce04235f5ee6ca2cc263da5d71d91edbe7b40e2e58b",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.175,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS02-D11",
+      "atom": "linkStats",
+      "language": "typescript",
+      "case_hash": "c05018efa4315313d83b14b23d941336d09cdf675712af9264945ad18928644f",
+      "source_hash": "ed04b730fa2fd8fa6fd43f833f1287943c97b3b9d82f945e8cbe20d80e19875a",
+      "port_hashes": {
+        "buggy": "501dcec49a0845a41bf0afcb9467514536b241ac65527740384c2e66945aba67",
+        "fixed": "c667ba0c5c5189888ae6667379bf4f8d17c5dbe09fa7419e0f03cfab2ecc5019"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.275,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.314,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.285,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.511,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.692,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "4d75adfe3669965b0cf391aae1358873467c3e914aee39581f7ff6bf5d89facf",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.25,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS03-D03",
+      "atom": "effectiveTaxRate",
+      "language": "typescript",
+      "case_hash": "2b9654c89d8fdb60e60162cc2c10d6aa664578fc7e683562db647dbed0e37380",
+      "source_hash": "d385ba4536c7e8648a4e3d8830e8265e275ddc681f010abab2b056c39cea7c5d",
+      "port_hashes": {
+        "buggy": "d7f1c9404ea46165d5f748f20ecd7297dec5e82483bb0b45977e5b96d4806ca6",
+        "fixed": "e24d9d08969d8754ac95657ba316491cd6a292db05f75fdb336a1c514ac8424d"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.358,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.414,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.58,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.674,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 3.211,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "79ff065703f7196b8bfd39f7f1b6799a375bf5768839eb37fc1a6abcd2080aeb",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.122,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS03-D04",
+      "atom": "parseItem",
+      "language": "typescript",
+      "case_hash": "f3f3a6be457804a23931eceed9d1949a3290689c9ca13b531255c21ffae6fe86",
+      "source_hash": "d385ba4536c7e8648a4e3d8830e8265e275ddc681f010abab2b056c39cea7c5d",
+      "port_hashes": {
+        "buggy": "379e6042b5b36a7c3168c7cd6cc23a5227f0ba63e60b971459456974eb49f1ed",
+        "fixed": "66caeb476be34963e2d0e4e23cb234c289a38f8fac952c85be9beb8e29c71636"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.228,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.32,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.295,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "accepted",
+          "reason": "checked_source_machine_tv_within_profile",
+          "stages": {
+            "build": {
+              "seconds": 0.838,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 0.721,
+              "exit": 0,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "c202f9875066ac64ee9edb910a8f4d91da368cd0f1cc17c4b605921e2e44ae0d",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.165,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS03-D05",
+      "atom": "pageFooters",
+      "language": "typescript",
+      "case_hash": "a5a02672ebbf03e7627ad9e98577be1b23aa1830b36d246ffd8b829d9c76c034",
+      "source_hash": "d385ba4536c7e8648a4e3d8830e8265e275ddc681f010abab2b056c39cea7c5d",
+      "port_hashes": {
+        "buggy": "697650234d27d0eb3c6ddb05df703b00a1ea44a969f44fc8a872889708f8c8e3",
+        "fixed": "55c9a383f1edb292814e8147d12841da4787146e23f01496aa54b534e49b9aa9"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.408,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.569,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.368,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.776,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 10.855,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "b7407a512c488feb4b94d739ce14d75384eeac722485cbb0e79a532934a1ef02",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v1"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.239,
+        "budget_seconds": 300
+      }
+    },
+    {
+      "id": "TS03-D09",
+      "atom": "applyDiscount",
+      "language": "typescript",
+      "case_hash": "22db113d4cd22015dfefc7be1ac16e9302e2259b034fe3c4869c4fa58fc76a9c",
+      "source_hash": "d385ba4536c7e8648a4e3d8830e8265e275ddc681f010abab2b056c39cea7c5d",
+      "port_hashes": {
+        "buggy": "2eefe2f2642356ecc3aabd0c8c9591e1d4b9e91e1a0c95547be14ae433e0b99d",
+        "fixed": "6014d6e7744bd01e8375a34afd42babf1a296a660cb800582130d3661e4736bc"
+      },
+      "buggy": {
+        "z3": {
+          "outcome": "refuted",
+          "status": "failed",
+          "seconds": 0.172,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_refuted",
+          "reason": "source verification failed (independently refuted)",
+          "stages": {
+            "build": {
+              "seconds": 0.552,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          }
+        }
+      },
+      "fixed": {
+        "z3": {
+          "outcome": "proven",
+          "status": "success",
+          "seconds": 0.239,
+          "budget_seconds": 300
+        },
+        "native": {
+          "outcome": "source_recheck_refuted",
+          "reason": "source postcondition refuted during object acceptance",
+          "stages": {
+            "build": {
+              "seconds": 0.819,
+              "exit": 0,
+              "budget_seconds": 300
+            },
+            "accept_object": {
+              "seconds": 1.444,
+              "exit": 1,
+              "budget_seconds": 300
+            }
+          },
+          "build_id": "f4a4a236f37229fb051b3116acc6a507cb17c9133b6bae822fcf083f27c62949",
+          "profile": "mumei.native-pure-i64-module-linux-x86_64/v10"
+        }
+      },
+      "vacuity": "ok",
+      "vacuity_control": {
+        "outcome": "inconclusive",
+        "status": "failed",
+        "failure_kind": "inconclusive",
+        "seconds": 0.158,
+        "budget_seconds": 300
+      }
+    }
+  ]
+}

@@ -1957,6 +1957,27 @@ fn f0a0_neutral_add_still_drives_flag_consumers_on_every_path() {
 }
 
 #[test]
+fn f0a0_zero_rewritten_result_object_reads_remain_fail_closed() {
+    // Canonicalization is admission-local to scalar qword result stores.
+    // A read through the same semantically zero-rewritten base is not part
+    // of F0 and must not become a checked result-object load lane.
+    let report = f0_report(&[
+        "movq %rdi, %rax",
+        "addq $0, %rax",
+        "movq (%rax), %r10",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(
+        !report.unchecked.is_empty() || !report.mismatches.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn f0a0_tampered_neutral_add_flags_are_rejected() {
     let assembly = [
         "movq %rdi, %rax",
