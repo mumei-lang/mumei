@@ -1782,12 +1782,15 @@ atom helper(x: f64, t: i64) -> Mix requires: true; ensures: true; body: { Mix{t:
 }
 
 #[test]
-fn sret_return_shape_is_classified_without_lifting_the_result_stores() {
+fn sret_return_shape_is_classified_but_incomplete_coverage_fails_closed() {
     let (instructions, size) = synthetic(&["movq %rdi, %rax", "retq"]);
     let (source, layout) = multi_return_shape_layout(4);
     assert!(matches!(
         layout.return_shape,
-        ReturnShape::Sret { leaf_count: 4 }
+        ReturnShape::Sret {
+            leaf_count: 4,
+            qword_only: true,
+        }
     ));
     let boundary_model = independent_boundary_model(|context| source_model(&source, context));
     let no_calls = BTreeMap::new();
@@ -1811,9 +1814,638 @@ fn sret_return_shape_is_classified_without_lifting_the_result_stores() {
     );
     assert!(
         report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "retq"
+                && unchecked.reason == "sret_exact_coverage_outside_f0"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_exact_cover_qword_stores_are_checked() {
+    let (instructions, size) = synthetic(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    let (source, layout) = multi_return_shape_layout(4);
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert_eq!(
+        report
+            .checked
+            .iter()
+            .filter(|checked| checked.family == IndependentSemanticsFamily::SretByteContent)
+            .count(),
+        4,
+        "{report:?}"
+    );
+}
+
+fn f0_result_source(leaf_count: usize) -> String {
+    let fields = (0..leaf_count)
+        .map(|index| format!("f{index}: i64"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = (0..leaf_count)
+        .map(|index| format!("f{index}: 0"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "struct Pair {{ {fields} }}\natom helper(a: i64, b: i64) -> Pair requires: true; ensures: true; body: {{ Pair {{ {values} }} }};"
+    )
+}
+
+fn f0_report(assembly: &[&str]) -> IndependentSemanticsReport {
+    synthetic_boundary_report(
+        &sret_source_with_parameters(6),
+        assembly,
+        Tampers::default(),
+    )
+}
+
+fn unchecked_reasons(report: &IndependentSemanticsReport) -> BTreeSet<&'static str> {
+    report
+        .unchecked
+        .iter()
+        .map(|unchecked| unchecked.reason)
+        .collect()
+}
+
+#[test]
+fn f0_little_endian_byte_encoding_uses_memory_order() {
+    let context = Context::new(&Config::new());
+    let value = BV::from_u64(&context, 0x0102_0304_0506_0708, 64);
+    let encoded = boundary::independent_qword_le_byte_encoding(&value);
+    assert_eq!(encoded.simplify().as_u64(), Some(0x0807_0605_0403_0201));
+}
+
+#[test]
+fn f0_copy_chain_and_branch_joined_exact_coverage_are_checked() {
+    let copy_chain = f0_report(&[
+        "movq %rdi, %r9",
+        "movq %r9, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(copy_chain.mismatches.is_empty(), "{copy_chain:?}");
+    assert!(copy_chain.unchecked.is_empty(), "{copy_chain:?}");
+
+    let branch_joined = f0_report(&[
+        "cmpq %rsi, %rdx",
+        "je 12",
+        "movq %rsi, %r9",
+        "jmp 8",
+        "movq %rcx, %rcx",
+        "movq %rdx, %r9",
+        "movq %rdi, %rax",
+        "movq %r9, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(branch_joined.mismatches.is_empty(), "{branch_joined:?}");
+    assert!(branch_joined.unchecked.is_empty(), "{branch_joined:?}");
+}
+
+#[test]
+fn f0_exact_coverage_is_checked_independently_at_multiple_returns() {
+    let report = f0_report(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "cmpq %rsi, %rdx",
+        "je 4",
+        "retq",
+        "retq",
+    ]);
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert_eq!(
+        report
+            .checked
+            .iter()
+            .filter(|checked| checked.mnemonic == "retq")
+            .count(),
+        2,
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_multiple_leaf_counts_are_checked() {
+    for leaf_count in [4, 5, 16] {
+        let source = f0_result_source(leaf_count);
+        let mut assembly = vec!["movq %rdi, %rax"];
+        for leaf in 0..leaf_count {
+            assembly.push(if leaf == 0 {
+                "movq %rsi, (%rax)"
+            } else {
+                match leaf {
+                    1 => "movq %rsi, 8(%rax)",
+                    2 => "movq %rsi, 16(%rax)",
+                    3 => "movq %rsi, 24(%rax)",
+                    4 => "movq %rsi, 32(%rax)",
+                    5 => "movq %rsi, 40(%rax)",
+                    6 => "movq %rsi, 48(%rax)",
+                    7 => "movq %rsi, 56(%rax)",
+                    8 => "movq %rsi, 64(%rax)",
+                    9 => "movq %rsi, 72(%rax)",
+                    10 => "movq %rsi, 80(%rax)",
+                    11 => "movq %rsi, 88(%rax)",
+                    12 => "movq %rsi, 96(%rax)",
+                    13 => "movq %rsi, 104(%rax)",
+                    14 => "movq %rsi, 112(%rax)",
+                    _ => "movq %rsi, 120(%rax)",
+                }
+            });
+        }
+        assembly.push("retq");
+        let report = synthetic_boundary_report(&source, &assembly, Tampers::default());
+        assert!(report.mismatches.is_empty(), "{leaf_count}: {report:?}");
+        assert!(report.unchecked.is_empty(), "{leaf_count}: {report:?}");
+    }
+}
+
+#[test]
+fn f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed() {
+    let base = [
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+    ];
+    let missing = f0_report(&[&base[..], &["retq"]].concat());
+    assert!(
+        unchecked_reasons(&missing).contains("sret_exact_coverage_outside_f0"),
+        "{missing:?}"
+    );
+
+    let duplicate = f0_report(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(
+        unchecked_reasons(&duplicate).contains("sret_duplicate_write_outside_f0"),
+        "{duplicate:?}"
+    );
+
+    for instruction in [
+        "movq %rsi, 4(%rax)",
+        "movq %rsi, 32(%rax)",
+        "movl %esi, 24(%rax)",
+        "movq $0, 24(%rax)",
+    ] {
+        let report = f0_report(&[&base[..], &[instruction, "retq"]].concat());
+        assert!(
+            unchecked_reasons(&report).contains("store_lift_prohibited"),
+            "{instruction}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn f0_object_read_wrong_base_wrong_return_and_path_dependent_write_fail_closed() {
+    let complete = [
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+    ];
+    let object_read = f0_report(
+        &[
+            &["movq %rdi, %rax", "movq (%rax), %r9"][..],
+            &complete,
+            &["retq"],
+        ]
+        .concat(),
+    );
+    assert!(
+        unchecked_reasons(&object_read).contains("memory_input_or_result_read_outside_f0"),
+        "{object_read:?}"
+    );
+
+    let read_after_write = f0_report(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq (%rax), %r9",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(
+        unchecked_reasons(&read_after_write).contains("memory_input_or_result_read_outside_f0"),
+        "{read_after_write:?}"
+    );
+
+    let wrong_base = f0_report(&[
+        "movq %rsi, (%rdx)",
+        "movq %rsi, 8(%rdx)",
+        "movq %rsi, 16(%rdx)",
+        "movq %rsi, 24(%rdx)",
+        "movq %rdi, %rax",
+        "retq",
+    ]);
+    assert!(!wrong_base.unchecked.is_empty(), "{wrong_base:?}");
+
+    let wrong_return = f0_report(
+        &[
+            &["movq %rdi, %rax"][..],
+            &complete,
+            &["movq %rsi, %rax", "retq"],
+        ]
+        .concat(),
+    );
+    assert!(
+        wrong_return.mismatches.iter().any(|mismatch| mismatch
+            .observables
+            .iter()
+            .any(|label| label == "sret return pointer")),
+        "{wrong_return:?}"
+    );
+
+    let path_dependent = f0_report(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "cmpq %rsi, %rdx",
+        "je 8",
+        "movq %r8, 24(%rax)",
+        "retq",
+        "retq",
+    ]);
+    assert!(
+        unchecked_reasons(&path_dependent).contains("sret_exact_coverage_outside_f0"),
+        "{path_dependent:?}"
+    );
+    assert!(
+        path_dependent
             .checked
             .iter()
             .any(|checked| checked.mnemonic == "retq"),
+        "{path_dependent:?}"
+    );
+}
+
+fn f0_report_with_boundary_tamper(
+    assembly: &[&str],
+    tamper: boundary::BoundaryTamper<'_>,
+) -> IndependentSemanticsReport {
+    synthetic_boundary_report(
+        &sret_source_with_parameters(6),
+        assembly,
+        Tampers {
+            window: None,
+            boundary: Some(tamper),
+        },
+    )
+}
+
+#[test]
+fn f0_tampered_producer_store_fields_are_exposed_as_mismatches() {
+    let assembly = [
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ];
+    let corrupt_store = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            if let Some((_, value)) = after.sret_stores.last_mut() {
+                *value = flip(value);
+            }
+        }
+    });
+    let corrupted = f0_report_with_boundary_tamper(&assembly, &corrupt_store);
+    assert!(
+        corrupted.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "stored leaf byte value")
+        }),
+        "{corrupted:?}"
+    );
+
+    let corrupt_displacement = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            if let Some((displacement, _)) = after.sret_stores.last_mut() {
+                *displacement = 8;
+            }
+        }
+    });
+    let displaced = f0_report_with_boundary_tamper(&assembly, &corrupt_displacement);
+    assert!(
+        displaced.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "stored leaf displacement")
+        }),
+        "{displaced:?}"
+    );
+
+    let drop_store = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            after.sret_stores.pop();
+        }
+    });
+    let dropped = f0_report_with_boundary_tamper(&assembly, &drop_store);
+    assert!(
+        dropped.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "sret_store_count")
+        }),
+        "{dropped:?}"
+    );
+}
+
+#[test]
+fn f0_semantic_base_copy_chain_and_memory_input_read_boundaries_hold() {
+    // The production lifter's outer admission still requires the exact
+    // pointer AST for caller-memory stores. A semantically equal but
+    // rewritten base therefore fails closed before the independent base
+    // proof runs; this test pins that conservative boundary rather than
+    // treating exact-AST coincidence as the semantic proof.
+    let zero_adjusted = f0_report(&[
+        "movq %rdi, %rax",
+        "addq $0, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(
+        unchecked_reasons(&zero_adjusted).contains("lifter_rejected_function"),
+        "{zero_adjusted:?}"
+    );
+
+    let input_read = f0_report(&[
+        "movq %rdi, %rax",
+        "movq (%rsi), %r9",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(
+        unchecked_reasons(&input_read).contains("memory_input_or_result_read_outside_f0"),
+        "{input_read:?}"
+    );
+}
+
+#[test]
+fn f0_leaf_count_bounds_stay_exact() {
+    let source = f0_result_source(3);
+    let report = synthetic_boundary_report(
+        &source,
+        &["movq %rdi, %rax", "movq %rsi, (%rax)", "retq"],
+        Tampers::default(),
+    );
+    assert!(
+        !report
+            .checked
+            .iter()
+            .any(|checked| checked.family == IndependentSemanticsFamily::SretByteContent),
+        "{report:?}"
+    );
+
+    let context = Context::new(&Config::new());
+    let mut model = source_model(&f0_result_source(16), &context).unwrap();
+    assert_eq!(independent_sret_result_leaf_count(&model), Some(16));
+    model.result_shape = Some(17);
+    assert_eq!(independent_sret_result_leaf_count(&model), None);
+}
+
+#[test]
+fn f0_direct_calls_fail_closed_even_when_the_lifter_can_model_the_call() {
+    let source = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };
+struct Four { f0: i64, f1: i64, f2: i64, f3: i64 }
+atom helper(p0: i64) -> Four requires: true; ensures: true; body: { callee(p0); Four { f0: 0, f1: 0, f2: 0, f3: 0 } };";
+    let (instructions, size) = synthetic(&[
+        "movq %rdi, %rbx",
+        "callq 0",
+        "movq %rsi, (%rbx)",
+        "movq %rdx, 8(%rbx)",
+        "movq %rcx, 16(%rbx)",
+        "movq %r8, 24(%rbx)",
+        "movq %rbx, %rax",
+        "retq",
+    ]);
+    let call_targets = BTreeMap::from([(
+        5,
+        CallTarget {
+            name: "callee".to_owned(),
+            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+            relocation_size: 32,
+            addend: -4,
+        },
+    )]);
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &call_targets,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "sret_call_outside_f0"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_tail_calls_are_treated_as_calls_and_fail_closed() {
+    let source = "atom callee(x: i64) -> i64 requires: true; ensures: true; body: { x };
+struct Four { f0: i64, f1: i64, f2: i64, f3: i64 }
+atom helper(p0: i64) -> Four requires: true; ensures: true; body: { callee(p0); Four { f0: 0, f1: 0, f2: 0, f3: 0 } };";
+    let (instructions, size) = synthetic(&[
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "jmp 0",
+    ]);
+    let jump = instructions.last().expect("tail jump");
+    assert_eq!(jump.mnemonic, "jmp");
+    let relocation_offset = jump.offset + 1;
+    let call_targets = BTreeMap::from([(
+        relocation_offset,
+        CallTarget {
+            name: "callee".to_owned(),
+            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+            relocation_size: 32,
+            addend: -4,
+        },
+    )]);
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &call_targets,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "sret_call_outside_f0"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_missing_return_fallthrough_fails_closed() {
+    let report = synthetic_boundary_report(
+        &sret_source_with_parameters(1),
+        &["movq %rdi, %rax"],
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "movq"
+                && unchecked.reason == "sret_missing_return_outside_f0"),
+        "{report:?}"
+    );
+    assert_ne!(report.status(), "checked_all", "{report:?}");
+    assert!(
+        report
+            .rejection(IndependentSemanticsMode::Required)
+            .is_some(),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_tail_call_exit_without_store_or_retq_fails_closed() {
+    let (instructions, size) = synthetic(&["jmp 0"]);
+    let jump = instructions.last().expect("tail jump");
+    let relocation_offset = jump.offset + 1;
+    let call_targets = BTreeMap::from([(
+        relocation_offset,
+        CallTarget {
+            name: "callee".to_owned(),
+            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+            relocation_size: 32,
+            addend: -4,
+        },
+    )]);
+    let source = sret_source_with_parameters(1);
+    let context = Context::new(&Config::new());
+    let model = source_model(&source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &call_targets,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "jmp"
+                && unchecked.reason == "sret_call_outside_f0"),
+        "{report:?}"
+    );
+    assert_ne!(report.status(), "checked_all", "{report:?}");
+    assert!(
+        report
+            .rejection(IndependentSemanticsMode::Required)
+            .is_some(),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0_mixed_width_and_sse_result_leaves_stay_outside_the_lane() {
+    let source = "struct Mixed { f0: i64, f1: i64, f2: i64, f3: i64, f4: f64 }\natom helper(p0: f64) -> Mixed requires: true; ensures: true; body: { Mixed { f0: 0, f1: 0, f2: 0, f3: 0, f4: p0 } };";
+    let report = synthetic_boundary_report(
+        source,
+        &[
+            "movq %rdi, %rax",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "movsd %xmm0, 32(%rax)",
+            "retq",
+        ],
+        Tampers::default(),
+    );
+    assert!(
+        unchecked_reasons(&report).contains("store_lift_prohibited"),
+        "{report:?}"
+    );
+    assert!(
+        !report
+            .checked
+            .iter()
+            .any(|checked| checked.family == IndependentSemanticsFamily::SretByteContent),
         "{report:?}"
     );
 }
@@ -2420,7 +3052,10 @@ fn hidden_sret_pointer_shifts_the_independent_incoming_stack_layout() {
     let model = source_model(&source, &context).unwrap();
     assert!(matches!(
         Layout::of(&model).return_shape,
-        ReturnShape::Sret { leaf_count: 4 }
+        ReturnShape::Sret {
+            leaf_count: 4,
+            qword_only: true,
+        }
     ));
     assert_eq!(
         independent_stack_argument_leaves(&model),

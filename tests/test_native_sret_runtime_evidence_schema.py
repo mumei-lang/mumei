@@ -1,6 +1,7 @@
 """Representation and fail-closed gates for native `sret` runtime evidence."""
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -206,3 +207,193 @@ def test_validate_cli_rejects_non_strict_fixture_json(tmp_path: Path) -> None:
     )
     assert completed.returncode == 1
     assert "invalid input" in completed.stderr
+
+
+def test_f0_measurement_evidence_verifier_accepts_committed_bytes() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/verify_machine_tv_f0_measurement.py"),
+            str(ROOT / "docs/evidence/machine-tv/2026-12-10-f0-qword-store/manifest.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "F0 measurement evidence verified" in completed.stdout
+
+
+F0_EVIDENCE_DIR = ROOT / "docs/evidence/machine-tv/2026-12-10-f0-qword-store"
+F0_VERIFIER = ROOT / "scripts/verify_machine_tv_f0_measurement.py"
+
+
+def copy_f0_evidence(tmp_path: Path) -> None:
+    for name in ("manifest.json", "machine_tv_bench.json", "f0_independent_semantics.json"):
+        (tmp_path / name).write_bytes((F0_EVIDENCE_DIR / name).read_bytes())
+
+
+def write_json_exact(path: Path, document: object) -> None:
+    path.write_bytes((json.dumps(document, indent=2, sort_keys=True) + "\n").encode())
+
+
+def update_f0_manifest_digests(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for artifact_key, filename in (
+        ("machine_tv_bench", "machine_tv_bench.json"),
+        ("independent_semantics", "f0_independent_semantics.json"),
+    ):
+        manifest["artifacts"][artifact_key]["sha256"] = hashlib.sha256(
+            (tmp_path / filename).read_bytes()
+        ).hexdigest()
+    write_json_exact(manifest_path, manifest)
+
+
+def mutate_f0_independent(tmp_path: Path, mutate) -> None:
+    artifact_path = tmp_path / "f0_independent_semantics.json"
+    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+    mutate(artifact)
+    write_json_exact(artifact_path, artifact)
+    update_f0_manifest_digests(tmp_path)
+
+
+def run_f0_verifier(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(F0_VERIFIER), str(tmp_path / "manifest.json")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_f0_measurement_evidence_verifier_rejects_byte_mutation(tmp_path: Path) -> None:
+    copy_f0_evidence(tmp_path)
+    mutated_path = tmp_path / "f0_independent_semantics.json"
+    mutated = bytearray(mutated_path.read_bytes())
+    mutated[-1] ^= 1
+    mutated_path.write_bytes(mutated)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/verify_machine_tv_f0_measurement.py"),
+            str(tmp_path / "manifest.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert "F0 measurement evidence rejected" in completed.stderr
+    assert "artifacts.independent_semantics.sha256" in completed.stderr
+
+
+def test_f0_measurement_verifier_rejects_wrong_cohort_duplicate_replacement(
+    tmp_path: Path,
+) -> None:
+    copy_f0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        cases = artifact["cases"]
+        source = next(case for case in cases if case["id"] == "PY03-D01")
+        target = next(index for index, case in enumerate(cases) if case["id"] == "PY03-D06")
+        cases[target] = deepcopy(source)
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "duplicate independent case ID 'PY03-D01'" in completed.stderr
+    assert "missing fixed-accepted case IDs ['PY03-D06']" in completed.stderr
+
+
+def test_f0_measurement_verifier_rejects_duplicate_case_id(tmp_path: Path) -> None:
+    copy_f0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        artifact["cases"].append(deepcopy(artifact["cases"][0]))
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "duplicate independent case ID" in completed.stderr
+
+
+def test_f0_measurement_verifier_rejects_duplicate_benchmark_case_id(tmp_path: Path) -> None:
+    copy_f0_evidence(tmp_path)
+    bench_path = tmp_path / "machine_tv_bench.json"
+    bench = json.loads(bench_path.read_text(encoding="utf-8"))
+    bench["cases"].append(deepcopy(bench["cases"][0]))
+    write_json_exact(bench_path, bench)
+    bench_digest = hashlib.sha256(bench_path.read_bytes()).hexdigest()
+
+    def mutate(artifact: dict) -> None:
+        artifact["machine_tv_bench_sha256"] = bench_digest
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "duplicate benchmark case ID" in completed.stderr
+
+
+def test_f0_measurement_verifier_rejects_case_outside_fixed_accepted_cohort(
+    tmp_path: Path,
+) -> None:
+    copy_f0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        extra = deepcopy(artifact["cases"][0])
+        extra["id"] = "ZZ99-D99"
+        artifact["cases"].append(extra)
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "IDs outside the fixed-accepted cohort ['ZZ99-D99']" in completed.stderr
+
+
+def test_f0_measurement_verifier_rejects_missing_fixed_accepted_case(tmp_path: Path) -> None:
+    copy_f0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        artifact["cases"] = [
+            case for case in artifact["cases"] if case["id"] != "PY03-D01"
+        ]
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "missing fixed-accepted case IDs ['PY03-D01']" in completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("mutate_field", "expected_error"),
+    [
+        ("case_build", ".build_id: expected"),
+        ("case_manifest", ".manifest_sha256: expected"),
+        ("advisory_stdout_build", ".advisory.stdout_json.build_id: expected"),
+        ("required_stdout_build", ".required.stdout_json.build_id: expected"),
+    ],
+)
+def test_f0_measurement_verifier_rejects_build_binding_mutations(
+    tmp_path: Path, mutate_field: str, expected_error: str
+) -> None:
+    copy_f0_evidence(tmp_path)
+    wrong_digest = "0" * 64
+
+    def mutate(artifact: dict) -> None:
+        case = artifact["cases"][0]
+        if mutate_field == "case_build":
+            case["build_id"] = wrong_digest
+        elif mutate_field == "case_manifest":
+            case["manifest_sha256"] = wrong_digest
+        elif mutate_field == "advisory_stdout_build":
+            case["advisory"]["stdout_json"]["build_id"] = wrong_digest
+        elif mutate_field == "required_stdout_build":
+            case["required"]["stdout_json"]["build_id"] = wrong_digest
+        else:  # pragma: no cover - parametrization guard
+            raise AssertionError(mutate_field)
+
+    mutate_f0_independent(tmp_path, mutate)
+    completed = run_f0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert expected_error in completed.stderr

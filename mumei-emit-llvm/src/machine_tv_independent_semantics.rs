@@ -11,12 +11,14 @@
 //!
 //! Stage 3 adds frame (`push`/`pop`/`rsp` arithmetic/`N(%rsp)` slots),
 //! call-boundary and return-boundary checks, which need the real stack
-//! layout: see the `boundary` submodule. Stores through any register other
-//! than `%rsp` stay rejected as `store_lift_prohibited`.
+//! layout: see the `boundary` submodule. The boundary checker also admits
+//! only the pre-registered F0 exact-cover qword stores of a memory-class
+//! result object; every other store through a non-`%rsp` base stays rejected
+//! as `store_lift_prohibited`.
 
 use super::{
-    disassemble, lift_inner, CallTarget, FlagState, FunctionOutcome, Instruction, LiftObserver,
-    MachineState, ARGUMENT_REGISTERS, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
+    disassemble, is_tail_call, lift_inner, CallTarget, FlagState, FunctionOutcome, Instruction,
+    LiftObserver, MachineState, ARGUMENT_REGISTERS, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
 };
 use mumei_core::semantic_contract::{
     encode_pure_i64_module, CallSite, CallValueShape, PureI64Body, RefinedAdmission,
@@ -92,6 +94,7 @@ pub enum IndependentSemanticsFamily {
     CallBoundary,
     Return,
     ControlFlow,
+    SretByteContent,
 }
 
 impl IndependentSemanticsFamily {
@@ -107,6 +110,7 @@ impl IndependentSemanticsFamily {
             Self::CallBoundary => "call_boundary",
             Self::Return => "return",
             Self::ControlFlow => "control_flow",
+            Self::SretByteContent => "sret_byte_content",
         }
     }
 }
@@ -279,6 +283,7 @@ enum ReturnShape {
     /// Memory-class aggregate returned through the hidden `sret` pointer.
     Sret {
         leaf_count: usize,
+        qword_only: bool,
     },
     Unsupported,
 }
@@ -404,7 +409,13 @@ impl Layout {
             _ => ArrayLayout::Other(usize::MAX),
         };
         let return_shape = if let Some(leaf_count) = independent_sret_result_leaf_count(model) {
-            ReturnShape::Sret { leaf_count }
+            ReturnShape::Sret {
+                leaf_count,
+                qword_only: model
+                    .result_leaf_doubles
+                    .iter()
+                    .all(|is_double| !*is_double),
+            }
         } else if let Some(leaf_count) = model.result_shape {
             let register_classes_supported = model.result_leaf_doubles.len() == leaf_count
                 && model
@@ -498,6 +509,7 @@ fn double_check_decoded(
         boundary::check_boundaries(
             instructions,
             function_size,
+            layout,
             &boundary_forms,
             boundary_input,
             tampers.boundary,
@@ -505,6 +517,14 @@ fn double_check_decoded(
     };
     let tamper = tampers.window;
     let mut report = IndependentSemanticsReport::default();
+    let f0_memory_class_lane = matches!(
+        layout.return_shape,
+        ReturnShape::Sret {
+            qword_only: true,
+            ..
+        }
+    );
+    let f0_has_return_boundary = boundary_forms.values().any(|op| matches!(op, Op::Ret));
     for (index, instruction) in instructions.iter().enumerate() {
         let unchecked = |reason| IndependentSemanticsUncheckedInstruction {
             offset: instruction.offset,
@@ -512,6 +532,23 @@ fn double_check_decoded(
             operands: instruction.operands.clone(),
             reason,
         };
+        // F0 has no local exit other than `retq`: a missing return cannot
+        // establish exact coverage, and a relocation-marked tail jump is a
+        // call rather than an intra-function jump.
+        let f0_missing_return = f0_memory_class_lane && !f0_has_return_boundary && index == 0;
+        let f0_tail_call = f0_memory_class_lane
+            && boundary_input.is_some_and(|input| is_tail_call(instruction, input.call_targets));
+        if f0_missing_return || f0_tail_call {
+            if f0_missing_return {
+                report
+                    .unchecked
+                    .push(unchecked("sret_missing_return_outside_f0"));
+            }
+            if f0_tail_call {
+                report.unchecked.push(unchecked("sret_call_outside_f0"));
+            }
+            continue;
+        }
         let next = instructions
             .get(index + 1)
             .map_or(function_size, |next| next.offset);
@@ -1276,6 +1313,14 @@ enum Op {
         displacement: i64,
         destination: usize,
     },
+    /// Candidate memory-class result store in the pre-registered F0 lane.
+    /// Boundary checking still has to prove the base is the independent
+    /// hidden pointer and exact-once path coverage; this classification is
+    /// only the exact aligned qword shape gate.
+    SretStore {
+        memory: Memory,
+        source: usize,
+    },
     Call,
     SetCc {
         condition: &'static str,
@@ -1312,6 +1357,7 @@ impl Op {
                 | Op::StackAdjust { .. }
                 | Op::FrameStore { .. }
                 | Op::FrameLoad { .. }
+                | Op::SretStore { .. }
                 | Op::Call
                 | Op::Division { .. }
         )
@@ -1717,6 +1763,33 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
             return Err("unsupported_operand");
         };
         return match (source, destination) {
+            (Operand::Register { index, width: 64 }, Operand::Memory(memory))
+                if width == 64
+                    && matches!(
+                        layout.return_shape,
+                        ReturnShape::Sret {
+                            qword_only: true,
+                            ..
+                        }
+                    )
+                    && memory.index.is_none()
+                    && memory.scale == 1
+                    && memory.displacement >= 0
+                    && memory.displacement % 8 == 0
+                    && matches!(
+                        layout.return_shape,
+                        ReturnShape::Sret { leaf_count, .. }
+                            if memory.displacement / 8 < leaf_count as i64
+                    ) =>
+            {
+                form(
+                    Family::SretByteContent,
+                    Op::SretStore {
+                        memory,
+                        source: index,
+                    },
+                )
+            }
             (_, Operand::Memory(_)) => Err("store_lift_prohibited"),
             (Operand::Memory(memory), destination) => {
                 if width != 64 {
@@ -1872,7 +1945,7 @@ fn window_model<'ctx>(layout: Layout, context: &'ctx Context) -> Option<PureI64B
                 format!("IndependentSemanticsWindowResult {{ {values} }}"),
             )
         }
-        ReturnShape::Sret { leaf_count } => {
+        ReturnShape::Sret { leaf_count, .. } => {
             let fields = (0..leaf_count)
                 .map(|index| format!("f{index}: i64"))
                 .collect::<Vec<_>>()
@@ -2085,7 +2158,7 @@ fn check_instruction(
             let expected_len = match layout.return_shape {
                 ReturnShape::ScalarI64 | ReturnShape::ScalarF64 | ReturnShape::ScalarI128 => 1,
                 ReturnShape::RegisterAggregate { leaf_count, .. }
-                | ReturnShape::Sret { leaf_count } => leaf_count,
+                | ReturnShape::Sret { leaf_count, .. } => leaf_count,
                 ReturnShape::Unsupported => {
                     return Verdict::Unchecked("return_shape_outside_reference")
                 }
@@ -2903,6 +2976,7 @@ impl<'ctx> Reference<'_, 'ctx> {
             | Op::StackAdjust { .. }
             | Op::FrameStore { .. }
             | Op::FrameLoad { .. }
+            | Op::SretStore { .. }
             | Op::Call => unreachable!("boundary forms are checked against the lifted function"),
             Op::SetCc {
                 condition,

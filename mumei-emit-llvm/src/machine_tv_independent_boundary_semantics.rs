@@ -22,14 +22,16 @@
 //! The reference treats slots below a released `rsp` as dead, so a lifter
 //! that keeps them is reported. Call results (`rax`/`rdx`/`rcx`, `xmm0`/
 //! `xmm1`) are bound to the source call site by Machine-TV itself and are
-//! not re-derived here; caller memory is never written in this profile, so
-//! input memory must be unchanged across every frame and call instruction.
+//! not re-derived here. Caller input memory is never written in this
+//! profile; outside the pinned F0 result-object lane, caller-memory stores
+//! remain prohibited, so input memory must be unchanged across every frame
+//! and call instruction.
 
 use super::{
-    compare_flags, decide, decide_with_assumptions, independent_stack_argument_leaves, lift_inner,
-    FlagState, IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Memory, Op,
-    Operand, Reference, Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI,
-    RSP,
+    classify, compare_flags, decide, decide_with_assumptions, independent_sret_result_leaf_count,
+    independent_stack_argument_leaves, lift_inner, FlagState, IndependentBoundaryInput,
+    Instruction, Layout, LiftObserver, MachineState, Memory, Op, Operand, Reference, Verdict,
+    ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
 };
 use mumei_core::semantic_contract::PureI64Body;
 use std::cell::{Cell, RefCell};
@@ -105,10 +107,284 @@ impl<'ctx> LiftObserver<'ctx> for TraceObserver<'ctx> {
     }
 }
 
+/// Independent path-local F0 result-object state. The keys are the lifted
+/// path's branch-edge lineage; branch states extend that lineage, so the
+/// longest stored prefix is the path's inherited state.
+#[derive(Clone, Default)]
+struct F0PathCoverage<'ctx> {
+    writes: BTreeMap<usize, BV<'ctx>>,
+    duplicate_write: bool,
+    memory_read: bool,
+}
+
+type F0PathKey = Vec<(usize, usize, bool)>;
+
+fn f0_path_key(state: &MachineState<'_>) -> F0PathKey {
+    state.path_edges.clone()
+}
+
+fn f0_coverage_for<'ctx>(
+    coverages: &BTreeMap<F0PathKey, F0PathCoverage<'ctx>>,
+    key: &[(usize, usize, bool)],
+) -> F0PathCoverage<'ctx> {
+    for length in (0..=key.len()).rev() {
+        if let Some(coverage) = coverages.get(&key[..length]) {
+            return coverage.clone();
+        }
+    }
+    F0PathCoverage::default()
+}
+
+fn f0_qword_leaf_count(model: &PureI64Body<'_>) -> Option<usize> {
+    let leaf_count = independent_sret_result_leaf_count(model)?;
+    (model.result_leaf_doubles.len() == leaf_count
+        && model
+            .result_leaf_doubles
+            .iter()
+            .all(|is_double| !*is_double))
+    .then_some(leaf_count)
+}
+
+/// Encode one qword as its eight little-endian memory bytes, concatenated in
+/// increasing address order. Exact-cover F0 has no partial or overlapping
+/// accesses, so this byte-oriented transition is the complete memory effect
+/// of one store.
+pub(super) fn independent_qword_le_byte_encoding<'ctx>(value: &BV<'ctx>) -> BV<'ctx> {
+    let mut result = value.extract(7, 0);
+    for byte in 1..8u32 {
+        result = result.concat(&value.extract(byte * 8 + 7, byte * 8));
+    }
+    result.simplify()
+}
+
+fn f0_memory_read_form(instruction: &Instruction, layout: Layout) -> bool {
+    match classify(instruction, layout) {
+        Ok(form) => matches!(
+            form.op,
+            Op::Load { .. }
+                | Op::Division {
+                    source: Operand::Memory(_),
+                    ..
+                }
+        ),
+        Err(_) => false,
+    }
+}
+
+struct F0StoreInput<'a, 'ctx> {
+    context: &'ctx Context,
+    seeds: &'a [BV<'ctx>],
+    model: &'a PureI64Body<'ctx>,
+    arguments: &'a [BV<'ctx>],
+    leaf_count: usize,
+    has_call: bool,
+}
+
+fn f0_store_transition<'ctx>(
+    input: F0StoreInput<'_, 'ctx>,
+    op: Op,
+    before: &MachineState<'ctx>,
+    after: &MachineState<'ctx>,
+    coverage: &F0PathCoverage<'ctx>,
+) -> (Verdict, Option<(usize, BV<'ctx>)>) {
+    let F0StoreInput {
+        context,
+        seeds,
+        model,
+        arguments,
+        leaf_count,
+        has_call,
+    } = input;
+    let Op::SretStore { memory, source } = op else {
+        unreachable!("classified by the caller")
+    };
+    if has_call {
+        return (Verdict::Unchecked("sret_call_outside_f0"), None);
+    }
+    if memory.index.is_some()
+        || memory.scale != 1
+        || memory.displacement < 0
+        || memory.displacement % 8 != 0
+        || memory.displacement / 8 >= leaf_count as i64
+    {
+        return (Verdict::Unchecked("sret_store_shape_outside_f0"), None);
+    }
+    let leaf = usize::try_from(memory.displacement / 8).expect("validated nonnegative qword leaf");
+    let assumptions = model_assumptions(model, arguments, before);
+    let base_equal = before.registers[memory.base]._eq(&seeds[RDI]);
+    if !assumptions_imply(context, &assumptions, &base_equal) {
+        return (Verdict::Unchecked("sret_store_base_unproven"), None);
+    }
+    if coverage.writes.contains_key(&leaf) {
+        return (Verdict::Unchecked("sret_duplicate_write_outside_f0"), None);
+    }
+
+    let independent_value = before.registers[source].clone();
+    let byte_decoded_value = independent_qword_le_byte_encoding(&independent_value);
+    let mut observables = Vec::new();
+    for (index, (actual, expected)) in after.registers.iter().zip(&before.registers).enumerate() {
+        observables.push(registers_equal(
+            context,
+            &format!("register %{}", GPR64[index]),
+            actual,
+            expected,
+        ));
+    }
+    for (index, (actual, expected)) in after
+        .xmm_registers
+        .iter()
+        .zip(&before.xmm_registers)
+        .enumerate()
+    {
+        observables.push(registers_equal(
+            context,
+            &format!("register %xmm{index}"),
+            actual,
+            expected,
+        ));
+    }
+    observables.push((
+        "flags".to_owned(),
+        same_flags(context, &before.flags, &after.flags),
+    ));
+    observables.push((
+        "rsp_offset".to_owned(),
+        Bool::from_bool(
+            context,
+            after.rsp_is_known == before.rsp_is_known && after.rsp_offset == before.rsp_offset,
+        ),
+    ));
+    let Some(before_slots) = slots(before) else {
+        return (Verdict::Unchecked("stack_layout_outside_reference"), None);
+    };
+    compare_slots(context, &before_slots, after, &mut observables);
+    observables.push((
+        "red_zone_frame_memory".to_owned(),
+        after.frame_memory._eq(&before.frame_memory),
+    ));
+    untouched_memory(context, before, after, &mut observables);
+    observables.push((
+        "input_memory_use".to_owned(),
+        Bool::from_bool(context, after.used_input_memory == before.used_input_memory),
+    ));
+    observables.push((
+        "frame_memory_use".to_owned(),
+        Bool::from_bool(
+            context,
+            after.used_frame_memory == before.used_frame_memory
+                && after.used_allocated_frame_memory == before.used_allocated_frame_memory,
+        ),
+    ));
+    observables.push((
+        "sret_store_count".to_owned(),
+        Bool::from_bool(
+            context,
+            after.sret_stores.len() == before.sret_stores.len() + 1,
+        ),
+    ));
+    for (position, ((before_offset, before_value), (after_offset, after_value))) in before
+        .sret_stores
+        .iter()
+        .zip(&after.sret_stores)
+        .enumerate()
+    {
+        observables.push((
+            format!("prior sret_store {position} offset"),
+            Bool::from_bool(context, before_offset == after_offset),
+        ));
+        observables.push(registers_equal(
+            context,
+            &format!("prior sret_store {position} value"),
+            after_value,
+            before_value,
+        ));
+    }
+    if let Some((offset, value)) = after.sret_stores.last() {
+        observables.push((
+            "stored leaf displacement".to_owned(),
+            Bool::from_bool(context, *offset == memory.displacement),
+        ));
+        let produced_byte_decoded = independent_qword_le_byte_encoding(value);
+        observables.push(registers_equal(
+            context,
+            "stored leaf byte value",
+            &produced_byte_decoded,
+            &byte_decoded_value,
+        ));
+    } else {
+        observables.push((
+            "stored leaf byte value".to_owned(),
+            Bool::from_bool(context, false),
+        ));
+    }
+    (
+        decide(context, &observables),
+        Some((leaf, byte_decoded_value)),
+    )
+}
+
+fn f0_return_boundary<'ctx>(
+    context: &'ctx Context,
+    seeds: &[BV<'ctx>],
+    state: &MachineState<'ctx>,
+    coverage: &F0PathCoverage<'ctx>,
+    leaf_count: usize,
+) -> Verdict {
+    if coverage.memory_read {
+        return Verdict::Unchecked("memory_input_or_result_read_outside_f0");
+    }
+    if coverage.duplicate_write {
+        return Verdict::Unchecked("sret_duplicate_write_outside_f0");
+    }
+    if coverage.writes.len() != leaf_count
+        || !(0..leaf_count).all(|leaf| coverage.writes.contains_key(&leaf))
+    {
+        return Verdict::Unchecked("sret_exact_coverage_outside_f0");
+    }
+
+    let mut observables = vec![registers_equal(
+        context,
+        "sret return pointer",
+        &state.registers[0],
+        &seeds[RDI],
+    )];
+    let mut offsets = BTreeMap::new();
+    let mut unique_offsets = true;
+    for (offset, value) in &state.sret_stores {
+        unique_offsets &= offsets.insert(*offset, value.clone()).is_none();
+    }
+    observables.push((
+        "sret store map shape".to_owned(),
+        Bool::from_bool(
+            context,
+            unique_offsets
+                && offsets.len() == leaf_count
+                && (0..leaf_count).all(|leaf| offsets.contains_key(&(leaf as i64 * 8))),
+        ),
+    ));
+    for leaf in 0..leaf_count {
+        let Some(independent) = coverage.writes.get(&leaf) else {
+            return Verdict::Unchecked("sret_exact_coverage_outside_f0");
+        };
+        let Some(produced) = offsets.get(&(leaf as i64 * 8)) else {
+            continue;
+        };
+        let produced = independent_qword_le_byte_encoding(produced);
+        observables.push(registers_equal(
+            context,
+            &format!("sret byte leaf {leaf}"),
+            &produced,
+            independent,
+        ));
+    }
+    decide(context, &observables)
+}
+
 /// One verdict per entry of `forms` (frame and call forms, plus `retq`).
 pub(super) fn check_boundaries(
     instructions: &[Instruction],
     function_size: u64,
+    layout: Layout,
     forms: &BTreeMap<usize, Op>,
     input: Option<&IndependentBoundaryInput<'_>>,
     tamper: Option<BoundaryTamper<'_>>,
@@ -187,18 +463,47 @@ pub(super) fn check_boundaries(
     if !stack_layout_matches {
         return all("stack_layout_outside_reference");
     }
+    let f0_leaf_count = f0_qword_leaf_count(&model);
+    let has_call = instructions.iter().any(|instruction| {
+        matches!(
+            classify(instruction, layout),
+            Ok(super::Form { op: Op::Call, .. })
+        ) || (matches!(instruction.mnemonic.as_str(), "jmp" | "jmpq")
+            && instruction
+                .offset
+                .checked_add(1)
+                .is_some_and(|offset| input.call_targets.contains_key(&offset)))
+    });
+    let mut f0_coverages = BTreeMap::<F0PathKey, F0PathCoverage<'_>>::new();
     let mut collected = BTreeMap::<usize, Vec<Verdict>>::new();
     for (position, (index, before)) in steps.iter().enumerate() {
+        let instruction = &instructions[*index];
+        let path_key = f0_path_key(before);
+        let mut f0_coverage = f0_leaf_count.map(|_| f0_coverage_for(&f0_coverages, &path_key));
+        if f0_coverage.is_some() && f0_memory_read_form(instruction, layout) {
+            if let Some(coverage) = f0_coverage.as_mut() {
+                coverage.memory_read = true;
+            }
+        }
         let Some(op) = forms.get(index) else {
+            if let Some(coverage) = f0_coverage {
+                f0_coverages.insert(path_key, coverage);
+            }
             continue;
         };
-        let instruction = &instructions[*index];
         let verdict = if matches!(op, Op::Ret) {
             let mut state = before.clone();
             if let Some(tamper) = tamper {
                 tamper(instruction, before, &mut state);
             }
-            return_boundary(&context, &seeds, &state)
+            let base = return_boundary(&context, &seeds, &state);
+            match (f0_leaf_count, f0_coverage.as_ref()) {
+                (Some(leaf_count), Some(coverage)) => combine(vec![
+                    base,
+                    f0_return_boundary(&context, &seeds, &state, coverage, leaf_count),
+                ]),
+                _ => base,
+            }
         } else if indexed_frame && matches!(op, Op::FrameStore { .. } | Op::FrameLoad { .. }) {
             Verdict::Unchecked("indexed_frame_outside_reference")
         } else {
@@ -227,6 +532,32 @@ pub(super) fn check_boundaries(
                         call_boundary(&context, before, &after)
                     } else if matches!(op, Op::Division { .. }) {
                         division_step(&context, &model, &arguments, *op, before, &after)
+                    } else if matches!(op, Op::SretStore { .. }) {
+                        match (f0_leaf_count, f0_coverage.as_ref()) {
+                            (Some(leaf_count), Some(coverage)) => {
+                                let (verdict, update) = f0_store_transition(
+                                    F0StoreInput {
+                                        context: &context,
+                                        seeds: &seeds,
+                                        model: &model,
+                                        arguments: &arguments,
+                                        leaf_count,
+                                        has_call,
+                                    },
+                                    *op,
+                                    before,
+                                    &after,
+                                    coverage,
+                                );
+                                if let (Some((leaf, value)), Some(coverage)) =
+                                    (update, f0_coverage.as_mut())
+                                {
+                                    coverage.writes.insert(leaf, value);
+                                }
+                                verdict
+                            }
+                            _ => Verdict::Unchecked("sret_shape_outside_f0"),
+                        }
                     } else {
                         frame_step(
                             &context,
@@ -241,6 +572,15 @@ pub(super) fn check_boundaries(
                 }
             }
         };
+        if let Some(mut coverage) = f0_coverage {
+            if matches!(
+                verdict,
+                Verdict::Unchecked("sret_duplicate_write_outside_f0")
+            ) {
+                coverage.duplicate_write = true;
+            }
+            f0_coverages.insert(path_key, coverage);
+        }
         collected.entry(*index).or_default().push(verdict);
     }
     forms
