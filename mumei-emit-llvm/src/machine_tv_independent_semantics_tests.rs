@@ -2160,6 +2160,25 @@ fn f0_tampered_producer_store_fields_are_exposed_as_mismatches() {
         "{corrupted:?}"
     );
 
+    let corrupt_displacement = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            if let Some((displacement, _)) = after.sret_stores.last_mut() {
+                *displacement = 8;
+            }
+        }
+    });
+    let displaced = f0_report_with_boundary_tamper(&assembly, &corrupt_displacement);
+    assert!(
+        displaced.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "stored leaf displacement")
+        }),
+        "{displaced:?}"
+    );
+
     let drop_store = boundary_tamper(|instruction, _, after| {
         if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
             after.sret_stores.pop();
