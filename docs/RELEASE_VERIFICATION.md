@@ -75,6 +75,10 @@ mumei-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 Until at least one real maintainer public key is committed there, the release
 workflow is intentionally unable to pass the tag-authenticity gate. Key custody
 and initial key selection are operational trust decisions outside the workflow.
+Normal rotation should append a new key line rather than replace old lines:
+removing a key makes historical tags signed by that key fail verification.
+Compromise revocation is an incident-response decision because this mechanism
+does not encode timestamped key-validity or revocation semantics.
 
 Consumers can verify the tag against the same pinned public-key file after
 fetching it from the repository:
