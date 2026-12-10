@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "source_commit": "99c2565c3f5b43314e1e2a6200698f9118f16228",
+  "artifact_digest_scope": "Exact file bytes for the classification JSON. The object bytes are embedded as lowercase hexadecimal inside that JSON.",
+  "artifacts": [
+    {
+      "artifact": "sret-store-classification.json",
+      "file": "sret-store-classification.json",
+      "status": "original",
+      "sha256": "18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1",
+      "bytes": 7662,
+      "reported_sha256": "18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1",
+      "source_docs": [
+        "docs/analysis/2026-12-10-machine-tv-sret-byte-content-preregistration.md"
+      ],
+      "source_commit": "99c2565c3f5b43314e1e2a6200698f9118f16228",
+      "command": "objcopy -O binary --only-section=.text program.o text.bin; decode pinned byte sequences and classify the unchecked offsets from proofs/machine_tv_incoming_stack/independent_semantics.json",
+      "encoding": "raw"
+    }
+  ]
+}

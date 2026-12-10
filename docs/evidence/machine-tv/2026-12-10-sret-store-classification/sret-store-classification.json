@@ -1,0 +1,144 @@
+{
+  "schema": "mumei.machine-tv-sret-store-classification/v1",
+  "status": "classification_only_no_reduction_or_admission_claim",
+  "generation_recipe": {
+    "text_section_extraction": "objcopy -O binary --only-section=.text program.o text.bin",
+    "classification_method": "Recompute unchecked store_lift_prohibited offsets from the pinned independent-semantics artifact, decode the exact object bytes at those instruction starts, and compare the base register provenance, displacement, width, result-leaf coverage, and adjacent return control flow."
+  },
+  "measurement_inputs": {
+    "mumei_implementation_commit": "8c4f3f9e25b0f090c83f154ae4341edee372e29a",
+    "mumei_measurement_harness_commit": "f4430d90093cd38d6a3db7f8f5f85b4cec71521f",
+    "measured_mumei_binary_sha256": "42065c84ab23de407d2814aee1ec0499ef1e836c9f0e3ed45e72a74505143cd6",
+    "machine_tv_bench_json_sha256": "e7f3b9d1d5d621537f5174d75829588ce36f01807cc42d68f7e0e1d72d555b51",
+    "independent_semantics_json_sha256": "f9ca6fbd33dae60a429a09ea0fe074df728695898dd85f4feadc411dd3f06d1e"
+  },
+  "shared_object": {
+    "object_file": {
+      "sha256": "ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855",
+      "bytes": 1176,
+      "hex": "7f454c4602010100000000000000000001003e0001000000000000000000000000000000000000009802000000000000000000004000000000004000080001004889f8488b7c24084885ff7e4c4d85c074054531d2eb0641ba0100000041b0014d85d274074584c0752feb1c4d85c974054531c0eb0641b8010000004d85c0410f95c04584c075114c8d47194c39c67c1a4531c04d85c0741d31ff488938488970084889501048894818c341b8010000004d85c075e34829fe4883c6e74801fa4883c119bf01000000ebd00f1f44000031c0c3666666662e0f1f84000000000050e80000000059c31400000000000000017a5200017810011b0c070890010000100000001c000000000000008b0000000000000010000000300000000000000003000000000000001400000044000000000000000800000000410e10460e0800000000000000000000000000000000000000000000000000460000000400f1ff000000000000000000000000000000000000000003000200000000000000000000000000000000000c0000001200020000000000000000008b000000000000001500000012000200900000000000000003000000000000002200000012000200a0000000000000000800000000000000a2000000000000000400000004000000fcffffffffffffff20000000000000000200000002000000000000000000000034000000000000000200000002000000900000000000000048000000000000000200000002000000a000000000000000002e72656c612e74657874007472616e73666572005f5f6d756d65695f757365725f6d61696e002e6e6f74652e474e552d737461636b002e72656c612e65685f6672616d65006d756d65695f6d6572676564002e737472746162002e73796d74616200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000530000000300000000000000000000000000000000000000300200000000000063000000000000000000000000000000010000000000000000000000000000000600000001000000060000000000000000000000000000004000000000000000a800000000000000000000000000000010000000000000000000000000000000010000000400000040000000000000000000000000000000d0010000000000001800000000000000070000000200000008000000000000001800000000000000270000000100000000000000000000000000000000000000e80000000000000000000000000000000000000000000000010000000000000000000000000000003c0000000100007002000000000000000000000000000000e8000000000000005800000000000000000000000000000008000000000000000000000000000000370000000400000040000000000000000000000000000000e80100000000000048000000000000000700000005000000080000000000000018000000000000005b000000020000000000000000000000000000000000000040010000000000009000000000000000010000000300000008000000000000001800000000000000"
+    },
+    "text_section": {
+      "sha256": "92562287910180ef8942780dbdbd0e1f7d8e326264d8f113783cb557c250f860",
+      "bytes": 168,
+      "hex": "4889f8488b7c24084885ff7e4c4d85c074054531d2eb0641ba0100000041b0014d85d274074584c0752feb1c4d85c974054531c0eb0641b8010000004d85c0410f95c04584c075114c8d47194c39c67c1a4531c04d85c0741d31ff488938488970084889501048894818c341b8010000004d85c075e34829fe4883c6e74801fa4883c119bf01000000ebd00f1f44000031c0c3666666662e0f1f84000000000050e80000000059c3"
+    },
+    "identity_note": "The fixed PY03-D01 and PY03-D06 objects are byte-identical even though their source specifications order ensures clauses differently."
+  },
+  "function_shape": {
+    "symbol": "transfer",
+    "result_leaf_count": 4,
+    "leaf_width_bytes": 8,
+    "object_size_bytes": 32,
+    "result_leaf_layout": [
+      {
+        "leaf": 0,
+        "source_field": "ok",
+        "byte_range": "[0,8)"
+      },
+      {
+        "leaf": 1,
+        "source_field": "src",
+        "byte_range": "[8,16)"
+      },
+      {
+        "leaf": 2,
+        "source_field": "dst",
+        "byte_range": "[16,24)"
+      },
+      {
+        "leaf": 3,
+        "source_field": "house",
+        "byte_range": "[24,32)"
+      }
+    ],
+    "hidden_sret_pointer": {
+      "entry_register": "%rdi",
+      "copy_instruction": {
+        "offset": "0x00",
+        "encoding_hex": "4889f8",
+        "instruction": "movq %rdi, %rax",
+        "meaning": "copy the hidden entry sret pointer into %rax before %rdi is reused"
+      },
+      "return_pointer_obligation": "%rax at retq must equal the entry hidden sret pointer"
+    },
+    "unchecked_stores": [
+      {
+        "offset": "0x5b",
+        "encoding_hex": "488938",
+        "instruction": "movq %rdi, (%rax)",
+        "destination_byte_range_relative_to_sret_base": "[0,8)",
+        "leaf": 0,
+        "classification": "memory_class_sret_related"
+      },
+      {
+        "offset": "0x5e",
+        "encoding_hex": "48897008",
+        "instruction": "movq %rsi, 8(%rax)",
+        "destination_byte_range_relative_to_sret_base": "[8,16)",
+        "leaf": 1,
+        "classification": "memory_class_sret_related"
+      },
+      {
+        "offset": "0x62",
+        "encoding_hex": "48895010",
+        "instruction": "movq %rdx, 16(%rax)",
+        "destination_byte_range_relative_to_sret_base": "[16,24)",
+        "leaf": 2,
+        "classification": "memory_class_sret_related"
+      },
+      {
+        "offset": "0x66",
+        "encoding_hex": "48894818",
+        "instruction": "movq %rcx, 24(%rax)",
+        "destination_byte_range_relative_to_sret_base": "[24,32)",
+        "leaf": 3,
+        "classification": "memory_class_sret_related"
+      }
+    ],
+    "return_instruction": {
+      "offset": "0x6a",
+      "encoding_hex": "c3",
+      "instruction": "retq"
+    },
+    "structural_observation": "The four unchecked stores are contiguous non-overlapping qword stores covering exactly bytes [0,32) of the memory-class result object. This is classification and a candidate-fragment observation only; it does not establish ownership, aliasing safety, or post-return observability and does not reduce the current unchecked count."
+  },
+  "cases": [
+    {
+      "case_id": "PY03-D01",
+      "fixed_build_id": "8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0",
+      "unchecked_store_offsets": [
+        "0x5b",
+        "0x5e",
+        "0x62",
+        "0x66"
+      ],
+      "classification_counts": {
+        "memory_class_sret_related": 4,
+        "unrelated": 0,
+        "inconclusive": 0
+      }
+    },
+    {
+      "case_id": "PY03-D06",
+      "fixed_build_id": "c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5",
+      "unchecked_store_offsets": [
+        "0x5b",
+        "0x5e",
+        "0x62",
+        "0x66"
+      ],
+      "classification_counts": {
+        "memory_class_sret_related": 4,
+        "unrelated": 0,
+        "inconclusive": 0
+      }
+    }
+  ],
+  "aggregate_counts": {
+    "store_lift_prohibited_occurrences": 8,
+    "memory_class_sret_related": 8,
+    "unrelated": 0,
+    "inconclusive": 0
+  }
+}
