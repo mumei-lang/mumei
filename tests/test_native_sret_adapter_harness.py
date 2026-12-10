@@ -245,6 +245,70 @@ def test_runner_rejects_input_matrix_width_mismatch(tmp_path: Path) -> None:
     assert "exactly ordinary_input_count" in completed.stderr
 
 
+@pytest.mark.parametrize("fault", [2, 3])
+def test_pre_call_fault_selector_cannot_execute_even_with_valid_shape(tmp_path: Path, fault: int) -> None:
+    bundle, _source = write_synthetic_bundle(tmp_path)
+    subprocess.run(
+        ["objcopy", "--redefine-sym", "main=mumei_program_main", str(bundle / "program.o"), str(tmp_path / "transformed.o")],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", str(ROOT / "scripts/sret_adapter.c"), "-o", str(tmp_path / "adapter.o")],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["cc", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", str(ROOT / "scripts/sret_adapter_trampoline.s"), "-o", str(tmp_path / "trampoline.o")],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [
+            "cc",
+            "-no-pie",
+            str(tmp_path / "adapter.o"),
+            str(tmp_path / "trampoline.o"),
+            str(tmp_path / "transformed.o"),
+            "-Wl,--defsym=sret_target=transfer",
+            "-o",
+            str(tmp_path / "sret-adapter"),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        from sret_adapter_format import AdapterConfig, pack_config
+    finally:
+        sys.path.remove(str(ROOT / "scripts"))
+    config = AdapterConfig(
+        leaf_count=4,
+        object_size=32,
+        allocation_size=96,
+        object_offset=32,
+        guard_before=32,
+        guard_after=32,
+        guard_byte=0xC3,
+        init_byte=0xA5,
+        input_count=6,
+        fault=fault,
+        inputs=(1, 2, 3, 4, 5, 6),
+    )
+    (tmp_path / "sret_adapter_config.bin").write_bytes(pack_config(config))
+    completed = subprocess.run(
+        ["./sret-adapter"],
+        cwd=tmp_path,
+        env={},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+    )
+    assert completed.returncode == 2
+    assert not (tmp_path / "sret_adapter_result.bin").exists()
+
+
 def test_adapter_binary_formats_are_fixed_size_and_roundtrip() -> None:
     sys.path.insert(0, str(ROOT / "scripts"))
     try:

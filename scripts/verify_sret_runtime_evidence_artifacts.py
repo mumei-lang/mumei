@@ -116,6 +116,30 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
             if not isinstance(source, dict) or source.get("source_sha256") != artifact["source_artifact_sha256"]:
                 errors.append("native bundle artifact: source digest does not match the record")
 
+    source_item = locate(adapter["adapter_source_artifact_sha256"], "adapter source bundle")
+    if source_item is not None:
+        try:
+            source_bundle = json.loads(source_item[1].decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            source_bundle = None
+            errors.append("adapter source bundle: invalid JSON")
+        if isinstance(source_bundle, dict):
+            files = source_bundle.get("files", [])
+            if not isinstance(files, list) or not files:
+                errors.append("adapter source bundle: missing canonical file list")
+            else:
+                for index, entry in enumerate(files):
+                    if not isinstance(entry, dict):
+                        errors.append("adapter source bundle: malformed file entry")
+                        continue
+                    try:
+                        embedded = bytes.fromhex(entry.get("bytes_hex", ""))
+                    except ValueError:
+                        errors.append("adapter source bundle: embedded source bytes are malformed")
+                        continue
+                    if sha256_bytes(embedded) != entry.get("sha256"):
+                        errors.append(f"adapter source bundle: file entry {index} digest does not match embedded bytes")
+
     boundary_item = locate(adapter["boundary_decode_artifact_sha256"], "boundary decode artifact")
     boundary = None
     if boundary_item is not None:

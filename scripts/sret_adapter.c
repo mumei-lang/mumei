@@ -164,7 +164,8 @@ static int config_shape_valid(const AdapterConfig *config) {
 }
 
 static int write_result(const AdapterConfig *config, const AdapterObservation *observation) {
-    unsigned char magic[8] = RESULT_MAGIC;
+    unsigned char magic[8];
+    memcpy(magic, RESULT_MAGIC, sizeof(magic));
     FILE *file = fopen(RESULT_PATH, "wb");
     if (file == NULL) {
         return 0;

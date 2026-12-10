@@ -33,6 +33,7 @@ from sret_adapter_format import (
     qwords_hex,
     unpack_result,
 )
+from verify_sret_runtime_evidence_artifacts import verify_record_artifacts
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER_C = ROOT / "scripts" / "sret_adapter.c"
@@ -473,6 +474,21 @@ def main(argv: list[str]) -> int:
                     "sha256": sha256_file(ROOT / "scripts" / "sret_adapter_format.py"),
                     "bytes_hex": (ROOT / "scripts" / "sret_adapter_format.py").read_bytes().hex(),
                 },
+                {
+                    "path": "scripts/validate_sret_runtime_evidence.py",
+                    "sha256": sha256_file(ROOT / "scripts" / "validate_sret_runtime_evidence.py"),
+                    "bytes_hex": (ROOT / "scripts" / "validate_sret_runtime_evidence.py").read_bytes().hex(),
+                },
+                {
+                    "path": "scripts/verify_sret_runtime_evidence_artifacts.py",
+                    "sha256": sha256_file(ROOT / "scripts" / "verify_sret_runtime_evidence_artifacts.py"),
+                    "bytes_hex": (ROOT / "scripts" / "verify_sret_runtime_evidence_artifacts.py").read_bytes().hex(),
+                },
+                {
+                    "path": "schema/native-sret-runtime-evidence.schema.json",
+                    "sha256": sha256_file(ROOT / "schema" / "native-sret-runtime-evidence.schema.json"),
+                    "bytes_hex": (ROOT / "schema" / "native-sret-runtime-evidence.schema.json").read_bytes().hex(),
+                },
             ],
             "compile_commands": compile_commands,
             "link_symbol_definition": f"sret_target={args.object_symbol}",
@@ -570,6 +586,8 @@ def main(argv: list[str]) -> int:
             (args.output_dir / config_name).write_bytes(config_bytes)
             if completed.returncode != 0 or raw_result is None:
                 raise RuntimeError(f"positive adapter invocation {index} failed with exit {completed.returncode}")
+            if completed.stdout or completed.stderr:
+                raise RuntimeError(f"positive adapter invocation {index} wrote unexpected process-channel output")
             result = unpack_result(raw_result)
             if result.status != STATUS_SUCCESS or result.call_executed != 1 or result.capture_complete != 1:
                 raise RuntimeError(f"positive adapter invocation {index} did not produce a successful complete capture")
@@ -782,6 +800,10 @@ def main(argv: list[str]) -> int:
             "positive_invocations": positive_rows,
         }
         write_json(args.output_dir / f"{args.case_id}-measurement-summary.json", measurement_summary)
+
+        verification_errors = verify_record_artifacts(record_path, args.output_dir)
+        if verification_errors:
+            raise RuntimeError("generated evidence failed artifact re-verification")
 
     print(json.dumps({"record": str(record_path), "record_sha256": sha256_file(record_path)}, sort_keys=True))
     return 0
