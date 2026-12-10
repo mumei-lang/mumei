@@ -1954,6 +1954,11 @@ fn f0a0_neutral_add_still_drives_flag_consumers_on_every_path() {
             && checked.family == IndependentSemanticsFamily::Flags),
         "{report:?}"
     );
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        None,
+        "{report:?}"
+    );
 }
 
 #[test]
@@ -1973,6 +1978,12 @@ fn f0a0_zero_rewritten_result_object_reads_remain_fail_closed() {
     ]);
     assert!(
         !report.unchecked.is_empty() || !report.mismatches.is_empty(),
+        "{report:?}"
+    );
+    assert!(
+        report
+            .rejection(IndependentSemanticsMode::Required)
+            .is_some(),
         "{report:?}"
     );
 }
