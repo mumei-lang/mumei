@@ -54,15 +54,15 @@ The existing focused regression `f0_semantic_base_copy_chain_and_memory_input_re
 
 ### 2.4 Independent checker is not the blocker
 
-The independent checker classifies a qword store to an exact leaf displacement as `Op::SretStore` from instruction shape only. `machine_tv_independent_boundary_semantics.rs` then:
+The independent checker classifies a qword store to an exact leaf displacement as `Op::SretStore` from instruction shape only. Whole-function lifting, control-flow traversal and path/state observation still come from the production lifter observer boundary; the independent reference does not independently re-enumerate paths. For each observed transition, `machine_tv_independent_boundary_semantics.rs` then:
 
-- independently evaluates the before-state register value;
+- independently re-evaluates the before-state register value under the independent semantics;
 - constructs `before.registers[memory.base] == seeds[RDI]`;
 - requires the source/path assumptions to imply that equality;
 - compares production store displacement, count, and byte-decoded stored value;
 - checks exact-once per-path coverage and `%rax == P` at every return.
 
-Thus the independent reference already has the correct semantic responsibility. It cannot run for the rewritten case only because production never produces the abstract store transition to compare.
+Thus the independent reference already has the correct transition-level semantic responsibility. It cannot run for the rewritten case only because production never produces the abstract store transition to compare. The residual lifter-observed path-enumeration dependency is unchanged and is not claimed as independent whole-function execution.
 
 ### 2.5 Related exact-AST uses outside this slice
 
@@ -92,7 +92,7 @@ F0-A0 consists only of:
 3. qword subtraction whose right operand is the exact 64-bit constant-zero bit-vector term, typically `subq $0, %r64`;
 4. finite compositions of the above through GPR qword register copies.
 
-F0-A0 is intentionally a **semantic right-zero fragment**, not a lexical immediate-only fragment. The production lifter represents immediate and register source operands as bit-vector terms and does not retain enough provenance in the stored register value to distinguish `addq $0, %rax` from `movq $0, %rbx; addq %rbx, %rax`. Requiring that distinction would need additional provenance plumbing across the production state. The implemented recognition is therefore defined at the semantic fragment boundary: the right operand must already be the exact constant-zero term; the implementation must not invoke a solver query or broad simplification to establish zeroness. This does not admit nonzero arithmetic, cancellation, distribution, memory-dependent equality, or general arithmetic congruence.
+F0-A0 is intentionally a **semantic right-zero fragment**, not a lexical immediate-only fragment. Here “right operand” means the right side of the `bvadd`/`bvsub` bit-vector term — the x86 source operand — not the left-hand text position in AT&T assembly. The production lifter represents immediate and register source operands as bit-vector terms and does not retain enough provenance in the stored register value to distinguish `addq $0, %rax` from `movq $0, %rbx; addq %rbx, %rax`. Requiring that distinction would need additional provenance plumbing across the production state. The implemented recognition is therefore defined at the semantic fragment boundary: the right operand must already be the exact constant-zero term; the implementation must not invoke a solver query or broad simplification to establish zeroness. This does not admit nonzero arithmetic, cancellation, distribution, memory-dependent equality, or general arithmetic congruence.
 
 The only value identity used is the unconditional modulo-`2^64` identity:
 
@@ -195,7 +195,7 @@ Production must not claim semantic correctness merely because canonicalization f
 
 The independent reference remains responsible for:
 
-1. independently executing the instruction stream from independent hidden-pointer seeds;
+1. recomputing each observed instruction transition from independent hidden-pointer seeds, while whole-function lifting and path enumeration remain lifter-observed rather than independently re-executed;
 2. evaluating the actual pre-store base value after any zero-add/copy chain;
 3. proving `base == P` under source and path assumptions;
 4. checking exact-once leaf coverage on every feasible path;
@@ -282,7 +282,8 @@ At minimum:
 7. caller-side `sret` and input-memory exact-AST lanes are not broadened;
 8. qword-only result-object loads, vector copies and mixed-class result stores with zero-rewritten bases are not newly admitted by canonicalization; their existing exact-AST behavior is unchanged and they do not become part of F0;
 9. canonicalizer depth-cap overflow and unrecognized/non-canonical term shapes remain fail-closed;
-10. memory-source/memory-destination zero arithmetic and non-GPR/XMM `movq` forms remain outside.
+10. memory-source/memory-destination zero arithmetic and non-GPR/XMM `movq` forms remain outside;
+11. identity forms excluded as rewrite rules — including no-op `leaq`, `xorq $0`, `orq %r,%r`, `andq %r,%r` and other bitwise identities — receive no F0-A0 canonicalization; in particular `xorq %rbx,%rbx` followed by `addq %rbx,%rax` must remain outside unless the right operand is already the exact constant-zero bit-vector term under the pinned lifter representation, in which case the test must pin that representation explicitly rather than treating bitwise cancellation as an admitted rewrite rule.
 
 ### 8.3 Adversarial independence tests
 
@@ -317,8 +318,9 @@ Because the future implementation changes production admission code, the existin
 3. commit the new raw artifacts under a new evidence directory or clearly versioned successor manifest, leaving the #1734 artifacts immutable;
 4. update digest pins, verifier expectations, measured binary commit/dirty identity, checked/unchecked/mismatch counts and exact reason tables from the regenerated bytes;
 5. include machine-readable production-admission provenance sufficient to distinguish direct exact-AST admission from admission requiring F0-A0 canonicalization, with per-case counts and per-store or per-case operation attribution (`bvadd`/`bvsub` zero rewriting) so a consumer can tell an absent rewrite pattern apart from an inert implementation;
-6. include at least one pinned synthetic positive fixture demonstrating that canonicalized admission actually fires, even if the natural benchmark cohort contains no such instruction;
-7. explicitly state whether any `store_lift_prohibited` reduction is confined to F0-A0/F0 exact-cover result-object stores and is not general caller-memory store lift.
+6. extend the committed measurement verifier so provenance is not unvalidated producer metadata: it must validate the exact schema/key set, enum values, per-case count consistency, direct-vs-canonicalized exclusivity, synthetic-positive firing expectation, and consistency with accepted-case membership;
+7. include at least one pinned synthetic positive fixture demonstrating that canonicalized admission actually fires, even if the natural benchmark cohort contains no such instruction;
+8. explicitly state whether any `store_lift_prohibited` reduction is confined to F0-A0/F0 exact-cover result-object stores and is not general caller-memory store lift.
 
 If the implementation does not change production admission after review, artifact regeneration is unnecessary; the PR must say so rather than implying fresh measurement.
 
