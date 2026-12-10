@@ -548,3 +548,14 @@ def test_f0a0_verifier_rejects_inert_synthetic_positive(tmp_path: Path) -> None:
     completed = run_f0a0_verifier(tmp_path)
     assert completed.returncode == 1
     assert "canonicalization did not fire" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_manifest_schema_downgrade(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = "mumei.machine-tv-f0-measurement-manifest/v1"
+    write_json_exact(manifest_path, manifest)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "manifest: key set mismatch" in completed.stderr

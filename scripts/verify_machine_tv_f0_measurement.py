@@ -499,10 +499,28 @@ def verify(manifest_path: Path) -> list[str]:
     if not isinstance(manifest, dict):
         return ["manifest: top-level JSON value is not an object"]
     root = manifest_path.parent
+    schema_version = manifest.get("schema_version")
+    manifest_versions = {
+        "mumei.machine-tv-f0-measurement-manifest/v1": False,
+        "mumei.machine-tv-f0a0-measurement-manifest/v1": True,
+    }
+    if schema_version not in manifest_versions:
+        errors.append(f"manifest.schema_version: unknown schema version {schema_version!r}")
+        return errors
+    f0a0_manifest = manifest_versions[schema_version]
+    expected_manifest_keys = {
+        "schema_version",
+        "artifacts",
+        "expected",
+        "measured_implementation" if f0a0_manifest else "measured_implementation_commit",
+    }
+    if not expect_exact_keys("manifest", manifest, expected_manifest_keys, errors):
+        return errors
     artifacts = manifest.get("artifacts") or {}
-    f0a0_manifest = (
-        manifest.get("schema_version") == "mumei.machine-tv-f0a0-measurement-manifest/v1"
-    )
+    expected_artifact_keys = {"machine_tv_bench", "independent_semantics"}
+    if f0a0_manifest:
+        expected_artifact_keys.add("synthetic_positive")
+    expect_exact_keys("manifest.artifacts", artifacts, expected_artifact_keys, errors)
     artifact_names = ["machine_tv_bench", "independent_semantics"]
     if f0a0_manifest or "synthetic_positive" in artifacts:
         artifact_names.append("synthetic_positive")
