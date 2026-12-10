@@ -155,9 +155,6 @@ fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCo
         counts.equivalent_wide_scalar_count,
     )
     .to_owned();
-    if counts.equivalent_sret_memory_class_result_count > 0 {
-        convention.push_str(MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX);
-    }
     if counts.equivalent_red_zone_frame_memory_count > 0 {
         convention.push_str("_leaf_red_zone_frame_memory_assumed_unclobbered");
     }
@@ -166,6 +163,9 @@ fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCo
     }
     if counts.equivalent_input_memory_count > 0 {
         convention.push_str("_input_memory_readonly_separated_base_aligned");
+    }
+    if counts.equivalent_sret_memory_class_result_count > 0 {
+        convention.push_str(MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX);
     }
     convention
 }

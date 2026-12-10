@@ -4809,7 +4809,7 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     assert!(detail.contains("make4: equivalent"), "{detail}");
     let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
     assert!(
-        convention.contains(
+        convention.ends_with(
             "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
         ),
         "{convention}"
@@ -4854,12 +4854,9 @@ fn recheck_machine_tv_accept_object_five_leaf_integer_struct_sret_call_result() 
             "equivalent_within_profile"
         );
     }
-    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
-    assert!(
-        convention.contains(
-            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
-        ),
-        "{convention}"
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
     );
     assert!(!machine_tv["checks_not_performed"]
         .as_array()
@@ -4928,7 +4925,7 @@ fn recheck_machine_tv_mixed_class_integer_overflow_result_uses_sret_suffix() {
     );
     let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
     assert!(
-        convention.contains(
+        convention.ends_with(
             "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
         ),
         "{convention}"
@@ -4960,7 +4957,7 @@ fn recheck_machine_tv_enum_sret_result_names_hidden_pointer() {
     );
     let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
     assert!(
-        convention.contains(
+        convention.ends_with(
             "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
         ),
         "{convention}"
@@ -4989,10 +4986,11 @@ fn recheck_object_acceptance_rejects_legacy_sret_register_convention_wording() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(convention.contains(suffix), "{convention}");
-    let legacy_convention = convention.replacen(suffix, "", 1);
-    assert_ne!(legacy_convention, convention);
-    legacy["register_convention_assumed"] = legacy_convention.into();
+    assert!(convention.ends_with(suffix), "{convention}");
+    legacy["register_convention_assumed"] = convention
+        .strip_suffix(suffix)
+        .expect("checked above")
+        .into();
     fs::write(&saved, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
 
     assert_rejected(
