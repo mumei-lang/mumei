@@ -1,7 +1,7 @@
 # Machine-TV F0 Exact-Cover Qword-Store Measurement
 
 - **Date**: 2026-12-10
-- **Implementation commits**: `8d6aeece` (semantics) and `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e` (test-only adversarial strengthening; measured clean `HEAD`)
+- **Implementation commits**: `8d6aeece` (semantics) and `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e` (test-only adversarial strengthening; measured clean `HEAD`). The later evidence/verifier commit does not change the measured Rust implementation.
 - **Measured verifier**: `mumei 0.7.4`, binary SHA-256 `4d33d314d0beabd797c19bc3b2c5ae71d83901bc795d0f9a9763c8643d17ffd4`; benchmark-recorded source commit `a2d9162dea9b2ececed86e21dba3fd5c74fbf68e`, clean worktree
 - **Demo harness**: `mumei-demo` at `68dcb08be1ee356140aa29cfc9f5ab4f21979762` (`scripts/run_machine_tv_bench.py`, `--jobs 8 --timeout 300`, 0 LLM calls)
 - **Toolchain**: `x86_64-pc-linux-gnu`, linked LLVM `17.0.6`, linked Z3 `4.14.1.0`, `cc 11.4.0`, `gnu-ld 2.38`
@@ -136,7 +136,7 @@ python3 scripts/verify_machine_tv_f0_measurement.py docs/evidence/machine-tv/202
 
 The verifier uses strict JSON parsing (duplicate-key and non-finite-number rejection plus a byte cap), recomputes the artifact SHA-256 pins, checks the benchmark digest embedded in the independent artifact, and recomputes all benchmark outcome counts and independent-semantics aggregate tables from the committed bytes. It does not authenticate the producer, reconstruct the measured binary, re-run Z3, or validate machine-code semantics itself; those limits are explicit rather than hidden.
 
-At evidence generation time this command printed `F0 measurement evidence verified`; a byte-mutated copy was rejected by the same verifier.
+At evidence generation time this command printed `F0 measurement evidence verified`; a byte-mutated copy was rejected by the same verifier. The acceptance and byte-mutation negative control are also pinned in the existing `tests/test_native_sret_runtime_evidence_schema.py` CI lane.
 
 ## 7. Digest Pins
 

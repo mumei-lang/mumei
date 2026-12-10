@@ -206,3 +206,40 @@ def test_validate_cli_rejects_non_strict_fixture_json(tmp_path: Path) -> None:
     )
     assert completed.returncode == 1
     assert "invalid input" in completed.stderr
+
+
+def test_f0_measurement_evidence_verifier_accepts_committed_bytes() -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/verify_machine_tv_f0_measurement.py"),
+            str(ROOT / "docs/evidence/machine-tv/2026-12-10-f0-qword-store/manifest.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "F0 measurement evidence verified" in completed.stdout
+
+
+def test_f0_measurement_evidence_verifier_rejects_byte_mutation(tmp_path: Path) -> None:
+    source_dir = ROOT / "docs/evidence/machine-tv/2026-12-10-f0-qword-store"
+    for name in ("manifest.json", "machine_tv_bench.json", "f0_independent_semantics.json"):
+        (tmp_path / name).write_bytes((source_dir / name).read_bytes())
+    mutated_path = tmp_path / "f0_independent_semantics.json"
+    mutated = bytearray(mutated_path.read_bytes())
+    mutated[-1] ^= 1
+    mutated_path.write_bytes(mutated)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/verify_machine_tv_f0_measurement.py"),
+            str(tmp_path / "manifest.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert "F0 measurement evidence rejected" in completed.stderr
