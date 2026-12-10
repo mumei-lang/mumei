@@ -78,6 +78,10 @@ const MACHINE_CODE_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
 const MACHINE_CODE_F64_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
+// Keep the suffix compact as well as explicit: downstream evidence adapters
+// bound the descriptor strings they copy.
+const MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX: &str =
+    "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
 const MACHINE_CODE_TV_INPUT_DOMAIN: &str =
     "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs";
 const MACHINE_CODE_TV_REFINED_INPUT_DOMAIN: &str =
@@ -162,6 +166,9 @@ fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCo
     if counts.equivalent_input_memory_count > 0 {
         convention.push_str("_input_memory_readonly_separated_base_aligned");
     }
+    if counts.equivalent_sret_memory_class_result_count > 0 {
+        convention.push_str(MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX);
+    }
     convention
 }
 
@@ -237,11 +244,11 @@ fn machine_tv_model_uses_wide_composite_aggregate(
                 // per-class register budgets, or back through the
                 // `sret` convention past the INTEGER budget — is
                 // validated, not an assumed memory-class ABI.
-                && !(model.result_leaf_doubles.len() == leaf_count
-                    && (aggregate_result_leaf_doubles_modeled(
-                        &model.result_leaf_doubles,
-                    ) || ((4..=16).contains(&leaf_count)
-                        && integer_result_leaf_count(&model.result_leaf_doubles) > 3)))
+                && !aggregate_result_leaf_doubles_modeled_for_shape(
+                    leaf_count,
+                    &model.result_leaf_doubles,
+                    model.value.get_size(),
+                )
         })
         || model.call_sites.iter().any(|call_site| {
             call_site.argument_shapes.iter().any(|shape| {
@@ -263,23 +270,21 @@ fn machine_tv_model_uses_wide_composite_aggregate(
                     // or back through the caller's `sret` buffer past
                     // the INTEGER budget — is modeled, not an assumed
                     // memory-class ABI.
-                    && !(call_site.result_leaf_doubles.len() == leaf_count
-                        && (aggregate_result_leaf_doubles_modeled(
-                            &call_site.result_leaf_doubles,
-                        ) || ((4..=16).contains(&leaf_count)
-                            && integer_result_leaf_count(&call_site.result_leaf_doubles)
-                                > 3)))
+                    && !aggregate_result_leaf_doubles_modeled_for_shape(
+                        leaf_count,
+                        &call_site.result_leaf_doubles,
+                        call_site.result.get_size(),
+                    )
             ) || matches!(
                 call_site.result_shape,
                 semantic_contract::CallValueShape::Enum { leaf_count } if leaf_count > 2
                     // Enum call results follow the same per-class
                     // budgets and `sret` overflow as structs.
-                    && !(call_site.result_leaf_doubles.len() == leaf_count
-                        && (aggregate_result_leaf_doubles_modeled(
-                            &call_site.result_leaf_doubles,
-                        ) || ((4..=16).contains(&leaf_count)
-                            && integer_result_leaf_count(&call_site.result_leaf_doubles)
-                                > 3)))
+                    && !aggregate_result_leaf_doubles_modeled_for_shape(
+                        leaf_count,
+                        &call_site.result_leaf_doubles,
+                        call_site.result.get_size(),
+                    )
             )
         })
 }
@@ -288,10 +293,67 @@ fn integer_result_leaf_count(leaf_doubles: &[bool]) -> usize {
     leaf_doubles.iter().filter(|is_double| !**is_double).count()
 }
 
+// Mirror the bounded lifter's private sret-result admission predicate while
+// keeping this descriptor decision on semantic-contract shape information.
+fn modeled_sret_result_leaf_count(
+    leaf_count: usize,
+    result_leaf_doubles: &[bool],
+    result_bit_width: u32,
+) -> Option<usize> {
+    if !(4..=16).contains(&leaf_count)
+        || result_leaf_doubles.len() != leaf_count
+        || integer_result_leaf_count(result_leaf_doubles) <= 3
+        || result_bit_width != (64 * leaf_count) as u32
+    {
+        return None;
+    }
+    Some(leaf_count)
+}
+
+fn machine_tv_model_uses_sret_result_convention(
+    model: &semantic_contract::PureI64Body<'_>,
+) -> bool {
+    model.result_shape.is_some_and(|leaf_count| {
+        modeled_sret_result_leaf_count(
+            leaf_count,
+            &model.result_leaf_doubles,
+            model.value.get_size(),
+        )
+        .is_some()
+    }) || model.call_sites.iter().any(|call_site| {
+        let leaf_count = match call_site.result_shape {
+            semantic_contract::CallValueShape::Struct {
+                leaf_count,
+                has_enum: false,
+                ..
+            }
+            | semantic_contract::CallValueShape::Enum { leaf_count } => leaf_count,
+            _ => return false,
+        };
+        modeled_sret_result_leaf_count(
+            leaf_count,
+            &call_site.result_leaf_doubles,
+            call_site.result.get_size(),
+        )
+        .is_some()
+    })
+}
+
 fn aggregate_result_leaf_doubles_modeled(leaf_doubles: &[bool]) -> bool {
     !leaf_doubles.is_empty()
         && integer_result_leaf_count(leaf_doubles) <= 3
         && leaf_doubles.iter().filter(|is_double| **is_double).count() <= 2
+}
+
+fn aggregate_result_leaf_doubles_modeled_for_shape(
+    leaf_count: usize,
+    leaf_doubles: &[bool],
+    result_bit_width: u32,
+) -> bool {
+    leaf_doubles.len() == leaf_count
+        && result_bit_width == (64 * leaf_count) as u32
+        && (aggregate_result_leaf_doubles_modeled(leaf_doubles)
+            || modeled_sret_result_leaf_count(leaf_count, leaf_doubles, result_bit_width).is_some())
 }
 
 fn machine_tv_model_uses_wide_scalar(model: &semantic_contract::PureI64Body<'_>) -> bool {
@@ -5246,6 +5308,7 @@ struct MachineTvCounts {
     equivalent_wide_composite_aggregate_count: usize,
     equivalent_wide_composite_aggregate_convention_count: usize,
     equivalent_wide_scalar_count: usize,
+    equivalent_sret_memory_class_result_count: usize,
     equivalent_red_zone_frame_memory_count: usize,
     equivalent_allocated_frame_memory_count: usize,
     equivalent_input_memory_count: usize,
@@ -5501,6 +5564,7 @@ fn evaluate_machine_tv(
     let mut equivalent_wide_composite_aggregate_count = 0usize;
     let mut equivalent_wide_composite_aggregate_convention_count = 0usize;
     let mut equivalent_wide_scalar_count = 0usize;
+    let mut equivalent_sret_memory_class_result_count = 0usize;
     let mut equivalent_red_zone_frame_memory_count = 0usize;
     let mut equivalent_allocated_frame_memory_count = 0usize;
     let mut equivalent_input_memory_count = 0usize;
@@ -5543,6 +5607,9 @@ fn evaluate_machine_tv(
         let has_wide_scalar = source_models
             .get(function_name)
             .is_some_and(machine_tv_model_uses_wide_scalar);
+        let has_sret_memory_class_result = source_models
+            .get(function_name)
+            .is_some_and(machine_tv_model_uses_sret_result_convention);
         let has_source_loop = source_models
             .get(function_name)
             .is_some_and(|model| model.loop_bound_exits.is_some());
@@ -5755,6 +5822,9 @@ fn evaluate_machine_tv(
                     if has_wide_scalar {
                         equivalent_wide_scalar_count += 1;
                     }
+                    if has_sret_memory_class_result {
+                        equivalent_sret_memory_class_result_count += 1;
+                    }
                     if frame_memory_use.red_zone {
                         equivalent_red_zone_frame_memory_count += 1;
                     }
@@ -5831,6 +5901,7 @@ fn evaluate_machine_tv(
         equivalent_wide_composite_aggregate_count,
         equivalent_wide_composite_aggregate_convention_count,
         equivalent_wide_scalar_count,
+        equivalent_sret_memory_class_result_count,
         equivalent_red_zone_frame_memory_count,
         equivalent_allocated_frame_memory_count,
         equivalent_input_memory_count,
@@ -9401,9 +9472,11 @@ entry:
         let fingerprint = |[build, source, llvm, object, argv, scope]: [&str; 6]| {
             object_evidence_fingerprint(build, source, llvm, object, argv, scope).unwrap()
         };
-        let expected = sha256(
-            br#"{"build_id":"build","canonical_argv_hash":"argv","emit_scope":"scope","llvm_sha256":"llvm","object_sha256":"object","source_sha256":"source"}"#,
-        );
+        let canonical = br#"{"build_id":"build","canonical_argv_hash":"argv","emit_scope":"scope","llvm_sha256":"llvm","object_sha256":"object","source_sha256":"source"}"#;
+        assert!(!std::str::from_utf8(canonical)
+            .unwrap()
+            .contains("register_convention"));
+        let expected = sha256(canonical);
         let original = fingerprint(pins);
         assert_eq!(original, expected);
         assert_eq!(fingerprint(pins), original);
@@ -9874,12 +9947,14 @@ entry:
         model.call_sites[0].arg_leaf_doubles = vec![false];
         model.call_sites[0].argument_shapes =
             vec![semantic_contract::CallValueShape::Scalar { leaf_count: 1 }];
+        model.call_sites[0].result = z3::ast::BV::from_u64(&context, 0, 320);
         model.call_sites[0].result_leaf_doubles = vec![false; 5];
         model.call_sites[0].result_shape = semantic_contract::CallValueShape::Struct {
             leaf_count: 5,
             has_enum: false,
             has_f64: false,
         };
+        assert!(machine_tv_model_uses_sret_result_convention(&model));
         assert!(!machine_tv_model_uses_wide_composite_aggregate(&model));
         assert!(machine_tv_model_uses_wide_composite_aggregate_convention(
             &model
@@ -9891,6 +9966,23 @@ entry:
         assert_eq!(
             machine_tv_composite_aggregate_checks(1, 0).1,
             Vec::<&'static str>::new()
+        );
+
+        // A register-budget-shaped result with the wrong bit width is
+        // not one of the lifter's modeled register-resident aggregate
+        // results, so the memory-class ABI boundary must remain visible.
+        model.call_sites[0].result = z3::ast::BV::from_u64(&context, 0, 128);
+        model.call_sites[0].result_leaf_doubles = vec![false; 3];
+        model.call_sites[0].result_shape = semantic_contract::CallValueShape::Struct {
+            leaf_count: 3,
+            has_enum: false,
+            has_f64: false,
+        };
+        assert!(!machine_tv_model_uses_sret_result_convention(&model));
+        assert!(machine_tv_model_uses_wide_composite_aggregate(&model));
+        assert_eq!(
+            machine_tv_composite_aggregate_checks(1, 1).1,
+            vec!["machine_code_tv_sysv_memory_class_aggregate_abi"]
         );
     }
 
@@ -12156,6 +12248,7 @@ entry:
                 equivalent_wide_composite_aggregate_count: 0,
                 equivalent_wide_composite_aggregate_convention_count: 0,
                 equivalent_wide_scalar_count: 0,
+                equivalent_sret_memory_class_result_count: 0,
                 equivalent_red_zone_frame_memory_count: 0,
                 equivalent_allocated_frame_memory_count: 0,
                 equivalent_input_memory_count: 0,
