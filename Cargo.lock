@@ -1081,7 +1081,7 @@ dependencies = [
  "either",
  "inkwell_internals",
  "libc",
- "llvm-sys",
+ "llvm-sys 170.4.1",
  "once_cell",
  "thiserror 1.0.69",
 ]
@@ -1274,6 +1274,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "llvm-sys"
+version = "231.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "051fee12a4388020fba8c64970b0939eb3a2e7fce87aa161f6c6ec4c8f204105"
+dependencies = [
+ "anyhow",
+ "cc",
+ "lazy_static",
+ "libc",
+ "regex-lite",
+ "semver",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1429,7 +1443,7 @@ version = "0.7.4"
 dependencies = [
  "inkwell",
  "libc",
- "llvm-sys",
+ "llvm-sys 231.0.3",
  "mumei-core",
  "object 0.41.0",
  "tempfile",
