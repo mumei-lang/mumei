@@ -65,7 +65,7 @@ logical, increment/decrement, negation and supported shift forms in addition
 to `cmp`/`test`. The independent window includes the whole straight-line
 producer prefix and reconstructs both register writes and flag state, so a
 flag-preserving move between a mutating producer and its consumer is not
-treated as a no-op. Carry-consuming `adc`/`sbb` and masked-zero shifts are
+treated as a no-op. Carry-consuming `adc`/`sbb` and immediate masked-zero shifts are
 also reconstructed when the backward scan reaches an earlier producer the
 reference can evaluate without incoming flags; the chain is exact because
 the lifter window and reference both execute every intermediate instruction.
