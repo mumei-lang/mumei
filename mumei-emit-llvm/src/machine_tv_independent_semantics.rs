@@ -325,6 +325,55 @@ fn independent_sret_result_leaf_count(model: &PureI64Body<'_>) -> Option<usize> 
         .then_some(leaf_count)
 }
 
+/// SSE argument-register budget in the SysV object profile. The INTEGER
+/// budget is `ARGUMENT_REGISTERS.len()` after the optional hidden `sret`
+/// shift.
+const INDEPENDENT_FLOAT_ARGUMENT_REGISTER_COUNT: usize = 8;
+
+/// `(model input leaf, is_double)` for each leaf passed above the return
+/// address, independently recomputed from the source signature in
+/// declaration order. Array parameters consume their two INTEGER register
+/// slots without consuming a model input leaf, matching the object profile.
+fn independent_stack_argument_leaves(
+    model: &PureI64Body<'_>,
+) -> Result<Vec<(usize, bool)>, &'static str> {
+    let mut integer_next = usize::from(independent_sret_result_leaf_count(model).is_some());
+    let mut float_next = 0usize;
+    let mut input_index = 0usize;
+    let mut spilled = Vec::new();
+    for (param_index, leaves) in model.param_leaf_doubles.iter().enumerate() {
+        if model
+            .array_params
+            .get(param_index)
+            .is_some_and(Option::is_some)
+        {
+            if integer_next + 1 >= ARGUMENT_REGISTERS.len() {
+                return Err("unsupported_signature");
+            }
+            integer_next += 2;
+            continue;
+        }
+        for is_double in leaves {
+            if *is_double {
+                if float_next >= INDEPENDENT_FLOAT_ARGUMENT_REGISTER_COUNT {
+                    spilled.push((input_index, true));
+                }
+                float_next += 1;
+            } else {
+                if integer_next >= ARGUMENT_REGISTERS.len() {
+                    spilled.push((input_index, false));
+                }
+                integer_next += 1;
+            }
+            input_index += 1;
+        }
+    }
+    if input_index != model.inputs.len() {
+        return Err("unsupported_signature");
+    }
+    Ok(spilled)
+}
+
 impl Layout {
     fn of(model: &PureI64Body<'_>) -> Self {
         let sret = independent_sret_result_leaf_count(model).is_some();

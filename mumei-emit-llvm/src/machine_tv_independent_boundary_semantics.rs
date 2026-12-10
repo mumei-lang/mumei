@@ -7,7 +7,9 @@
 //! the expected after-state from the before-state using the x86-64 and SysV
 //! definitions written here: `push`/`pop` move a qword across `rsp`,
 //! `add`/`sub $imm, %rsp` are plain 64-bit arithmetic, an `N(%rsp)` slot is
-//! the qword at entry offset `rsp_offset + N`, a call preserves `rbx`, `rbp`,
+//! the qword at entry offset `rsp_offset + N` (positive qword-aligned slots
+//! are read-only incoming argument leaves under an independently recomputed
+//! SysV spill layout), a call preserves `rbx`, `rbp`,
 //! `r12`–`r15` and `rsp`, clobbers the flags and every other argument
 //! register, and a return requires the callee-saved registers and `rsp` to
 //! hold their entry values. Register `idivq`/`divl` update only the
@@ -24,12 +26,13 @@
 //! input memory must be unchanged across every frame and call instruction.
 
 use super::{
-    compare_flags, decide, decide_with_assumptions, lift_inner, FlagState,
-    IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Memory, Op, Operand,
-    Reference, Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
+    compare_flags, decide, decide_with_assumptions, independent_stack_argument_leaves, lift_inner,
+    FlagState, IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Memory, Op,
+    Operand, Reference, Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI,
+    RSP,
 };
 use mumei_core::semantic_contract::PureI64Body;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use z3::{
     ast::{Ast, Bool, BV},
@@ -51,6 +54,9 @@ pub(super) type BoundaryTamper<'a> =
 struct TraceObserver<'ctx> {
     seeds: Vec<BV<'ctx>>,
     arguments: RefCell<Vec<BV<'ctx>>>,
+    independent_spilled: Vec<(usize, bool)>,
+    independent_stack_values: Vec<(bool, BV<'ctx>)>,
+    stack_layout_matches: Cell<bool>,
     steps: Vec<(usize, MachineState<'ctx>)>,
 }
 
@@ -68,10 +74,29 @@ impl<'ctx> LiftObserver<'ctx> for TraceObserver<'ctx> {
 
     fn seed_stack_arguments(
         &self,
-        _spilled: &[(usize, bool)],
+        spilled: &[(usize, bool)],
         arguments: &mut [BV<'ctx>],
         _context: &'ctx Context,
     ) {
+        // The production lifter reports its spill layout, but the reference
+        // trusts only its own recomputation. On agreement, replace the
+        // production fresh constants with independent ABI seeds so a wrong
+        // value mapping cannot pass unnoticed.
+        let matches = spilled == self.independent_spilled.as_slice()
+            && self
+                .independent_spilled
+                .iter()
+                .all(|(input_index, _)| *input_index < arguments.len());
+        self.stack_layout_matches.set(matches);
+        if matches {
+            for ((input_index, _), (_, value)) in self
+                .independent_spilled
+                .iter()
+                .zip(&self.independent_stack_values)
+            {
+                arguments[*input_index] = value.clone();
+            }
+        }
         *self.arguments.borrow_mut() = arguments.to_vec();
     }
 
@@ -104,6 +129,23 @@ pub(super) fn check_boundaries(
     let Some(model) = (input.model)(&context) else {
         return all("boundary_model_unavailable");
     };
+    let Ok(independent_spilled) = independent_stack_argument_leaves(&model) else {
+        return all("stack_layout_outside_reference");
+    };
+    let independent_stack_values = independent_spilled
+        .iter()
+        .enumerate()
+        .map(|(ordinal, (_, is_double))| {
+            (
+                *is_double,
+                BV::fresh_const(
+                    &context,
+                    &format!("independent_incoming_stack_argument_{ordinal}"),
+                    64,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
     // Indexed `%rsp` operands switch frame slots to a bounded region model
     // the reference does not describe.
     let indexed_frame = instructions
@@ -120,6 +162,9 @@ pub(super) fn check_boundaries(
             })
             .collect(),
         arguments: RefCell::new(Vec::new()),
+        independent_spilled,
+        independent_stack_values,
+        stack_layout_matches: Cell::new(true),
         steps: Vec::new(),
     };
     if lift_inner(
@@ -134,9 +179,14 @@ pub(super) fn check_boundaries(
     {
         return all("lifter_rejected_function");
     }
+    let stack_layout_matches = observer.stack_layout_matches.get();
+    let independent_stack_values = observer.independent_stack_values;
     let seeds = observer.seeds;
     let arguments = observer.arguments.into_inner();
     let steps = observer.steps;
+    if !stack_layout_matches {
+        return all("stack_layout_outside_reference");
+    }
     let mut collected = BTreeMap::<usize, Vec<Verdict>>::new();
     for (position, (index, before)) in steps.iter().enumerate() {
         let Some(op) = forms.get(index) else {
@@ -178,7 +228,14 @@ pub(super) fn check_boundaries(
                     } else if matches!(op, Op::Division { .. }) {
                         division_step(&context, &model, &arguments, *op, before, &after)
                     } else {
-                        frame_step(&context, &seeds, *op, before, &after)
+                        frame_step(
+                            &context,
+                            &seeds,
+                            &independent_stack_values,
+                            *op,
+                            before,
+                            &after,
+                        )
                     }
                 }
             }
@@ -832,9 +889,25 @@ fn division_step<'ctx>(
     decide_with_assumptions(context, &assumptions, &observables)
 }
 
+fn incoming_stack_argument_value<'ctx>(
+    entry_offset: i64,
+    independent_stack_values: &[(bool, BV<'ctx>)],
+) -> Option<BV<'ctx>> {
+    if entry_offset <= 0 || entry_offset % 8 != 0 {
+        return None;
+    }
+    let ordinal = usize::try_from(entry_offset / 8).ok()?;
+    let (is_double, value) = independent_stack_values.get(ordinal.checked_sub(1)?)?;
+    if *is_double {
+        return None;
+    }
+    Some(value.clone())
+}
+
 fn frame_step<'ctx>(
     context: &'ctx Context,
     seeds: &[BV<'ctx>],
+    independent_stack_values: &[(bool, BV<'ctx>)],
     op: Op,
     before: &MachineState<'ctx>,
     after: &MachineState<'ctx>,
@@ -928,19 +1001,25 @@ fn frame_step<'ctx>(
                 return Verdict::Unchecked("sret_buffer_outside_reference");
             }
             if slot >= 0 {
-                return Verdict::Unchecked("stack_argument_outside_reference");
-            }
-            registers[destination] = if offset == 0 {
-                let Some(loaded) = frame_memory.select(&offset_term(context, slot)).as_bv() else {
-                    return Verdict::Unchecked("frame_slot_outside_reference");
+                let Some(argument) = incoming_stack_argument_value(slot, independent_stack_values)
+                else {
+                    return Verdict::Unchecked("stack_argument_outside_reference");
                 };
-                loaded
+                registers[destination] = argument;
             } else {
-                let Some(loaded) = expected_slots.get(&slot) else {
-                    return Verdict::Unchecked("frame_slot_outside_reference");
+                registers[destination] = if offset == 0 {
+                    let Some(loaded) = frame_memory.select(&offset_term(context, slot)).as_bv()
+                    else {
+                        return Verdict::Unchecked("frame_slot_outside_reference");
+                    };
+                    loaded
+                } else {
+                    let Some(loaded) = expected_slots.get(&slot) else {
+                        return Verdict::Unchecked("frame_slot_outside_reference");
+                    };
+                    loaded.clone()
                 };
-                loaded.clone()
-            };
+            }
             0
         }
         _ => unreachable!("only frame forms reach the frame step"),
