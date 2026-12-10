@@ -23,13 +23,13 @@ This is narrower than arbitrary caller-memory stores: the object size, leaf layo
 
 ## 2. Byte-derived classification of the current 8 occurrences
 
-The classification artifact is [`sret-store-classification.json`](../evidence/machine-tv/2026-12-10-sret-store-classification/sret-store-classification.json), with manifest and pins in [`MANIFEST.md`](../evidence/machine-tv/2026-12-10-sret-store-classification/MANIFEST.md). It embeds the complete fixed object bytes and extracted `.text` bytes. The fixed `PY03-D01` and `PY03-D06` objects are byte-identical.
+The classification artifact is [`sret-store-classification.json`](../evidence/machine-tv/2026-12-10-sret-store-classification/sret-store-classification.json), with manifest and pins in [`MANIFEST.md`](../evidence/machine-tv/2026-12-10-sret-store-classification/MANIFEST.md). It embeds the complete fixed object bytes and extracted `.text` bytes. The extracted `.text` is the whole object text section, including later runtime entry symbols; `transfer` occupies `[0x00,0x8b)` within it. The fixed `PY03-D01` and `PY03-D06` objects are byte-identical.
 
 ### 2.1 Digest pins
 
 | Artifact or identity | SHA-256 / commit |
 | --- | --- |
-| `sret-store-classification.json` | `18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1` |
+| `sret-store-classification.json` | `a9ff91111da5810da15a3cf4d0d6ea229ab91d8064e5b462a351a9503dbe1bd8` |
 | fixed `program.o` shared by both cases | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` |
 | extracted `.text` shared by both cases | `92562287910180ef8942780dbdbd0e1f7d8e326264d8f113783cb557c250f860` |
 | `machine_tv_bench.json` input | `e7f3b9d1d5d621537f5174d75829588ce36f01807cc42d68f7e0e1d72d555b51` |

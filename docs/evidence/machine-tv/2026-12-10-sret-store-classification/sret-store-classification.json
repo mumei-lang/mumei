@@ -23,7 +23,8 @@
       "bytes": 168,
       "hex": "4889f8488b7c24084885ff7e4c4d85c074054531d2eb0641ba0100000041b0014d85d274074584c0752feb1c4d85c974054531c0eb0641b8010000004d85c0410f95c04584c075114c8d47194c39c67c1a4531c04d85c0741d31ff488938488970084889501048894818c341b8010000004d85c075e34829fe4883c6e74801fa4883c119bf01000000ebd00f1f44000031c0c3666666662e0f1f84000000000050e80000000059c3"
     },
-    "identity_note": "The fixed PY03-D01 and PY03-D06 objects are byte-identical even though their source specifications order ensures clauses differently."
+    "identity_note": "The fixed PY03-D01 and PY03-D06 objects are byte-identical even though their source specifications order ensures clauses differently.",
+    "text_section_note": "The extracted .text section is the whole object text section. It includes padding plus the __mumei_user_main and main symbols after transfer; transfer occupies byte range [0x00,0x8b)."
   },
   "function_shape": {
     "symbol": "transfer",
@@ -101,7 +102,12 @@
       "encoding_hex": "c3",
       "instruction": "retq"
     },
-    "structural_observation": "The four unchecked stores are contiguous non-overlapping qword stores covering exactly bytes [0,32) of the memory-class result object. This is classification and a candidate-fragment observation only; it does not establish ownership, aliasing safety, or post-return observability and does not reduce the current unchecked count."
+    "structural_observation": "The four unchecked stores are contiguous non-overlapping qword stores covering exactly bytes [0,32) of the memory-class result object. This is classification and a candidate-fragment observation only; it does not establish ownership, aliasing safety, or post-return observability and does not reduce the current unchecked count.",
+    "transfer_text_extent": {
+      "start_offset": "0x00",
+      "end_offset_exclusive": "0x8b",
+      "next_symbol": "__mumei_user_main at 0x90"
+    }
   },
   "cases": [
     {

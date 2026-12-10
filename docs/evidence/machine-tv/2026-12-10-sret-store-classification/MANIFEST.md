@@ -14,6 +14,6 @@ The classification JSON embeds the complete fixed `program.o` bytes and extracte
 
 | File | Status | Raw SHA-256 | Raw bytes | Generation recipe |
 | --- | --- | --- | ---: | --- |
-| [`sret-store-classification.json`](sret-store-classification.json) | `original` | `18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1` | 7662 | Extract `.text` with `objcopy`, decode the exact instruction-start bytes for the eight pinned `store_lift_prohibited` offsets, and classify ownership-relevant structure. |
+| [`sret-store-classification.json`](sret-store-classification.json) | `original` | `a9ff91111da5810da15a3cf4d0d6ea229ab91d8064e5b462a351a9503dbe1bd8` | 8028 | Extract `.text` with `objcopy`, decode the exact instruction-start bytes for the eight pinned `store_lift_prohibited` offsets, and classify ownership-relevant structure. |
 
 No log was redacted or edited. This evidence does not reopen caller-memory store lift or `PY02-D05` admission.

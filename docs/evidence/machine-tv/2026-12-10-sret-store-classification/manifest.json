@@ -7,9 +7,9 @@
       "artifact": "sret-store-classification.json",
       "file": "sret-store-classification.json",
       "status": "original",
-      "sha256": "18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1",
-      "bytes": 7662,
-      "reported_sha256": "18a7b2072a413fd05064559f9f6b9b7e1ff60268c567a29c7098c9561eefdff1",
+      "sha256": "a9ff91111da5810da15a3cf4d0d6ea229ab91d8064e5b462a351a9503dbe1bd8",
+      "bytes": 8028,
+      "reported_sha256": "a9ff91111da5810da15a3cf4d0d6ea229ab91d8064e5b462a351a9503dbe1bd8",
       "source_docs": [
         "docs/analysis/2026-12-10-machine-tv-sret-byte-content-preregistration.md"
       ],
