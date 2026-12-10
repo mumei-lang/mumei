@@ -16140,14 +16140,16 @@ entry:
 
         // The reviewed probe shape: the exact zero numeral comes from a
         // frame-memory cell and the write-back arithmetic is memory-source.
-        let mut review_probe = vec![
-            "movq %rdi, %rax",
-            "subq $8, %rsp",
-            "movq $0, (%rsp)",
-            "addq (%rsp), %rax",
-        ];
-        review_probe.extend(stores);
-        assert_outside(&review_probe);
+        for arithmetic in ["addq (%rsp), %rax", "subq (%rsp), %rax"] {
+            let mut review_probe = vec![
+                "movq %rdi, %rax",
+                "subq $8, %rsp",
+                "movq $0, (%rsp)",
+                arithmetic,
+            ];
+            review_probe.extend(stores);
+            assert_outside(&review_probe);
+        }
 
         // The invalid provenance propagates through qword copies even when
         // the copied register carries an exact zero numeral.
