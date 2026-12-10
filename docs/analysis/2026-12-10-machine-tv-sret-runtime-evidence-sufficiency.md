@@ -17,7 +17,7 @@ Therefore:
 3. The existing eight `store_lift_prohibited` occurrences remain eight; this assessment does not reduce or reclassify them into checked instructions.
 4. A future evidence chain may support only controlled adapter invocations. It cannot establish arbitrary-caller or general runtime/ABI semantics.
 
-Runtime/FFI adapter evidence is **necessary** because isolated callee bytes cannot establish allocation provenance, writability, object lifetime, or caller intent. The schema implemented in this PR is a necessary representation and consistency gate, but it is not by itself sufficient evidence: a future real record must also pin a controlled adapter, a byte-decoded call-boundary artifact, raw invocation measurements, and negative-control results, and those artifacts must be independently reviewable.
+Runtime/FFI adapter evidence is **necessary** because isolated callee bytes cannot establish allocation provenance, writability, object lifetime, or caller intent. For the v1 lane defined here, schema validation is a necessary representation and consistency gate, but it is not by itself sufficient evidence: the raw record, controlled adapter, byte-decoded call-boundary artifact, and negative-control results must be independently reviewable.
 
 ## 2. Evidence inputs and digest pins
 
@@ -29,7 +29,7 @@ The evidence manifest is [`../evidence/machine-tv/2026-12-10-sret-runtime-eviden
 | `py03-d06-accept-object.json` | `4a140ef04cfe930e025c0db56e26dab85a6c69d555ba7a059e09a7c52607fd36` |
 | `py03-d01-accept-observations.json` | `3c7663020ebce62afa25c1a13e63ff67caef308c23d01a3fd6a9544350ed73df` |
 | `py03-d06-accept-observations.json` | `3c7663020ebce62afa25c1a13e63ff67caef308c23d01a3fd6a9544350ed73df` |
-| `linked-executable-entry-control-flow.json` | `fc53013f3935f6b432a52f14495e6a4bc7b8a1113ca87d41c1a1e84c0ce06132` |
+| `linked-executable-entry-control-flow.json` | `2fa24e534f6634e2f2f3eba6b32bd43a34cd901dbac6743d993159a2aa752a6b` |
 | prior `sret-store-classification.json` | `a9ff91111da5810da15a3cf4d0d6ea229ab91d8064e5b462a351a9503dbe1bd8` |
 | fixed `program.o` shared by both cases | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` |
 | fixed linked `program` shared by both cases | `75bbaa378f9bb9ca598ba025f1e3d79bb63bee05ff811032addde8688d02197e` |
@@ -52,7 +52,7 @@ Classification values:
 | Allocation provenance and caller ownership of result object `O(P,n)` | absent: no allocation record, owner, base, extent, or provenance field | absent: no allocation record or target invocation | **absent** |
 | Writability and exact writable extent `[P,P+8n)` | absent: no writable-memory evidence | absent: no memory access evidence | **absent** |
 | Alignment and non-wrap of `P` and `P+8n` | absent: the register convention is assumed, not validated; no address or alignment is recorded | absent: no address is recorded | **absent** |
-| Exclusive callee write permission during invocation | absent: no ownership/exclusion evidence | absent: single-channel process observation does not model memory writers | **absent** |
+| Exclusive callee write permission during invocation | absent: no ownership/exclusion evidence | absent: process-channel observation does not model memory writers | **absent** |
 | Disjointness from return-address slot, incoming arguments, caller live data, callee frame, input memory, and other objects | absent: no address intervals or alias evidence | absent: no address intervals or alias evidence | **absent** |
 | Object lifetime through immediate post-return observation | absent: no object lifetime or post-return capture | absent: no target invocation or memory capture | **absent** |
 | Post-return byte observability | absent: object acceptance is static correspondence evidence, not a caller-side readback | absent: only process exit/stdout/stderr channels are observed; no result bytes are captured | **absent** |
@@ -94,6 +94,8 @@ Both observation acceptance descriptors list these checks as performed:
 
 They simultaneously list `abi_runtime_semantics` as not performed. Their invocation envelope is one invocation with empty argv, closed stdin, empty environment, executable-directory working directory, a timeout, and output-channel caps. There is no allocation record, address range, memory byte capture, caller adapter, input-leaf encoding, returned-pointer observation, guard bytes, or post-return readback.
 
+The two observation descriptors are byte-identical and contain no build id, source digest, object digest, executable digest, or case identity. The reproduction checks were performed by the command invocation, but the descriptor bytes alone do not bind the observation to `PY03-D01` or `PY03-D06`; that binding currently comes only from the retained file path/manifest context. This is an additional evidence-binding limitation, not a basis for adopting the object contract.
+
 ### 4.3 The pinned runtime entry path never invokes `transfer`
 
 The linked-executable control-flow artifact records these exact bytes:
@@ -121,7 +123,7 @@ At `0x00`, `48 89 f8` copies entry `%rdi` into `%rax`; `retq` is `c3` at `0x6a`.
 
 ### 4.5 Precision correction to the prior pre-registration
 
-The merged pre-registration correctly said that `sret_memory_offset` itself accepts any nonnegative qword-aligned displacement and does not itself enforce the `8n` object extent. That statement is incomplete if read as a description of the production dispatch path: the production dispatcher does check `offset < 8 * leaf_count` before calling `lift_sret_store` in the inspected integer and SSE paths. The precise current state is therefore:
+The merged pre-registration stated that `sret_memory_offset` itself accepts any nonnegative qword-aligned displacement and does not itself enforce the `8n` object extent. That statement is incomplete if read as a description of the production dispatch path: the production dispatcher does check `offset < 8 * leaf_count` before calling `lift_sret_store` in the inspected integer and SSE paths. The precise current state is therefore:
 
 - the low-level helper does not encode the extent bound;
 - the production call sites do enforce the abstract `8n` slot range before recording an `sret` store;
@@ -142,7 +144,7 @@ A future controlled runtime/FFI adapter evidence chain must provide all of the f
 7. **Negative controls.** The harness must reject unaligned object bases, truncated object extents, overlapping controlled regions, guard-byte mismatches, returned-pointer mismatches, and missing post-return captures. Pre-call rejection must not execute the target call.
 8. **Honesty boundary.** The record must state that it does not authenticate the producer, validate general SysV ABI semantics, validate arbitrary callers, prove OS memory-model behavior, verify allocator implementation internals, exclude uncontrolled concurrent access beyond the controlled adapter, establish historical execution, prove byte-content semantic equivalence, or promote a proof certificate/Seal Grade.
 
-Even a complete v1 record is evidence only for controlled adapter invocations. It is not a universal caller-memory theorem. It can, however, discharge the runtime object-contract premises for the narrow F0 fragment when combined with independent byte-content semantics and adapter-boundary validation.
+Even a complete v1 record is evidence only for controlled adapter invocations. It is not a universal caller-memory theorem. It can, however, discharge the runtime object-contract premises for the narrow F0 fragment when combined with independent byte-content semantics and adapter-boundary validation. That sufficiency is relative to the pinned adapter and the stated Linux/x86-64 execution substrate; it is not a reduction to isolated callee bytes or a proof of general OS/runtime semantics.
 
 ## 6. Implemented schema and fail-closed validation
 

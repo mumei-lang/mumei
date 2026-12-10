@@ -133,6 +133,10 @@ def validate_semantics(doc: dict) -> list[str]:
             fail(errors, f"{path}.object_base_address", "object end wraps the u64 address space")
         if object_base < object_offset:
             fail(errors, f"{path}.object_base_address", "derived allocation base underflows the u64 address space")
+        else:
+            allocation_base = object_base - object_offset
+            if allocation_base + allocation["allocation_size_bytes"] >= UINT64_MODULUS:
+                fail(errors, f"{path}.object_base_address", "derived allocation end wraps the u64 address space")
         if object_base < guard_before_len:
             fail(errors, f"{path}.object_base_address", "before-guard start underflows the u64 address space")
 

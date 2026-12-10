@@ -81,6 +81,23 @@ def test_declared_disjoint_memory_input_region_is_accepted() -> None:
     assert semantic_errors(doc) == []
 
 
+def test_cli_schema_error_does_not_echo_invalid_field_value(tmp_path: Path) -> None:
+    sentinel = "SENTINEL_INVALID_VALUE_NOT_A_SECRET"
+    doc = record()
+    doc["artifact"]["object_sha256"] = sentinel
+    invalid_path = tmp_path / "invalid.json"
+    invalid_path.write_text(json.dumps(doc), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(invalid_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert sentinel not in completed.stdout
+    assert sentinel not in completed.stderr
+
+
 @pytest.mark.parametrize(
     "mutator",
     [
@@ -111,6 +128,7 @@ def test_invalid_representations_are_rejected(mutator) -> None:
         (lambda d: d["adapter"]["allocation"].__setitem__("alignment_bytes", 12), "power of two"),
         (lambda d: d["adapter"]["allocation"].__setitem__("initialization_pattern_byte_hex", "00"), "must be nonzero"),
         (lambda d: d["adapter"]["allocation"].__setitem__("guard_pattern_byte_hex", "a5"), "must be distinct"),
+        (lambda d: d["adapter"]["allocation"].__setitem__("allocation_size_bytes", (1 << 64) - 1), "allocation end wraps"),
         (lambda d: d["invocations"][0].__setitem__("object_base_address", "0x700000100041"), "declared alignment"),
         (lambda d: d["invocations"][0].__setitem__("pre_call_object_hex", "00" * 32), "initialization pattern"),
         (lambda d: d["invocations"][0]["post_return"].__setitem__("post_call_object_hex", "00" * 31), "exactly the result-object extent"),
