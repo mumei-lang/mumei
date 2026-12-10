@@ -1441,6 +1441,41 @@ fn unconditional_direct_jumps_are_checked_and_shape_tampers_are_rejected() {
                     .any(|label| label == "register %rax")),
         "{report:?}"
     );
+
+    // A backward target outside the reconstructed prefix is still just the
+    // architectural transfer target: the synthetic window places a `retq`
+    // sink at that offset instead of following the original loop edge.
+    let (backward, size) = synthetic(&["movq %rdi, %rax", "jmp -8", "retq"]);
+    let report = double_check_decoded(&backward, size, SCALAR, None, Tampers::default());
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "jmp"),
+        "{report:?}"
+    );
+
+    // Indirect and out-of-window direct targets stay explicitly unchecked.
+    let (indirect, size) = synthetic(&["jmpq *%rax", "retq"]);
+    let report = double_check_decoded(&indirect, size, SCALAR, None, Tampers::default());
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "jmpq"
+                && unchecked.reason == "indirect_jump_outside_reference"),
+        "{report:?}"
+    );
+    let (out_of_range, size) = synthetic(&["jmp 100", "retq"]);
+    let report = double_check_decoded(&out_of_range, size, SCALAR, None, Tampers::default());
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "jmp"
+                && unchecked.reason == "branch_target_layout_outside_reference"),
+        "{report:?}"
+    );
 }
 
 fn aggregate_source(leaf_count: usize) -> String {
