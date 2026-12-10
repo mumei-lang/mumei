@@ -16027,6 +16027,16 @@ entry:
             let (_, operations) = canonicalize_f0a0_exact_right_zero(&added).unwrap();
             assert!(operations.is_empty(), "{bitwise:?}");
         }
+        let zero = BV::from_u64(&context, 0, 64);
+        for bitwise in [zero.bvxor(&zero), zero.bvor(&zero), zero.bvand(&zero)] {
+            assert!(
+                !exact_bv64_zero(&bitwise),
+                "pinned bitwise-zero representation must not become an exact zero numeral: {bitwise:?}"
+            );
+            let added = base.bvadd(&bitwise);
+            let (_, operations) = canonicalize_f0a0_exact_right_zero(&added).unwrap();
+            assert!(operations.is_empty(), "{bitwise:?}");
+        }
 
         let stores = [
             "movq %rsi, (%rax)",
@@ -16035,6 +16045,93 @@ entry:
             "movq %r8, 24(%rax)",
             "retq",
         ];
+        struct CaptureState<'ctx> {
+            index: usize,
+            state: Option<MachineState<'ctx>>,
+        }
+        impl<'ctx> LiftObserver<'ctx> for CaptureState<'ctx> {
+            fn seed_registers(
+                &self,
+                _registers: &mut [BV<'ctx>],
+                _xmm: &mut [BV<'ctx>],
+                _context: &'ctx Context,
+            ) {
+            }
+
+            fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+                if index == self.index {
+                    self.state = Some(state.clone());
+                }
+            }
+        }
+        let capture_first_store = |assembly: &[&str], first_store_index: usize| {
+            let instructions = synthetic_instructions(assembly);
+            let mut capture = CaptureState {
+                index: first_store_index,
+                state: None,
+            };
+            let outcome = lift_inner(
+                &instructions,
+                4 * instructions.len() as u64,
+                &model,
+                &BTreeMap::new(),
+                &context,
+                Some(&mut capture),
+            );
+            assert!(outcome.is_err(), "{assembly:?}");
+            capture
+                .state
+                .expect("first store must be reached before fail-closed rejection")
+        };
+
+        for (identity, bitwise) in [("orq %rax, %rax", false), ("andq %rax, %rax", true)] {
+            let mut assembly = vec!["movq %rdi, %rax", identity];
+            assembly.extend(stores);
+            let observed = capture_first_store(&assembly, 2);
+            let base_value = &observed.registers[7];
+            let expected = if bitwise {
+                base_value.bvand(base_value)
+            } else {
+                base_value.bvor(base_value)
+            };
+            assert_eq!(
+                observed.registers[0].get_z3_ast(),
+                expected.get_z3_ast(),
+                "base-register identity shape must be the pinned bitwise term: {identity}"
+            );
+            let (_, operations) =
+                canonicalize_f0a0_exact_right_zero(&observed.registers[0]).unwrap();
+            assert!(operations.is_empty(), "{identity}");
+            assert!(scalar_sret_store_admission("(%rax)", &observed, 4).is_none());
+        }
+
+        for (identity, bitwise) in [("orq %rbx, %rbx", false), ("andq %rbx, %rbx", true)] {
+            let mut assembly = vec![
+                "movq %rdi, %rax",
+                "movq $0, %rbx",
+                identity,
+                "addq %rbx, %rax",
+            ];
+            assembly.extend(stores);
+            let observed = capture_first_store(&assembly, 4);
+            let zero = BV::from_u64(&context, 0, 64);
+            let bitwise_zero = if bitwise {
+                zero.bvand(&zero)
+            } else {
+                zero.bvor(&zero)
+            };
+            let expected = observed.registers[7].bvadd(&bitwise_zero);
+            assert_eq!(
+                observed.registers[0].get_z3_ast(),
+                expected.get_z3_ast(),
+                "zero-register identity shape must be the pinned bitwise term: {identity}"
+            );
+            let (_, operations) =
+                canonicalize_f0a0_exact_right_zero(&observed.registers[0]).unwrap();
+            assert!(operations.is_empty(), "{identity}");
+            assert!(scalar_sret_store_admission("(%rax)", &observed, 4).is_none());
+        }
+
         for identity in ["orq %rbx, %rbx", "andq %rbx, %rbx", "xorq %rbx, %rbx"] {
             let mut assembly = vec!["movq %rdi, %rax", identity, "addq %rbx, %rax"];
             assembly.extend(stores);

@@ -103,7 +103,7 @@ Focused tests cover:
 - branch shapes in which one path uses the direct exact-AST base and another uses an F0-A0 rewrite, including both separated stores and post-branch joined static stores;
 - grouped-admission-row versus distinct-static-site count semantics at a joined branch;
 - depth-cap overflow and nonzero add/sub fail-closed behavior;
-- immediate identity forms (`leaq`, `andq`, `orq`, `xorq`) and register identity forms (`orq %rbx,%rbx`, `andq %rbx,%rbx`, `xorq %rbx,%rbx`) receiving no F0-A0 rewrite;
+- immediate identity forms (`leaq`, `andq`, `orq`, `xorq`) and non-vacuous register identity forms (`orq/andq %rax,%rax` on the base register, zero-register `orq/andq %rbx,%rbx` followed by qword add, and `xorq %rbx,%rbx`) receiving no F0-A0 rewrite;
 - explicit pinning that bitwise BV xor/or/and forms are not exact-zero right operands for the canonicalizer, plus the production `xorq %rbx,%rbx` outcome, with no bitwise cancellation rewrite;
 - memory-source zero arithmetic, including reviewed frame-backed `movq $0,(%rsp); addq/subq (%rsp),%rax` probes, plus non-vacuous hidden-pointer+0 copy-propagation and memory-roundtrip positive-control shapes failing closed, with marker-cleared controls showing those shapes would otherwise canonicalize;
 - narrow `addl`/`subl`, memory-source arithmetic through the result-object base, wrong base registers, indexed stores, memory-destination zero arithmetic, non-GPR/XMM/MMX `movq` forms and vector stores failing closed;
@@ -147,7 +147,7 @@ F0-A0 also carries conservative per-register provenance for the fallback only. M
 | nonzero add/sub right operand | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
 | depth cap and unrecognized shape | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
 | identity `leaq` and immediate `andq/orq/xorq` forms | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
-| register `orq/andq/xorq` identity forms followed by qword add | `f0a0_register_identity_forms_and_xor_representation_are_not_rewrites` |
+| register `orq/andq` identity forms on the base register and zero-register `orq/andq/xorq` forms followed by qword add | `f0a0_register_identity_forms_and_xor_representation_are_not_rewrites` — pins the observed bitwise terms at the first store and their non-canonicalization |
 | xor-register representation pin / no bitwise cancellation | `f0a0_register_identity_forms_and_xor_representation_are_not_rewrites` (`OutsideProfile("unsupported_instruction")` pinned) |
 | narrow arithmetic | `addl`/`subl` cases in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
 | memory-source arithmetic through result-object base | `addq (%rax),%rax` in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
