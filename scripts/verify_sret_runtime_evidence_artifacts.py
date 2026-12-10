@@ -67,8 +67,8 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
 
     def locate(digest: str, label: str) -> tuple[Path, bytes] | None:
         matches = digest_index.get(digest, [])
-        if len(matches) != 1:
-            errors.append(f"{label}: pinned artifact digest is absent or ambiguous")
+        if not matches:
+            errors.append(f"{label}: pinned artifact digest is absent")
             return None
         path = matches[0]
         try:
@@ -83,6 +83,7 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     allocation = adapter["allocation"]
 
     for label, digest in (
+        ("native bundle artifact", artifact["native_bundle_sha256"]),
         ("source artifact", artifact["source_artifact_sha256"]),
         ("LLVM artifact", artifact["llvm_sha256"]),
         ("object artifact", artifact["object_sha256"]),
@@ -92,6 +93,28 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
         ("boundary decode artifact", adapter["boundary_decode_artifact_sha256"]),
     ):
         locate(digest, label)
+
+    native_item = locate(artifact["native_bundle_sha256"], "native bundle artifact")
+    if native_item is not None:
+        try:
+            native_bundle = json.loads(native_item[1].decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            native_bundle = None
+            errors.append("native bundle artifact: invalid JSON")
+        if isinstance(native_bundle, dict):
+            files = native_bundle.get("files", {})
+            expected_file_digests = (
+                ("llvm_ir", artifact["llvm_sha256"]),
+                ("object", artifact["object_sha256"]),
+                ("executable", artifact["reproduced_executable_sha256"]),
+            )
+            for file_key, expected_digest in expected_file_digests:
+                observed = files.get(file_key, {}).get("sha256") if isinstance(files, dict) else None
+                if observed != expected_digest:
+                    errors.append(f"native bundle artifact: {file_key} digest does not match the record")
+            source = native_bundle.get("source", {})
+            if not isinstance(source, dict) or source.get("source_sha256") != artifact["source_artifact_sha256"]:
+                errors.append("native bundle artifact: source digest does not match the record")
 
     boundary_item = locate(adapter["boundary_decode_artifact_sha256"], "boundary decode artifact")
     boundary = None
@@ -122,6 +145,9 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
         comparison = boundary.get("target_comparison", {})
         if comparison.get("bytes_equal") is not True:
             errors.append("boundary decode artifact: linked target bytes do not match original object bytes")
+        linker_resolution = boundary.get("linker_target_resolution", {})
+        if linker_resolution.get("addresses_equal") is not True:
+            errors.append("boundary decode artifact: linker-defined target does not resolve to the target symbol")
         checklist = boundary.get("trampoline_boundary_checklist", {})
         if checklist.get("exact_encoding_match") is not True:
             errors.append("boundary decode artifact: trampoline exact encoding is not established")

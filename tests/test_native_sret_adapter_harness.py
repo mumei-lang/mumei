@@ -61,8 +61,26 @@ def write_synthetic_bundle(tmp_path: Path) -> tuple[Path, Path]:
     )
     (bundle / "program.ll").write_text("; synthetic llvm snapshot\n", encoding="utf-8")
     (bundle / "program").write_bytes(b"synthetic executable artifact")
+
+    def digest(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
     source = tmp_path / "case.mm"
     source.write_text("// synthetic source artifact\n", encoding="utf-8")
+    (bundle / "native-bundle.json").write_text(
+        json.dumps(
+            {
+                "schema": "mumei.native-module-bundle/v2",
+                "source": {"source_sha256": digest(source)},
+                "files": {
+                    "llvm_ir": {"sha256": digest(bundle / "program.ll")},
+                    "object": {"sha256": digest(bundle / "program.o")},
+                    "executable": {"sha256": digest(bundle / "program")},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     return bundle, source
 
 
@@ -176,6 +194,26 @@ def test_artifact_verifier_rejects_missing_negative_summary(tmp_path: Path) -> N
     )
     assert completed.returncode == 1
     assert "negative controls summary" in completed.stderr
+
+
+def test_artifact_verifier_rejects_native_bundle_file_digest_mismatch(tmp_path: Path) -> None:
+    output = run_measurement(tmp_path)
+    bundle_path = output / "native-bundle.json"
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    bundle["files"]["object"]["sha256"] = "0" * 64
+    bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+    record_path = output / "synthetic-runtime-evidence.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["artifact"]["native_bundle_sha256"] = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(ARTIFACT_VERIFIER), str(record_path), str(output)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert "native bundle artifact" in completed.stderr
 
 
 def test_runner_rejects_input_matrix_width_mismatch(tmp_path: Path) -> None:

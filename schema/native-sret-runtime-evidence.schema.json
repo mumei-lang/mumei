@@ -28,6 +28,7 @@
       "additionalProperties": false,
       "required": [
         "build_id",
+        "native_bundle_sha256",
         "source_artifact_sha256",
         "llvm_sha256",
         "object_sha256",
@@ -35,6 +36,7 @@
       ],
       "properties": {
         "build_id": { "$ref": "#/$defs/sha256" },
+        "native_bundle_sha256": { "$ref": "#/$defs/sha256" },
         "source_artifact_sha256": { "$ref": "#/$defs/sha256" },
         "llvm_sha256": { "$ref": "#/$defs/sha256" },
         "object_sha256": { "$ref": "#/$defs/sha256" },

@@ -297,25 +297,35 @@ def build_config(
     return pack_config(config)
 
 
-def execute_adapter(workdir: Path, config_bytes: bytes, timeout_ms: int) -> tuple[subprocess.CompletedProcess[bytes], bytes | None]:
+def execute_adapter(workdir: Path, config_bytes: bytes, timeout_ms: int, channel_cap_bytes: int = 65536) -> tuple[subprocess.CompletedProcess[bytes], bytes | None]:
     (workdir / "sret_adapter_config.bin").write_bytes(config_bytes)
     result_path = workdir / "sret_adapter_result.bin"
     if result_path.exists():
         result_path.unlink()
-    completed = subprocess.run(
-        ["./sret-adapter"],
-        cwd=workdir,
-        env={},
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=timeout_ms / 1000,
-    )
+    stdout_path = workdir / "adapter.stdout"
+    stderr_path = workdir / "adapter.stderr"
+    with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
+        process = subprocess.run(
+            ["./sret-adapter"],
+            cwd=workdir,
+            env={},
+            stdin=subprocess.DEVNULL,
+            stdout=stdout_file,
+            stderr=stderr_file,
+            timeout=timeout_ms / 1000,
+        )
+    stdout = stdout_path.read_bytes()
+    stderr = stderr_path.read_bytes()
+    if len(stdout) > channel_cap_bytes or len(stderr) > channel_cap_bytes:
+        raise RuntimeError("adapter output exceeded the declared channel cap")
+    completed = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     return completed, result_path.read_bytes() if result_path.exists() else None
 
 
 def objdump_symbol(executable: Path, symbol: str) -> str:
     completed = subprocess.run(
-        ["objdump", "-d", "--no-show-raw-insn", f"--disassemble={symbol}", str(executable)],
+        ["objdump", "-d", "--no-show-raw-insn", f"--disassemble={symbol}", executable.name],
+        cwd=executable.parent,
         check=False,
         capture_output=True,
         text=True,
@@ -357,7 +367,8 @@ def main(argv: list[str]) -> int:
     object_path = args.bundle / "program.o"
     llvm_path = args.bundle / "program.ll"
     executable_path = args.bundle / "program"
-    for path in (object_path, llvm_path, executable_path, args.source):
+    native_bundle_path = args.bundle / "native-bundle.json"
+    for path in (object_path, llvm_path, executable_path, native_bundle_path, args.source):
         if not path.is_file():
             raise RuntimeError(f"missing input artifact: {path.name}")
 
@@ -371,6 +382,7 @@ def main(argv: list[str]) -> int:
         "program.o": object_path,
         "program": executable_path,
         "program.ll": llvm_path,
+        "native-bundle.json": native_bundle_path,
         "case.mm": args.source,
     }
     for name, source in copied_inputs.items():
@@ -424,9 +436,12 @@ def main(argv: list[str]) -> int:
 
         trampoline_symbol, trampoline_offset, trampoline_bytes = adapter_elf.symbol_bytes("sret_invoke6")
         target_symbol, target_offset, target_bytes = adapter_elf.symbol_bytes(args.object_symbol)
+        linker_target_symbol = adapter_elf.symbol("sret_target")
         original_target_symbol, original_target_offset, original_target_bytes = original_elf.symbol_bytes(args.object_symbol)
         if target_bytes != original_target_bytes:
             raise RuntimeError("linked target function bytes differ from the original object bytes")
+        if linker_target_symbol["value"] != target_symbol["value"]:
+            raise RuntimeError("linker-defined sret_target does not resolve to the target symbol address")
         if trampoline_bytes.hex() != EXPECTED_TRAMPOLINE_HEX:
             raise RuntimeError("trampoline bytes do not match the pre-registered exact encoding")
 
@@ -501,6 +516,13 @@ def main(argv: list[str]) -> int:
                     "bytes_hex": target_bytes.hex(),
                     "objdump": objdump_symbol(adapter_executable, args.object_symbol),
                 },
+            },
+            "linker_target_resolution": {
+                "defined_symbol": "sret_target",
+                "target_symbol": args.object_symbol,
+                "defined_symbol_virtual_address_hex": hex(linker_target_symbol["value"]),
+                "target_symbol_virtual_address_hex": hex(target_symbol["value"]),
+                "addresses_equal": linker_target_symbol["value"] == target_symbol["value"],
             },
             "target_comparison": {
                 "original_object_file_offset_hex": hex(original_target_offset),
@@ -691,6 +713,7 @@ def main(argv: list[str]) -> int:
             "scope": "controlled_adapter_invocations_only/no_general_runtime_abi_or_semantic_proof",
             "artifact": {
                 "build_id": args.build_id,
+                "native_bundle_sha256": sha256_file(native_bundle_path),
                 "source_artifact_sha256": sha256_file(args.source),
                 "llvm_sha256": sha256_file(llvm_path),
                 "object_sha256": sha256_file(object_path),

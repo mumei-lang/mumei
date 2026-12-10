@@ -111,8 +111,10 @@ The v1 schema/validator is revised before real measurements are admitted. Requir
 - `function.ordinary_input_leaf_count` in `[0,6]`;
 - per-invocation input bit-pattern count exactly equal to that count;
 - exact contiguous allocation layout (`object_offset == guard_before`, `allocation_size == guard_before + object_size + guard_after`);
+- artifact-level `native_bundle_sha256`, with the native bundle's file digests checked against the record;
 - per-invocation `configuration_artifact_sha256`;
 - per-invocation `raw_output_artifact_sha256`;
+- linker-defined `sret_target` resolution to the target symbol represented in the boundary artifact;
 - target/text byte-equality facts represented in the boundary artifact rather than inferred by consumers.
 
 Existing requirements remain: unique invocation indices, nonzero/distinct init and guard bytes, u64 non-wrap, exact capture extents, returned-pointer equality, pairwise controlled-region disjointness, exact input-memory region counts, exact honesty vocabulary, and all six negative controls.
