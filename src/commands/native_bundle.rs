@@ -78,6 +78,8 @@ const MACHINE_CODE_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
 const MACHINE_CODE_F64_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
+// Keep the suffix compact as well as explicit: downstream evidence adapters
+// bound the descriptor strings they copy.
 const MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX: &str =
     "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
 const MACHINE_CODE_TV_INPUT_DOMAIN: &str =
