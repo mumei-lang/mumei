@@ -296,8 +296,9 @@ At minimum:
 1. advisory mode remains opt-in and non-blocking;
 2. required mode accepts only the exact admitted positive shapes;
 3. required mode rejects negative shapes fail-closed;
-4. default `disabled` output remains unchanged;
-5. object-acceptance naming/contract vocabulary from `mumei#1733` remains unchanged.
+4. default `disabled` output remains unchanged and still contains no independent-semantics run;
+5. production Machine-TV admission of the exact positive shape is tested separately from the optional independent checker, so a production regression is not masked by advisory mode;
+6. object-acceptance naming/contract vocabulary from `mumei#1733` remains unchanged.
 
 ## 9. Measurement plan for the future implementation
 
