@@ -13,7 +13,7 @@ The problem is not the independent F0 proof itself. The independent reference al
 
 The recommended future slice is intentionally small:
 
-> admit only copy-preserving register chains plus qword `addq $0` / `subq $0` zero identities as production-admission rewrites for callee-side memory-class result stores, while leaving the semantic correctness proof in the independent reference.
+> admit only copy-preserving qword register chains plus qword additions/subtractions whose right operand is the exact constant-zero bit-vector term as production-admission rewrites for callee-side memory-class result stores, while leaving the semantic correctness proof in the independent reference. Typical instances are `addq $0, %r64` and `subq $0, %r64`.
 
 The neutral-arithmetic instruction is never skipped. It is executed normally, including flags; only the register-value representation used for the narrow store-base admission decision may be canonicalized. Broad Z3 simplification, solver-based production base equality, general path-dependent equality and arbitrary arithmetic congruence are explicitly not the first slice.
 
@@ -87,10 +87,12 @@ The future production admission fragment is named **F0-A0** here to avoid implyi
 
 F0-A0 consists only of:
 
-1. register-to-register qword copies already modeled as exact value copies (`movq %src, %dst`);
-2. qword literal-zero addition: `addq $0, %r64`;
-3. qword literal-zero subtraction: `subq $0, %r64`;
-4. finite compositions of the above through register copies.
+1. GPR register-to-register qword copies already modeled as exact value copies (`movq %r64, %r64`);
+2. qword addition whose right operand is the exact 64-bit constant-zero bit-vector term, typically `addq $0, %r64`;
+3. qword subtraction whose right operand is the exact 64-bit constant-zero bit-vector term, typically `subq $0, %r64`;
+4. finite compositions of the above through GPR qword register copies.
+
+F0-A0 is intentionally a **semantic right-zero fragment**, not a lexical immediate-only fragment. The production lifter represents immediate and register source operands as bit-vector terms and does not retain enough provenance in the stored register value to distinguish `addq $0, %rax` from `movq $0, %rbx; addq %rbx, %rax`. Requiring that distinction would need additional provenance plumbing across the production state. The implemented recognition is therefore defined at the semantic fragment boundary: the right operand must already be the exact constant-zero term; the implementation must not invoke a solver query or broad simplification to establish zeroness. This does not admit nonzero arithmetic, cancellation, distribution, memory-dependent equality, or general arithmetic congruence.
 
 The only value identity used is the unconditional modulo-`2^64` identity:
 
@@ -106,11 +108,11 @@ at exactly 64 bits.
 The following are not part of F0-A0 and must remain fail-closed:
 
 - `addl $0` / `subl $0` and every narrower form, because 32-bit register writes alter upper bits and flags width;
-- nonzero addition/subtraction, multiplication, division, shifts, rotates, bitwise identities, cancellation, distribution, or any arithmetic congruence beyond the two literal-zero qword identities;
+- nonzero addition/subtraction, multiplication, division, shifts, rotates, bitwise identities, cancellation, distribution, or any arithmetic congruence beyond the two exact constant-zero qword identities;
 - memory-source or memory-destination arithmetic;
 - indexed, RIP-relative, negative, unaligned, wrapping, or otherwise expanded address forms;
 - vector/SSE/mixed-width stores or loads;
-- `leaq` no-op forms, `xorq $0`, `orq %r,%r`, `andq %r,%r`, and other possible identities unless separately pre-registered;
+- `leaq` no-op forms, `xorq $0`, `orq %r,%r`, `andq %r,%r`, and other possible identities as canonicalization rewrite rules unless separately pre-registered; prior unrelated instructions are still executed normally and are never skipped, but they are not themselves rewrite rules;
 - path-dependent assumptions such as inferring equality from a branch condition;
 - equality that depends on input memory, result-object memory, caller memory, or external calls;
 - caller-side `sret` buffers, memory-input object recognition, frame-memory divisors, and arbitrary caller-memory stores.
@@ -149,7 +151,7 @@ The canonicalized candidate may be used only by the scalar qword callee-side res
 
 Implementation may thread a precomputed scalar-store admission decision/offset into the store recorder rather than changing the shared `sret_memory_offset` helper. Either implementation shape is acceptable only if all non-F0 uses retain today's exact-AST behavior.
 
-The canonicalizer itself should inspect the existing bit-vector AST shape directly: only a 64-bit `bvadd`/`bvsub` whose right operand is the literal zero bit-vector may be rewritten, with a small recursion/depth cap and no broad `simplify` call. A cap overflow is conservative incompleteness, not an error proof. If the term shape is not recognized — including because Z3 has already simplified it, represents it differently, or the proof-relevant provenance is unclear — admission remains fail-closed. Exact-AST equality still covers the already-canonical case.
+The canonicalizer itself should inspect the existing bit-vector AST shape directly: only a 64-bit `bvadd`/`bvsub` whose right operand is the exact constant-zero bit-vector term may be rewritten, with a small recursion/depth cap and no broad `simplify` call. A cap overflow is conservative incompleteness, not an error proof. If the term shape is not recognized — including because Z3 has already simplified it or represents it differently — admission remains fail-closed. Exact-AST equality still covers the already-canonical case. The recognizer must not reconstruct lexical immediate provenance or query a solver; it only pattern-matches the constant-zero term already present in the lifter-produced representation.
 
 This is still an admission heuristic, not the correctness proof. Failure to recognize a canonical form is fail-closed incompleteness, not unsoundness.
 
@@ -187,7 +189,7 @@ Production responsibilities are limited to:
 3. recording the abstract `(leaf displacement, stored qword value)` transition only when the existing qword-only object shape is satisfied;
 4. failing closed when recognition is absent or ambiguous.
 
-Production must not claim semantic correctness merely because canonicalization fired. It must also not bypass flags: `addq $0` and `subq $0` still write flags, and those effects must be modeled exactly as they are today.
+Production must not claim semantic correctness merely because canonicalization fired. It must also not bypass flags: zero addition/subtraction still writes flags, and those effects must be modeled exactly as they are today within the Machine-TV modeled-flag fragment. This is not a claim about unmodeled architectural flags such as AF/PF.
 
 ### 5.2 Independent reference
 
@@ -217,7 +219,7 @@ If a proof is SAT or unknown, the form is unchecked. No advisory/default behavio
 
 ### 6.1 Flags
 
-`addq $0` and `subq $0` are not no-ops architecturally because they write flags. F0-A0 canonicalization may be used only when comparing a later store base. It must not remove the instruction, skip production flag updates, skip independent flag evaluation, or make a flag consumer exact merely because the value identity holds.
+`addq $0` and `subq $0` are not no-ops architecturally because they write flags. F0-A0 canonicalization may be used only when comparing a later store base. It must not remove the instruction, skip production flag updates, skip independent flag evaluation, or make a flag consumer exact merely because the value identity holds. “Exactly” here means exact preservation of the flags and flag fragment Machine-TV models today, not a new completeness claim for AF/PF or every architectural x86 flag.
 
 Required future tests must include a flag consumer after a zero-add chain, and adversarial flag-state tampering must remain observable.
 
@@ -227,7 +229,7 @@ Only qword forms are included. A 32-bit write zero-extends into the full registe
 
 ### 6.3 LLVM optimization
 
-Optimized LLVM often eliminates literal zero-add identities, so this slice is primarily robustness/incompleteness reduction rather than a claim that the current benchmark distribution requires it. As a local read-only impact scan, the 58 fixed-accepted cases in the pinned F0 benchmark artifact were checked through their retained `native-bundle.json` build IDs and embedded object SHA-256 fields; all 58 local object files matched those digest bindings, and an `objdump` scan found zero literal-zero `add`/`sub` immediate instructions. This scan is not fresh measurement, not semantic evidence, and not a committed raw artifact; it only estimates current-cohort impact. Vectorization, unoptimized frame traffic, mixed-width lowering and memory-copy lowering remain outside F0.
+Optimized LLVM often eliminates constant-neutral arithmetic, so this slice is primarily robustness/incompleteness reduction rather than a claim that the current benchmark distribution requires it. As a local read-only impact scan, the 58 fixed-accepted cases in the pinned F0 benchmark artifact were checked through their retained `native-bundle.json` build IDs and embedded object SHA-256 fields; all 58 local object files matched those digest bindings, and an `objdump` scan found zero literal-zero `add`/`sub` immediate instructions. Even if accurate, that immediate-only scan does not measure register-source exact-zero occurrences and therefore does not estimate the full semantic F0-A0 fragment. The object bytes, scan script and scan output are not committed consumer-verifiable evidence, so this is only a producer-local impact observation. It is not fresh measurement, not semantic evidence, not a committed raw artifact, and not a basis for skipping regeneration or for any endpoint claim. Vectorization, unoptimized frame traffic, mixed-width lowering and memory-copy lowering remain outside F0.
 
 ### 6.4 Path sensitivity
 
@@ -242,7 +244,7 @@ The future implementation is out-of-scope/fail-closed if any of the following oc
 - canonicalization would affect input-memory arrays, caller-side `sret` buffers, frame memory, mixed-class results, result-object loads, vector copies, or non-F0 stores;
 - the base proof requires anything beyond the registered zero-add/copy-chain fragment in production admission;
 - canonicalized recognition cannot be confined to scalar qword callee-side result-store admission;
-- flags cannot be preserved exactly while canonicalizing only the admission comparison;
+- flags cannot be preserved exactly within the modeled Machine-TV flag fragment while canonicalizing only the admission comparison;
 - the independent checker cannot re-prove base equality without production helper results;
 - a test shows a nonzero rewrite, wrong-width rewrite or memory-dependent rewrite being admitted;
 - implementation would change default `disabled` behavior or make `required` implicit;
@@ -262,8 +264,10 @@ At minimum:
 2. `addq $0` between the hidden-pointer copy and each store is checked;
 3. `subq $0` is checked;
 4. repeated zero identities interleaved with copy chains are checked;
-5. a branch where one side uses direct base and the other uses an F0-A0 rewrite is checked when both sides exactly cover the object;
-6. multiple returns remain checked only when every path has exact coverage.
+5. a zero rewrite directly on the hidden-pointer register without an intervening copy is checked;
+6. a register-source exact-zero right operand such as `movq $0, %rbx; addq %rbx, %rax` is checked, fixing the semantic right-zero boundary;
+7. a branch where one side uses direct base and the other uses an F0-A0 rewrite is checked when both sides exactly cover the object;
+8. multiple returns remain checked only when every path has exact coverage.
 
 ### 8.2 Negative structural tests
 
@@ -276,7 +280,9 @@ At minimum:
 5. result-object reads, input-memory reads, calls, tail calls and missing `retq` remain outside;
 6. a store through a non-result-object base still fails closed even if that base has a zero-add rewrite;
 7. caller-side `sret` and input-memory exact-AST lanes are not broadened;
-8. qword-only result-object loads, vector copies and mixed-class result stores with zero-rewritten bases are not newly admitted by canonicalization; their existing exact-AST behavior is unchanged and they do not become part of F0.
+8. qword-only result-object loads, vector copies and mixed-class result stores with zero-rewritten bases are not newly admitted by canonicalization; their existing exact-AST behavior is unchanged and they do not become part of F0;
+9. canonicalizer depth-cap overflow and unrecognized/non-canonical term shapes remain fail-closed;
+10. memory-source/memory-destination zero arithmetic and non-GPR/XMM `movq` forms remain outside.
 
 ### 8.3 Adversarial independence tests
 
@@ -296,7 +302,7 @@ At minimum:
 1. advisory mode remains opt-in and non-blocking;
 2. required mode accepts only the exact admitted positive shapes;
 3. required mode rejects negative shapes fail-closed;
-4. default `disabled` output remains unchanged and still contains no independent-semantics run;
+4. default independent-semantics mode remains `disabled`; default-mode output still contains no independent-semantics run, and existing pinned disabled-mode fixtures remain unchanged. Production Machine-TV admission of new synthetic F0-A0-positive shapes may change because that is the purpose of the slice;
 5. production Machine-TV admission of the exact positive shape is tested separately from the optional independent checker, so a production regression is not masked by advisory mode;
 6. object-acceptance naming/contract vocabulary from `mumei#1733` remains unchanged.
 
@@ -306,25 +312,28 @@ No benchmark execution or artifact regeneration is part of this pre-registration
 
 Because the future implementation changes production admission code, the existing #1734 raw artifacts remain pinned to their measured implementation commits and must not be presented as measurements of the new implementation. The implementation PR must:
 
-1. first assess, read-only, whether retained pinned fixed-accepted objects contain `addq $0`/`subq $0` in relevant provenance chains; such a scan is impact assessment only, not semantic evidence;
+1. first assess, read-only, whether retained pinned fixed-accepted objects contain constant-neutral `addq`/`subq` shapes relevant to the semantic F0-A0 fragment; such a scan is impact assessment only, not semantic evidence, and an immediate-only scan must be described as a subset rather than full fragment coverage;
 2. regenerate the Machine-TV benchmark and independent-semantics raw artifacts after the implementation change, using the same harness and environment documentation as the F0 measurement;
 3. commit the new raw artifacts under a new evidence directory or clearly versioned successor manifest, leaving the #1734 artifacts immutable;
 4. update digest pins, verifier expectations, measured binary commit/dirty identity, checked/unchecked/mismatch counts and exact reason tables from the regenerated bytes;
-5. explicitly state whether any `store_lift_prohibited` reduction is confined to F0-A0/F0 exact-cover result-object stores and is not general caller-memory store lift.
+5. include machine-readable production-admission provenance sufficient to distinguish direct exact-AST admission from admission requiring F0-A0 canonicalization, with per-case counts and per-store or per-case operation attribution (`bvadd`/`bvsub` zero rewriting) so a consumer can tell an absent rewrite pattern apart from an inert implementation;
+6. include at least one pinned synthetic positive fixture demonstrating that canonicalized admission actually fires, even if the natural benchmark cohort contains no such instruction;
+7. explicitly state whether any `store_lift_prohibited` reduction is confined to F0-A0/F0 exact-cover result-object stores and is not general caller-memory store lift.
 
 If the implementation does not change production admission after review, artifact regeneration is unnecessary; the PR must say so rather than implying fresh measurement.
 
 ## 10. Implementation-before-review gate
 
-Implementation must not start from this document alone. A separate implementation PR requires prior review of at least these decision points:
+Implementation must not start from the initial revision of this document alone. During pre-registration review the first two implementation decision points were resolved as follows:
 
-1. whether admission-local candidate canonicalization or scoped production register-value normalization better satisfies the non-expansion constraints;
-2. whether `subq $0` should be included with `addq $0` or left out as unnecessary;
-3. whether any real pinned/benchmark object motivates broader forms such as identity `leaq` — none is admitted here;
-4. how to test non-expansion of caller-side `sret`, input-memory, result-load, vector and mixed-class exact-AST lanes;
-5. whether measurement regeneration cost is justified if no pinned object contains the rewrite pattern.
+1. use admission-local candidate canonicalization, not production register-value normalization, because it confines blast radius away from scalar loads, vector copies, mixed-class results, caller-side `sret`, and input-memory exact-AST lanes;
+2. define F0-A0 as the semantic exact-right-zero fragment described in section 3.1, because the lifter does not preserve lexical immediate provenance in stored register values and exact constant-zero pattern matching does not require solver-based equality;
+3. include qword zero subtraction symmetrically with qword zero addition;
+4. admit no broader forms such as identity `leaq` without a new pre-registration amendment;
+5. test non-expansion of caller-side `sret`, input-memory, result-load, vector and mixed-class exact-AST lanes as binding requirements;
+6. regenerate measurement artifacts even if the natural cohort has no rewrite pattern, because production admission code changes and machine-readable firing provenance is required.
 
-Recommended answer for the first implementation review: proceed only with F0-A0 as defined here; do not broaden it during implementation without a new pre-registration amendment.
+A separate implementation PR may proceed only within those resolved boundaries. Any broadening beyond F0-A0, any solver-based production base equality, any broad Z3 simplification, or any weakening of the non-expansion tests requires a new pre-registration amendment before implementation.
 
 ## 11. Explicit non-goals
 
