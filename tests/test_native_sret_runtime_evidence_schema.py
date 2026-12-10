@@ -559,3 +559,14 @@ def test_f0a0_verifier_rejects_manifest_schema_downgrade(tmp_path: Path) -> None
     completed = run_f0a0_verifier(tmp_path)
     assert completed.returncode == 1
     assert "manifest: key set mismatch" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_measured_binary_binding_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["measured_implementation"]["binary_sha256"] = "0" * 64
+    write_json_exact(manifest_path, manifest)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "measured_implementation.binary_sha256" in completed.stderr

@@ -569,12 +569,43 @@ def verify(manifest_path: Path) -> list[str]:
         errors,
     )
     binary_digest = independent.get("mumei_binary_sha256")
-    if (
-        not isinstance(binary_digest, str)
-        or len(binary_digest) != 64
-        or any(c not in "0123456789abcdef" for c in binary_digest)
-    ):
+    if not is_sha256_hex(binary_digest):
         errors.append("independent.mumei_binary_sha256: not a lowercase sha256 hex digest")
+    if f0a0_manifest:
+        measured = manifest.get("measured_implementation")
+        if expect_exact_keys(
+            "manifest.measured_implementation",
+            measured,
+            {"commit", "dirty", "binary_sha256"},
+            errors,
+        ):
+            assert isinstance(measured, dict)
+            compare(
+                "manifest.measured_implementation.binary_sha256",
+                binary_digest,
+                measured.get("binary_sha256"),
+                errors,
+            )
+            if not is_sha256_hex(measured.get("binary_sha256")):
+                errors.append(
+                    "manifest.measured_implementation.binary_sha256: not a lowercase sha256 hex digest"
+                )
+            compare(
+                "manifest.measured_implementation.commit",
+                (bench.get("verifier") or {}).get("commit")
+                if isinstance(bench.get("verifier"), dict)
+                else None,
+                measured.get("commit"),
+                errors,
+            )
+            compare(
+                "manifest.measured_implementation.dirty",
+                (bench.get("verifier") or {}).get("dirty")
+                if isinstance(bench.get("verifier"), dict)
+                else None,
+                measured.get("dirty"),
+                errors,
+            )
 
     cases = independent.get("cases")
     if not isinstance(cases, list):

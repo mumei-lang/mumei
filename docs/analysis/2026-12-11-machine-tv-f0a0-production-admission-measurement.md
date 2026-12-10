@@ -113,7 +113,7 @@ python3 scripts/verify_machine_tv_f0_measurement.py docs/evidence/machine-tv/202
 
 At evidence generation time this printed `F0 measurement evidence verified`.
 
-The verifier uses strict JSON parsing, recomputes artifact SHA-256 pins, checks benchmark/independent digest binding, validates case-ID uniqueness and exact fixed-accepted cohort membership, cross-checks case/build/stdout bindings, recomputes benchmark and independent aggregate tables, validates exact production-admission key sets/schema constants/enums/count consistency/direct-vs-canonical exclusivity/advisory-required equality, validates pinned synthetic-positive firing, and compares all expected counts with the committed bytes.
+The verifier uses strict JSON parsing, recomputes artifact SHA-256 pins, checks benchmark/independent digest binding, validates case-ID uniqueness and exact fixed-accepted cohort membership, cross-checks case/build/stdout bindings, recomputes benchmark and independent aggregate tables, validates exact production-admission key sets/schema constants/enums/count consistency/direct-vs-canonical exclusivity/advisory-required equality, cross-checks the manifest measured-binary commit/dirty/hash identity against the benchmark and independent artifacts, validates pinned synthetic-positive firing, and compares all expected counts with the committed bytes.
 
 Verifier negative tests cover production key-set mutation, direct/canonical exclusivity mutation, count mutation, advisory/required provenance split, invalid synthetic operation enum and an inert synthetic positive. Earlier cohort, digest and build-binding negative tests remain in force.
 
