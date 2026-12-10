@@ -2128,10 +2128,11 @@ fn f0a0_tampered_zero_add_flags_are_exposed_at_later_branch_consumer() {
         "movq %r8, 24(%rdi)",
         "retq",
     ];
-    // The tamper is selective for the consumer check: the producer `addq`
-    // itself is left untouched, while the flags reaching the `je` consumer
-    // are corrupted. This isolates later-consumer exposure rather than the
-    // producer's own per-instruction flag comparison.
+    // The tamper is selective for the consumer check: it corrupts the
+    // consumer-visible flags in the observed post-`je` state. Since `je` is
+    // flag-preserving, those are the producer-output flags observed by the
+    // consumer. This isolates later-consumer exposure rather than relying on
+    // the producer's own per-instruction flag comparison.
     let corrupt_consumer_flags = |instruction: &Instruction, state: &mut MachineState<'_>| {
         if instruction.mnemonic == "je" {
             state.flags = FlagState::Unknown;

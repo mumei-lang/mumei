@@ -176,7 +176,7 @@ F0-A0 also carries conservative per-register provenance for the fallback only. M
 | tampered displacement | `f0_tampered_producer_store_fields_are_exposed_as_mismatches` |
 | dropped or duplicated production store count | same test, separate drop and duplication injections |
 | producer flag tampering at the zero-add instruction | `f0a0_tampered_neutral_add_flags_are_rejected` |
-| producer flag tampering exposed at a later `je` consumer | `f0a0_tampered_zero_add_flags_are_exposed_at_later_branch_consumer` |
+| producer-output flag corruption exposed at a later flag-preserving `je` consumer | `f0a0_tampered_zero_add_flags_are_exposed_at_later_branch_consumer` — corrupts consumer-visible post-`je` flags; because `je` preserves flags, this is the producer-output flag state observed by the consumer, not merely the producer instruction mismatch |
 | simulated production over-admission of a nonzero rewrite | `f0a0_simulated_nonzero_rewrite_overadmission_is_not_accepted` — injects a nonzero base at the boundary-before observer and requires fail-closed unchecked/required rejection rather than acceptance |
 
 ### 8.4 integration/mode requirements

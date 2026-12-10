@@ -258,9 +258,10 @@ impl F0A0ZeroRewriteOperation {
     }
 }
 
-/// Admission provenance for one static scalar-qword callee-side `sret`
-/// result-store site. `path_occurrences` counts completed-path admissions;
-/// path-sensitive stores may therefore occur more than once.
+/// Admission provenance for one grouped scalar-qword callee-side `sret`
+/// result-store row. Rows with the same static site but different recognition
+/// or rewrite-operation shapes remain distinct. `path_occurrences` counts
+/// completed-path admissions, not distinct static sites.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SretStoreAdmission {
     pub instruction_offset: u64,
