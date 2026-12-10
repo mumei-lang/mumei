@@ -351,6 +351,7 @@ fn aggregate_result_leaf_doubles_modeled_for_shape(
     result_bit_width: u32,
 ) -> bool {
     leaf_doubles.len() == leaf_count
+        && result_bit_width == (64 * leaf_count) as u32
         && (aggregate_result_leaf_doubles_modeled(leaf_doubles)
             || modeled_sret_result_leaf_count(leaf_count, leaf_doubles, result_bit_width).is_some())
 }
@@ -9965,6 +9966,23 @@ entry:
         assert_eq!(
             machine_tv_composite_aggregate_checks(1, 0).1,
             Vec::<&'static str>::new()
+        );
+
+        // A register-budget-shaped result with the wrong bit width is
+        // not one of the lifter's modeled register-resident aggregate
+        // results, so the memory-class ABI boundary must remain visible.
+        model.call_sites[0].result = z3::ast::BV::from_u64(&context, 0, 128);
+        model.call_sites[0].result_leaf_doubles = vec![false; 3];
+        model.call_sites[0].result_shape = semantic_contract::CallValueShape::Struct {
+            leaf_count: 3,
+            has_enum: false,
+            has_f64: false,
+        };
+        assert!(!machine_tv_model_uses_sret_result_convention(&model));
+        assert!(machine_tv_model_uses_wide_composite_aggregate(&model));
+        assert_eq!(
+            machine_tv_composite_aggregate_checks(1, 1).1,
+            vec!["machine_code_tv_sysv_memory_class_aggregate_abi"]
         );
     }
 
