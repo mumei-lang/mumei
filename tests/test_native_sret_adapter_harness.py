@@ -167,6 +167,69 @@ def test_end_to_end_measurement_schema_and_artifact_reverification(tmp_path: Pat
     assert boundary["transformed_object"]["text_bytes_equal_original"] is True
 
 
+def mutate_boundary_and_record(output: Path, mutator) -> None:
+    record_path = output / "synthetic-runtime-evidence.json"
+    boundary_path = output / "synthetic-boundary-artifact.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    boundary = json.loads(boundary_path.read_text(encoding="utf-8"))
+    mutator(boundary)
+    boundary_path.write_text(json.dumps(boundary), encoding="utf-8")
+    record["adapter"]["boundary_decode_artifact_sha256"] = hashlib.sha256(boundary_path.read_bytes()).hexdigest()
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def run_artifact_verifier(output: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(ARTIFACT_VERIFIER), str(output / "synthetic-runtime-evidence.json"), str(output)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_artifact_verifier_recomputes_original_target_slice(tmp_path: Path) -> None:
+    output = run_measurement(tmp_path)
+
+    def mutate(boundary: dict) -> None:
+        boundary["target_comparison"]["original_bytes_hex"] = "00" + boundary["target_comparison"]["original_bytes_hex"][2:]
+
+    mutate_boundary_and_record(output, mutate)
+    completed = run_artifact_verifier(output)
+    assert completed.returncode == 1
+    assert "independently sliced object bytes" in completed.stderr
+
+
+def test_artifact_verifier_recomputes_trampoline_slice(tmp_path: Path) -> None:
+    output = run_measurement(tmp_path)
+
+    def mutate(boundary: dict) -> None:
+        boundary["symbols"]["sret_invoke6"]["bytes_hex"] = "00" + boundary["symbols"]["sret_invoke6"]["bytes_hex"][2:]
+
+    mutate_boundary_and_record(output, mutate)
+    completed = run_artifact_verifier(output)
+    assert completed.returncode == 1
+    assert "trampoline symbol byte field" in completed.stderr
+
+
+def test_artifact_verifier_recomputes_transformed_text_bytes(tmp_path: Path) -> None:
+    output = run_measurement(tmp_path)
+    transformed_path = output / "synthetic-transformed-program.o"
+    boundary_path = output / "synthetic-boundary-artifact.json"
+    boundary = json.loads(boundary_path.read_text(encoding="utf-8"))
+    offset = int(boundary["target_comparison"]["original_object_file_offset_hex"], 16)
+    transformed = bytearray(transformed_path.read_bytes())
+    transformed[offset] ^= 1
+    transformed_path.write_bytes(transformed)
+
+    def mutate(boundary_doc: dict) -> None:
+        boundary_doc["transformed_object"]["sha256"] = hashlib.sha256(transformed_path.read_bytes()).hexdigest()
+
+    mutate_boundary_and_record(output, mutate)
+    completed = run_artifact_verifier(output)
+    assert completed.returncode == 1
+    assert ".text" in completed.stderr
+
+
 def test_artifact_verifier_rejects_corrupted_raw_output(tmp_path: Path) -> None:
     output = run_measurement(tmp_path)
     result_path = output / "synthetic-positive-0-result.bin"

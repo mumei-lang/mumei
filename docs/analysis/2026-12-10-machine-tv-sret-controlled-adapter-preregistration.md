@@ -116,7 +116,8 @@ The v1 schema/validator is revised before real measurements are admitted. Requir
 - per-invocation `raw_output_artifact_sha256`;
 - linker-defined `sret_target` resolution to the target symbol represented in the boundary artifact;
 - target/text byte-equality facts represented in the boundary artifact rather than inferred by consumers;
-- strict JSON parsing for evidence artifacts: duplicate object keys, `NaN`/`Infinity`, non-object top-level records, and documents over the declared byte cap must be rejected before schema or semantic validation.
+- strict JSON parsing for evidence artifacts: duplicate object keys, `NaN`/`Infinity`, non-object top-level records, and documents over the declared byte cap must be rejected before schema or semantic validation;
+- consumer artifact verification must independently slice trampoline/target bytes from embedded executable bytes and pinned object bytes using artifact file offsets/sizes, and must re-decode original/transformed `.text` bytes rather than trusting producer boolean fields.
 
 Existing requirements remain: unique invocation indices, nonzero/distinct init and guard bytes, u64 non-wrap, exact capture extents, returned-pointer equality, pairwise controlled-region disjointness, exact input-memory region counts, exact honesty vocabulary, and all six negative controls.
 

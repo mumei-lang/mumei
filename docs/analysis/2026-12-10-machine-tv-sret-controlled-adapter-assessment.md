@@ -79,7 +79,7 @@ The two `malformed_*_config` controls are intentionally impossible under the exa
 - Exact trampoline encoding match: true.
 - Adapter executable SHA-256: `5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce` for both cases.
 - Boundary artifact SHA-256: `646849b238412c3d5f867de55abf653df0468234f0832c44e6ce479694b9e97c` for both cases.
-- Adapter source bundle SHA-256: `a12a9bb29c94b891bb98e2486aa1b09d86edd84b45686c0674d7a21c06a7fb0e` for both cases.
+- Adapter source bundle SHA-256: `e495a19447f3722eaaa8d16cb1ccc12da10041f3fdd8bb3f5ff49d9fc921eacd` for both cases.
 
 The boundary artifact is byte/decoded-layout evidence only. It does not prove the compiler or linker correctly translated the C/assembly source.
 
@@ -89,18 +89,18 @@ Complete per-file pins are in `docs/evidence/machine-tv/2026-12-10-sret-controll
 
 | artifact | PY03-D01 | PY03-D06 |
 |---|---|---|
-| runtime evidence record | `bb113e610d1b7cbd06b21b3fae7e0446a12268dddaeb763ff1ae2b2a29714c8a` | `0e4549dab3c9739f2c22b547ec5a4b024e9b3315146932a71bbacdc3bb4309c3` |
+| runtime evidence record | `e3a4f7e82749b0f721349e8e9a4630e2109eef98a398c9a54959f7f0c741adf5` | `5efed5316a14d79f4a909295ac1c523e7d0c1150f260d563689c55a10debd354` |
 | native bundle / build id | `8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0` | `c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5` |
 | source artifact | `3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241` | `d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f` |
 | LLVM snapshot | `3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824` | same |
 | object | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` | same |
 | reproduced executable | `75bbaa378f9bb9ca598ba025f1e3d79bb63bee05ff811032addde8688d02197e` | same |
-| negative-control summary | `160856e8a36af17cb7b233f50ee1cc9267ea294c18e771c5b278b34b0482141c` | `b7f28343f4c6c6cf091fd281ffe36269c3c5673af4988f1b47c2306b55f0c97d` |
-| measurement summary | `c6c7fdacee3ba52532a37854d97da442584d663d16a014e21179b6370f301883` | `35430ed8bb1c8397fc80f164415d858ca68e314983bb2792ad3433507ca4d9f8` |
+| negative-control summary | `9f2e79d0bb7a37c7bbe8969b47c76ec8149b0cc7e4afe1e5e7961c65f3a10ae6` | `8be5171b8fa021cdd7ab33004e6e6ae1afd7852724963b799ace290ba2152091` |
+| measurement summary | `139f2f39e64056c550720cae353b31bae99ac0811e4ce2067881e27ce84250a1` | `cd522d09dd58b4b96bd69a0136e001a0071e81f89bbee9ff76423960c3202b61` |
 
 ## Independent re-verification
 
-The artifact verifier recomputes artifact digests, locates pinned bytes by digest, parses JSON artifacts strictly (rejecting duplicate keys, non-finite constants, and oversized documents), re-decodes binary configs/results, compares them with the JSON record, validates native-bundle file digests, checks boundary equality facts, and checks negative-control artifacts. Before commit both commands completed successfully:
+The artifact verifier recomputes artifact digests, locates pinned bytes by digest, parses JSON artifacts strictly (rejecting duplicate keys, non-finite constants, and oversized documents), re-decodes binary configs/results, compares them with the JSON record, validates native-bundle file digests, independently slices trampoline/target bytes out of the embedded executable and pinned original object, re-decodes original/transformed `.text` bytes, and checks negative-control artifacts. Before commit both commands completed successfully:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/verify_sret_runtime_evidence_artifacts.py docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/py03-d01/py03-d01-runtime-evidence.json docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/py03-d01
