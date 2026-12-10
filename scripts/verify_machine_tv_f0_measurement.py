@@ -377,6 +377,7 @@ def validate_production_admission(
             "scope",
             "canonicalization_fragment",
             "count_semantics",
+            "fallback_provenance",
             "stores",
             "counts",
         },
@@ -422,6 +423,25 @@ def validate_production_admission(
             "row_attributions_not_path_occurrences",
             errors,
         )
+    fallback_provenance = admission.get("fallback_provenance")
+    if expect_exact_keys(
+        f"{label}.fallback_provenance",
+        fallback_provenance,
+        {"memory_source_arithmetic", "memory_loads", "direct_exact_ast"},
+        errors,
+    ):
+        assert isinstance(fallback_provenance, dict)
+        for key, expected in {
+            "memory_source_arithmetic": "not_canonicalized",
+            "memory_loads": "opaque_to_canonicalized_fallback",
+            "direct_exact_ast": "unchanged_by_fallback_provenance",
+        }.items():
+            compare(
+                f"{label}.fallback_provenance.{key}",
+                fallback_provenance.get(key),
+                expected,
+                errors,
+            )
     recomputed = validate_admission_stores(
         admission.get("stores"), f"{label}.stores", errors, require_function=True
     )

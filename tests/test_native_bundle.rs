@@ -1002,6 +1002,11 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
                 "stores": "grouped_admission_rows_not_unique_static_store_sites",
                 "rewrite_operations": "row_attributions_not_path_occurrences",
             },
+            "fallback_provenance": {
+                "memory_source_arithmetic": "not_canonicalized",
+                "memory_loads": "opaque_to_canonicalized_fallback",
+                "direct_exact_ast": "unchanged_by_fallback_provenance",
+            },
             "stores": [],
             "counts": {
                 "store_count": 0,

@@ -518,6 +518,19 @@ def test_f0a0_verifier_rejects_count_semantics_mutation(tmp_path: Path) -> None:
     assert "count_semantics.stores" in completed.stderr
 
 
+def test_f0a0_verifier_rejects_fallback_provenance_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        admission = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]
+        admission["fallback_provenance"]["memory_source_arithmetic"] = "canonicalized"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "fallback_provenance.memory_source_arithmetic" in completed.stderr
+
+
 def test_f0a0_verifier_rejects_distinct_static_site_count_mutation(tmp_path: Path) -> None:
     copy_f0a0_evidence(tmp_path)
 

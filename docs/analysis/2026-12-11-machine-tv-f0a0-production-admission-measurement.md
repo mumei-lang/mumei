@@ -94,14 +94,108 @@ Focused tests cover:
 - `addq $0` and `subq $0` directly on the hidden-pointer register;
 - register-source exact-zero right operands (`movq $0` into a GPR, then qword add), pinning semantic rather than lexical-immediate matching;
 - nested qword add/sub zero chains interleaved with GPR copy chains, including operation attribution order;
+- branch shapes in which one path uses the direct exact-AST base and another uses an F0-A0 rewrite, including both separated stores and post-branch joined static stores;
+- grouped-admission-row versus distinct-static-site count semantics at a joined branch;
 - depth-cap overflow and nonzero add/sub fail-closed behavior;
-- excluded identity forms such as no-op `leaq`, `andq`, `orq` and `xorq` receiving no F0-A0 canonicalization;
-- narrow `addl`/`subl`, memory-source arithmetic, wrong base registers and vector stores failing closed;
+- immediate identity forms (`leaq`, `andq`, `orq`, `xorq`) and register identity forms (`orq %rbx,%rbx`, `andq %rbx,%rbx`, `xorq %rbx,%rbx`) receiving no F0-A0 rewrite;
+- explicit pinning that the current lifter represents xor/or/and register forms as bitwise BV terms rather than exact zero numerals, with no bitwise cancellation rewrite;
+- memory-source zero arithmetic, including the reviewed frame-backed `movq $0,(%rsp); addq (%rsp),%rax` probe, copy propagation and memory roundtrip provenance failing closed;
+- narrow `addl`/`subl`, memory-source arithmetic through the result-object base, wrong base registers, indexed stores, memory-destination zero arithmetic, non-GPR/XMM/MMX `movq` forms and vector stores failing closed;
 - mixed-class result stores not being widened, including no provenance leakage into that lane;
+- caller-side `sret`, input-memory and shared exact helper lanes remaining exact-AST-only;
 - zero-rewritten result-object reads remaining fail-closed in the independent lane;
-- flag consumers after neutral zero add checking on every path, and adversarial flag tampering being exposed as a mismatch;
+- flag consumers after neutral zero add checking on every path, producer flag tampering, and later `je` consumer-side exposure of tampered flags;
+- simulated production over-admission of a nonzero rewrite being unchecked/rejected by the independent checker rather than accepted;
 - default disabled output containing the machine-readable production-admission schema with zero stores for a non-F0 leaf function;
 - pinned synthetic positive firing without independent-semantics enablement.
+
+## 6.1. Provenance and Count Semantics
+
+`production_admission.stores` is a list of **grouped admission rows**, not a list of unique static store sites. Rows are grouped by `(function, instruction_offset, instruction, displacement, recognition, rewrite_operations)`. Therefore, when direct and canonicalized branch paths rejoin before the same static store, that one static site contributes two rows. The v1 schema makes this explicit in `count_semantics.stores = grouped_admission_rows_not_unique_static_store_sites` and adds `counts.distinct_static_store_site_count`; legacy `counts.store_count` remains the grouped-row count and must not be read as a unique static-site count.
+
+`zero_right_rewrite_count`, `bvadd_zero_right_rewrite_count` and `bvsub_zero_right_rewrite_count` count rewrite attributions on grouped rows. They are not path-multiplicity-weighted counts; `path_occurrence_count` is the separate completed-path admission count. `count_semantics.rewrite_operations = row_attributions_not_path_occurrences` pins that interpretation. The production unit test `f0a0_joined_branch_rows_are_grouped_admission_rows_not_unique_sites` pins eight grouped rows but only four distinct static sites for the joined direct/canonical branch shape. The verifier rejects duplicate fully grouped rows, count-semantics mutation and distinct-static-site count mutation.
+
+F0-A0 also carries conservative per-register provenance for the fallback only. Memory loads and memory-source arithmetic make the current register value opaque to canonicalization; qword copies propagate that opacity, and memory roundtrips cannot launder it. Direct exact-AST admission deliberately does not consult this marker. The v1 JSON surface states this limitation in `fallback_provenance.memory_source_arithmetic`, `fallback_provenance.memory_loads` and `fallback_provenance.direct_exact_ast`. This is stricter than necessary: for example, a clean base loaded from memory and then rewritten by an immediate zero add is also blocked. The incompleteness is acceptable for this slice because it preserves the prohibition on memory-dependent equality without weakening the direct lane. Natural-cohort impact is reported in section 4.
+
+## 6.2. Section-8 Conformance Matrix
+
+### 8.1 positive requirements
+
+| Pre-registration item | Committed test / artifact |
+|---|---|
+| direct exact-AST baseline and exact-once qword stores | `f0a0_direct_and_exact_right_zero_admissions_are_distinguished`; pinned synthetic fixture |
+| `addq $0` on hidden-pointer register | `f0a0_direct_and_exact_right_zero_admissions_are_distinguished`; `tests/test_machine_tv_f0a0_provenance.rs` |
+| `subq $0` on hidden-pointer register | `f0a0_direct_and_exact_right_zero_admissions_are_distinguished` |
+| repeated add/sub zero chain interleaved with qword GPR copies | `f0a0_register_source_zero_and_nested_chain_are_semantic_not_lexical` |
+| register-source exact constant zero, semantic rather than lexical immediate matching | `f0a0_register_source_zero_and_nested_chain_are_semantic_not_lexical` |
+| direct hidden-pointer zero rewrite without requiring a prior copy | `f0a0_direct_and_exact_right_zero_admissions_are_distinguished` |
+| one branch side direct exact-AST, other side F0-A0 rewrite, both exact-cover | production provenance: `f0a0_branch_direct_and_canonical_admissions_keep_path_provenance_distinct`; independent required mode: `f0a0_branch_mixed_direct_and_zero_rewrite_exact_coverage_is_checked_in_required_mode` |
+| joined branch static-store row semantics | `f0a0_joined_branch_rows_are_grouped_admission_rows_not_unique_sites`; independent positive `f0a0_joined_branch_direct_and_canonical_paths_are_checked_in_required_mode` |
+| multiple returns / path-sensitive coverage | `f0_exact_coverage_is_checked_independently_at_multiple_returns` |
+| neutral instruction still executes flags on every path | `f0a0_neutral_add_still_drives_flag_consumers_on_every_path` |
+
+### 8.2 negative requirements
+
+| Negative control | Committed test |
+|---|---|
+| nonzero add/sub right operand | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
+| depth cap and unrecognized shape | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
+| identity `leaq` and immediate `andq/orq/xorq` forms | `f0a0_depth_cap_and_excluded_identity_forms_fail_closed` |
+| register `orq/andq/xorq` identity forms followed by qword add | `f0a0_register_identity_forms_and_xor_representation_are_not_rewrites` |
+| xor-register representation pin / no bitwise cancellation | `f0a0_register_identity_forms_and_xor_representation_are_not_rewrites` (`OutsideProfile("unsupported_instruction")` pinned) |
+| narrow arithmetic | `addl`/`subl` cases in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
+| memory-source arithmetic through result-object base | `addq (%rax),%rax` in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
+| frame-backed memory-source exact zero arithmetic | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
+| copy-propagated memory-arithmetic provenance | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
+| memory-roundtrip provenance laundering | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
+| memory-destination zero arithmetic | production `f0a0_indexed_memory_destination_and_non_gpr_movq_forms_fail_closed`; independent `f0a0_indexed_memory_destination_and_non_gpr_store_shapes_fail_closed_independent_lane` |
+| indexed result-object store | same indexed cases in the two tests above |
+| non-GPR/XMM/MMX `movq` forms | same non-GPR cases in the two tests above |
+| wrong base / non-result-object base | `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed`; `f0_object_read_wrong_base_wrong_return_and_path_dependent_write_fail_closed` |
+| vector/wide stores | `movups` case in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
+| missing store | `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| duplicate store | `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` plus producer-count duplication tamper in `f0_tampered_producer_store_fields_are_exposed_as_mismatches` |
+| wrong displacement / unaligned / out-of-range | `movq %rsi,4(%rax)` and `movq %rsi,32(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| narrow store | `movl %esi,24(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| immediate/wide non-copy qword store shape | `movq $0,24(%rax)` in `f0_missing_duplicate_wrong_width_and_wrong_displacement_fail_closed` |
+| result-object reads before/after writes | `f0_object_read_wrong_base_wrong_return_and_path_dependent_write_fail_closed`; zero-rewrite specific `f0a0_zero_rewritten_result_object_reads_remain_fail_closed` |
+| calls / tail calls / missing return | `f0_direct_calls_fail_closed_even_when_the_lifter_can_model_the_call`; `f0_tail_calls_are_treated_as_calls_and_fail_closed`; `f0_tail_call_exit_without_store_or_retq_fails_closed`; `f0_missing_return_fallthrough_fails_closed` |
+| mixed-class result stores | `f0a0_canonicalization_does_not_expand_mixed_class_result_stores` |
+
+### 8.3 adversarial requirements
+
+| Adversarial control | Committed test |
+|---|---|
+| tampered stored byte value | `f0_tampered_producer_store_fields_are_exposed_as_mismatches` |
+| tampered displacement | `f0_tampered_producer_store_fields_are_exposed_as_mismatches` |
+| dropped or duplicated production store count | same test, separate drop and duplication injections |
+| producer flag tampering at the zero-add instruction | `f0a0_tampered_neutral_add_flags_are_rejected` |
+| producer flag tampering exposed at a later `je` consumer | `f0a0_tampered_zero_add_flags_are_exposed_at_later_branch_consumer` |
+| simulated production over-admission of a nonzero rewrite | `f0a0_simulated_nonzero_rewrite_overadmission_is_not_accepted` — injects a nonzero base at the boundary-before observer and requires fail-closed unchecked/required rejection rather than acceptance |
+
+### 8.4 integration/mode requirements
+
+| Integration requirement | Committed test / artifact |
+|---|---|
+| canonicalized positive accepted in required mode | `f0a0_branch_mixed_direct_and_zero_rewrite_exact_coverage_is_checked_in_required_mode`; `f0a0_joined_branch_direct_and_canonical_paths_are_checked_in_required_mode` |
+| negative required-mode rejection | `f0a0_zero_rewritten_result_object_reads_remain_fail_closed`; indexed/memory/non-GPR independent negative test |
+| advisory remains non-blocking for unchecked negative shapes | advisory assertion in `f0a0_zero_rewritten_result_object_reads_remain_fail_closed` |
+| default independent semantics remains disabled | `recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed` |
+| production admission regression cannot hide behind advisory mode | `tests/test_machine_tv_f0a0_provenance.rs` runs production admission without independent semantics |
+| object acceptance vocabulary unchanged | `recheck_machine_tv_mixed_class_integer_overflow_result_uses_sret_suffix` plus contract-vocabulary CI lane |
+| verifier validates schema/count semantics and synthetic firing | `tests/test_native_sret_runtime_evidence_schema.py` F0-A0 verifier tests |
+
+### Lane non-propagation matrix
+
+| Lane that must not be widened | Evidence |
+|---|---|
+| caller-side `sret` loads/stores | exact helper pin and zero add/sub rejection in `f0a0_canonicalization_does_not_expand_caller_side_sret_or_array_input_lanes` |
+| input-memory / array input lanes | zero-rewritten array input load remains non-equivalent in `f0a0_canonicalization_does_not_expand_caller_side_sret_or_array_input_lanes` |
+| frame memory | frame baseline `frame_stack_spill_slots_reload_recorded_values`; structurally, scalar `sret` admission excludes `%rsp` bases and the canonicalizer is invoked only from that admission |
+| result-object loads | `f0a0_zero_rewritten_result_object_reads_remain_fail_closed`; shared exact-helper pin in `f0a0_canonicalization_does_not_expand_caller_side_sret_or_array_input_lanes` |
+| vector copies/stores | `movups` negative in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed`; shared exact-helper pin |
+| mixed-class result stores | `f0a0_canonicalization_does_not_expand_mixed_class_result_stores`; shared exact-helper pin |
+| non-F0 stores | wrong-base/non-result-object negatives in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` and `f0_object_read_wrong_base_wrong_return_and_path_dependent_write_fail_closed` |
 
 ## 7. Consumer Re-verification
 

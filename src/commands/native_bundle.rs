@@ -6133,6 +6133,11 @@ fn production_admission_json(
             "stores": "grouped_admission_rows_not_unique_static_store_sites",
             "rewrite_operations": "row_attributions_not_path_occurrences",
         },
+        "fallback_provenance": {
+            "memory_source_arithmetic": "not_canonicalized",
+            "memory_loads": "opaque_to_canonicalized_fallback",
+            "direct_exact_ast": "unchanged_by_fallback_provenance",
+        },
         "stores": stores,
         "counts": {
             "store_count": direct_count + canonicalized_count,
@@ -12318,6 +12323,49 @@ entry:
                 reason
             );
         }
+    }
+
+    #[test]
+    fn production_admission_counts_distinguish_rows_from_static_sites() {
+        let row = |recognition, rewrites| machine_tv::SretStoreAdmission {
+            instruction_offset: 16,
+            instruction: "movq %rsi, (%rax)".to_owned(),
+            displacement: 0,
+            recognition,
+            rewrite_operations: rewrites,
+            path_occurrences: 1,
+        };
+        let mut admissions = BTreeMap::new();
+        admissions.insert(
+            "make".to_owned(),
+            vec![
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::DirectExactAst,
+                    Vec::new(),
+                ),
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero,
+                    vec![machine_tv::F0A0ZeroRewriteOperation::Bvadd],
+                ),
+            ],
+        );
+        let json = production_admission_json(&admissions);
+        assert_eq!(
+            json["count_semantics"],
+            serde_json::json!({
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            })
+        );
+        assert_eq!(json["counts"]["store_count"], 2);
+        assert_eq!(json["counts"]["distinct_static_store_site_count"], 1);
+        assert_eq!(json["counts"]["direct_exact_ast_store_count"], 1);
+        assert_eq!(
+            json["counts"]["f0a0_canonicalized_exact_right_zero_store_count"],
+            1
+        );
+        assert_eq!(json["counts"]["zero_right_rewrite_count"], 1);
+        assert_eq!(json["counts"]["path_occurrence_count"], 2);
     }
 
     #[test]
