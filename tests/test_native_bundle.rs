@@ -4807,6 +4807,18 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     // (`sret`) in the object code but still compares `equivalent`
     // against the aggregate `ret` in the produced IR.
     assert!(detail.contains("make4: equivalent"), "{detail}");
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.contains(
+            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
     assert!(detail.contains("uselet: unsupported_signature"), "{detail}");
     assert!(
         detail.contains("__mumei_user_main: unsupported_signature"),
@@ -4820,6 +4832,173 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     assert!(!check(&source, &bundle, &native_bundle::sha256(&bytes))
         .status
         .success());
+}
+
+#[test]
+fn recheck_machine_tv_accept_object_five_leaf_integer_struct_sret_call_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct R { a: i64, b: i64, c: i64, d: i64, e: i64 }\n\
+         atom make5(a: i64, b: i64, c: i64, d: i64, e: i64) -> R requires: true; ensures: true; body: { R { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom read5() -> i64 requires: true; ensures: true; body: { make5(1, 2, 3, 4, 5).e };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    for function in ["make5", "read5", "main"] {
+        assert_eq!(
+            machine_tv["functions"][function]["outcome"],
+            "equivalent_within_profile"
+        );
+    }
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.contains(
+            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+
+    let accepted = accept_object(&source, &bundle, &id, true);
+    assert_success(&accepted);
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(accepted["accepted"], true);
+    assert_eq!(
+        accepted["schema_version"],
+        "mumei.native-evidence-acceptance/v2"
+    );
+    assert_eq!(
+        accepted["register_convention_assumed"],
+        machine_tv["register_convention_assumed"]
+    );
+}
+
+#[test]
+fn recheck_machine_tv_mixed_class_wide_aggregate_stays_register_resident() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct M { a: i64, b: f64, c: i64, d: f64, e: i64 }\n\
+         atom make_m(a: i64, b: f64, c: i64, d: f64, e: i64) -> M requires: true; ensures: true; body: { M { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_m"]["outcome"],
+        "equivalent_within_profile"
+    );
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_machine_tv_mixed_class_integer_overflow_result_uses_sret_suffix() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct M { a: i64, b: f64, c: i64, d: i64, e: i64 }\n\
+         atom make_m(a: i64, b: f64, c: i64, d: i64, e: i64) -> M requires: true; ensures: true; body: { M { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_m"]["outcome"],
+        "equivalent_within_profile"
+    );
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.contains(
+            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_machine_tv_enum_sret_result_names_hidden_pointer() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct P { a: i64, b: i64, c: i64, d: i64 }\n\
+         enum E { A(p: P), B }\n\
+         atom make_e(a: i64, b: i64, c: i64, d: i64) -> E requires: true; ensures: true; body: { E::A(P { a: a, b: b, c: c, d: d }) };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_e"]["outcome"],
+        "equivalent_within_profile"
+    );
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.contains(
+            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_legacy_sret_register_convention_wording() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct R { a: i64, b: i64, c: i64, d: i64, e: i64 }\n\
+         atom make5(a: i64, b: i64, c: i64, d: i64, e: i64) -> R requires: true; ensures: true; body: { R { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom read5() -> i64 requires: true; ensures: true; body: { make5(1, 2, 3, 4, 5).e };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+    let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
+    let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    let suffix = "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
+    let convention = legacy["register_convention_assumed"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(convention.contains(suffix), "{convention}");
+    let legacy_convention = convention.replacen(suffix, "", 1);
+    assert_ne!(legacy_convention, convention);
+    legacy["register_convention_assumed"] = legacy_convention.into();
+    fs::write(&saved, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &saved),
+        "differs from the fresh object acceptance",
+    );
 }
 
 #[test]
