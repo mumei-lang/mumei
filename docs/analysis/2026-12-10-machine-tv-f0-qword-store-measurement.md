@@ -156,4 +156,5 @@ At evidence generation time this command printed `F0 measurement evidence verifi
 2. **Caller-side chain**: post-return caller reads, object escape/reuse, caller-side `sret` buffers and lifetime after the immediate ABI return boundary are not established.
 3. **General object contract**: controlled adapter evidence is pinned and bounded; it is not general SysV ABI/arbitrary caller/universal byte-content correctness.
 4. **Frame-memory divisor** remains unimplemented pending a frame ownership model.
-5. **`GO02-D01`** remains inconclusive for the pre-existing nonlinear solver-hardness reason and is outside this slice.
+5. **Path-enumeration scope**: exact coverage is evaluated over the paths the production lifter enumerates, using observer branch-edge lineage for path identity. The independent reference does not re-explore control flow or reconstruct paths the lifter dropped; producer-state tamper tests cover stored byte value, displacement and store count, not lineage metadata. This is an evidence-scope limitation, not a correctness proof of producer control-flow exploration.
+6. **`GO02-D01`** remains inconclusive for the pre-existing nonlinear solver-hardness reason and is outside this slice.
