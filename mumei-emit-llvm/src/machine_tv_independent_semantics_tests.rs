@@ -2509,6 +2509,17 @@ fn invalid_or_writing_incoming_stack_argument_forms_fail_closed() {
             "{assembly:?}: {report:?}"
         );
     }
+
+    let sse_source = typed_scalar_source(&["f64"; 9]);
+    let report = synthetic_boundary_report(
+        &sse_source,
+        &["movq 8(%rsp), %rax", "retq"],
+        Tampers::default(),
+    );
+    assert!(
+        !report.unchecked.is_empty(),
+        "integer load of an SSE-class spill must fail closed: {report:?}"
+    );
 }
 
 #[test]
@@ -2538,5 +2549,25 @@ entry:
             .iter()
             .any(|checked| checked.mnemonic == "movq" && checked.operands.contains("(%rsp)")),
         "{listing:?}: {report:?}"
+    );
+}
+
+#[test]
+fn transfer_shaped_sret_signature_checks_the_spilled_amount_load() {
+    let source = "struct Transfer { ok: bool, src: i64, dst: i64, house: i64 }\natom helper(src: i64, dst: i64, house: i64, dst_exists: bool, distinct_open: bool, amount: i64) -> Transfer requires: src >= 0; ensures: true; body: { Transfer { ok: false, src: src, dst: dst, house: house } };";
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let report = synthetic_boundary_report(
+        source,
+        &["movq %rdi, %rax", "movq 8(%rsp), %rdi", "retq"],
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        !report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "stack_argument_outside_reference"),
+        "{report:?}"
     );
 }
