@@ -4,6 +4,7 @@
 - **Implementation commit measured**: `89fd11e3e98958b060e28c610a226abb2bb71683`; the benchmark-recorded worktree was clean at measurement time. Later commits in the implementation PR add tests/evidence/docs only and are not claimed as the measured binary unless explicitly rebuilt and remeasured.
 - **Measured verifier**: `mumei 0.7.4`, binary SHA-256 `5f3fff1d24842cc62361a9a6d84b3e21a57b923995cc5021f834d055b09876ad`
 - **Demo harness**: `mumei-demo` at `68dcb08be1ee356140aa29cfc9f5ab4f21979762` (`scripts/run_machine_tv_bench.py`, `--jobs 8 --timeout 300`, 0 LLM calls)
+- **Toolchain**: `x86_64-pc-linux-gnu`, linked LLVM `17.0.6`, linked Z3 `4.14.1.0`
 - **Wall-clock runtime**: `115.937`s for the 71-case default benchmark and `192.856`s for 58 × 2 independent-semantics rechecks on the shared 2-core VM; wall time is provenance, not a performance gate
 - **Pre-registration**: [`2026-12-10-machine-tv-f0-production-admission-preregistration.md`](2026-12-10-machine-tv-f0-production-admission-preregistration.md)
 - **Predecessor F0 measurement**: [`2026-12-10-machine-tv-f0-qword-store-measurement.md`](2026-12-10-machine-tv-f0-qword-store-measurement.md); its raw artifacts under `docs/evidence/machine-tv/2026-12-10-f0-qword-store/` are immutable and were not overwritten
@@ -55,7 +56,7 @@ The unchecked-reason tables are empty in both modes. These are measurements over
 
 ## 4. Production-Admission Provenance
 
-Machine-TV JSON now emits `production_admission` with exact recognition attribution for F0 scalar-qword callee-side result stores. Across the regenerated natural fixed-accepted cohort, both modes agree exactly:
+Machine-TV JSON now emits `production_admission` with exact recognition attribution for F0 scalar-qword callee-side result stores. Each store row is grouped by static instruction, displacement, recognition and rewrite-operation shape; `path_occurrences` counts completed-path admissions, so a path-divergent static site can appear once per distinct recognition/operation shape. Across the regenerated natural fixed-accepted cohort, both modes agree exactly:
 
 | Recognition/count | Advisory | Required |
 |---|---:|---:|
