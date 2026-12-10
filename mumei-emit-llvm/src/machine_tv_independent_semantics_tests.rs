@@ -2321,3 +2321,252 @@ fn c_entry_wrapper_boundary_model_checks_push_call_pop_and_return() {
         "{report:?}"
     );
 }
+
+fn sret_source_with_parameters(parameters: usize) -> String {
+    let parameters = (0..parameters)
+        .map(|index| format!("p{index}: i64"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    "struct Four { f0: i64, f1: i64, f2: i64, f3: i64 }\n".to_owned()
+        + &format!(
+            "atom helper({parameters}) -> Four requires: true; ensures: true; body: {{ Four {{ f0: 0, f1: 0, f2: 0, f3: 0 }} }};"
+        )
+}
+
+fn typed_scalar_source(types: &[&str]) -> String {
+    let parameters = types
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| format!("p{index}: {ty}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("atom helper({parameters}) -> i64 requires: true; ensures: true; body: {{ 0 }};")
+}
+
+fn synthetic_boundary_report(
+    source: &str,
+    assembly: &[&str],
+    tampers: Tampers<'_>,
+) -> IndependentSemanticsReport {
+    let (instructions, size) = synthetic(assembly);
+    let context = Context::new(&Config::new());
+    let model = source_model(source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        tampers,
+    )
+}
+
+#[test]
+fn incoming_stack_argument_loads_are_checked_against_the_independent_abi_layout() {
+    let cases: Vec<(String, Vec<&str>, usize)> = vec![
+        (scalar_source(7), vec!["movq 8(%rsp), %rax", "retq"], 1),
+        (
+            scalar_source(8),
+            vec!["movq 8(%rsp), %rax", "movq 16(%rsp), %rcx", "retq"],
+            2,
+        ),
+        (
+            scalar_source(7),
+            vec![
+                "subq $16, %rsp",
+                "movq 24(%rsp), %rax",
+                "addq $16, %rsp",
+                "retq",
+            ],
+            1,
+        ),
+        (
+            scalar_source(7),
+            vec!["movq 8(%rsp), %rax", "movq 8(%rsp), %rcx", "retq"],
+            2,
+        ),
+    ];
+    for (source, assembly, expected_loads) in cases {
+        let report = synthetic_boundary_report(&source, &assembly, Tampers::default());
+        assert!(report.mismatches.is_empty(), "{assembly:?}: {report:?}");
+        assert!(
+            !report
+                .unchecked
+                .iter()
+                .any(|unchecked| unchecked.reason == "stack_argument_outside_reference"),
+            "{assembly:?}: {report:?}"
+        );
+        assert_eq!(
+            report
+                .checked
+                .iter()
+                .filter(|checked| checked.mnemonic == "movq")
+                .count(),
+            expected_loads,
+            "{assembly:?}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn hidden_sret_pointer_shifts_the_independent_incoming_stack_layout() {
+    let source = sret_source_with_parameters(6);
+    let context = Context::new(&Config::new());
+    let model = source_model(&source, &context).unwrap();
+    assert!(matches!(
+        Layout::of(&model).return_shape,
+        ReturnShape::Sret { leaf_count: 4 }
+    ));
+    assert_eq!(
+        independent_stack_argument_leaves(&model),
+        Ok(vec![(5, false)])
+    );
+    let report =
+        synthetic_boundary_report(&source, &["movq 8(%rsp), %rax", "retq"], Tampers::default());
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "movq" && checked.operands == "8(%rsp), %rax"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn independent_stack_layout_follows_declaration_order_across_integer_and_sse_classes() {
+    let context = Context::new(&Config::new());
+    let nine_floats = typed_scalar_source(&["f64"; 9]);
+    let model = source_model(&nine_floats, &context).unwrap();
+    assert_eq!(
+        independent_stack_argument_leaves(&model),
+        Ok(vec![(8, true)])
+    );
+
+    let mixed = typed_scalar_source(&[
+        "i64", "i64", "i64", "i64", "i64", "i64", "i64", "f64", "f64", "f64", "f64", "f64", "f64",
+        "f64", "f64", "f64",
+    ]);
+    let model = source_model(&mixed, &context).unwrap();
+    assert_eq!(
+        independent_stack_argument_leaves(&model),
+        Ok(vec![(6, false), (15, true)])
+    );
+}
+
+#[test]
+fn tampered_incoming_stack_argument_load_is_a_mismatch() {
+    let corrupt_load = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "8(%rsp), %rdi" {
+            after.registers[7] = flip(&after.registers[7]);
+        }
+    });
+    let report = synthetic_boundary_report(
+        &scalar_source(7),
+        &["movq 8(%rsp), %rdi", "retq"],
+        Tampers {
+            window: None,
+            boundary: Some(&corrupt_load),
+        },
+    );
+    assert!(
+        report
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|label| label == "register %rdi")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn invalid_or_writing_incoming_stack_argument_forms_fail_closed() {
+    for assembly in [
+        vec!["movq (%rsp), %rax", "retq"],
+        vec!["movl 8(%rsp), %eax", "retq"],
+        vec!["movq 7(%rsp), %rax", "retq"],
+        vec!["movq 24(%rsp), %rax", "retq"],
+        vec!["movq %rax, 8(%rsp)", "retq"],
+        vec!["movq 8(%rsp,%rcx,8), %rax", "retq"],
+    ] {
+        let report = synthetic_boundary_report(&scalar_source(7), &assembly, Tampers::default());
+        assert!(
+            !report.unchecked.is_empty() || !report.mismatches.is_empty(),
+            "{assembly:?}: {report:?}"
+        );
+        assert!(
+            !report
+                .checked
+                .iter()
+                .any(|checked| checked.mnemonic == "movq" && checked.operands.contains("(%rsp")),
+            "{assembly:?}: {report:?}"
+        );
+    }
+
+    let sse_source = typed_scalar_source(&["f64"; 9]);
+    let report = synthetic_boundary_report(
+        &sse_source,
+        &["movq 8(%rsp), %rax", "retq"],
+        Tampers::default(),
+    );
+    assert!(
+        !report.unchecked.is_empty(),
+        "integer load of an SSE-class spill must fail closed: {report:?}"
+    );
+}
+
+#[test]
+fn llvm17_seven_integer_argument_object_checks_the_incoming_stack_load() {
+    let source = scalar_source(7);
+    let ir = r#"
+define i64 @helper(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g) {
+entry:
+  %x = add i64 %g, 1
+  ret i64 %x
+}
+"#;
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    let listing = decoded(&bytes, address);
+    let report = check_with_boundary(&bytes, address, &source, &targets, Tampers::default());
+    assert!(report.mismatches.is_empty(), "{listing:?}: {report:?}");
+    assert!(
+        !report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "stack_argument_outside_reference"),
+        "{listing:?}: {report:?}"
+    );
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "movq" && checked.operands.contains("(%rsp)")),
+        "{listing:?}: {report:?}"
+    );
+}
+
+#[test]
+fn transfer_shaped_sret_signature_checks_the_spilled_amount_load() {
+    let source = "struct Transfer { ok: bool, src: i64, dst: i64, house: i64 }\natom helper(src: i64, dst: i64, house: i64, dst_exists: bool, distinct_open: bool, amount: i64) -> Transfer requires: src >= 0; ensures: true; body: { Transfer { ok: false, src: src, dst: dst, house: house } };";
+    let report = synthetic_boundary_report(
+        source,
+        &["movq %rdi, %rax", "movq 8(%rsp), %rdi", "retq"],
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        !report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.reason == "stack_argument_outside_reference"),
+        "{report:?}"
+    );
+}
