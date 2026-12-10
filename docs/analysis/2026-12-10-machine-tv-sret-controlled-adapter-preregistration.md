@@ -44,10 +44,10 @@ The adapter source artifact is canonicalized as a byte-exact JSON source bundle 
 
 The adapter executable itself takes no command-line arguments, receives an empty environment, has stdin closed, and runs in its executable directory. A measurement runner writes a binary configuration artifact in that directory before invocation. The configuration has a fixed magic/version header and little-endian qword fields for leaf count, object size, allocation layout, guard/init patterns, ordinary input count, fault selector, and input bit patterns.
 
-Each invocation writes a binary raw-output artifact. The raw artifact contains the observed object base, returned pointer, pre-call object bytes, post-call object bytes, guard bytes, controlled region table, call-execution bit, and adapter status. The schema record must pin:
+Each invocation writes a binary raw-output artifact. The raw artifact contains the observed object base, returned pointer, pre-call object bytes, post-call object bytes, guard bytes, controlled region table, call-execution bit, and adapter status. Because positive invocations may use different input bit patterns, the schema record must pin both of the following per positive invocation:
 
-- `configuration_artifact_sha256` at adapter level;
-- `raw_output_artifact_sha256` per positive invocation.
+- `configuration_artifact_sha256`;
+- `raw_output_artifact_sha256`.
 
 The evidence record is therefore independently checkable against raw bytes instead of being only a producer-authored summary.
 
@@ -111,7 +111,7 @@ The v1 schema/validator is revised before real measurements are admitted. Requir
 - `function.ordinary_input_leaf_count` in `[0,6]`;
 - per-invocation input bit-pattern count exactly equal to that count;
 - exact contiguous allocation layout (`object_offset == guard_before`, `allocation_size == guard_before + object_size + guard_after`);
-- adapter-level `configuration_artifact_sha256`;
+- per-invocation `configuration_artifact_sha256`;
 - per-invocation `raw_output_artifact_sha256`;
 - target/text byte-equality facts represented in the boundary artifact rather than inferred by consumers.
 
