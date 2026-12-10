@@ -1480,6 +1480,37 @@ fn carry_consuming_and_masked_zero_shift_chains_use_an_independent_anchor() {
             ],
             "setb",
         ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shlq $64, %rdi",
+                "adcq %rdx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "shlq $64, %rdi",
+                "sbbq %rdx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
+        (
+            vec![
+                "cmpq %rsi, %rdi",
+                "adcq %rdx, %rdi",
+                "shlq $64, %rdi",
+                "adcq %rcx, %rdi",
+                "setb %al",
+                "retq",
+            ],
+            "setb",
+        ),
     ] {
         let (instructions, size) = synthetic(&instructions);
         let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
@@ -2073,7 +2104,7 @@ fn free_input_memory_divisor_can_use_a_machine_path_nonzero_guard() {
 
 #[test]
 fn memory_divisors_outside_the_input_memory_model_stay_unchecked() {
-    for operand in ["-8(%rsi)", "3(%rsi)", "(%rsp)", "(%rbp)"] {
+    for operand in ["-8(%rsi)", "3(%rsi)", "(%rsi,%rcx,3)", "(%rsp)", "(%rbp)"] {
         let instruction = format!("divq {operand}");
         let (instructions, size) = synthetic(&["xorl %edx, %edx", &instruction, "retq"]);
         let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
@@ -2085,6 +2116,7 @@ fn memory_divisors_outside_the_input_memory_model_stay_unchecked() {
                         "memory_operand_outside_reference"
                             | "frame_memory_outside_reference"
                             | "frame_memory_operand_outside_reference"
+                            | "unsupported_operand"
                     )
             }),
             "{operand}: {report:?}"
