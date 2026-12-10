@@ -16152,35 +16152,112 @@ entry:
             assert_outside(&review_probe);
         }
 
-        // The invalid provenance propagates through qword copies even when
-        // the copied register carries an exact zero numeral.
-        let mut copied = vec![
-            "movq %rdi, %rax",
-            "subq $8, %rsp",
-            "movq $0, (%rsp)",
-            "movq $0, %rbx",
-            "addq (%rsp), %rbx",
-            "movq %rbx, %r10",
-            "addq %r10, %rax",
-        ];
-        copied.extend(stores);
-        assert_outside(&copied);
+        struct CaptureState<'ctx> {
+            index: usize,
+            state: Option<MachineState<'ctx>>,
+        }
+        impl<'ctx> LiftObserver<'ctx> for CaptureState<'ctx> {
+            fn seed_registers(
+                &self,
+                _registers: &mut [BV<'ctx>],
+                _xmm: &mut [BV<'ctx>],
+                _context: &'ctx Context,
+            ) {
+            }
 
-        // Storing the tainted value and reloading it into another register
-        // cannot launder the provenance either; every memory load is opaque
-        // to the F0-A0 fallback.
-        let mut roundtrip = vec![
+            fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
+                if index == self.index {
+                    self.state = Some(state.clone());
+                }
+            }
+        }
+        let assert_tainted_candidate_outside =
+            |assembly: &[&str],
+             first_store_index: usize,
+             base_register: usize,
+             base_operand: &str| {
+                let instructions = synthetic_instructions(assembly);
+                let mut capture = CaptureState {
+                    index: first_store_index,
+                    state: None,
+                };
+                let outcome = lift_inner(
+                    &instructions,
+                    4 * instructions.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                    Some(&mut capture),
+                );
+                assert!(outcome.is_err(), "{assembly:?}");
+                let observed = capture
+                    .state
+                    .as_ref()
+                    .expect("first store must be reached before fail-closed rejection");
+                let (canonical, operations) =
+                    canonicalize_f0a0_exact_right_zero(&observed.registers[base_register])
+                        .expect("positive-control candidate must have the canonicalizer shape");
+                assert_eq!(operations, [F0A0ZeroRewriteOperation::Bvadd]);
+                assert_eq!(
+                    canonical.get_z3_ast(),
+                    observed.registers[7].get_z3_ast(),
+                    "the propagated value must be hidden-pointer+0, not concrete zero+0: {assembly:?}"
+                );
+                assert!(
+                    observed.f0a0_register_provenance_invalid[base_register],
+                    "provenance must reach the store base register: {assembly:?}"
+                );
+                let mut provenance_cleared = observed.clone();
+                provenance_cleared.f0a0_register_provenance_invalid[base_register] = false;
+                let control = scalar_sret_store_admission(base_operand, &provenance_cleared, 4)
+                    .expect("clearing the marker must expose the positive-control shape");
+                assert_eq!(
+                    control.recognition,
+                    SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero
+                );
+            };
+
+        // Copy propagation positive control: memory-source arithmetic makes
+        // %r10 = P+0, and the qword copy carries that candidate into %r11.
+        // Without provenance propagation this shape would be canonicalizable;
+        // %rax remains the direct hidden pointer for the return-value check.
+        let copied = [
             "movq %rdi, %rax",
             "subq $8, %rsp",
             "movq $0, (%rsp)",
-            "movq $0, %rbx",
-            "addq (%rsp), %rbx",
-            "movq %rbx, (%rsp)",
-            "movq (%rsp), %r10",
-            "addq %r10, %rax",
+            "movq %rdi, %r10",
+            "addq (%rsp), %r10",
+            "movq %r10, %r11",
+            "movq %rsi, (%r11)",
+            "movq %rdx, 8(%r11)",
+            "movq %rcx, 16(%r11)",
+            "movq %r8, 24(%r11)",
+            "addq $8, %rsp",
+            "retq",
         ];
-        roundtrip.extend(stores);
-        assert_outside(&roundtrip);
+        assert_tainted_candidate_outside(&copied, 6, 11, "(%r11)");
+
+        // Memory-roundtrip positive control: tainted P+0 is stored, reloaded
+        // into %r11 and copied into the store base %r9. The memory load and
+        // copy must both remain opaque to the fallback; otherwise this shape
+        // would be canonicalizable. %rax remains direct for return checking.
+        let roundtrip = [
+            "movq %rdi, %rax",
+            "subq $8, %rsp",
+            "movq $0, (%rsp)",
+            "movq %rdi, %r10",
+            "addq (%rsp), %r10",
+            "movq %r10, (%rsp)",
+            "movq (%rsp), %r11",
+            "movq %r11, %r9",
+            "movq %rsi, (%r9)",
+            "movq %rdx, 8(%r9)",
+            "movq %rcx, 16(%r9)",
+            "movq %r8, 24(%r9)",
+            "addq $8, %rsp",
+            "retq",
+        ];
+        assert_tainted_candidate_outside(&roundtrip, 8, 9, "(%r9)");
     }
 
     #[test]

@@ -105,7 +105,7 @@ Focused tests cover:
 - depth-cap overflow and nonzero add/sub fail-closed behavior;
 - immediate identity forms (`leaq`, `andq`, `orq`, `xorq`) and register identity forms (`orq %rbx,%rbx`, `andq %rbx,%rbx`, `xorq %rbx,%rbx`) receiving no F0-A0 rewrite;
 - explicit pinning that bitwise BV xor/or/and forms are not exact-zero right operands for the canonicalizer, plus the production `xorq %rbx,%rbx` outcome, with no bitwise cancellation rewrite;
-- memory-source zero arithmetic, including reviewed frame-backed `movq $0,(%rsp); addq/subq (%rsp),%rax` probes, copy propagation and memory roundtrip provenance failing closed;
+- memory-source zero arithmetic, including reviewed frame-backed `movq $0,(%rsp); addq/subq (%rsp),%rax` probes, plus non-vacuous hidden-pointer+0 copy-propagation and memory-roundtrip positive-control shapes failing closed, with marker-cleared controls showing those shapes would otherwise canonicalize;
 - narrow `addl`/`subl`, memory-source arithmetic through the result-object base, wrong base registers, indexed stores, memory-destination zero arithmetic, non-GPR/XMM/MMX `movq` forms and vector stores failing closed;
 - mixed-class result stores not being widened, including no provenance leakage into that lane;
 - caller-side `sret`, input-memory and shared exact helper lanes remaining exact-AST-only;
@@ -152,8 +152,8 @@ F0-A0 also carries conservative per-register provenance for the fallback only. M
 | narrow arithmetic | `addl`/`subl` cases in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
 | memory-source arithmetic through result-object base | `addq (%rax),%rax` in `f0a0_width_memory_wrong_base_and_vector_lanes_fail_closed` |
 | frame-backed memory-source exact zero `addq`/`subq` arithmetic | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
-| copy-propagated memory-arithmetic provenance | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
-| memory-roundtrip provenance laundering | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` |
+| copy-propagated memory-arithmetic provenance | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` — uses a non-vacuous hidden-pointer+0 candidate, not concrete zero+0; a marker-cleared control canonically admits the same observed candidate |
+| memory-roundtrip provenance laundering | `f0a0_memory_source_zero_copy_and_roundtrip_provenance_fail_closed` — store/reload of the non-vacuous hidden-pointer+0 candidate; a marker-cleared control canonically admits the same observed candidate |
 | memory-destination zero arithmetic | production `f0a0_indexed_memory_destination_and_non_gpr_movq_forms_fail_closed`; independent `f0a0_indexed_memory_destination_and_non_gpr_store_shapes_fail_closed_independent_lane` |
 | indexed result-object store | same indexed cases in the two tests above |
 | non-GPR/XMM/MMX `movq` forms | same non-GPR cases in the two tests above |
