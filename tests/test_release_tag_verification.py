@@ -92,7 +92,18 @@ def test_lightweight_tag_fails(signed_repo: tuple[Path, Path]) -> None:
 def test_unsigned_annotated_tag_fails(signed_repo: tuple[Path, Path]) -> None:
     repo, _key = signed_repo
     git(repo, "tag", "-d", "v0.7.5")
-    git(repo, "tag", "-a", "v0.7.5", "-m", "release")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "tag",
+        "-a",
+        "v0.7.5",
+        "-m",
+        "release",
+    )
     problems = validate(repo, "v0.7.5")
     assert any("no SSH signature" in problem for problem in problems)
 
