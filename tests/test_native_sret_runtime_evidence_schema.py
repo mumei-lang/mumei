@@ -28,7 +28,7 @@ def record() -> dict:
     return deepcopy(FIXTURE)
 
 
-def semantic_errors(doc: dict) -> list[str]:
+def validator_module():
     import importlib.util
 
     module_spec = importlib.util.spec_from_file_location(
@@ -37,7 +37,11 @@ def semantic_errors(doc: dict) -> list[str]:
     assert module_spec is not None and module_spec.loader is not None
     module = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(module)
-    return module.validate_semantics(doc)
+    return module
+
+
+def semantic_errors(doc: dict) -> list[str]:
+    return validator_module().validate_semantics(doc)
 
 
 def test_schema_is_valid_fixture_conforms_and_cli_accepts() -> None:
@@ -166,3 +170,39 @@ def test_fail_closed_semantic_validation(mutator, message_part: str) -> None:
     mutator(doc)
     errors = semantic_errors(doc)
     assert any(message_part in error for error in errors), errors
+
+
+@pytest.mark.parametrize(
+    "raw_json",
+    [
+        '{"schema_version": 1, "schema_version": 1}',
+        '{"schema_version": NaN}',
+        '{"schema_version": Infinity}',
+    ],
+)
+def test_strict_json_rejects_duplicate_keys_and_nonfinite_constants(raw_json: str) -> None:
+    module = validator_module()
+    with pytest.raises(ValueError):
+        module.strict_json_loads(raw_json)
+
+
+def test_strict_json_rejects_documents_over_byte_cap() -> None:
+    module = validator_module()
+    with pytest.raises(ValueError):
+        module.strict_json_load_bytes(b'{"schema_version": 1}', max_bytes=8)
+
+
+def test_validate_cli_rejects_non_strict_fixture_json(tmp_path: Path) -> None:
+    text = FIXTURE_PATH.read_text(encoding="utf-8")
+    needle = '"schema_version": "mumei.native-sret-runtime-evidence/v1"'
+    duplicated = text.replace(needle, needle + ', "schema_version": "mumei.native-sret-runtime-evidence/v1"', 1)
+    invalid_path = tmp_path / "duplicate-key.json"
+    invalid_path.write_text(duplicated, encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), str(invalid_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert "invalid input" in completed.stderr

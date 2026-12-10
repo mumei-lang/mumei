@@ -26,7 +26,7 @@ The first implementable lane is bounded to leaf functions whose machine-level bo
 - hidden result-object pointer in `%rdi`;
 - zero to six ordinary INTEGER-class qword input leaves, shifted into `%rsi`, `%rdx`, `%rcx`, `%r8`, `%r9`, and the first incoming stack qword in that order;
 - memory-class result object of `8n` bytes for `4 <= n <= 16`;
-- all result leaves INTEGER/bit-pattern qwords (`result_leaf_doubles` all false);
+- all result leaves INTEGER/bit-pattern qwords (`result_leaf_doubles` all false); the runner must derive this qword-only lane from a `mumei.pure-i64-*` source profile and fail closed otherwise rather than silently hardcoding the leaf-type vector;
 - result pointer returned in `%rax`;
 - no memory input regions unless separately declared and controlled.
 
@@ -96,13 +96,13 @@ The artifact is evidence of the bytes and decoded layout. It does not claim form
 The six existing v1 negative-control fault kinds remain mandatory:
 
 - `unaligned_object_base`;
-- `truncated_object_extent`;
-- `overlapping_controlled_region`;
+- `malformed_truncated_extent_config`;
+- `malformed_overlapping_region_config`;
 - `guard_byte_mismatch`;
 - `returned_pointer_mismatch`;
 - `missing_post_return_capture`.
 
-Pre-call faults must reject before executing the target. Post-call faults must reject the observation. A fault intentionally injected into the adapter's observation/checking path is labeled as such; it tests fail-closed behavior and is not represented as target misbehavior. Missing controls, accepted controls, or mismatched expected/observed responses invalidate the whole record.
+Pre-call faults must reject before executing the target. Post-call faults must reject the observation. The two `malformed_*_config` controls are impossible under the exact contiguous v1 shape: they are malformed-config/defense-in-depth controls only, not runtime geometric-fault evidence for exact extent or overlap detection. A fault intentionally injected into the adapter's observation/checking path is labeled as such; it tests fail-closed behavior and is not represented as target misbehavior. Missing controls, accepted controls, or mismatched expected/observed responses invalidate the whole record.
 
 ## Fail-closed validation additions
 
@@ -115,7 +115,8 @@ The v1 schema/validator is revised before real measurements are admitted. Requir
 - per-invocation `configuration_artifact_sha256`;
 - per-invocation `raw_output_artifact_sha256`;
 - linker-defined `sret_target` resolution to the target symbol represented in the boundary artifact;
-- target/text byte-equality facts represented in the boundary artifact rather than inferred by consumers.
+- target/text byte-equality facts represented in the boundary artifact rather than inferred by consumers;
+- strict JSON parsing for evidence artifacts: duplicate object keys, `NaN`/`Infinity`, non-object top-level records, and documents over the declared byte cap must be rejected before schema or semantic validation.
 
 Existing requirements remain: unique invocation indices, nonzero/distinct init and guard bytes, u64 non-wrap, exact capture extents, returned-pointer equality, pairwise controlled-region disjointness, exact input-memory region counts, exact honesty vocabulary, and all six negative controls.
 

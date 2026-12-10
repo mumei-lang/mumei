@@ -34,6 +34,7 @@ from sret_adapter_format import (
     qwords_hex,
     unpack_result,
 )
+from validate_sret_runtime_evidence import strict_json_load_path
 from verify_sret_runtime_evidence_artifacts import verify_record_artifacts
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -363,7 +364,7 @@ def main(argv: list[str]) -> int:
     if not 0 <= args.ordinary_input_count <= MAX_INPUTS:
         raise RuntimeError("ordinary input count is outside the bounded trampoline profile")
 
-    invocation_inputs = json.loads(args.invocation_inputs_json.read_text(encoding="utf-8"))
+    invocation_inputs = strict_json_load_path(args.invocation_inputs_json)
     if not isinstance(invocation_inputs, list) or not invocation_inputs:
         raise RuntimeError("invocation input matrix must be a nonempty list")
     for row in invocation_inputs:
@@ -379,6 +380,14 @@ def main(argv: list[str]) -> int:
     for path in (object_path, llvm_path, executable_path, native_bundle_path, args.source):
         if not path.is_file():
             raise RuntimeError(f"missing input artifact: {path.name}")
+
+    native_bundle_doc = strict_json_load_path(native_bundle_path)
+    if not isinstance(native_bundle_doc, dict):
+        raise RuntimeError("native bundle must be a JSON object")
+    source_metadata = native_bundle_doc.get("source", {})
+    source_profile = source_metadata.get("source_profile") if isinstance(source_metadata, dict) else None
+    if not isinstance(source_profile, str) or not source_profile.startswith("mumei.pure-i64-"):
+        raise RuntimeError("result leaf kinds are not derived as qword-only; double leaves are outside this lane")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for filename in os.listdir(args.output_dir):
@@ -689,17 +698,17 @@ def main(argv: list[str]) -> int:
         base_inputs = invocation_inputs[0]
         negative_configurations = {
             "unaligned_object_base": build_config(base_inputs, leaf_count=args.leaf_count, fault=FAULT_VALUES["unaligned_object_base"]),
-            "truncated_object_extent": build_config(
+            "malformed_truncated_extent_config": build_config(
                 base_inputs,
                 leaf_count=args.leaf_count,
                 object_size=args.leaf_count * 8 - 8,
-                fault=FAULT_VALUES["truncated_object_extent"],
+                fault=FAULT_VALUES["malformed_truncated_extent_config"],
             ),
-            "overlapping_controlled_region": build_config(
+            "malformed_overlapping_region_config": build_config(
                 base_inputs,
                 leaf_count=args.leaf_count,
                 object_offset=8,
-                fault=FAULT_VALUES["overlapping_controlled_region"],
+                fault=FAULT_VALUES["malformed_overlapping_region_config"],
             ),
             "guard_byte_mismatch": build_config(base_inputs, leaf_count=args.leaf_count, fault=FAULT_VALUES["guard_byte_mismatch"]),
             "returned_pointer_mismatch": build_config(base_inputs, leaf_count=args.leaf_count, fault=FAULT_VALUES["returned_pointer_mismatch"]),
@@ -719,7 +728,7 @@ def main(argv: list[str]) -> int:
                 result_sha256 = sha256_bytes(raw_result)
                 parsed = unpack_result(raw_result)
                 call_executed = parsed.call_executed == 1
-            pre_call = fault_name in {"unaligned_object_base", "truncated_object_extent", "overlapping_controlled_region"}
+            pre_call = fault_name in {"unaligned_object_base", "malformed_truncated_extent_config", "malformed_overlapping_region_config"}
             expected_response = "reject_before_call" if pre_call else "reject_observation"
             expected_exit = 2 if pre_call else 3
             if completed.returncode != expected_exit:

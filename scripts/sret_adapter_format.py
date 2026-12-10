@@ -24,8 +24,8 @@ STATUS_INTERNAL_ERROR = 3
 FAULT_NONE = 0
 FAULT_IDS = {
     1: "unaligned_object_base",
-    2: "truncated_object_extent",
-    3: "overlapping_controlled_region",
+    2: "malformed_truncated_extent_config",
+    3: "malformed_overlapping_region_config",
     4: "guard_byte_mismatch",
     5: "returned_pointer_mismatch",
     6: "missing_post_return_capture",

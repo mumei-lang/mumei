@@ -61,11 +61,13 @@ The controls distinguish the object-contract properties as follows. Lifetime is 
 | fault | primary checked property | required response |
 |---|---|---|
 | `unaligned_object_base` | object alignment / writable-object contract | reject before call |
-| `truncated_object_extent` | exact object extent / ownership boundary | reject before call |
-| `overlapping_controlled_region` | controlled-region disjointness | reject before call |
+| `malformed_truncated_extent_config` | malformed-config rejection / defense in depth only | reject before call |
+| `malformed_overlapping_region_config` | malformed-config rejection / defense in depth only | reject before call |
 | `guard_byte_mismatch` | ownership boundary / disjointness observability | reject observation |
 | `returned_pointer_mismatch` | boundary integrity / returned-pointer observability | reject observation |
 | `missing_post_return_capture` | immediate post-return observability | reject observation |
+
+The two `malformed_*_config` controls are intentionally impossible under the exact contiguous v1 shape. They verify fail-closed rejection of malformed configurations, but they are **not** runtime geometric-fault evidence for exact extent or overlap detection. Positive exact-extent/disjointness evidence instead comes from the pinned exact contiguous configuration, private allocation construction, immediate byte capture, guard comparison, and artifact re-verification.
 
 ## Boundary artifact facts
 
@@ -77,7 +79,7 @@ The controls distinguish the object-contract properties as follows. Lifetime is 
 - Exact trampoline encoding match: true.
 - Adapter executable SHA-256: `5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce` for both cases.
 - Boundary artifact SHA-256: `646849b238412c3d5f867de55abf653df0468234f0832c44e6ce479694b9e97c` for both cases.
-- Adapter source bundle SHA-256: `b1b294d06d90b7859840c8c1fc3ad8f88801bb4a3b01779d987b6a9e1fea7766` for both cases.
+- Adapter source bundle SHA-256: `a12a9bb29c94b891bb98e2486aa1b09d86edd84b45686c0674d7a21c06a7fb0e` for both cases.
 
 The boundary artifact is byte/decoded-layout evidence only. It does not prove the compiler or linker correctly translated the C/assembly source.
 
@@ -87,18 +89,18 @@ Complete per-file pins are in `docs/evidence/machine-tv/2026-12-10-sret-controll
 
 | artifact | PY03-D01 | PY03-D06 |
 |---|---|---|
-| runtime evidence record | `c65ce2e96ccc4beed8924e567605ceb7808c0dbaf0165d52a6e366817abfbfea` | `a3f5c7ae95927a2c24f254685b5907e7ff58b9ae83100ef6ab1345bfaf0434df` |
+| runtime evidence record | `bb113e610d1b7cbd06b21b3fae7e0446a12268dddaeb763ff1ae2b2a29714c8a` | `0e4549dab3c9739f2c22b547ec5a4b024e9b3315146932a71bbacdc3bb4309c3` |
 | native bundle / build id | `8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0` | `c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5` |
 | source artifact | `3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241` | `d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f` |
 | LLVM snapshot | `3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824` | same |
 | object | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` | same |
 | reproduced executable | `75bbaa378f9bb9ca598ba025f1e3d79bb63bee05ff811032addde8688d02197e` | same |
-| negative-control summary | `aba5112095f95d9352348ce46fb2cebd7fe642b553d88b4a4ad4789a49f78ae4` | `1affd9b94e2f30c0cb962e63b4583a83c97d80e2dab8e9f6af20a760577dce9f` |
-| measurement summary | `0f53ff40a18db95a89eb9a2b0d84be4cfadce4738c60a13f39da9b0c28e4add7` | `d2ea61312ba4e14a37f48c080de44ebb8390281fd672795867c50b41b161d416` |
+| negative-control summary | `160856e8a36af17cb7b233f50ee1cc9267ea294c18e771c5b278b34b0482141c` | `b7f28343f4c6c6cf091fd281ffe36269c3c5673af4988f1b47c2306b55f0c97d` |
+| measurement summary | `c6c7fdacee3ba52532a37854d97da442584d663d16a014e21179b6370f301883` | `35430ed8bb1c8397fc80f164415d858ca68e314983bb2792ad3433507ca4d9f8` |
 
 ## Independent re-verification
 
-The artifact verifier recomputes artifact digests, locates pinned bytes by digest, re-decodes binary configs/results, compares them with the JSON record, validates native-bundle file digests, checks boundary equality facts, and checks negative-control artifacts. Before commit both commands completed successfully:
+The artifact verifier recomputes artifact digests, locates pinned bytes by digest, parses JSON artifacts strictly (rejecting duplicate keys, non-finite constants, and oversized documents), re-decodes binary configs/results, compares them with the JSON record, validates native-bundle file digests, checks boundary equality facts, and checks negative-control artifacts. Before commit both commands completed successfully:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/verify_sret_runtime_evidence_artifacts.py docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/py03-d01/py03-d01-runtime-evidence.json docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/py03-d01

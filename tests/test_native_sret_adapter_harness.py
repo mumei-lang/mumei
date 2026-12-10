@@ -71,7 +71,7 @@ def write_synthetic_bundle(tmp_path: Path) -> tuple[Path, Path]:
         json.dumps(
             {
                 "schema": "mumei.native-module-bundle/v2",
-                "source": {"source_sha256": digest(source)},
+                "source": {"source_sha256": digest(source), "source_profile": "mumei.pure-i64-composite/test"},
                 "files": {
                     "llvm_ir": {"sha256": digest(bundle / "program.ll")},
                     "object": {"sha256": digest(bundle / "program.o")},
@@ -155,8 +155,8 @@ def test_end_to_end_measurement_schema_and_artifact_reverification(tmp_path: Pat
     ]
     assert {control["injected_fault"] for control in record["negative_controls"]} == {
         "unaligned_object_base",
-        "truncated_object_extent",
-        "overlapping_controlled_region",
+        "malformed_truncated_extent_config",
+        "malformed_overlapping_region_config",
         "guard_byte_mismatch",
         "returned_pointer_mismatch",
         "missing_post_return_capture",
@@ -196,6 +196,20 @@ def test_artifact_verifier_rejects_missing_negative_summary(tmp_path: Path) -> N
     assert "negative controls summary" in completed.stderr
 
 
+def test_artifact_verifier_rejects_non_strict_negative_summary_json(tmp_path: Path) -> None:
+    output = run_measurement(tmp_path)
+    summary_path = output / "synthetic-negative-controls.json"
+    summary_path.write_text(summary_path.read_text(encoding="utf-8").replace('{"entries":', '{"entries":[],"entries":', 1), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(ARTIFACT_VERIFIER), str(output / "synthetic-runtime-evidence.json"), str(output)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 1
+    assert "non-strict" in completed.stderr
+
+
 def test_artifact_verifier_rejects_native_bundle_file_digest_mismatch(tmp_path: Path) -> None:
     output = run_measurement(tmp_path)
     bundle_path = output / "native-bundle.json"
@@ -214,6 +228,67 @@ def test_artifact_verifier_rejects_native_bundle_file_digest_mismatch(tmp_path: 
     )
     assert completed.returncode == 1
     assert "native bundle artifact" in completed.stderr
+
+
+@pytest.mark.parametrize("case_id", ["py03-d01", "py03-d06"])
+def test_committed_controlled_adapter_evidence_is_self_contained(tmp_path: Path, case_id: str) -> None:
+    evidence_root = Path("docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter") / case_id
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", str(evidence_root)],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    relative_paths = [item for item in listed.stdout.decode("utf-8").split("\0") if item]
+    assert relative_paths
+    committed_copy = tmp_path / case_id
+    committed_copy.mkdir()
+    for relative in relative_paths:
+        source = ROOT / relative
+        target = committed_copy / Path(relative).name
+        target.write_bytes(source.read_bytes())
+    record_path = committed_copy / f"{case_id}-runtime-evidence.json"
+    completed = subprocess.run(
+        [sys.executable, str(ARTIFACT_VERIFIER), str(record_path), str(committed_copy)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_runner_rejects_non_qword_source_profile(tmp_path: Path) -> None:
+    bundle, source = write_synthetic_bundle(tmp_path)
+    bundle_doc_path = bundle / "native-bundle.json"
+    bundle_doc = json.loads(bundle_doc_path.read_text(encoding="utf-8"))
+    bundle_doc["source"]["source_profile"] = "mumei.mixed-f64-composite/test"
+    bundle_doc_path.write_text(json.dumps(bundle_doc), encoding="utf-8")
+    inputs_path = tmp_path / "inputs.json"
+    inputs_path.write_text(json.dumps([[1, 2, 3, 4, 5, 6]]), encoding="utf-8")
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--bundle",
+            str(bundle),
+            "--source",
+            str(source),
+            "--output-dir",
+            str(tmp_path / "evidence"),
+            "--case-id",
+            "synthetic",
+            "--build-id",
+            "ab" * 32,
+            "--invocation-inputs-json",
+            str(inputs_path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", "")},
+    )
+    assert completed.returncode != 0
+    assert "qword-only" in completed.stderr
 
 
 def test_runner_rejects_input_matrix_width_mismatch(tmp_path: Path) -> None:

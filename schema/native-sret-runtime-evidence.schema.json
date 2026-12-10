@@ -290,8 +290,8 @@
         "injected_fault": {
           "enum": [
             "unaligned_object_base",
-            "truncated_object_extent",
-            "overlapping_controlled_region",
+            "malformed_truncated_extent_config",
+            "malformed_overlapping_region_config",
             "guard_byte_mismatch",
             "returned_pointer_mismatch",
             "missing_post_return_capture"

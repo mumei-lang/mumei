@@ -9,7 +9,6 @@ adapter machine-code translation or general ABI/runtime semantics.
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 from pathlib import Path
 
@@ -20,9 +19,9 @@ from sret_adapter_format import (
     unpack_config,
     unpack_result,
 )
-from validate_sret_runtime_evidence import validate_document
+from validate_sret_runtime_evidence import strict_json_load_bytes, strict_json_load_path, validate_document
 
-PRE_CALL_FAULTS = {"unaligned_object_base", "truncated_object_extent", "overlapping_controlled_region"}
+PRE_CALL_FAULTS = {"unaligned_object_base", "malformed_truncated_extent_config", "malformed_overlapping_region_config"}
 ALL_FAULTS = set(FAULT_VALUES)
 
 
@@ -30,8 +29,8 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+def load_json(path: Path) -> object:
+    return strict_json_load_path(path)
 
 
 def hex_bytes(value: bytes) -> str:
@@ -46,8 +45,8 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     errors: list[str] = []
     try:
         doc = load_json(record_path)
-    except (OSError, json.JSONDecodeError):
-        return ["record: unreadable or invalid JSON"]
+    except (OSError, UnicodeDecodeError, ValueError):
+        return ["record: unreadable, non-strict, or invalid JSON"]
 
     representation_errors = validate_document(doc)
     if representation_errors:
@@ -97,10 +96,10 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     native_item = locate(artifact["native_bundle_sha256"], "native bundle artifact")
     if native_item is not None:
         try:
-            native_bundle = json.loads(native_item[1].decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            native_bundle = strict_json_load_bytes(native_item[1])
+        except (UnicodeDecodeError, ValueError):
             native_bundle = None
-            errors.append("native bundle artifact: invalid JSON")
+            errors.append("native bundle artifact: invalid or non-strict JSON")
         if isinstance(native_bundle, dict):
             files = native_bundle.get("files", {})
             expected_file_digests = (
@@ -119,10 +118,10 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     source_item = locate(adapter["adapter_source_artifact_sha256"], "adapter source bundle")
     if source_item is not None:
         try:
-            source_bundle = json.loads(source_item[1].decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            source_bundle = strict_json_load_bytes(source_item[1])
+        except (UnicodeDecodeError, ValueError):
             source_bundle = None
-            errors.append("adapter source bundle: invalid JSON")
+            errors.append("adapter source bundle: invalid or non-strict JSON")
         if isinstance(source_bundle, dict):
             if source_bundle.get("compiler") != adapter["compiler"]:
                 errors.append("adapter source bundle: compiler identity does not match the record")
@@ -146,9 +145,9 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     boundary = None
     if boundary_item is not None:
         try:
-            boundary = json.loads(boundary_item[1].decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            errors.append("boundary decode artifact: invalid JSON")
+            boundary = strict_json_load_bytes(boundary_item[1])
+        except (UnicodeDecodeError, ValueError):
+            errors.append("boundary decode artifact: invalid or non-strict JSON")
     if isinstance(boundary, dict):
         executable = boundary.get("executable", {})
         executable_hex = executable.get("bytes_hex", "")
@@ -251,9 +250,9 @@ def verify_record_artifacts(record_path: Path, artifact_dir: Path) -> list[str]:
     else:
         try:
             negative_summary = load_json(negative_summaries[0])
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError):
             negative_summary = None
-            errors.append("negative controls summary: invalid JSON")
+            errors.append("negative controls summary: invalid or non-strict JSON")
         if isinstance(negative_summary, dict):
             entries = negative_summary.get("entries", [])
             faults = {entry.get("injected_fault") for entry in entries if isinstance(entry, dict)}

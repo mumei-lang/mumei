@@ -142,14 +142,14 @@
       "call_executed": false,
       "control_id": "truncated-extent",
       "expected_adapter_response": "reject_before_call",
-      "injected_fault": "truncated_object_extent",
+      "injected_fault": "malformed_truncated_extent_config",
       "observed_adapter_response": "reject_before_call"
     },
     {
       "call_executed": false,
       "control_id": "overlap",
       "expected_adapter_response": "reject_before_call",
-      "injected_fault": "overlapping_controlled_region",
+      "injected_fault": "malformed_overlapping_region_config",
       "observed_adapter_response": "reject_before_call"
     },
     {
