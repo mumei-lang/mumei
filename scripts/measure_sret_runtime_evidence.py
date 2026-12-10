@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import platform
+import resource
 import shutil
 import struct
 import subprocess
@@ -306,6 +307,10 @@ def execute_adapter(workdir: Path, config_bytes: bytes, timeout_ms: int, channel
         result_path.unlink()
     stdout_path = workdir / "adapter.stdout"
     stderr_path = workdir / "adapter.stderr"
+
+    def limit_process_channel_files() -> None:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (channel_cap_bytes, channel_cap_bytes))
+
     with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
         process = subprocess.run(
             ["./sret-adapter"],
@@ -315,6 +320,7 @@ def execute_adapter(workdir: Path, config_bytes: bytes, timeout_ms: int, channel
             stdout=stdout_file,
             stderr=stderr_file,
             timeout=timeout_ms / 1000,
+            preexec_fn=limit_process_channel_files,
         )
     stdout = stdout_path.read_bytes()
     stderr = stderr_path.read_bytes()
@@ -812,6 +818,7 @@ def main(argv: list[str]) -> int:
                 "working_directory": "executable_directory",
                 "timeout_ms": timeout_ms,
                 "channel_cap_bytes": 65536,
+                "channel_cap_enforcement": "stdout/stderr per-file RLIMIT_FSIZE plus post-exit extent validation",
             },
             "invocations": invocations,
             "negative_controls": negative_controls,

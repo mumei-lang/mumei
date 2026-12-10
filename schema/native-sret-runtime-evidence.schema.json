@@ -153,14 +153,15 @@
     "invocation_envelope": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["argv", "stdin", "environment", "working_directory", "timeout_ms", "channel_cap_bytes"],
+      "required": ["argv", "stdin", "environment", "working_directory", "timeout_ms", "channel_cap_bytes", "channel_cap_enforcement"],
       "properties": {
         "argv": { "type": "array", "maxItems": 0 },
         "stdin": { "const": "closed" },
         "environment": { "const": "empty" },
         "working_directory": { "const": "executable_directory" },
         "timeout_ms": { "type": "integer", "minimum": 1 },
-        "channel_cap_bytes": { "type": "integer", "minimum": 1 }
+        "channel_cap_bytes": { "type": "integer", "minimum": 1 },
+        "channel_cap_enforcement": { "const": "stdout/stderr per-file RLIMIT_FSIZE plus post-exit extent validation" }
       }
     },
     "invocations": {

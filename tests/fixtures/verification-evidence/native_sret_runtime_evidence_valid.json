@@ -82,7 +82,8 @@
     "environment": "empty",
     "stdin": "closed",
     "timeout_ms": 30000,
-    "working_directory": "executable_directory"
+    "working_directory": "executable_directory",
+    "channel_cap_enforcement": "stdout/stderr per-file RLIMIT_FSIZE plus post-exit extent validation"
   },
   "invocations": [
     {

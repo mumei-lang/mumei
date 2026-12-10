@@ -126,6 +126,7 @@ def test_cli_schema_error_does_not_echo_invalid_field_value(tmp_path: Path) -> N
         lambda d: d["adapter"]["allocation"].__setitem__("mechanism", "caller_stack_frame"),
         lambda d: d["host"].__setitem__("arch", "aarch64"),
         lambda d: d["invocation_envelope"]["argv"].append("unexpected-argument"),
+        lambda d: d["invocation_envelope"].pop("channel_cap_enforcement"),
         lambda d: d["invocations"][0].__setitem__("adapter_exit", "crashed"),
         lambda d: d["negative_controls"][0].__setitem__("observed_adapter_response", "accepted"),
     ],

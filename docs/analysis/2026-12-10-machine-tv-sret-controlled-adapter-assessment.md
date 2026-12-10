@@ -54,7 +54,7 @@ Four positive input patterns were measured for each pinned case (8 positive invo
 | `(1000,2000,3000,0,1,100)` | `(0,1000,2000,3000)` | `(0,1000,2000,3000)` |
 | `(100,2000,3000,1,1,100)` | `(0,100,2000,3000)` | `(0,100,2000,3000)` |
 
-All six negative-control kinds were run for both cases (12 controls total). The three pre-call faults rejected before executing the target; the three post-call faults executed the target and rejected the observation. No negative control was accepted.
+All six negative-control kinds were run for both cases (12 controls total). The three pre-call faults rejected before executing the target; the three post-call faults executed the target and rejected the observation. No negative control was accepted. The post-call controls intentionally perturb the controlled observation channel (guard bytes, returned-pointer capture, or capture completeness); they validate fail-closed instrumentation, rather than claiming that the pinned target itself caused those faults.
 
 The controls distinguish the object-contract properties as follows. Lifetime is not given a destructive negative control: deliberately unmapping before capture would be undefined process behavior rather than a reliable control, so lifetime remains established only by the controlled construction that keeps the mapping live through capture.
 
@@ -77,7 +77,7 @@ The controls distinguish the object-contract properties as follows. Lifetime is 
 - Exact trampoline encoding match: true.
 - Adapter executable SHA-256: `5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce` for both cases.
 - Boundary artifact SHA-256: `646849b238412c3d5f867de55abf653df0468234f0832c44e6ce479694b9e97c` for both cases.
-- Adapter source bundle SHA-256: `ddd652b2cbea90fdd4e8a857efa67b5d273ec3ca5a60bb80cd113ccf8ef058d0` for both cases.
+- Adapter source bundle SHA-256: `b1b294d06d90b7859840c8c1fc3ad8f88801bb4a3b01779d987b6a9e1fea7766` for both cases.
 
 The boundary artifact is byte/decoded-layout evidence only. It does not prove the compiler or linker correctly translated the C/assembly source.
 
@@ -87,14 +87,14 @@ Complete per-file pins are in `docs/evidence/machine-tv/2026-12-10-sret-controll
 
 | artifact | PY03-D01 | PY03-D06 |
 |---|---|---|
-| runtime evidence record | `bd1cc863dc0eea85c582cf5012694ffbdcdfcf53ca3016b5f401034f36037d6c` | `e5da6a2ecde79d5af10564466e5e9393a2a74073df1841a3272d6b2320a3c89e` |
+| runtime evidence record | `c65ce2e96ccc4beed8924e567605ceb7808c0dbaf0165d52a6e366817abfbfea` | `a3f5c7ae95927a2c24f254685b5907e7ff58b9ae83100ef6ab1345bfaf0434df` |
 | native bundle / build id | `8df984f219e1ee7923bb96c5c9d57d1800072dad0d063bbda5a65039386830b0` | `c5eb1be24dcbaafffdaa7a12ed8f07a9e8a7c9d3686ef165bf033debb307b4c5` |
 | source artifact | `3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241` | `d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f` |
 | LLVM snapshot | `3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824` | same |
 | object | `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855` | same |
 | reproduced executable | `75bbaa378f9bb9ca598ba025f1e3d79bb63bee05ff811032addde8688d02197e` | same |
-| negative-control summary | `9b52f21338854ddc397cbe84357a764e4481ec7db64bbf907559de3574702227` | `b99f59103e1d8d646e4b98fd95d9ae4fdd8daf5d2c2ed676f2075374fc1e0ac5` |
-| measurement summary | `5dcf4110d62e36482e6010844adeeac1c9f86cafced3bb9d786352f9aff1bd3d` | `d2b55e50d6375d5a3f819c7c639b93d5c216a214076202cf2fa7861deff7e3c4` |
+| negative-control summary | `aba5112095f95d9352348ce46fb2cebd7fe642b553d88b4a4ad4789a49f78ae4` | `1affd9b94e2f30c0cb962e63b4583a83c97d80e2dab8e9f6af20a760577dce9f` |
+| measurement summary | `0f53ff40a18db95a89eb9a2b0d84be4cfadce4738c60a13f39da9b0c28e4add7` | `d2ea61312ba4e14a37f48c080de44ebb8390281fd672795867c50b41b161d416` |
 
 ## Independent re-verification
 
