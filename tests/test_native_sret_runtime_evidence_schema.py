@@ -505,6 +505,50 @@ def test_f0a0_verifier_rejects_production_count_mutation(tmp_path: Path) -> None
     assert "counts.direct_exact_ast_store_count" in completed.stderr
 
 
+def test_f0a0_verifier_rejects_count_semantics_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        admission = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]
+        admission["count_semantics"]["stores"] = "unique_static_store_sites"
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "count_semantics.stores" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_distinct_static_site_count_mutation(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        counts = artifact["cases"][0]["advisory"]["stdout_json"]["production_admission"]["counts"]
+        counts["distinct_static_store_site_count"] += 1
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "counts.distinct_static_store_site_count" in completed.stderr
+
+
+def test_f0a0_verifier_rejects_duplicate_grouped_admission_row(tmp_path: Path) -> None:
+    copy_f0a0_evidence(tmp_path)
+
+    def mutate(artifact: dict) -> None:
+        case = next(
+            case
+            for case in artifact["cases"]
+            if case["advisory"]["stdout_json"]["production_admission"]["stores"]
+        )
+        stores = case["advisory"]["stdout_json"]["production_admission"]["stores"]
+        stores.append(deepcopy(stores[0]))
+
+    mutate_f0a0_independent(tmp_path, mutate)
+    completed = run_f0a0_verifier(tmp_path)
+    assert completed.returncode == 1
+    assert "duplicate grouped admission row" in completed.stderr
+
+
 def test_f0a0_verifier_rejects_advisory_required_provenance_split(tmp_path: Path) -> None:
     copy_f0a0_evidence(tmp_path)
 

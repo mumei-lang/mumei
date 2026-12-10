@@ -6112,13 +6112,31 @@ fn production_admission_json(
         .iter()
         .map(|store| store["path_occurrences"].as_u64().unwrap_or_default())
         .sum::<u64>();
+    let distinct_static_store_site_count = stores
+        .iter()
+        .map(|store| {
+            serde_json::json!([
+                store["function"],
+                store["instruction_offset"],
+                store["instruction"],
+                store["displacement"],
+            ])
+            .to_string()
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
     serde_json::json!({
         "schema_version": "mumei.machine-tv-production-admission/v1",
         "scope": "f0_scalar_qword_callee_sret_result_store_admission",
         "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+        "count_semantics": {
+            "stores": "grouped_admission_rows_not_unique_static_store_sites",
+            "rewrite_operations": "row_attributions_not_path_occurrences",
+        },
         "stores": stores,
         "counts": {
             "store_count": direct_count + canonicalized_count,
+            "distinct_static_store_site_count": distinct_static_store_site_count,
             "direct_exact_ast_store_count": direct_count,
             "f0a0_canonicalized_exact_right_zero_store_count": canonicalized_count,
             "zero_right_rewrite_count": bvadd_count + bvsub_count,

@@ -998,9 +998,14 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
             "schema_version": "mumei.machine-tv-production-admission/v1",
             "scope": "f0_scalar_qword_callee_sret_result_store_admission",
             "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            },
             "stores": [],
             "counts": {
                 "store_count": 0,
+                "distinct_static_store_site_count": 0,
                 "direct_exact_ast_store_count": 0,
                 "f0a0_canonicalized_exact_right_zero_store_count": 0,
                 "zero_right_rewrite_count": 0,

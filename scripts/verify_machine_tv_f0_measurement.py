@@ -264,6 +264,7 @@ PRODUCTION_STORE_KEYS = {
 SYNTHETIC_STORE_KEYS = PRODUCTION_STORE_KEYS - {"function"}
 PRODUCTION_COUNT_KEYS = {
     "store_count",
+    "distinct_static_store_site_count",
     "direct_exact_ast_store_count",
     "f0a0_canonicalized_exact_right_zero_store_count",
     "zero_right_rewrite_count",
@@ -284,6 +285,7 @@ def validate_admission_stores(
 ) -> dict[str, int]:
     totals = {
         "store_count": 0,
+        "distinct_static_store_site_count": 0,
         "direct_exact_ast_store_count": 0,
         "f0a0_canonicalized_exact_right_zero_store_count": 0,
         "zero_right_rewrite_count": 0,
@@ -296,6 +298,8 @@ def validate_admission_stores(
         return totals
     keys = PRODUCTION_STORE_KEYS if require_function else SYNTHETIC_STORE_KEYS
     totals["store_count"] = len(stores)
+    static_sites = set()
+    full_rows = set()
     for index, store in enumerate(stores):
         store_label = f"{label}[{index}]"
         if not expect_exact_keys(store_label, store, keys, errors):
@@ -329,6 +333,22 @@ def validate_admission_stores(
             errors.append(
                 f"{store_label}: canonicalized admission has no zero-right rewrite attribution"
             )
+        static_site = (
+            store.get("function") if require_function else None,
+            store.get("instruction_offset"),
+            store.get("instruction"),
+            store.get("displacement"),
+        )
+        full_row = static_site + (
+            recognition,
+            tuple(operations),
+        )
+        if full_row in full_rows:
+            errors.append(
+                f"{store_label}: duplicate grouped admission row; rows must already be grouped"
+            )
+        full_rows.add(full_row)
+        static_sites.add(static_site)
         occurrences = store.get("path_occurrences")
         if not nonnegative_int(occurrences) or occurrences == 0:
             errors.append(f"{store_label}.path_occurrences: not a positive integer")
@@ -341,6 +361,7 @@ def validate_admission_stores(
         totals["bvadd_zero_right_rewrite_count"] += operations.count("bvadd")
         totals["bvsub_zero_right_rewrite_count"] += operations.count("bvsub")
         totals["path_occurrence_count"] += occurrences
+    totals["distinct_static_store_site_count"] = len(static_sites)
     return totals
 
 
@@ -355,6 +376,7 @@ def validate_production_admission(
             "schema_version",
             "scope",
             "canonicalization_fragment",
+            "count_semantics",
             "stores",
             "counts",
         },
@@ -380,6 +402,26 @@ def validate_production_admission(
         "semantic_exact_right_zero_qword_add_sub",
         errors,
     )
+    count_semantics = admission.get("count_semantics")
+    if expect_exact_keys(
+        f"{label}.count_semantics",
+        count_semantics,
+        {"stores", "rewrite_operations"},
+        errors,
+    ):
+        assert isinstance(count_semantics, dict)
+        compare(
+            f"{label}.count_semantics.stores",
+            count_semantics.get("stores"),
+            "grouped_admission_rows_not_unique_static_store_sites",
+            errors,
+        )
+        compare(
+            f"{label}.count_semantics.rewrite_operations",
+            count_semantics.get("rewrite_operations"),
+            "row_attributions_not_path_occurrences",
+            errors,
+        )
     recomputed = validate_admission_stores(
         admission.get("stores"), f"{label}.stores", errors, require_function=True
     )

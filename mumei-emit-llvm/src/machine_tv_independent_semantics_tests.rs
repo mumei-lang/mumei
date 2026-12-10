@@ -307,6 +307,7 @@ fn tampered_lifted_register_is_rejected_as_mismatch_in_every_enabled_mode() {
         Tampers {
             window: Some(&tamper),
             boundary: None,
+            boundary_before: None,
         },
     );
     let [mismatch] = report.mismatches.as_slice() else {
@@ -350,6 +351,7 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
         Tampers {
             window: Some(&flip_flags),
             boundary: None,
+            boundary_before: None,
         },
     );
     assert!(
@@ -378,6 +380,7 @@ fn tampered_lifted_flags_and_branch_conditions_are_rejected() {
         Tampers {
             window: Some(&invert),
             boundary: None,
+            boundary_before: None,
         },
     );
     let [mismatch] = report.mismatches.as_slice() else {
@@ -1071,6 +1074,7 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             Tampers {
                 window: None,
                 boundary: Some(tamper),
+                boundary_before: None,
             },
         );
         assert!(
@@ -1282,6 +1286,7 @@ fn stack_adjustment_flags_follow_the_written_operation() {
         Tampers {
             window: None,
             boundary: Some(&swap_operation),
+            boundary_before: None,
         },
     );
     assert!(
@@ -1555,6 +1560,7 @@ fn tampered_carry_chain_state_is_rejected_as_a_mismatch() {
         Tampers {
             window: Some(&tamper),
             boundary: None,
+            boundary_before: None,
         },
     );
     assert!(
@@ -1613,6 +1619,7 @@ fn unconditional_direct_jumps_are_checked_and_shape_tampers_are_rejected() {
         Tampers {
             window: Some(&tamper),
             boundary: None,
+            boundary_before: None,
         },
     );
     assert!(
@@ -1962,6 +1969,83 @@ fn f0a0_neutral_add_still_drives_flag_consumers_on_every_path() {
 }
 
 #[test]
+fn f0a0_branch_mixed_direct_and_zero_rewrite_exact_coverage_is_checked_in_required_mode() {
+    // One arm stores through the direct hidden-pointer copy in %rax; the
+    // other stores through %rdi after exact-right-zero addition. Both arms
+    // exactly cover every leaf before joining at the same retq.
+    let report = f0_report(&[
+        "movq %rdi, %rax",
+        "cmpq %rsi, %rdx",
+        "je 20",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "jmp 20",
+        "addq $0, %rdi",
+        "movq %rsi, (%rdi)",
+        "movq %rdx, 8(%rdi)",
+        "movq %rcx, 16(%rdi)",
+        "movq %r8, 24(%rdi)",
+        "retq",
+    ]);
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        None,
+        "{report:?}"
+    );
+    assert!(
+        report
+            .checked
+            .iter()
+            .filter(|checked| checked.family == IndependentSemanticsFamily::SretByteContent)
+            .count()
+            == 8,
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0a0_joined_branch_direct_and_canonical_paths_are_checked_in_required_mode() {
+    // `je 4` skips the neutral add on one arm; the other arm executes it.
+    // Both arms rejoin before the same static result stores, so path
+    // coverage must remain distinct even when production provenance has
+    // direct and canonical rows for the same static store site.
+    let report = f0_report(&[
+        "movq %rdi, %rax",
+        "cmpq %rsi, %rdx",
+        "je 4",
+        "addq $0, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ]);
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        None,
+        "{report:?}"
+    );
+    // Checked forms are keyed by static instruction, so the four joined
+    // stores appear once even though exact coverage was checked on both
+    // branch paths before the common return.
+    assert_eq!(
+        report
+            .checked
+            .iter()
+            .filter(|checked| checked.family == IndependentSemanticsFamily::SretByteContent)
+            .count(),
+        4,
+        "{report:?}"
+    );
+}
+
+#[test]
 fn f0a0_zero_rewritten_result_object_reads_remain_fail_closed() {
     // Canonicalization is admission-local to scalar qword result stores.
     // A read through the same semantically zero-rewritten base is not part
@@ -1985,6 +2069,11 @@ fn f0a0_zero_rewritten_result_object_reads_remain_fail_closed() {
             .rejection(IndependentSemanticsMode::Required)
             .is_some(),
         "{report:?}"
+    );
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Advisory),
+        None,
+        "advisory remains non-blocking for fail-closed unchecked shapes: {report:?}"
     );
 }
 
@@ -2010,6 +2099,7 @@ fn f0a0_tampered_neutral_add_flags_are_rejected() {
         Tampers {
             window: Some(&corrupt_flags),
             boundary: None,
+            boundary_before: None,
         },
     );
     assert!(
@@ -2020,6 +2110,100 @@ fn f0a0_tampered_neutral_add_flags_are_rejected() {
                     .iter()
                     .any(|observable| observable == "flags")
         }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0a0_tampered_zero_add_flags_are_exposed_at_later_branch_consumer() {
+    let assembly = [
+        "movq %rdi, %rax",
+        "addq $0, %rdi",
+        "je 8",
+        "movq %rsi, (%rdi)",
+        "jmp 4",
+        "movq %rsi, (%rdi)",
+        "movq %rdx, 8(%rdi)",
+        "movq %rcx, 16(%rdi)",
+        "movq %r8, 24(%rdi)",
+        "retq",
+    ];
+    // The tamper is selective for the consumer check: the producer `addq`
+    // itself is left untouched, while the flags reaching the `je` consumer
+    // are corrupted. This isolates later-consumer exposure rather than the
+    // producer's own per-instruction flag comparison.
+    let corrupt_consumer_flags = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "je" {
+            state.flags = FlagState::Unknown;
+        }
+    };
+    let report = synthetic_boundary_report(
+        &sret_source_with_parameters(6),
+        &assembly,
+        Tampers {
+            window: Some(&corrupt_consumer_flags),
+            boundary: None,
+            boundary_before: None,
+        },
+    );
+    assert!(
+        report.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "je"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "flags")
+        }),
+        "{report:?}"
+    );
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        Some(INDEPENDENT_SEMANTICS_MISMATCH),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0a0_simulated_nonzero_rewrite_overadmission_is_not_accepted() {
+    let assembly = [
+        "movq %rdi, %rax",
+        "movq %rsi, (%rax)",
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ];
+    // Simulate the state a production over-admission would create if it
+    // treated a nonzero rewrite as the hidden result pointer: the abstract
+    // sret store record exists, but the semantic base reaching the store is
+    // P+1 rather than P. The independent checker must not accept the record
+    // merely because production emitted it.
+    let inject_nonzero_base = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            state.registers[0] =
+                state.registers[0].bvadd(&BV::from_u64(state.registers[0].get_ctx(), 1, 64));
+        }
+    };
+    let report = synthetic_boundary_report(
+        &sret_source_with_parameters(6),
+        &assembly,
+        Tampers {
+            window: None,
+            boundary: None,
+            boundary_before: Some(&inject_nonzero_base),
+        },
+    );
+    assert!(
+        unchecked_reasons(&report).contains("sret_store_base_unproven"),
+        "{report:?}"
+    );
+    assert!(
+        report.mismatches.is_empty(),
+        "base inequality is fail-closed before byte comparison, not a byte mismatch: {report:?}"
+    );
+    assert_eq!(
+        report.rejection(IndependentSemanticsMode::Required),
+        Some(INDEPENDENT_SEMANTICS_UNCHECKED),
         "{report:?}"
     );
 }
@@ -2222,6 +2406,7 @@ fn f0_report_with_boundary_tamper(
         Tampers {
             window: None,
             boundary: Some(tamper),
+            boundary_before: None,
         },
     )
 }
@@ -2290,6 +2475,25 @@ fn f0_tampered_producer_store_fields_are_exposed_as_mismatches() {
         }),
         "{dropped:?}"
     );
+
+    let duplicate_store = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "movq" && instruction.operands == "%rsi, (%rax)" {
+            if let Some(store) = after.sret_stores.last().cloned() {
+                after.sret_stores.push(store);
+            }
+        }
+    });
+    let duplicated = f0_report_with_boundary_tamper(&assembly, &duplicate_store);
+    assert!(
+        duplicated.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "movq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "sret_store_count")
+        }),
+        "{duplicated:?}"
+    );
 }
 
 #[test]
@@ -2328,6 +2532,48 @@ fn f0_semantic_base_copy_chain_and_memory_input_read_boundaries_hold() {
         unchecked_reasons(&input_read).contains("memory_input_or_result_read_outside_f0"),
         "{input_read:?}"
     );
+}
+
+#[test]
+fn f0a0_indexed_memory_destination_and_non_gpr_store_shapes_fail_closed_independent_lane() {
+    let tail = [
+        "movq %rdx, 8(%rax)",
+        "movq %rcx, 16(%rax)",
+        "movq %r8, 24(%rax)",
+        "retq",
+    ];
+    for (label, prefix) in [
+        (
+            "indexed",
+            vec!["movq %rdi, %rax", "movq %rsi, (%rax,%rcx,8)"],
+        ),
+        (
+            "memory-destination arithmetic",
+            vec!["movq %rdi, %rax", "addq $0, (%rax)", "movq %rsi, (%rax)"],
+        ),
+        (
+            "xmm movq",
+            vec!["movq %rdi, %rax", "movq %xmm0, %rbx", "movq %rsi, (%rax)"],
+        ),
+        (
+            "mmx movq",
+            vec!["movq %rdi, %rax", "movq %mm0, %rbx", "movq %rsi, (%rax)"],
+        ),
+    ] {
+        let mut assembly = prefix;
+        assembly.extend(tail);
+        let report = f0_report(&assembly);
+        assert!(
+            !report.unchecked.is_empty(),
+            "{label}: independent lane must remain fail-closed: {report:?}"
+        );
+        assert!(
+            report
+                .rejection(IndependentSemanticsMode::Required)
+                .is_some(),
+            "{label}: {report:?}"
+        );
+    }
 }
 
 #[test]
@@ -2757,6 +3003,7 @@ fn array_backed_memory_divisors_are_checked_without_store_lift() {
         Tampers {
             window: None,
             boundary: Some(&corrupt_quotient),
+            boundary_before: None,
         },
     );
     assert!(
@@ -2780,6 +3027,7 @@ fn array_backed_memory_divisors_are_checked_without_store_lift() {
         Tampers {
             window: None,
             boundary: Some(&hide_memory_use),
+            boundary_before: None,
         },
     );
     assert!(
@@ -2975,6 +3223,7 @@ fn tampered_division_results_are_rejected_as_mismatches() {
             Tampers {
                 window: None,
                 boundary: Some(&corrupt_result),
+                boundary_before: None,
             },
         );
         assert!(
@@ -3036,6 +3285,7 @@ fn c_entry_wrapper_boundary_model_checks_push_call_pop_and_return() {
         Tampers {
             window: None,
             boundary: Some(&corrupt_pop),
+            boundary_before: None,
         },
     );
     assert!(
@@ -3204,6 +3454,7 @@ fn tampered_incoming_stack_argument_load_is_a_mismatch() {
         Tampers {
             window: None,
             boundary: Some(&corrupt_load),
+            boundary_before: None,
         },
     );
     assert!(

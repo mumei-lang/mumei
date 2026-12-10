@@ -483,6 +483,7 @@ type Tamper<'a> = &'a dyn for<'ctx> Fn(&Instruction, &mut MachineState<'ctx>);
 struct Tampers<'a> {
     window: Option<Tamper<'a>>,
     boundary: Option<boundary::BoundaryTamper<'a>>,
+    boundary_before: Option<Tamper<'a>>,
 }
 
 fn double_check_decoded(
@@ -513,6 +514,7 @@ fn double_check_decoded(
             &boundary_forms,
             boundary_input,
             tampers.boundary,
+            tampers.boundary_before,
         )
     };
     let tamper = tampers.window;

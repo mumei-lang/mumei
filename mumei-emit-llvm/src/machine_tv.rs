@@ -15789,6 +15789,245 @@ entry:
     }
 
     #[test]
+    fn f0a0_branch_direct_and_canonical_admissions_keep_path_provenance_distinct() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        // Offsets in the synthetic encoding are four bytes apart. The
+        // fallthrough arm stores through the direct copy in %rax; the taken
+        // arm stores through %rdi after exact-right-zero addition. Both arms
+        // exactly cover all four leaves before joining at the single retq.
+        let assembly = synthetic_instructions(&[
+            "movq %rdi, %rax",
+            "cmpq %rsi, %rdx",
+            "je 20",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "jmp 20",
+            "addq $0, %rdi",
+            "movq %rsi, (%rdi)",
+            "movq %rdx, 8(%rdi)",
+            "movq %rcx, 16(%rdi)",
+            "movq %r8, 24(%rdi)",
+            "retq",
+        ]);
+        let lifted = lift(
+            &assembly,
+            4 * assembly.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(lifted.sret_store_admissions.len(), 8);
+        for (recognition, expected_rewrites) in [
+            (SretStoreAdmissionRecognition::DirectExactAst, vec![]),
+            (
+                SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero,
+                vec![F0A0ZeroRewriteOperation::Bvadd],
+            ),
+        ] {
+            let matching = lifted
+                .sret_store_admissions
+                .iter()
+                .filter(|admission| admission.recognition == recognition)
+                .collect::<Vec<_>>();
+            assert_eq!(matching.len(), 4, "{recognition:?}");
+            assert_eq!(
+                matching
+                    .iter()
+                    .map(|admission| admission.displacement)
+                    .collect::<BTreeSet<_>>(),
+                [0, 8, 16, 24].into_iter().collect::<BTreeSet<_>>(),
+                "{recognition:?}: {:?}",
+                lifted.sret_store_admissions
+            );
+            assert!(
+                matching.iter().all(
+                    |admission| admission.rewrite_operations == expected_rewrites
+                        && admission.path_occurrences == 1
+                ),
+                "{recognition:?}: {:?}",
+                matching
+            );
+        }
+    }
+
+    #[test]
+    fn f0a0_joined_branch_rows_are_grouped_admission_rows_not_unique_sites() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        // Synthetic branch operands are relative to the next 4-byte
+        // instruction. `je 4` skips the neutral add on the direct arm;
+        // the fallthrough arm executes it. Both arms rejoin before the
+        // same four static result-store instructions.
+        let assembly = synthetic_instructions(&[
+            "movq %rdi, %rax",
+            "cmpq %rsi, %rdx",
+            "je 4",
+            "addq $0, %rax",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ]);
+        let lifted = lift(
+            &assembly,
+            4 * assembly.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(lifted.sret_store_admissions.len(), 8);
+        let static_sites = lifted
+            .sret_store_admissions
+            .iter()
+            .map(|admission| {
+                (
+                    admission.instruction_offset,
+                    admission.instruction.clone(),
+                    admission.displacement,
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(static_sites.len(), 4);
+        for (instruction_offset, instruction, displacement) in static_sites {
+            let rows = lifted
+                .sret_store_admissions
+                .iter()
+                .filter(|admission| {
+                    (
+                        admission.instruction_offset,
+                        admission.instruction.clone(),
+                        admission.displacement,
+                    ) == (instruction_offset, instruction.clone(), displacement)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 2, "{instruction_offset:#x}: {rows:?}");
+            assert!(
+                rows.iter().any(|row| row.recognition
+                    == SretStoreAdmissionRecognition::DirectExactAst
+                    && row.rewrite_operations.is_empty()
+                    && row.path_occurrences == 1),
+                "direct row missing at {instruction_offset:#x}: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|row| row.recognition
+                    == SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero
+                    && row.rewrite_operations == [F0A0ZeroRewriteOperation::Bvadd]
+                    && row.path_occurrences == 1),
+                "canonical row missing at {instruction_offset:#x}: {rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn f0a0_register_identity_forms_and_xor_representation_are_not_rewrites() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+
+        // Pin the representation boundary explicitly: even when x86 bitwise
+        // semantics would make `xorq %rbx,%rbx` zero, the lifter term remains
+        // a bitwise BV term. F0-A0 recognizes only an exact constant-zero BV
+        // numeral as the right child of qword add/sub; it does not perform
+        // bitwise cancellation or any other bitwise identity rewrite.
+        let base = BV::fresh_const(&context, "f0a0_identity_base", 64);
+        let value = BV::fresh_const(&context, "f0a0_identity_value", 64);
+        for bitwise in [value.bvxor(&value), value.bvor(&value), value.bvand(&value)] {
+            let added = base.bvadd(&bitwise);
+            let (_, operations) = canonicalize_f0a0_exact_right_zero(&added).unwrap();
+            assert!(operations.is_empty(), "{bitwise:?}");
+        }
+
+        let stores = [
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ];
+        for identity in ["orq %rbx, %rbx", "andq %rbx, %rbx", "xorq %rbx, %rbx"] {
+            let mut assembly = vec!["movq %rdi, %rax", identity, "addq %rbx, %rax"];
+            assembly.extend(stores);
+            let assembly = synthetic_instructions(&assembly);
+            let outcome = lift(
+                &assembly,
+                4 * assembly.len() as u64,
+                &model,
+                &BTreeMap::new(),
+                &context,
+            );
+            if identity == "xorq %rbx, %rbx" {
+                assert!(
+                    matches!(
+                        outcome,
+                        Err(FunctionOutcome::OutsideProfile("unsupported_instruction"))
+                    ),
+                    "xor-self must remain outside without bitwise cancellation"
+                );
+            } else {
+                assert!(outcome.is_err(), "{identity}");
+            }
+        }
+    }
+
+    #[test]
+    fn f0a0_indexed_memory_destination_and_non_gpr_movq_forms_fail_closed() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        let tail = [
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ];
+        let assert_outside = |assembly: &[&str]| {
+            let instructions = synthetic_instructions(assembly);
+            assert!(
+                lift(
+                    &instructions,
+                    4 * instructions.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                )
+                .is_err(),
+                "{assembly:?}"
+            );
+        };
+
+        let mut indexed = vec!["movq %rdi, %rax", "movq %rsi, (%rax,%rcx,8)"];
+        indexed.extend(tail);
+        assert_outside(&indexed);
+
+        let mut memory_destination =
+            vec!["movq %rdi, %rax", "addq $0, (%rax)", "movq %rsi, (%rax)"];
+        memory_destination.extend(tail);
+        assert_outside(&memory_destination);
+
+        for non_gpr in ["movq %xmm0, %rbx", "movq %rax, %xmm0", "movq %mm0, %rbx"] {
+            let mut assembly = vec!["movq %rdi, %rax", non_gpr, "movq %rsi, (%rax)"];
+            assembly.extend(tail);
+            assert_outside(&assembly);
+        }
+    }
+
+    #[test]
     fn f0a0_depth_cap_and_excluded_identity_forms_fail_closed() {
         let mut config = Config::new();
         config.set_timeout_msec(u64::from(TIMEOUT_MS));
@@ -15804,7 +16043,7 @@ entry:
         ];
 
         let mut deep = vec!["movq %rdi, %rax"];
-        deep.extend(std::iter::repeat("addq $0, %rax").take(9));
+        deep.extend(std::iter::repeat_n("addq $0, %rax", 9));
         deep.extend(stores);
         let deep = synthetic_instructions(&deep);
         assert!(lift(
@@ -15953,6 +16192,141 @@ entry:
             &context,
         )
         .is_err());
+    }
+
+    #[test]
+    fn f0a0_canonicalization_does_not_expand_caller_side_sret_or_array_input_lanes() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        // Caller-side sret remains an exact-AST lane. Pin the helper
+        // directly: exact pointer admission still works, while a qword add/sub
+        // exact-zero rewritten candidate is not canonicalized into this lane.
+        let memory_sort = Sort::bitvector(&context, 64);
+        let frame_memory = Array::fresh_const(
+            &context,
+            "f0a0_caller_lane_frame_memory",
+            &memory_sort,
+            &memory_sort,
+        );
+        let input_memory = Array::fresh_const(
+            &context,
+            "f0a0_caller_lane_input_memory",
+            &memory_sort,
+            &memory_sort,
+        );
+        let mut registers = (0..16)
+            .map(|index| BV::fresh_const(&context, &format!("f0a0_caller_register_{index}"), 64))
+            .collect::<Vec<_>>();
+        let xmm_registers = (0..16)
+            .map(|index| {
+                BV::fresh_const(&context, &format!("f0a0_caller_xmm_register_{index}"), 128)
+            })
+            .collect::<Vec<_>>();
+        let pointer = BV::fresh_const(&context, "f0a0_caller_sret_pointer", 64);
+        registers[0] = pointer.clone();
+        let state = MachineState {
+            instruction_index: 0,
+            instruction_visits: vec![0],
+            registers: registers.clone(),
+            xmm_registers: xmm_registers.clone(),
+            known_upper_32_zero: [false; 16],
+            stack: Vec::new(),
+            frame_memory: frame_memory.clone(),
+            input_memory: input_memory.clone(),
+            array_base: None,
+            array_store: None,
+            used_frame_memory: false,
+            used_allocated_frame_memory: false,
+            used_input_memory: false,
+            frame_region: None,
+            frame_region_closed: false,
+            outgoing_cleanup_slots: BTreeSet::new(),
+            rsp_offset: 0,
+            rsp_is_known: true,
+            flags: FlagState::Unknown,
+            call_state: CallState {
+                call_index: 0,
+                used_call_targets: BTreeSet::new(),
+                argument_obligations: Vec::new(),
+                exact_f64_argument_obligations: Vec::new(),
+            },
+            path_conditions: Vec::new(),
+            sret_pointer: None,
+            sret_stores: Vec::new(),
+            sret_store_admissions: Vec::new(),
+            f0a0_scalar_sret_admission: false,
+            path_edges: Vec::new(),
+            sret_call_buffers: vec![SretCallBuffer {
+                pointer: pointer.clone(),
+                base_offset: 0,
+                leaf_count: 5,
+            }],
+        };
+        assert_eq!(sret_call_memory_offset("(%rax)", &state), Some((0, 0)));
+        for operation in [
+            pointer.bvadd(&BV::from_u64(&context, 0, 64)),
+            pointer.bvsub(&BV::from_u64(&context, 0, 64)),
+        ] {
+            let mut rewritten = state.clone();
+            rewritten.registers[0] = operation;
+            assert_eq!(sret_call_memory_offset("(%rax)", &rewritten), None);
+        }
+
+        // The shared callee-side exact helper used by result-object loads,
+        // vector copies/stores and mixed-class result stores likewise remains
+        // exact-AST-only. F0-A0 canonicalization is not inserted into it.
+        let mut callee_side = state.clone();
+        callee_side.sret_pointer = Some(pointer.clone());
+        assert_eq!(sret_memory_offset("(%rax)", &callee_side), Some(0));
+        for operation in [
+            pointer.bvadd(&BV::from_u64(&context, 0, 64)),
+            pointer.bvsub(&BV::from_u64(&context, 0, 64)),
+        ] {
+            let mut rewritten = callee_side.clone();
+            rewritten.registers[0] = operation;
+            assert_eq!(sret_memory_offset("(%rax)", &rewritten), None);
+        }
+
+        // Array input memory: the exact array base in %rsi reads the array
+        // store. After zero addition the lane must not canonicalize the base
+        // back to the array pointer; it can only fall back to free input
+        // memory, which does not establish the source array read.
+        let array_model = source_model_named_with_admission(
+            "atom read_first(a: [i64]) -> i64 requires: len(a) >= 1; ensures: true; body: { a[0] };",
+            "read_first",
+            &context,
+            RefinedAdmission::CompositeV26,
+        );
+        let direct_array_load = [0x48, 0x8b, 0x06, 0xc3]; // movq (%rsi),%rax; retq
+        assert_eq!(
+            check_function(
+                &direct_array_load,
+                0,
+                &array_model,
+                &BTreeMap::new(),
+                &context,
+            ),
+            FunctionOutcome::Equivalent
+        );
+        let zero_rewritten_array_load = [
+            0x48, 0x83, 0xc6, 0x00, // addq $0,%rsi
+            0x48, 0x8b, 0x06, // movq (%rsi),%rax
+            0xc3,
+        ];
+        assert_ne!(
+            check_function(
+                &zero_rewritten_array_load,
+                0,
+                &array_model,
+                &BTreeMap::new(),
+                &context,
+            ),
+            FunctionOutcome::Equivalent,
+            "array input-memory exact-AST lane must not use F0-A0 canonicalization"
+        );
     }
 
     #[test]
