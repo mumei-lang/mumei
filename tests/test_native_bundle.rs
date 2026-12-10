@@ -4810,7 +4810,7 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
     assert!(
         convention.ends_with(
-            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+            "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
         ),
         "{convention}"
     );
@@ -4856,7 +4856,7 @@ fn recheck_machine_tv_accept_object_five_leaf_integer_struct_sret_call_result() 
     }
     assert_eq!(
         machine_tv["register_convention_assumed"],
-        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
     );
     assert!(!machine_tv["checks_not_performed"]
         .as_array()
@@ -4923,12 +4923,9 @@ fn recheck_machine_tv_mixed_class_integer_overflow_result_uses_sret_suffix() {
         machine_tv["functions"]["make_m"]["outcome"],
         "equivalent_within_profile"
     );
-    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
-    assert!(
-        convention.ends_with(
-            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
-        ),
-        "{convention}"
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
     );
     assert!(!machine_tv["checks_not_performed"]
         .as_array()
@@ -4958,7 +4955,7 @@ fn recheck_machine_tv_enum_sret_result_names_hidden_pointer() {
     let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
     assert!(
         convention.ends_with(
-            "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+            "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
         ),
         "{convention}"
     );
@@ -4981,7 +4978,7 @@ fn recheck_object_acceptance_rejects_legacy_sret_register_convention_wording() {
     );
     let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
     let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
-    let suffix = "_memory_class_sret_results_hidden_result_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
+    let suffix = "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
     let convention = legacy["register_convention_assumed"]
         .as_str()
         .unwrap()
