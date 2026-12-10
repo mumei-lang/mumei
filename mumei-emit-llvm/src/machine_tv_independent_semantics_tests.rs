@@ -2491,6 +2491,7 @@ fn tampered_incoming_stack_argument_load_is_a_mismatch() {
 fn invalid_or_writing_incoming_stack_argument_forms_fail_closed() {
     for assembly in [
         vec!["movq (%rsp), %rax", "retq"],
+        vec!["movl 8(%rsp), %eax", "retq"],
         vec!["movq 7(%rsp), %rax", "retq"],
         vec!["movq 24(%rsp), %rax", "retq"],
         vec!["movq %rax, 8(%rsp)", "retq"],
@@ -2555,8 +2556,6 @@ entry:
 #[test]
 fn transfer_shaped_sret_signature_checks_the_spilled_amount_load() {
     let source = "struct Transfer { ok: bool, src: i64, dst: i64, house: i64 }\natom helper(src: i64, dst: i64, house: i64, dst_exists: bool, distinct_open: bool, amount: i64) -> Transfer requires: src >= 0; ensures: true; body: { Transfer { ok: false, src: src, dst: dst, house: house } };";
-    let context = Context::new(&Config::new());
-    let model = source_model(source, &context).unwrap();
     let report = synthetic_boundary_report(
         source,
         &["movq %rdi, %rax", "movq 8(%rsp), %rdi", "retq"],

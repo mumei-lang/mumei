@@ -232,6 +232,7 @@ pub(super) fn check_boundaries(
                             &context,
                             &seeds,
                             &independent_stack_values,
+                            instruction.mnemonic.as_str(),
                             *op,
                             before,
                             &after,
@@ -908,6 +909,7 @@ fn frame_step<'ctx>(
     context: &'ctx Context,
     seeds: &[BV<'ctx>],
     independent_stack_values: &[(bool, BV<'ctx>)],
+    mnemonic: &str,
     op: Op,
     before: &MachineState<'ctx>,
     after: &MachineState<'ctx>,
@@ -1001,6 +1003,9 @@ fn frame_step<'ctx>(
                 return Verdict::Unchecked("sret_buffer_outside_reference");
             }
             if slot >= 0 {
+                if mnemonic != "movq" {
+                    return Verdict::Unchecked("stack_argument_outside_reference");
+                }
                 let Some(argument) = incoming_stack_argument_value(slot, independent_stack_values)
                 else {
                     return Verdict::Unchecked("stack_argument_outside_reference");
