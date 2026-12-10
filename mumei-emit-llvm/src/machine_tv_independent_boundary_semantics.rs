@@ -1,16 +1,18 @@
-//! Stage 3 frame, call-boundary and return-boundary double-check.
+//! Frame, call-boundary, division-boundary and return-boundary double-check.
 //!
 //! These forms only have a meaning relative to the real stack layout, so the
 //! whole function is lifted once (in a fresh Z3 context, with the real
 //! source model and relocation targets) and the lifter state before and
-//! after every frame or call instruction is recorded. The reference computes
+//! after every frame, call or division instruction is recorded. The reference computes
 //! the expected after-state from the before-state using the x86-64 and SysV
 //! definitions written here: `push`/`pop` move a qword across `rsp`,
 //! `add`/`sub $imm, %rsp` are plain 64-bit arithmetic, an `N(%rsp)` slot is
 //! the qword at entry offset `rsp_offset + N`, a call preserves `rbx`, `rbp`,
 //! `r12`–`r15` and `rsp`, clobbers the flags and every other argument
 //! register, and a return requires the callee-saved registers and `rsp` to
-//! hold their entry values. Only lifter state is read, never lifter helpers.
+//! hold their entry values. Register `idivq`/`divl` update only the
+//! architecturally defined quotient/remainder registers on the non-trapping
+//! domain. Only lifter state is read, never lifter helpers.
 //!
 //! The reference treats slots below a released `rsp` as dead, so a lifter
 //! that keeps them is reported. Call results (`rax`/`rdx`/`rcx`, `xmm0`/
@@ -19,10 +21,12 @@
 //! input memory must be unchanged across every frame and call instruction.
 
 use super::{
-    compare_flags, decide, lift_inner, FlagState, IndependentBoundaryInput, Instruction,
-    LiftObserver, MachineState, Op, Operand, Reference, Verdict, ESCALATED_RESOURCE_LIMIT,
-    ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
+    compare_flags, decide, decide_with_assumptions, lift_inner, FlagState,
+    IndependentBoundaryInput, Instruction, LiftObserver, MachineState, Op, Operand, Reference,
+    Verdict, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
 };
+use mumei_core::semantic_contract::PureI64Body;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use z3::{
     ast::{Ast, Bool, BV},
@@ -43,6 +47,7 @@ pub(super) type BoundaryTamper<'a> =
 
 struct TraceObserver<'ctx> {
     seeds: Vec<BV<'ctx>>,
+    arguments: RefCell<Vec<BV<'ctx>>>,
     steps: Vec<(usize, MachineState<'ctx>)>,
 }
 
@@ -56,6 +61,15 @@ impl<'ctx> LiftObserver<'ctx> for TraceObserver<'ctx> {
         for (register, seed) in registers.iter_mut().zip(&self.seeds) {
             *register = seed.clone();
         }
+    }
+
+    fn seed_stack_arguments(
+        &self,
+        _spilled: &[(usize, bool)],
+        arguments: &mut [BV<'ctx>],
+        _context: &'ctx Context,
+    ) {
+        *self.arguments.borrow_mut() = arguments.to_vec();
     }
 
     fn observe(&mut self, index: usize, state: &MachineState<'ctx>) {
@@ -102,6 +116,7 @@ pub(super) fn check_boundaries(
                 )
             })
             .collect(),
+        arguments: RefCell::new(Vec::new()),
         steps: Vec::new(),
     };
     if lift_inner(
@@ -117,6 +132,7 @@ pub(super) fn check_boundaries(
         return all("lifter_rejected_function");
     }
     let seeds = observer.seeds;
+    let arguments = observer.arguments.into_inner();
     let steps = observer.steps;
     let mut collected = BTreeMap::<usize, Vec<Verdict>>::new();
     for (position, (index, before)) in steps.iter().enumerate() {
@@ -156,6 +172,8 @@ pub(super) fn check_boundaries(
                     }
                     if matches!(op, Op::Call) {
                         call_boundary(&context, before, &after)
+                    } else if matches!(op, Op::Division { .. }) {
+                        division_step(&context, &model, &arguments, *op, before, &after)
                     } else {
                         frame_step(&context, &seeds, *op, before, &after)
                     }
@@ -378,6 +396,332 @@ fn unknown_word<'ctx>(value: &BV<'ctx>, seeds: &[BV<'ctx>], before: &MachineStat
             .chain(&before.xmm_registers)
             .chain(before.stack.iter().map(|(_, slot)| slot))
             .all(|known| known != value)
+}
+
+/// Source-domain and path assumptions, folded onto the machine argument
+/// seeds exactly once. Division is the only boundary form that needs them:
+/// the lifter may use a narrower quotient recurrence when the source domain
+/// implies the high dividend half is a zero/sign extension, and the
+/// architectural wide-dividend reference agrees on that admitted domain.
+fn input_substitutions<'a, 'ctx>(
+    model: &'a PureI64Body<'ctx>,
+    arguments: &'a [BV<'ctx>],
+) -> Vec<(&'a BV<'ctx>, &'a BV<'ctx>)> {
+    model.inputs.iter().zip(arguments.iter()).collect()
+}
+
+fn machine_path_assumptions<'ctx>(
+    model: &PureI64Body<'ctx>,
+    arguments: &[BV<'ctx>],
+    before: &MachineState<'ctx>,
+) -> Vec<Bool<'ctx>> {
+    let substitutions = input_substitutions(model, arguments);
+    before
+        .path_conditions
+        .iter()
+        .map(|condition| condition.substitute(&substitutions))
+        .collect()
+}
+
+fn model_assumptions<'ctx>(
+    model: &PureI64Body<'ctx>,
+    arguments: &[BV<'ctx>],
+    before: &MachineState<'ctx>,
+) -> Vec<Bool<'ctx>> {
+    let substitutions = input_substitutions(model, arguments);
+    let mut assumptions = model
+        .param_domain
+        .iter()
+        .chain(&model.requires_domain)
+        .chain(&model.array_len_domain)
+        .chain(&model.definedness)
+        .chain(&model.call_result_bounds)
+        .chain(model.loop_bound_exits.iter())
+        .map(|assumption| assumption.substitute(&substitutions))
+        .collect::<Vec<_>>();
+    assumptions.extend(
+        before
+            .path_conditions
+            .iter()
+            .map(|condition| condition.substitute(&substitutions)),
+    );
+    assumptions
+}
+
+fn compare_sret_stores<'ctx>(
+    context: &'ctx Context,
+    before: &MachineState<'ctx>,
+    after: &MachineState<'ctx>,
+    observables: &mut Vec<(String, Bool<'ctx>)>,
+) {
+    observables.push((
+        "sret_store_count".to_owned(),
+        Bool::from_bool(context, before.sret_stores.len() == after.sret_stores.len()),
+    ));
+    for (position, ((before_offset, before_value), (after_offset, after_value))) in before
+        .sret_stores
+        .iter()
+        .zip(&after.sret_stores)
+        .enumerate()
+    {
+        observables.push((
+            format!("sret_store {position} offset"),
+            Bool::from_bool(context, before_offset == after_offset),
+        ));
+        observables.push(registers_equal(
+            context,
+            &format!("sret_store {position} value"),
+            after_value,
+            before_value,
+        ));
+    }
+}
+
+/// Decode a top-level bit-vector `ite` after Z3 simplification.
+fn independent_bv_ite_parts<'ctx>(value: &BV<'ctx>) -> Option<(Bool<'ctx>, BV<'ctx>, BV<'ctx>)> {
+    let simplified = value.simplify();
+    if simplified.decl().name() != "if" {
+        return None;
+    }
+    let mut children = simplified.children().into_iter();
+    Some((
+        children.next()?.as_bool()?,
+        children.next()?.as_bv()?,
+        children.next()?.as_bv()?,
+    ))
+}
+
+/// Apply the independent algebraic recurrence
+/// `op(x, ite(c, a, b)) == ite(c, op(x, a), op(x, b))`
+/// to signed division. Z3 bit-vector division is total, so the identity holds
+/// even for inactive zero-divisor branches; the nontrapping domain is still
+/// established separately before this recurrence is used.
+fn independent_signed_division_64<'ctx>(
+    numerator: &BV<'ctx>,
+    divisor: &BV<'ctx>,
+    remainder: bool,
+) -> BV<'ctx> {
+    if let Some((condition, then_divisor, else_divisor)) = independent_bv_ite_parts(divisor) {
+        let then_result = if remainder {
+            numerator.bvsrem(&then_divisor)
+        } else {
+            numerator.bvsdiv(&then_divisor)
+        };
+        let else_result = if remainder {
+            numerator.bvsrem(&else_divisor)
+        } else {
+            numerator.bvsdiv(&else_divisor)
+        };
+        condition.ite(&then_result, &else_result).simplify()
+    } else if remainder {
+        numerator.bvsrem(divisor)
+    } else {
+        numerator.bvsdiv(divisor)
+    }
+}
+
+/// Return whether the already-established source and path assumptions make
+/// `conclusion` unavoidable. This helper is used only for a semantics-
+/// preserving refinement of the division encoding; a SAT or unknown answer
+/// falls back to the direct wide architectural encoding rather than
+/// changing the verdict domain.
+fn assumptions_imply(context: &Context, assumptions: &[Bool<'_>], conclusion: &Bool<'_>) -> bool {
+    let solver = Solver::new(context);
+    for assumption in assumptions {
+        solver.assert(assumption);
+    }
+    solver.assert(&conclusion.not());
+    solver.check() == SatResult::Unsat
+}
+
+/// Prove a machine-side operand shape with the cheapest sufficient context
+/// first. Source definedness for division-heavy atoms can itself contain
+/// expensive division terms, while the zero/sign-extension fact usually
+/// follows either structurally or from the machine branch condition alone.
+/// Weakening the context can only make the proof fail and fall back to the
+/// wide architectural encoding; it cannot strengthen the verdict domain.
+fn assumptions_imply_layered(
+    context: &Context,
+    path_assumptions: &[Bool<'_>],
+    all_assumptions: &[Bool<'_>],
+    conclusion: &Bool<'_>,
+) -> bool {
+    assumptions_imply(context, &[], conclusion)
+        || assumptions_imply(context, path_assumptions, conclusion)
+        || assumptions_imply(context, all_assumptions, conclusion)
+}
+
+/// Architectural `idivq`/`divl` state transition. The comparison is confined
+/// to inputs on which the x86 instruction does not trap; outside that domain
+/// the result is architecturally undefined. Everything except `rax`, `rdx`
+/// and the flags must be unchanged.
+fn division_step<'ctx>(
+    context: &'ctx Context,
+    model: &PureI64Body<'ctx>,
+    arguments: &[BV<'ctx>],
+    op: Op,
+    before: &MachineState<'ctx>,
+    after: &MachineState<'ctx>,
+) -> Verdict {
+    if !before.sret_call_buffers.is_empty() || !after.sret_call_buffers.is_empty() {
+        return Verdict::Unchecked("sret_call_outside_reference");
+    }
+    let Op::Division {
+        signed,
+        width,
+        source,
+    } = op
+    else {
+        unreachable!("only division reaches the division step")
+    };
+    let mut expected = before.registers.clone();
+    let mut assumptions = model_assumptions(model, arguments, before);
+    let path_assumptions = machine_path_assumptions(model, arguments, before);
+    match (signed, width) {
+        (true, 64) => {
+            let divisor = before.registers[source].clone();
+            let dividend64 = before.registers[0].clone();
+            let sign_bit = dividend64.extract(63, 63)._eq(&BV::from_u64(context, 1, 1));
+            let sign_filled_rdx = sign_bit.ite(
+                &BV::from_i64(context, -1, 64),
+                &BV::from_u64(context, 0, 64),
+            );
+            let nonzero = divisor._eq(&BV::from_u64(context, 0, 64)).not();
+            if assumptions_imply_layered(
+                context,
+                &path_assumptions,
+                &assumptions,
+                &before.registers[2]._eq(&sign_filled_rdx),
+            ) {
+                // When `rdx` is exactly the sign extension of `rax`, the
+                // 128-bit `rdx:rax` dividend is the sign extension of the
+                // 64-bit dividend. The quotient and remainder therefore
+                // reduce to the narrower signed bit-vector operations on
+                // the no-overflow domain. This is an algebraic refinement
+                // of the architectural definition, not a lifter shortcut:
+                // the wide encoding below remains the fallback when the
+                // relation is not established.
+                let no_overflow = Bool::and(
+                    context,
+                    &[
+                        &dividend64._eq(&BV::from_i64(context, i64::MIN, 64)),
+                        &divisor._eq(&BV::from_i64(context, -1, 64)),
+                    ],
+                )
+                .not();
+                assumptions.push(Bool::and(context, &[&nonzero, &no_overflow]));
+                expected[0] = independent_signed_division_64(&dividend64, &divisor, false);
+                expected[2] = independent_signed_division_64(&dividend64, &divisor, true);
+            } else {
+                let dividend = before.registers[2].concat(&before.registers[0]);
+                let wide_divisor = divisor.sign_ext(64);
+                let quotient = dividend.bvsdiv(&wide_divisor);
+                let remainder = dividend.bvsrem(&wide_divisor);
+                let quotient_low = quotient.extract(63, 0);
+                assumptions.push(Bool::and(
+                    context,
+                    &[&nonzero, &quotient._eq(&quotient_low.sign_ext(64))],
+                ));
+                expected[0] = quotient_low;
+                expected[2] = remainder.extract(63, 0);
+            }
+        }
+        (false, 32) => {
+            let divisor = before.registers[source].extract(31, 0);
+            let nonzero = divisor._eq(&BV::from_u64(context, 0, 32)).not();
+            let zero = BV::from_u64(context, 0, 32);
+            let zero_extended_operands = Bool::and(
+                context,
+                &[
+                    &before.registers[0].extract(63, 32)._eq(&zero),
+                    &before.registers[2].extract(31, 0)._eq(&zero),
+                    &before.registers[source].extract(63, 32)._eq(&zero),
+                ],
+            );
+            if assumptions_imply_layered(
+                context,
+                &path_assumptions,
+                &assumptions,
+                &zero_extended_operands,
+            ) {
+                // On the zero-extended 32-bit operand domain the unsigned
+                // `edx:eax` recurrence is positive as a 64-bit signed
+                // bit-vector recurrence too: every operand is below 2^32,
+                // hence below the i64 sign boundary, and the quotient cannot
+                // overflow its 32-bit architectural result width. Using the
+                // positive signed recurrence here is therefore an algebraic
+                // refinement of `divl`, not a lifter behavior import. The
+                // direct wide encoding below remains the fallback.
+                let dividend64 = before.registers[0].clone();
+                let divisor64 = before.registers[source].clone();
+                assumptions.push(nonzero);
+                expected[0] = independent_signed_division_64(&dividend64, &divisor64, false);
+                expected[2] = independent_signed_division_64(&dividend64, &divisor64, true);
+            } else {
+                let dividend = before.registers[2]
+                    .extract(31, 0)
+                    .concat(&before.registers[0].extract(31, 0));
+                let wide_divisor = divisor.zero_ext(32);
+                let quotient = dividend.bvudiv(&wide_divisor);
+                let remainder = dividend.bvurem(&wide_divisor);
+                let quotient_low = quotient.extract(31, 0);
+                assumptions.push(Bool::and(
+                    context,
+                    &[
+                        &nonzero,
+                        &quotient.extract(63, 32)._eq(&BV::from_u64(context, 0, 32)),
+                    ],
+                ));
+                expected[0] = quotient_low.zero_ext(32);
+                expected[2] = remainder.extract(31, 0).zero_ext(32);
+            }
+        }
+        _ => return Verdict::Unchecked("division_shape_outside_reference"),
+    }
+    let Some(expected_slots) = slots(before) else {
+        return Verdict::Unchecked("stack_layout_outside_reference");
+    };
+    let mut observables = Vec::new();
+    for (index, (actual, expected)) in after.registers.iter().zip(&expected).enumerate() {
+        observables.push(registers_equal(
+            context,
+            &format!("register %{}", GPR64[index]),
+            actual,
+            expected,
+        ));
+    }
+    for (index, (actual, expected)) in after
+        .xmm_registers
+        .iter()
+        .zip(&before.xmm_registers)
+        .enumerate()
+    {
+        observables.push(registers_equal(
+            context,
+            &format!("register %xmm{index}"),
+            actual,
+            expected,
+        ));
+    }
+    observables.push((
+        "flags".to_owned(),
+        Bool::from_bool(context, matches!(after.flags, FlagState::Unknown)),
+    ));
+    observables.push((
+        "rsp_offset".to_owned(),
+        Bool::from_bool(
+            context,
+            after.rsp_is_known == before.rsp_is_known && after.rsp_offset == before.rsp_offset,
+        ),
+    ));
+    compare_slots(context, &expected_slots, after, &mut observables);
+    observables.push((
+        "red_zone_frame_memory".to_owned(),
+        after.frame_memory._eq(&before.frame_memory),
+    ));
+    compare_sret_stores(context, before, after, &mut observables);
+    untouched_memory(context, before, after, &mut observables);
+    decide_with_assumptions(context, &assumptions, &observables)
 }
 
 fn frame_step<'ctx>(

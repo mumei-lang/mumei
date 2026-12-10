@@ -1,8 +1,8 @@
 //! Opt-in independent-semantics double-check for Machine-TV.
 //!
 //! Each covered instruction of a real function is lifted in a minimal window
-//! (an optional flag-producing `cmp`/`test`, the instruction, and synthetic
-//! `retq` terminators) from symbolic entry registers. The state the lifter
+//! (an optional straight-line flag-producer prefix, the instruction, and
+//! synthetic `retq` terminators) from symbolic entry registers. The state the lifter
 //! produced is then compared, with Z3, against the reference semantics in
 //! this module. The reference is written from the x86-64 definitions and
 //! never calls lifter helpers; it reads lifter state only to compare it.
@@ -15,16 +15,42 @@
 //! than `%rsp` stay rejected as `store_lift_prohibited`.
 
 use super::{
-    disassemble, lift_inner, model_result_is_double, sret_result_leaf_count, CallTarget, FlagState,
-    FunctionOutcome, Instruction, LiftObserver, MachineState, ARGUMENT_REGISTERS,
-    ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
+    disassemble, lift_inner, CallTarget, FlagState, FunctionOutcome, Instruction, LiftObserver,
+    MachineState, ARGUMENT_REGISTERS, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
 };
-use mumei_core::semantic_contract::{encode_pure_i64_module, PureI64Body, RefinedAdmission};
+use mumei_core::semantic_contract::{
+    encode_pure_i64_module, CallSite, CallValueShape, PureI64Body, RefinedAdmission,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use z3::{
     ast::{Array, Ast, Bool, BV},
     Config, Context, SatResult, Solver,
 };
+
+/// Synthetic source-level contract of the C entry wrapper used only by the
+/// independent checker. It is separately constructed here rather than read
+/// from the production wrapper check: the wrapper has one call to the user
+/// `main` and returns that scalar result through the wrapper's own ABI path.
+pub fn independent_entry_wrapper_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
+    let result = BV::fresh_const(context, "independent_entry_wrapper_user_main_result", 64);
+    let mut model = PureI64Body::synthetic_scalar("main", result.clone());
+    model.result_leaf_doubles = vec![false];
+    model.call_sites.push(CallSite {
+        callee: "main".to_owned(),
+        args: Vec::new(),
+        callback_arguments: Vec::new(),
+        arg_leaf_doubles: Vec::new(),
+        argument_shapes: Vec::new(),
+        has_composite_arguments_or_result: false,
+        result,
+        result_is_double: false,
+        result_store: None,
+        result_shape: CallValueShape::Scalar { leaf_count: 1 },
+        result_leaf_doubles: vec![false],
+        guard: Bool::from_bool(context, true),
+    });
+    model
+}
 
 /// Downgrade reason recorded when the lifter disagrees with the reference.
 pub const INDEPENDENT_SEMANTICS_MISMATCH: &str = "independent_semantics_mismatch";
@@ -65,6 +91,7 @@ pub enum IndependentSemanticsFamily {
     Frame,
     CallBoundary,
     Return,
+    ControlFlow,
 }
 
 impl IndependentSemanticsFamily {
@@ -79,6 +106,7 @@ impl IndependentSemanticsFamily {
             Self::Frame => "frame",
             Self::CallBoundary => "call_boundary",
             Self::Return => "return",
+            Self::ControlFlow => "control_flow",
         }
     }
 }
@@ -149,8 +177,8 @@ impl IndependentSemanticsReport {
 /// result into the Machine-TV `outcome`. Only an `Equivalent` outcome can be
 /// downgraded (to `OutsideProfile`); every other outcome is returned as is,
 /// and `Disabled` returns the outcome untouched without running anything.
-/// `model` is `None` for functions without a source model (entry wrappers).
-/// `boundary` enables the Stage 3 frame/call/return-boundary checks; without
+/// `model` is `None` only when no source-level ABI shape is available at all.
+/// `boundary` enables the frame/call/division/return-boundary checks; without
 /// it those instructions are unchecked.
 pub fn apply_independent_semantics(
     mode: IndependentSemanticsMode,
@@ -183,7 +211,7 @@ pub fn double_check_independent_semantics(
     let layout = model.map_or(
         Layout {
             array: ArrayLayout::None,
-            scalar_return: false,
+            return_shape: ReturnShape::Unsupported,
         },
         Layout::of,
     );
@@ -239,9 +267,26 @@ enum ArrayLayout {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReturnShape {
+    ScalarI64,
+    ScalarF64,
+    ScalarI128,
+    /// Register-resident aggregate; bit `i` of `double_mask` marks an f64 leaf.
+    RegisterAggregate {
+        leaf_count: usize,
+        double_mask: u16,
+    },
+    /// Memory-class aggregate returned through the hidden `sret` pointer.
+    Sret {
+        leaf_count: usize,
+    },
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
     array: ArrayLayout,
-    scalar_return: bool,
+    return_shape: ReturnShape,
 }
 
 impl ArrayLayout {
@@ -257,9 +302,32 @@ impl ArrayLayout {
     }
 }
 
+/// Aggregate result ABI budgets used by the object profile: three INTEGER
+/// result registers, two SSE result registers, and a bounded memory-class
+/// result. These are ABI data restated in the reference, not lifter control
+/// flow.
+const INDEPENDENT_INTEGER_RESULT_REGISTER_COUNT: usize = 3;
+const INDEPENDENT_FLOAT_RESULT_REGISTER_COUNT: usize = 2;
+const INDEPENDENT_SRET_MIN_LEAF_COUNT: usize = 4;
+const INDEPENDENT_SRET_MAX_LEAF_COUNT: usize = 16;
+
+fn independent_sret_result_leaf_count(model: &PureI64Body<'_>) -> Option<usize> {
+    let leaf_count = model.result_shape?;
+    let integer_leaf_count = model
+        .result_leaf_doubles
+        .iter()
+        .filter(|is_double| !**is_double)
+        .count();
+    ((INDEPENDENT_SRET_MIN_LEAF_COUNT..=INDEPENDENT_SRET_MAX_LEAF_COUNT).contains(&leaf_count)
+        && model.result_leaf_doubles.len() == leaf_count
+        && integer_leaf_count > INDEPENDENT_INTEGER_RESULT_REGISTER_COUNT
+        && model.value.get_size() == (64 * leaf_count) as u32)
+        .then_some(leaf_count)
+}
+
 impl Layout {
     fn of(model: &PureI64Body<'_>) -> Self {
-        let sret = sret_result_leaf_count(model).is_some();
+        let sret = independent_sret_result_leaf_count(model).is_some();
         let arrays = model
             .array_params
             .iter()
@@ -286,12 +354,62 @@ impl Layout {
             }
             _ => ArrayLayout::Other(usize::MAX),
         };
+        let return_shape = if let Some(leaf_count) = independent_sret_result_leaf_count(model) {
+            ReturnShape::Sret { leaf_count }
+        } else if let Some(leaf_count) = model.result_shape {
+            let register_classes_supported = model.result_leaf_doubles.len() == leaf_count
+                && model
+                    .result_leaf_doubles
+                    .iter()
+                    .filter(|is_double| !**is_double)
+                    .count()
+                    <= INDEPENDENT_INTEGER_RESULT_REGISTER_COUNT
+                && model
+                    .result_leaf_doubles
+                    .iter()
+                    .filter(|is_double| **is_double)
+                    .count()
+                    <= INDEPENDENT_FLOAT_RESULT_REGISTER_COUNT;
+            let double_mask = model
+                .result_leaf_doubles
+                .iter()
+                .take(16)
+                .enumerate()
+                .fold(0u16, |mask, (index, is_double)| {
+                    mask | u16::from(*is_double) << index
+                });
+            if (1..=16).contains(&leaf_count)
+                && register_classes_supported
+                && model.value.get_size() == (64 * leaf_count) as u32
+            {
+                ReturnShape::RegisterAggregate {
+                    leaf_count,
+                    double_mask,
+                }
+            } else {
+                ReturnShape::Unsupported
+            }
+        } else if model.value.get_size() == 64 {
+            if model.result_leaf_doubles.first().copied().unwrap_or(false) {
+                ReturnShape::ScalarF64
+            } else {
+                ReturnShape::ScalarI64
+            }
+        } else if model.value.get_size() == 128
+            && model.has_wide_scalar_features
+            && model.result_leaf_doubles.len() == 2
+            && model
+                .result_leaf_doubles
+                .iter()
+                .all(|is_double| !*is_double)
+        {
+            ReturnShape::ScalarI128
+        } else {
+            ReturnShape::Unsupported
+        };
         Self {
             array,
-            scalar_return: !sret
-                && model.result_shape.is_none()
-                && model.value.get_size() == 64
-                && !model_result_is_double(model),
+            return_shape,
         }
     }
 }
@@ -361,30 +479,36 @@ fn double_check_decoded(
             report.record(instruction, form.family, verdict);
             continue;
         }
-        let producer = flag_producer(instructions, index, targets.as_ref())
-            .and_then(|producer| match classify(&instructions[producer], layout) {
-                Ok(Form {
-                    op:
-                        Op::Binary {
-                            op: BinaryOp::Cmp | BinaryOp::Test,
-                            ..
-                        },
-                    ..
-                }) => Some(producer),
-                _ => None,
+        let producer = flag_producer(instructions, index, targets.as_ref()).filter(|producer| {
+            match classify(&instructions[*producer], layout) {
+                Ok(form) if reference_flag_producer(&form.op) => {}
+                _ => return false,
+            };
+            // Reconstructing the consumer input state is only meaningful on
+            // the straight-line prefix. A control-flow instruction inside
+            // that prefix can produce several reaching states, so the chain
+            // is left outside the reference rather than approximated.
+            instructions[*producer..index].iter().all(|prefix| {
+                !matches!(
+                    classify(prefix, layout),
+                    Ok(Form {
+                        op: Op::Jcc { .. } | Op::Jmp { .. } | Op::Ret | Op::Call,
+                        ..
+                    })
+                )
             })
-            .map(|producer| instructions[producer].clone());
+        });
         if form.op.consumes_flags() && producer.is_none() {
             report
                 .unchecked
                 .push(unchecked("flag_producer_outside_reference"));
             continue;
         }
-        let producer = producer.filter(|_| form.op.consumes_flags() || form.op.preserves_flags());
+        let prefix = producer.map(|producer| &instructions[producer..index]);
         let verdict = check_instruction(
             instruction,
             &form,
-            producer.as_ref(),
+            prefix,
             next,
             function_size,
             layout,
@@ -461,7 +585,10 @@ fn jump_targets(instructions: &[Instruction], function_size: u64) -> Option<BTre
         let next = instructions
             .get(index + 1)
             .map_or(function_size, |next| next.offset);
-        targets.insert((i128::from(next) + i128::from(displacement)) as u64);
+        let target = i128::from(next) + i128::from(displacement);
+        if (0..=i128::from(function_size)).contains(&target) {
+            targets.insert(target as u64);
+        }
     }
     Some(targets)
 }
@@ -550,6 +677,38 @@ fn flag_producer(
             FlagEffect::Preserves => (),
             FlagEffect::Barrier => return None,
         }
+    }
+}
+
+/// Whether the reference can reconstruct the flags left by this form without
+/// following a longer flag-def-use chain. Forms that write only CF/OF, write
+/// unknown flags, or consume an incoming carry remain outside the reference.
+fn reference_flag_producer(op: &Op) -> bool {
+    match op {
+        Op::Binary { op, .. } => matches!(
+            op,
+            BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::And
+                | BinaryOp::Or
+                | BinaryOp::Xor
+                | BinaryOp::Cmp
+                | BinaryOp::Test
+        ),
+        Op::Unary { op, .. } => matches!(op, UnaryOp::Inc | UnaryOp::Dec | UnaryOp::Neg),
+        Op::Shift {
+            count: Count::Immediate(count),
+            width,
+            ..
+        } => {
+            let mask_bits = if *width == 64 { 6 } else { 5 };
+            count & ((1u64 << mask_bits) - 1) != 0
+        }
+        Op::DoubleShift {
+            count: Count::Immediate(count),
+            ..
+        } => count & 63 != 0,
+        _ => false,
     }
 }
 
@@ -1047,6 +1206,14 @@ enum Op {
         condition: &'static str,
         displacement: i64,
     },
+    Jmp {
+        displacement: i64,
+    },
+    Division {
+        signed: bool,
+        width: u32,
+        source: usize,
+    },
     Ret,
 }
 
@@ -1061,6 +1228,7 @@ impl Op {
                 | Op::FrameStore { .. }
                 | Op::FrameLoad { .. }
                 | Op::Call
+                | Op::Division { .. }
         )
     }
 
@@ -1072,29 +1240,6 @@ impl Op {
                 | Op::Jcc { .. }
                 | Op::Binary {
                     op: BinaryOp::Adc | BinaryOp::Sbb,
-                    ..
-                }
-        )
-    }
-
-    fn preserves_flags(&self) -> bool {
-        matches!(
-            self,
-            Op::Move { .. }
-                | Op::Extend { .. }
-                | Op::AccumulatorSign { .. }
-                | Op::Load { .. }
-                | Op::Address { .. }
-                | Op::Unary {
-                    op: UnaryOp::Not,
-                    ..
-                }
-                | Op::Shift {
-                    count: Count::Immediate(_),
-                    ..
-                }
-                | Op::DoubleShift {
-                    count: Count::Immediate(_),
                     ..
                 }
         )
@@ -1118,7 +1263,18 @@ fn register_of(operand: Operand, widths: &[u32]) -> Result<(usize, u32), &'stati
 fn covered_mnemonic(mnemonic: &str) -> bool {
     if matches!(
         mnemonic,
-        "retq" | "cltd" | "cqto" | "movabsq" | "movzbl" | "movzbq" | "movsbl" | "movsbq"
+        "retq"
+            | "cltd"
+            | "cqto"
+            | "movabsq"
+            | "movzbl"
+            | "movzbq"
+            | "movsbl"
+            | "movsbq"
+            | "jmp"
+            | "jmpq"
+            | "idivq"
+            | "divl"
     ) || mnemonic.starts_with("set")
         || mnemonic.starts_with("cmov")
         || (mnemonic.starts_with('j') && !mnemonic.starts_with("jmp"))
@@ -1167,7 +1323,7 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
     let form = |family, op| Ok(Form { family, op });
     match mnemonic {
         "retq" if texts.is_empty() => {
-            return if layout.scalar_return {
+            return if layout.return_shape != ReturnShape::Unsupported {
                 form(Family::Return, Op::Ret)
             } else {
                 Err("return_shape_outside_reference")
@@ -1180,7 +1336,34 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
         _ => (),
     }
     if mnemonic.starts_with("jmp") {
-        return Err("outside_covered_families");
+        let [target] = texts.as_slice() else {
+            return Err("unsupported_operand");
+        };
+        if target.starts_with('*') {
+            return Err("indirect_jump_outside_reference");
+        }
+        let displacement = parse_signed(target).ok_or("unsupported_operand")?;
+        return form(Family::ControlFlow, Op::Jmp { displacement });
+    }
+    if matches!(mnemonic, "idivq" | "divl") {
+        let [source] = texts.as_slice() else {
+            return Err("unsupported_operand");
+        };
+        let width = if mnemonic == "idivq" { 64 } else { 32 };
+        let Some((source, actual_width)) = gpr(source) else {
+            return Err("unsupported_operand");
+        };
+        if actual_width != width {
+            return Err("operand_width_outside_reference");
+        }
+        return form(
+            Family::IntegerAlu,
+            Op::Division {
+                signed: mnemonic == "idivq",
+                width,
+                source,
+            },
+        );
     }
     if let Some(suffix) = mnemonic.strip_prefix('j') {
         let condition = canonical_condition(suffix).ok_or("condition_outside_reference")?;
@@ -1488,8 +1671,14 @@ fn classify(instruction: &Instruction, layout: Layout) -> Result<Form, &'static 
 // Window lifting.
 // ---------------------------------------------------------------------------
 
+/// SysV INTEGER result registers in leaf order. Kept as data (rather than
+/// a lifter import) because this ordering is part of the ABI contract the
+/// reference checks.
+const INTEGER_RESULT_REGISTERS: [usize; 3] = [0, 2, 1];
+
 struct WindowObserver<'ctx> {
     seeds: Vec<BV<'ctx>>,
+    xmm_seeds: Vec<BV<'ctx>>,
     initial_input_memory: Option<Array<'ctx>>,
     first_watched: usize,
     visits: BTreeMap<usize, Vec<MachineState<'ctx>>>,
@@ -1499,10 +1688,13 @@ impl<'ctx> LiftObserver<'ctx> for WindowObserver<'ctx> {
     fn seed_registers(
         &self,
         registers: &mut [BV<'ctx>],
-        _xmm: &mut [BV<'ctx>],
+        xmm: &mut [BV<'ctx>],
         _context: &'ctx Context,
     ) {
         for (register, seed) in registers.iter_mut().zip(&self.seeds) {
+            *register = seed.clone();
+        }
+        for (register, seed) in xmm.iter_mut().zip(&self.xmm_seeds) {
             *register = seed.clone();
         }
     }
@@ -1525,14 +1717,83 @@ enum Verdict {
 }
 
 fn window_model<'ctx>(layout: Layout, context: &'ctx Context) -> Option<PureI64Body<'ctx>> {
-    let source = if let ArrayLayout::Indexed { preceding } = layout.array {
+    let parameters = if let ArrayLayout::Indexed { preceding } = layout.array {
         let scalars = (0..preceding)
             .map(|index| format!("a{index}: i64, "))
             .collect::<String>();
-        format!("atom independent_semantics_window({scalars}parts: [i64], n: i64) -> i64 requires: len(parts) == n && n >= 4; ensures: true; body: {{ 0 }};")
+        format!("{scalars}parts: [i64], n: i64, g: f64, h: f64")
     } else {
-        "atom independent_semantics_window(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64 requires: true; ensures: true; body: { 0 };".to_owned()
+        "a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: f64, h: f64".to_owned()
     };
+    let requires = if matches!(layout.array, ArrayLayout::Indexed { .. }) {
+        "len(parts) == n && n >= 4"
+    } else {
+        "true"
+    };
+    let leaf_type = |index, mask: u16| {
+        if mask & (1u16 << index) != 0 {
+            "f64"
+        } else {
+            "i64"
+        }
+    };
+    // f64 literals are outside the admitted pure-i64 surface used for the
+    // synthetic window; pass-through f64 parameters give the body the right
+    // shape without giving those literals a semantics they do not need.
+    let leaf_value = |index, mask: u16| {
+        if mask & (1u16 << index) != 0 {
+            if (0..index).filter(|leaf| mask & (1u16 << leaf) != 0).count() == 0 {
+                "g"
+            } else {
+                "h"
+            }
+        } else {
+            "0"
+        }
+    };
+    let (declarations, result_type, body) = match layout.return_shape {
+        ReturnShape::ScalarI64 => (String::new(), "i64".to_owned(), "0".to_owned()),
+        ReturnShape::ScalarF64 => (String::new(), "f64".to_owned(), "g".to_owned()),
+        ReturnShape::ScalarI128 => (String::new(), "i128".to_owned(), "0".to_owned()),
+        ReturnShape::RegisterAggregate {
+            leaf_count,
+            double_mask,
+        } => {
+            let mask = double_mask;
+            let fields = (0..leaf_count)
+                .map(|index| format!("f{index}: {}", leaf_type(index, mask)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let values = (0..leaf_count)
+                .map(|index| format!("f{index}: {}", leaf_value(index, mask)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("struct IndependentSemanticsWindowResult {{ {fields} }}\n"),
+                "IndependentSemanticsWindowResult".to_owned(),
+                format!("IndependentSemanticsWindowResult {{ {values} }}"),
+            )
+        }
+        ReturnShape::Sret { leaf_count } => {
+            let fields = (0..leaf_count)
+                .map(|index| format!("f{index}: i64"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let values = (0..leaf_count)
+                .map(|index| format!("f{index}: 0"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("struct IndependentSemanticsWindowResult {{ {fields} }}\n"),
+                "IndependentSemanticsWindowResult".to_owned(),
+                format!("IndependentSemanticsWindowResult {{ {values} }}"),
+            )
+        }
+        ReturnShape::Unsupported => return None,
+    };
+    let source = format!(
+        "{declarations}atom independent_semantics_window({parameters}) -> {result_type} requires: {requires}; ensures: true; body: {{ {body} }};"
+    );
     encode_pure_i64_module(&source, context, true, RefinedAdmission::CompositeV26)
         .ok()?
         .pop()
@@ -1546,10 +1807,51 @@ fn retq(offset: u64) -> Instruction {
     }
 }
 
+/// Step the independent reference through the straight-line prefix from a
+/// flag producer up to (but excluding) the instruction being checked. The
+/// production lifter executes the same prefix in the synthetic window; this
+/// reconstruction is what makes mutating producers and intervening
+/// flag-preserving moves compositional instead of fixture-shaped.
+fn step_prefix<'ctx>(
+    context: &'ctx Context,
+    layout: Layout,
+    entry: &[BV<'ctx>],
+    input_memory: &Array<'ctx>,
+    elements: Option<&Array<'ctx>>,
+    array_pointer: usize,
+    prefix: &[Instruction],
+) -> Option<(Vec<BV<'ctx>>, Option<Flags<'ctx>>)> {
+    let mut registers = entry.to_vec();
+    let mut flags = None;
+    for instruction in prefix {
+        let form = classify(instruction, layout).ok()?;
+        if form.op.is_boundary() {
+            return None;
+        }
+        let expected = {
+            let reference = Reference {
+                context,
+                entry: &registers,
+                input_memory,
+                elements,
+                array_pointer,
+            };
+            reference.step(form.op, flags.as_ref()).ok()?
+        };
+        registers = expected.registers;
+        flags = match expected.flags {
+            ExpectedFlags::Preserved => flags,
+            ExpectedFlags::Set(set) => Some(set),
+            ExpectedFlags::Unmodeled => None,
+        };
+    }
+    Some((registers, flags))
+}
+
 fn check_instruction(
     instruction: &Instruction,
     form: &Form,
-    producer: Option<&Instruction>,
+    prefix: Option<&[Instruction]>,
     next: u64,
     function_size: u64,
     layout: Layout,
@@ -1562,17 +1864,20 @@ fn check_instruction(
     let Some(model) = window_model(layout, &context) else {
         return Verdict::Unchecked("reference_model_unavailable");
     };
-    let mut window = producer.into_iter().cloned().collect::<Vec<_>>();
+    let mut window = prefix.unwrap_or(&[]).to_vec();
     let position = window.len();
     let branch_target = match form.op {
         Op::Ret => None,
-        Op::Jcc { displacement, .. } => {
+        Op::Jcc { displacement, .. } | Op::Jmp { displacement } => {
             let target = i128::from(next) + i128::from(displacement);
             let in_range = (0..i128::from(function_size)).contains(&target);
             let target = target as u64;
             if !in_range
                 || target == instruction.offset
-                || producer.is_some_and(|producer| producer.offset == target)
+                || prefix
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|prefix| prefix.offset == target)
             {
                 return Verdict::Unchecked("branch_target_layout_outside_reference");
             }
@@ -1592,6 +1897,9 @@ fn check_instruction(
             .map(|index| {
                 BV::fresh_const(&context, &format!("independent_entry_{}", GPR64[index]), 64)
             })
+            .collect(),
+        xmm_seeds: (0..16)
+            .map(|index| BV::fresh_const(&context, &format!("independent_entry_xmm{index}"), 128))
             .collect(),
         initial_input_memory: None,
         first_watched: if matches!(form.op, Op::Ret) {
@@ -1635,42 +1943,90 @@ fn check_instruction(
             }
         }
     }
-    let reference = Reference {
+    let prefix_step = prefix.map(|prefix| {
+        step_prefix(
+            &context,
+            layout,
+            &entry,
+            &input_memory,
+            elements.as_ref(),
+            array_pointer,
+            prefix,
+        )
+    });
+    let (producer_registers, prefix_flags) = match prefix_step {
+        Some(Some((registers, flags))) => (registers, flags),
+        Some(None) => return Verdict::Unchecked("flag_producer_outside_reference"),
+        None => (entry.to_vec(), None),
+    };
+    // Consumers execute after the whole straight-line producer prefix, not
+    // in the original function-entry state. Re-rooting the reference at the
+    // reconstructed prefix output keeps mutating arithmetic producers and
+    // intervening flag-preserving moves independent rather than ignoring
+    // half of the instruction pair.
+    let consumer_reference = Reference {
         context: &context,
-        entry: &entry,
+        entry: &producer_registers,
         input_memory: &input_memory,
         elements: elements.as_ref(),
         array_pointer,
     };
-    let prefix_flags = producer.and_then(|producer| match classify(producer, layout) {
-        Ok(Form {
-            op:
-                Op::Binary {
-                    op,
-                    width,
-                    source,
-                    destination,
-                },
-            ..
-        }) => Some(reference.producer_flags(op, width, source, destination)),
-        _ => None,
-    });
+    let prefix_flags = prefix_flags.as_ref();
     let mut observables = Vec::new();
     match form.op {
         Op::Ret => {
             let [path] = lifted.paths.as_slice() else {
                 return Verdict::Disagree(vec!["path_shape".to_owned()]);
             };
-            let [value] = path.return_values.as_slice() else {
-                return Verdict::Disagree(vec!["return_shape".to_owned()]);
+            let expected = expected_window_returns(
+                layout.return_shape,
+                &producer_registers,
+                &observer.xmm_seeds,
+                &context,
+            );
+            let expected_len = match layout.return_shape {
+                ReturnShape::ScalarI64 | ReturnShape::ScalarF64 | ReturnShape::ScalarI128 => 1,
+                ReturnShape::RegisterAggregate { leaf_count, .. }
+                | ReturnShape::Sret { leaf_count } => leaf_count,
+                ReturnShape::Unsupported => {
+                    return Verdict::Unchecked("return_shape_outside_reference")
+                }
             };
-            if value.get_size() != 64 {
+            if path.return_values.len() != expected_len
+                || path
+                    .return_values
+                    .iter()
+                    .zip(0..expected_len)
+                    .any(|(value, leaf)| {
+                        value.get_size()
+                            != if matches!(layout.return_shape, ReturnShape::ScalarI128) {
+                                128
+                            } else {
+                                64
+                            }
+                            || leaf >= 16
+                    })
+            {
                 return Verdict::Disagree(vec!["return_shape".to_owned()]);
             }
-            observables.push(("return_value".to_owned(), value._eq(&entry[0])));
+            if let Some(expected) = expected {
+                if expected.len() != path.return_values.len()
+                    || expected
+                        .iter()
+                        .zip(&path.return_values)
+                        .any(|(expected, actual)| expected.get_size() != actual.get_size())
+                {
+                    return Verdict::Disagree(vec!["return_shape".to_owned()]);
+                }
+                for (leaf, (actual, expected)) in
+                    path.return_values.iter().zip(&expected).enumerate()
+                {
+                    observables.push((format!("return_value leaf {leaf}"), actual._eq(expected)));
+                }
+            }
         }
         Op::Jcc { condition, .. } => {
-            let Some(flags) = &prefix_flags else {
+            let Some(flags) = prefix_flags else {
                 return Verdict::Unchecked("flag_producer_outside_reference");
             };
             let Some(taken) = flags.condition(&context, condition) else {
@@ -1733,15 +2089,42 @@ fn check_instruction(
                 finals.push(target_state.clone());
             }
             for state in &finals {
-                reference.compare_registers(state, &entry, &mut observables);
-                if let Err(label) = compare_flags(
-                    &context,
-                    prefix_flags.as_ref(),
-                    &state.flags,
-                    &mut observables,
-                ) {
+                consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+                if let Err(label) =
+                    compare_flags(&context, prefix_flags, &state.flags, &mut observables)
+                {
                     return Verdict::Disagree(vec![label]);
                 }
+            }
+        }
+        Op::Jmp { .. } => {
+            let fallthrough_index = position + 1;
+            let target_index = position + 2;
+            let fallthrough = visits.remove(&fallthrough_index).unwrap_or_default();
+            let target = visits.remove(&target_index).unwrap_or_default();
+            let target_is_fallthrough = branch_target == Some(next);
+            let finals = if target_is_fallthrough {
+                if !target.is_empty() {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                }
+                fallthrough
+            } else {
+                if !fallthrough.is_empty() {
+                    return Verdict::Disagree(vec!["path_shape".to_owned()]);
+                }
+                target
+            };
+            let [state] = finals.as_slice() else {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            };
+            if !state.path_conditions.is_empty() {
+                return Verdict::Disagree(vec!["path_shape".to_owned()]);
+            }
+            consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+            if let Err(label) =
+                compare_flags(&context, prefix_flags, &state.flags, &mut observables)
+            {
+                return Verdict::Disagree(vec![label]);
             }
         }
         op => {
@@ -1754,11 +2137,11 @@ fn check_instruction(
             if !state.path_conditions.is_empty() {
                 return Verdict::Disagree(vec!["path_shape".to_owned()]);
             }
-            let expected = match reference.step(op, prefix_flags.as_ref()) {
+            let expected = match consumer_reference.step(op, prefix_flags) {
                 Ok(expected) => expected,
                 Err(reason) => return Verdict::Unchecked(reason),
             };
-            reference.compare_registers(state, &expected.registers, &mut observables);
+            consumer_reference.compare_registers(state, &expected.registers, &mut observables);
             if expected.reads_input_memory {
                 observables.push((
                     "input_memory_use".to_owned(),
@@ -1771,7 +2154,7 @@ fn check_instruction(
             ));
             let modeled = !matches!(expected.flags, ExpectedFlags::Unmodeled);
             let flags = match expected.flags {
-                ExpectedFlags::Preserved => prefix_flags.clone(),
+                ExpectedFlags::Preserved => prefix_flags.cloned(),
                 ExpectedFlags::Set(flags) => Some(flags),
                 ExpectedFlags::Unmodeled => None,
             };
@@ -1787,6 +2170,42 @@ fn check_instruction(
     decide(&context, &observables)
 }
 
+/// Return leaves of the no-op window under the SysV result convention.
+/// `Sret` returns `None`: its leaves live in caller memory written by earlier
+/// instructions, so an isolated `retq` can only check leaf count and width;
+/// the stores themselves remain under the store-lift prohibition.
+fn expected_window_returns<'ctx>(
+    shape: ReturnShape,
+    entry: &[BV<'ctx>],
+    xmm_entry: &[BV<'ctx>],
+    _context: &'ctx Context,
+) -> Option<Vec<BV<'ctx>>> {
+    match shape {
+        ReturnShape::ScalarI64 => Some(vec![entry[0].clone()]),
+        ReturnShape::ScalarF64 => Some(vec![xmm_entry[0].extract(63, 0)]),
+        ReturnShape::ScalarI128 => Some(vec![entry[2].clone().concat(&entry[0])]),
+        ReturnShape::RegisterAggregate {
+            leaf_count,
+            double_mask,
+        } => {
+            let mut integer = 0usize;
+            let mut float = 0usize;
+            let mut values = Vec::new();
+            for leaf in 0..leaf_count {
+                if double_mask & (1u16 << leaf) != 0 {
+                    values.push(xmm_entry.get(float)?.extract(63, 0));
+                    float += 1;
+                } else {
+                    values.push(entry[*INTEGER_RESULT_REGISTERS.get(integer)?].clone());
+                    integer += 1;
+                }
+            }
+            Some(values)
+        }
+        ReturnShape::Sret { .. } | ReturnShape::Unsupported => None,
+    }
+}
+
 fn single_path_condition<'ctx>(state: &MachineState<'ctx>) -> Option<Bool<'ctx>> {
     match state.path_conditions.as_slice() {
         [condition] => Some(condition.clone()),
@@ -1795,7 +2214,22 @@ fn single_path_condition<'ctx>(state: &MachineState<'ctx>) -> Option<Bool<'ctx>>
 }
 
 fn decide(context: &Context, observables: &[(String, Bool<'_>)]) -> Verdict {
+    decide_with_assumptions(context, &[], observables)
+}
+
+/// Decide equality observables under assumptions describing the domain on
+/// which the instruction is architecturally defined and the source inputs
+/// are admitted. The reference itself supplies the architectural part; the
+/// source part comes from the re-encoded model, not from lifter helper code.
+fn decide_with_assumptions(
+    context: &Context,
+    assumptions: &[Bool<'_>],
+    observables: &[(String, Bool<'_>)],
+) -> Verdict {
     let solver = Solver::new(context);
+    for assumption in assumptions {
+        solver.assert(assumption);
+    }
     let equalities = observables
         .iter()
         .map(|(_, equality)| equality)
@@ -1860,15 +2294,69 @@ enum Flags<'ctx> {
 }
 
 impl<'ctx> Flags<'ctx> {
-    /// Condition `suffix` (canonical) from the reference definition of the
-    /// flags a `cmp` or `test` leaves.
+    /// Canonical x86 condition `suffix` from the flags this producer leaves.
+    /// Carry-consuming conditions are available only when the producer
+    /// architecturally writes CF; `inc`/`dec` deliberately do not invent one.
     fn condition(&self, context: &'ctx Context, suffix: &str) -> Option<Bool<'ctx>> {
         match self {
             Flags::Compare { left, right, width } => {
                 cmp_condition(context, left, right, *width, suffix)
             }
             Flags::Result { value, width } => test_condition(context, value, *width, suffix),
-            _ => None,
+            Flags::Arithmetic {
+                value,
+                carry,
+                overflow,
+                width,
+            } => {
+                let zero = value._eq(&BV::from_u64(context, 0, *width));
+                let sign = sign_bit(context, value, *width);
+                let less = sign._eq(overflow).not();
+                Some(match suffix {
+                    "e" => zero,
+                    "ne" => zero.not(),
+                    "s" => sign,
+                    "ns" => sign.not(),
+                    "l" => less,
+                    "ge" => less.not(),
+                    "le" => Bool::or(context, &[&less, &zero]),
+                    "g" => Bool::and(context, &[&less.not(), &zero.not()]),
+                    "b" => carry.clone(),
+                    "ae" => carry.not(),
+                    "be" => Bool::or(context, &[carry, &zero]),
+                    "a" => Bool::and(context, &[&carry.not(), &zero.not()]),
+                    _ => return None,
+                })
+            }
+            Flags::ZeroFlagResult { value, width } => {
+                let zero = value._eq(&BV::from_u64(context, 0, *width));
+                match suffix {
+                    "e" => Some(zero),
+                    "ne" => Some(zero.not()),
+                    _ => None,
+                }
+            }
+            Flags::IncDecResult {
+                value,
+                overflow,
+                width,
+            } => {
+                let zero = value._eq(&BV::from_u64(context, 0, *width));
+                let sign = sign_bit(context, value, *width);
+                let less = sign._eq(overflow).not();
+                Some(match suffix {
+                    "e" => zero,
+                    "ne" => zero.not(),
+                    "s" => sign,
+                    "ns" => sign.not(),
+                    "l" => less,
+                    "ge" => less.not(),
+                    "le" => Bool::or(context, &[&less, &zero]),
+                    "g" => Bool::and(context, &[&less.not(), &zero.not()]),
+                    _ => return None,
+                })
+            }
+            Flags::Unknown => None,
         }
     }
 }
@@ -1989,24 +2477,6 @@ impl<'ctx> Reference<'_, 'ctx> {
             8 => self.entry[index].extract(63, 8).concat(&value),
             _ => unreachable!("widths are classified"),
         };
-    }
-
-    fn producer_flags(
-        &self,
-        op: BinaryOp,
-        width: u32,
-        source: Operand,
-        destination: usize,
-    ) -> Flags<'ctx> {
-        let left = self.register(destination, width);
-        let right = self.read(source, width);
-        match op {
-            BinaryOp::Cmp => Flags::Compare { left, right, width },
-            _ => Flags::Result {
-                value: left.bvand(&right),
-                width,
-            },
-        }
     }
 
     fn arithmetic(
@@ -2363,7 +2833,12 @@ impl<'ctx> Reference<'_, 'ctx> {
                 self.write(&mut registers, destination, width, value);
                 ExpectedFlags::Preserved
             }
-            Op::Jcc { .. } | Op::Ret => unreachable!("control flow is checked per path"),
+            Op::Jcc { .. } | Op::Jmp { .. } | Op::Ret => {
+                unreachable!("control flow is checked per path")
+            }
+            Op::Division { .. } => {
+                unreachable!("division is checked against the lifted function")
+            }
         };
         Ok(Expected {
             registers,

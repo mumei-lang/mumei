@@ -5572,13 +5572,24 @@ fn evaluate_machine_tv(
                         &context,
                     );
                     callee_saved_preservation = preservation;
+                    let independent_model = machine_tv::independent_entry_wrapper_model(&context);
+                    let boundary_model =
+                        machine_tv::independent_boundary_model(|boundary_context| {
+                            Some(machine_tv::independent_entry_wrapper_model(
+                                boundary_context,
+                            ))
+                        });
+                    let boundary = machine_tv::IndependentBoundaryInput {
+                        call_targets: &call_targets,
+                        model: &boundary_model,
+                    };
                     let (outcome, report) = machine_tv::apply_independent_semantics(
                         independent_semantics_mode,
                         outcome,
                         &bytes,
                         address,
-                        None,
-                        None,
+                        Some(&independent_model),
+                        Some(&boundary),
                     );
                     if let Some(report) = report {
                         independent_semantics.insert(function_name.clone(), report);
@@ -9138,7 +9149,7 @@ entry:
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn evaluate_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
-        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y }; atom quot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y };";
+        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y }; atom quot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y }; atom uquot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y };";
         let ir = r#"target triple = "x86_64-unknown-linux-gnu"
 define i64 @add(i64 %x, i64 %y) {
 entry:
@@ -9153,6 +9164,11 @@ entry:
 define i64 @quot(i64 %x, i64 %y) {
 entry:
   %r = sdiv i64 %x, %y
+  ret i64 %r
+}
+define i64 @uquot(i64 %x, i64 %y) {
+entry:
+  %r = udiv i64 %x, %y
   ret i64 %r
 }
 "#;
@@ -9199,9 +9215,10 @@ entry:
             );
         }
 
-        // Advisory: same verdicts and function records; the division in
-        // `quot` is reported as unchecked instead of passing silently, and
-        // `leaq` in `add` is checked as a Stage 3 SIB address.
+        // Advisory: same verdicts and function records; `idivq` in `quot`
+        // is now checked against the architectural division boundary, while
+        // the still-uncovered unsigned wide `divq` in `uquot` remains
+        // explicitly unchecked. `leaq` in `add` is checked as a SIB address.
         let advisory =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Advisory).unwrap();
         assert_eq!(advisory.outcomes, default.outcomes);
@@ -9211,11 +9228,18 @@ entry:
         assert!(add.checked.iter().any(|checked| checked.mnemonic == "leaq"
             && checked.family == machine_tv::IndependentSemanticsFamily::SibAddress));
         let quot = &advisory.independent_semantics["quot"];
-        assert_eq!(quot.status(), "checked_partial");
+        assert_eq!(quot.status(), "checked_all");
         assert!(quot
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "idivq"));
+        let uquot = &advisory.independent_semantics["uquot"];
+        assert_eq!(uquot.status(), "checked_partial");
+        assert!(uquot
             .unchecked
             .iter()
-            .any(|unchecked| unchecked.mnemonic.ends_with("divq")));
+            .any(|unchecked| unchecked.mnemonic == "divq"
+                && unchecked.reason == "outside_covered_families"));
         assert_eq!(
             advisory.independent_semantics["diff"].status(),
             "checked_all"
@@ -9236,17 +9260,17 @@ entry:
             .contains(&serde_json::json!("outside_covered_families")));
         assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
 
-        // Required: the unchecked division fails closed; `add` and `diff`
-        // stay proved.
+        // Required: the unchecked wide unsigned division fails closed; the
+        // checked signed division, `add` and `diff` stay proved.
         let required =
             evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Required).unwrap();
         assert_eq!(
-            required.outcomes.get("quot"),
+            required.outcomes.get("uquot"),
             Some(&FunctionOutcome::OutsideProfile(
                 machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
             ))
         );
-        for function in ["add", "diff"] {
+        for function in ["add", "diff", "quot"] {
             assert_eq!(
                 required.outcomes.get(function),
                 Some(&FunctionOutcome::Equivalent),
@@ -9258,8 +9282,8 @@ entry:
             ObjectMachineTvAcceptanceDecision::Accepted
         );
         let diagnostics = independent_semantics_diagnostics(
-            "quot",
-            &required.independent_semantics["quot"],
+            "uquot",
+            &required.independent_semantics["uquot"],
             machine_tv::IndependentSemanticsMode::Required,
         );
         assert!(

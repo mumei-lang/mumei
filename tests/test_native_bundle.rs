@@ -1670,35 +1670,59 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
     let evidence = &advisory["independent_semantics"];
     assert_eq!(evidence["mode"], "opt_in_advisory");
     assert_eq!(evidence["mismatch_count"], 0);
-    // Stage 3: the user entry's call into `half` and its return are now
-    // checked against the independent call-boundary and return semantics.
-    for function in ["lt", "half", "__mumei_user_main"] {
+    // The independent synthetic entry-wrapper contract covers the C `main`
+    // trampoline as well as the user entry's call into `half` and its return.
+    for function in ["lt", "half", "__mumei_user_main", "main"] {
         assert_eq!(
             evidence["functions"][function]["status"], "checked_all",
             "{evidence:#}"
         );
     }
-    assert_eq!(evidence["functions"]["main"]["status"], "not_performed");
     assert_eq!(
         evidence["functions"]["__mumei_user_main"]["checked_forms"]["call_boundary"],
         1
     );
-    assert_eq!(evidence["status"], "checked_partial");
-    // The C `main` wrapper has no source model, so its frame, call and
-    // return boundaries stay explicitly unchecked.
     assert_eq!(
-        evidence["unchecked_reasons"],
-        serde_json::json!([
-            "boundary_model_unavailable",
-            "return_shape_outside_reference"
-        ])
+        evidence["functions"]["main"]["checked_forms"]["call_boundary"],
+        1
     );
-    assert!(advisory["checks_not_performed"]
+    assert_eq!(evidence["status"], "checked_all");
+    assert_eq!(evidence["unchecked_reasons"], serde_json::json!([]));
+    assert!(advisory["checks_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("machine_tv_independent_semantics")));
+    assert!(!advisory["checks_not_performed"]
         .as_array()
         .unwrap()
         .contains(&serde_json::json!("machine_tv_independent_semantics")));
 
-    // Required fails closed on the entry wrapper's unmodelled call and return.
+    // Required succeeds once the entry wrapper is covered. Unsigned wide
+    // division fail-closed coverage stays in the unit-level native-bundle
+    // tests; the CLI store boundary is exercised just below.
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    let required_evidence = &required_json["independent_semantics"];
+    assert_eq!(required_evidence["mode"], "required_fail_closed");
+    assert_eq!(required_evidence["status"], "checked_all");
+    assert_eq!(required_evidence["unchecked_instruction_count"], 0);
+
+    // The same CLI still fails closed on a hard boundary: memory-class
+    // aggregate results need result stores, and store lifting remains
+    // prohibited rather than silently modeled.
+    let sret_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        sret_root.path(),
+        "struct Q { a: i64, b: i64, c: i64, d: i64 }\n\
+         atom make4(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { Q { a: a, b: b, c: c, d: d } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
     let required = consume(
         "recheck-machine-tv --json --independent-semantics required",
         &source,
@@ -1709,14 +1733,11 @@ fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
     assert!(required.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&required.stderr);
     assert!(
-        stderr.contains("independent-semantics double-check rejected main")
-            && stderr.contains("unchecked at")
-            && stderr.contains("boundary_model_unavailable")
+        stderr.contains("independent-semantics double-check rejected make4")
+            && stderr.contains("store_lift_prohibited")
             && stderr.contains("required_fail_closed"),
         "{stderr}"
     );
-    assert!(!stderr.contains("rejected lt"), "{stderr}");
-    assert!(!stderr.contains("rejected half"), "{stderr}");
 }
 
 #[test]
@@ -1757,10 +1778,12 @@ fn recheck_machine_tv_independent_semantics_checks_call_chain_boundaries() {
         &bundle,
         &id,
     );
-    assert_eq!(required.status.code(), Some(3));
-    let stderr = String::from_utf8_lossy(&required.stderr);
-    assert!(stderr.contains("rejected main"), "{stderr}");
-    assert!(!stderr.contains("rejected chain_"), "{stderr}");
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    assert_eq!(
+        required_json["independent_semantics"]["status"], "checked_all",
+        "{required_json:#}"
+    );
 
     // Calls on branch paths: each lifted visit is paired with its own
     // after-state.
