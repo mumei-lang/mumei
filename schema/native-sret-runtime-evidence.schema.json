@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/native-sret-runtime-evidence.schema.json",
+  "title": "Mumei Native Sret Runtime Evidence v1",
+  "description": "Closed representation contract for mumei.native-sret-runtime-evidence/v1 records. The record is raw controlled-adapter evidence for the object contract of one memory-class (`sret`) result. Validation establishes representation and internal consistency only; it does not authenticate the producer, validate general SysV ABI or OS runtime semantics, verify the adapter implementation end to end, prove byte-content semantic equivalence, or promote a Seal Grade.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scope",
+    "artifact",
+    "function",
+    "adapter",
+    "host",
+    "invocation_envelope",
+    "invocations",
+    "negative_controls",
+    "checks_performed",
+    "checks_not_performed"
+  ],
+  "properties": {
+    "schema_version": { "const": "mumei.native-sret-runtime-evidence/v1" },
+    "scope": {
+      "const": "controlled_adapter_invocations_only/no_general_runtime_abi_or_semantic_proof"
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_id",
+        "source_sha256",
+        "llvm_sha256",
+        "object_sha256",
+        "reproduced_executable_sha256"
+      ],
+      "properties": {
+        "build_id": { "$ref": "#/$defs/sha256" },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "llvm_sha256": { "$ref": "#/$defs/sha256" },
+        "object_sha256": { "$ref": "#/$defs/sha256" },
+        "reproduced_executable_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "atom_name",
+        "object_symbol",
+        "result_leaf_count",
+        "result_leaf_doubles",
+        "memory_input_region_count",
+        "object_size_bytes",
+        "hidden_pointer_register",
+        "return_pointer_register"
+      ],
+      "properties": {
+        "atom_name": { "type": "string", "minLength": 1 },
+        "object_symbol": { "type": "string", "minLength": 1 },
+        "result_leaf_count": { "type": "integer", "minimum": 4, "maximum": 16 },
+        "result_leaf_doubles": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 16,
+          "items": { "const": false }
+        },
+        "memory_input_region_count": { "type": "integer", "minimum": 0 },
+        "object_size_bytes": { "type": "integer", "minimum": 32, "maximum": 128, "multipleOf": 8 },
+        "hidden_pointer_register": { "const": "rdi" },
+        "return_pointer_register": { "const": "rax" }
+      }
+    },
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter_id",
+        "adapter_source_sha256",
+        "adapter_executable_sha256",
+        "compiler",
+        "boundary_mechanism",
+        "boundary_decode_artifact_sha256",
+        "allocation",
+        "concurrency_control",
+        "capture_control"
+      ],
+      "properties": {
+        "adapter_id": { "type": "string", "minLength": 1 },
+        "adapter_source_sha256": { "$ref": "#/$defs/sha256" },
+        "adapter_executable_sha256": { "$ref": "#/$defs/sha256" },
+        "compiler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "target_triple"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "minLength": 1 },
+            "target_triple": { "type": "string", "minLength": 1 }
+          }
+        },
+        "boundary_mechanism": {
+          "const": "machine_level_call_trampoline"
+        },
+        "boundary_decode_artifact_sha256": { "$ref": "#/$defs/sha256" },
+        "allocation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mechanism",
+            "alignment_bytes",
+            "allocation_size_bytes",
+            "object_offset_bytes",
+            "guard_bytes_before",
+            "guard_bytes_after",
+            "guard_pattern_byte_hex",
+            "initialization_pattern_byte_hex"
+          ],
+          "properties": {
+            "mechanism": {
+              "enum": ["mmap_private_anonymous_readwrite", "writable_static_aligned_storage"]
+            },
+            "alignment_bytes": { "type": "integer", "minimum": 8 },
+            "allocation_size_bytes": { "type": "integer", "minimum": 48 },
+            "object_offset_bytes": { "type": "integer", "minimum": 0 },
+            "guard_bytes_before": { "type": "integer", "minimum": 8, "multipleOf": 8 },
+            "guard_bytes_after": { "type": "integer", "minimum": 8, "multipleOf": 8 },
+            "guard_pattern_byte_hex": { "$ref": "#/$defs/byte_hex" },
+            "initialization_pattern_byte_hex": { "$ref": "#/$defs/byte_hex" }
+          }
+        },
+        "concurrency_control": {
+          "const": "single_threaded_no_external_writer_by_construction"
+        },
+        "capture_control": {
+          "const": "adapter_does_not_write_result_object_after_call_before_capture"
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "arch", "family"],
+      "properties": {
+        "os": { "const": "linux" },
+        "arch": { "const": "x86_64" },
+        "family": { "const": "unix" }
+      }
+    },
+    "invocation_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argv", "stdin", "environment", "working_directory", "timeout_ms", "channel_cap_bytes"],
+      "properties": {
+        "argv": { "type": "array", "maxItems": 0 },
+        "stdin": { "const": "closed" },
+        "environment": { "const": "empty" },
+        "working_directory": { "const": "executable_directory" },
+        "timeout_ms": { "type": "integer", "minimum": 1 },
+        "channel_cap_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "invocations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/invocation" }
+    },
+    "negative_controls": {
+      "type": "array",
+      "minItems": 6,
+      "items": { "$ref": "#/$defs/negative_control" }
+    },
+    "checks_performed": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "checks_not_performed": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "byte_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}$"
+    },
+    "qword_hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "address_hex": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{1,16}$"
+    },
+    "hex_bytes": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})*$"
+    },
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "role", "base_address", "size_bytes"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "role": {
+          "enum": ["result_object", "guard_before", "guard_after", "input_object", "adapter_frame", "other_controlled"]
+        },
+        "base_address": { "$ref": "#/$defs/address_hex" },
+        "size_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invocation_index",
+        "ordinary_input_leaf_bit_patterns_hex",
+        "object_base_address",
+        "pre_call_object_hex",
+        "post_return",
+        "controlled_regions",
+        "adapter_exit"
+      ],
+      "properties": {
+        "invocation_index": { "type": "integer", "minimum": 0 },
+        "ordinary_input_leaf_bit_patterns_hex": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/qword_hex" }
+        },
+        "object_base_address": { "$ref": "#/$defs/address_hex" },
+        "pre_call_object_hex": { "$ref": "#/$defs/hex_bytes" },
+        "post_return": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "returned_pointer_address",
+            "capture_point",
+            "post_call_object_hex",
+            "guard_before_post_hex",
+            "guard_after_post_hex"
+          ],
+          "properties": {
+            "returned_pointer_address": { "$ref": "#/$defs/address_hex" },
+            "capture_point": {
+              "const": "immediately_after_call_before_result_consumption"
+            },
+            "post_call_object_hex": { "$ref": "#/$defs/hex_bytes" },
+            "guard_before_post_hex": { "$ref": "#/$defs/hex_bytes" },
+            "guard_after_post_hex": { "$ref": "#/$defs/hex_bytes" }
+          }
+        },
+        "controlled_regions": {
+          "type": "array",
+          "minItems": 3,
+          "items": { "$ref": "#/$defs/region" }
+        },
+        "adapter_exit": { "const": "call_returned" }
+      }
+    },
+    "negative_control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "control_id",
+        "injected_fault",
+        "expected_adapter_response",
+        "observed_adapter_response",
+        "call_executed"
+      ],
+      "properties": {
+        "control_id": { "type": "string", "minLength": 1 },
+        "injected_fault": {
+          "enum": [
+            "unaligned_object_base",
+            "truncated_object_extent",
+            "overlapping_controlled_region",
+            "guard_byte_mismatch",
+            "returned_pointer_mismatch",
+            "missing_post_return_capture"
+          ]
+        },
+        "expected_adapter_response": {
+          "enum": ["reject_before_call", "reject_observation"]
+        },
+        "observed_adapter_response": {
+          "enum": ["reject_before_call", "reject_observation"]
+        },
+        "call_executed": { "type": "boolean" }
+      }
+    }
+  }
+}
