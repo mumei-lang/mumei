@@ -42,6 +42,106 @@ def strict_json_load_bytes(data: bytes) -> object:
 
 
 
+def is_sha256_hex(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def verify_case_cohort_bindings(
+    bench: dict, cases: list[dict], errors: list[str]
+) -> None:
+    """Bind the independent cohort to exactly the fixed-accepted bench cases.
+
+    Count equality alone is not evidence: a duplicated case ID can hide a
+    missing case. Each retained execution must also bind back to the same
+    fixed build and bundle manifest digest selected from the benchmark bytes.
+    """
+
+    bench_cases = bench.get("cases")
+    if not isinstance(bench_cases, list):
+        errors.append("benchmark.cases: not a list")
+        return
+
+    accepted: dict[str, tuple[object, object]] = {}
+    bench_ids: set[str] = set()
+    for position, case in enumerate(bench_cases):
+        label = f"benchmark.cases[{position}]"
+        if not isinstance(case, dict):
+            errors.append(f"{label}: not an object")
+            continue
+        case_id = case.get("id")
+        if not isinstance(case_id, str) or not case_id:
+            errors.append(f"{label}.id: missing or not a non-empty string")
+            continue
+        if case_id in bench_ids:
+            errors.append(f"{label}.id: duplicate benchmark case ID {case_id!r}")
+        bench_ids.add(case_id)
+        fixed = case.get("fixed")
+        native = fixed.get("native") if isinstance(fixed, dict) else None
+        if not isinstance(native, dict):
+            errors.append(f"{label}.fixed.native: missing or not an object")
+            continue
+        if native.get("outcome") == "accepted":
+            accepted[case_id] = (case.get("atom"), native.get("build_id"))
+
+    independent_cases: dict[str, dict] = {}
+    independent_ids: set[str] = set()
+    for position, case in enumerate(cases):
+        label = f"independent.cases[{position}]"
+        if not isinstance(case, dict):
+            errors.append(f"{label}: not an object")
+            continue
+        case_id = case.get("id")
+        if not isinstance(case_id, str) or not case_id:
+            errors.append(f"{label}.id: missing or not a non-empty string")
+            continue
+        if case_id in independent_ids:
+            errors.append(f"{label}.id: duplicate independent case ID {case_id!r}")
+        independent_ids.add(case_id)
+        independent_cases[case_id] = case
+
+    missing = sorted(set(accepted) - set(independent_cases))
+    unexpected = sorted(set(independent_cases) - set(accepted))
+    if missing:
+        errors.append(f"independent.cases: missing fixed-accepted case IDs {missing!r}")
+    if unexpected:
+        errors.append(
+            f"independent.cases: IDs outside the fixed-accepted cohort {unexpected!r}"
+        )
+
+    for case_id in sorted(set(accepted) & set(independent_cases)):
+        expected_atom, expected_build = accepted[case_id]
+        case = independent_cases[case_id]
+        label = f"independent.cases[{case_id}]"
+        compare(f"{label}.atom", case.get("atom"), expected_atom, errors)
+        compare(f"{label}.build_id", case.get("build_id"), expected_build, errors)
+        compare(
+            f"{label}.manifest_sha256",
+            case.get("manifest_sha256"),
+            case.get("build_id"),
+            errors,
+        )
+        if not is_sha256_hex(case.get("build_id")):
+            errors.append(f"{label}.build_id: not a lowercase sha256 hex digest")
+        if not is_sha256_hex(case.get("manifest_sha256")):
+            errors.append(f"{label}.manifest_sha256: not a lowercase sha256 hex digest")
+        for mode in ("advisory", "required"):
+            record = case.get(mode)
+            stdout_json = record.get("stdout_json") if isinstance(record, dict) else None
+            if not isinstance(stdout_json, dict):
+                errors.append(f"{label}.{mode}.stdout_json: missing or not an object")
+                continue
+            compare(
+                f"{label}.{mode}.stdout_json.build_id",
+                stdout_json.get("build_id"),
+                expected_build,
+                errors,
+            )
+
+
 def outcome_counts(bench: dict, compiler: str) -> dict[str, int]:
     return dict(
         sorted(
@@ -185,6 +285,8 @@ def verify(manifest_path: Path) -> list[str]:
     if not isinstance(cases, list):
         errors.append("independent.cases: not a list")
         return errors
+
+    verify_case_cohort_bindings(bench, cases, errors)
 
     try:
         expected = manifest.get("expected") or {}

@@ -2352,6 +2352,52 @@ atom helper(p0: i64) -> Four requires: true; ensures: true; body: { callee(p0); 
 }
 
 #[test]
+fn f0_tail_call_exit_without_store_or_retq_fails_closed() {
+    let (instructions, size) = synthetic(&["jmp 0"]);
+    let jump = instructions.last().expect("tail jump");
+    let relocation_offset = jump.offset + 1;
+    let call_targets = BTreeMap::from([(
+        relocation_offset,
+        CallTarget {
+            name: "callee".to_owned(),
+            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+            relocation_size: 32,
+            addend: -4,
+        },
+    )]);
+    let source = sret_source_with_parameters(1);
+    let context = Context::new(&Config::new());
+    let model = source_model(&source, &context).unwrap();
+    let boundary_model = independent_boundary_model(|context| source_model(&source, context));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &call_targets,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|unchecked| unchecked.mnemonic == "jmp"
+                && unchecked.reason == "sret_call_outside_f0"),
+        "{report:?}"
+    );
+    assert_ne!(report.status(), "checked_all", "{report:?}");
+    assert!(
+        report
+            .rejection(IndependentSemanticsMode::Required)
+            .is_some(),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn f0_mixed_width_and_sse_result_leaves_stay_outside_the_lane() {
     let source = "struct Mixed { f0: i64, f1: i64, f2: i64, f3: i64, f4: f64 }\natom helper(p0: f64) -> Mixed requires: true; ensures: true; body: { Mixed { f0: 0, f1: 0, f2: 0, f3: 0, f4: p0 } };";
     let report = synthetic_boundary_report(

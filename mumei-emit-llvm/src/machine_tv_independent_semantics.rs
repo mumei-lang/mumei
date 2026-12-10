@@ -17,8 +17,8 @@
 //! as `store_lift_prohibited`.
 
 use super::{
-    disassemble, lift_inner, CallTarget, FlagState, FunctionOutcome, Instruction, LiftObserver,
-    MachineState, ARGUMENT_REGISTERS, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
+    disassemble, is_tail_call, lift_inner, CallTarget, FlagState, FunctionOutcome, Instruction,
+    LiftObserver, MachineState, ARGUMENT_REGISTERS, ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS,
 };
 use mumei_core::semantic_contract::{
     encode_pure_i64_module, CallSite, CallValueShape, PureI64Body, RefinedAdmission,
@@ -517,6 +517,13 @@ fn double_check_decoded(
     };
     let tamper = tampers.window;
     let mut report = IndependentSemanticsReport::default();
+    let f0_memory_class_lane = matches!(
+        layout.return_shape,
+        ReturnShape::Sret {
+            qword_only: true,
+            ..
+        }
+    );
     for (index, instruction) in instructions.iter().enumerate() {
         let unchecked = |reason| IndependentSemanticsUncheckedInstruction {
             offset: instruction.offset,
@@ -524,6 +531,15 @@ fn double_check_decoded(
             operands: instruction.operands.clone(),
             reason,
         };
+        // A relocation-marked tail jump is a function exit through a call,
+        // not an intra-function jump. F0 is a leaf-function lane, so reject
+        // it even when the function has no store or `retq` boundary form.
+        if f0_memory_class_lane
+            && boundary_input.is_some_and(|input| is_tail_call(instruction, input.call_targets))
+        {
+            report.unchecked.push(unchecked("sret_call_outside_f0"));
+            continue;
+        }
         let next = instructions
             .get(index + 1)
             .map_or(function_size, |next| next.offset);
