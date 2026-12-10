@@ -2066,6 +2066,44 @@ fn array_backed_memory_divisors_are_checked_without_store_lift() {
 }
 
 #[test]
+fn array_memory_divisor_after_a_scalar_parameter_uses_the_array_pointer_value() {
+    let instructions = vec![
+        "movq %rdx, %rcx",
+        "xorl %edx, %edx",
+        "movl $8, %eax",
+        "divq (%rcx)",
+        "retq",
+    ];
+    let source = "atom helper(x: i64, parts: [i64]) -> i64 requires: len(parts) >= 1 && parts[0] >= 1; ensures: true; body: { 0 };";
+    let (instructions, size) = synthetic(&instructions);
+    let layout = Layout {
+        array: ArrayLayout::Indexed { preceding: 1 },
+        return_shape: ReturnShape::ScalarI64,
+    };
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        layout,
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "divq"),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn free_input_memory_divisor_can_use_a_machine_path_nonzero_guard() {
     let assembly = [
         "xorl %edx, %edx",
