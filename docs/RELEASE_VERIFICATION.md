@@ -50,16 +50,38 @@ gh attestation verify SHA256SUMS.txt \
 For offline / air-gapped verification, download the attestation bundle on an
 online host and pass `--bundle <path>` to `gh attestation verify`.
 
-## 3. Verify Git Tag Signature (GPG / SSH)
+## 3. Verify Git Tag Signature (SSH)
 
-The release workflow emits an advisory warning when a release tag is not an
-annotated cryptographically signed tag (`BEGIN PGP SIGNATURE` / `BEGIN SSH SIGNATURE`).
-Consumers requiring signed tags should verify the tag directly against trusted
-maintainer keys:
+Starting with the v0.7.5 release line, the release workflow fails closed unless
+the version tag is an annotated SSH-signed tag whose signature verifies against
+the trusted public keys pinned in `.github/release-signing-keys` on `main`.
+The private signing key must never be committed.
+
+Maintainers sign a release tag with an SSH signing key, for example:
+
+```bash
+git -c gpg.format=ssh \
+  -c user.signingkey=<path-to-private-ed25519-key> \
+  tag -s v<version> -m "Mumei v<version>"
+```
+
+Before the tag is cut, the corresponding public key must already be committed
+to `.github/release-signing-keys` in OpenSSH allowed-signers format:
+
+```text
+mumei-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+Until at least one real maintainer public key is committed there, the release
+workflow is intentionally unable to pass the tag-authenticity gate. Key custody
+and initial key selection are operational trust decisions outside the workflow.
+
+Consumers can verify the tag against the same pinned public-key file after
+fetching it from the repository:
 
 ```bash
 git fetch --tags origin
-git tag -v v<version>
+git -c gpg.ssh.allowedSignersFile=<path-to-release-signing-keys> tag -v v<version>
 ```
 
 ## 4. Explicit Trust Boundary
@@ -68,7 +90,7 @@ git tag -v v<version>
 |---|---|---|
 | `SHA256SUMS.txt` | Downloaded bytes match the checksum manifest published on the release. | Build provenance, maintainer key authenticity, or verification soundness. |
 | GitHub Artifact Attestation | The file digest was produced by `.github/workflows/release.yml` in `mumei-lang/mumei` on GitHub Actions. | Source review completeness, local compiler soundness, or independent proof re-verification. |
-| Signed Git Tag (`git tag -v`) | The tag object was signed by the holder of the corresponding GPG/SSH key. | Binary build reproducibility (paired with Artifact Attestation above). |
+| SSH-signed Git Tag (`git tag -v`) | The tag object was signed by the holder of a private key corresponding to a trusted public key pinned on `main`. | Binary build reproducibility, key-holder identity beyond the repository key-pinning policy, or semantic correctness. |
 
 Independent proof re-verification (Z3 / Lean 4 certificates, Machine-TV, and
 Evidence Chain consumer recheck) remains a separate layer from release

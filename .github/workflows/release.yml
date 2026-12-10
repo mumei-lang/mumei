@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Verify tag matches Cargo.toml version and is on main
+      - name: Verify signed tag matches Cargo.toml version and is on main
         env:
           REF: ${{ github.ref }}
           TAG: ${{ github.ref_name }}
@@ -40,23 +40,7 @@ jobs:
             refs/tags/v*) ;;
             *) echo "Not a version tag (${REF}); skipping."; exit 0 ;;
           esac
-          expected="${TAG#v}"
-          actual=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "(.*)"/\1/')
-          if [ "${actual}" != "${expected}" ]; then
-            echo "::error::Tag ${TAG} points at a commit whose Cargo.toml version is ${actual}. Land the version bump and sync it to main before tagging."
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::Tag ${TAG} commit is not on main. Release tags must be cut on main so main never trails a published release."
-            exit 1
-          fi
-          echo "Tag ${TAG} matches Cargo.toml version ${actual} and is on main."
-          if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ] \
-            && git cat-file -p "refs/tags/${TAG}" 2>/dev/null | grep -qE '^-----BEGIN (PGP|SSH) SIGNATURE-----$'; then
-            echo "Tag ${TAG} carries a cryptographic signature header."
-          else
-            echo "::warning::Tag ${TAG} is not a cryptographically signed tag (GPG/SSH). Consumers should still verify release archives via GitHub Artifact Attestations (gh attestation verify) and SHA256SUMS.txt."
-          fi
+          python3 scripts/check_release_tag.py --repo . --tag "${TAG}"
 
   build:
     needs: check-tag-version

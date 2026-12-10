@@ -24,5 +24,6 @@ jobs:
         run: |
           python -m pytest tests/test_lane_registration.py \
             tests/test_ci_workflow_pages_installer.py tests/test_release_distribution.py \
+            tests/test_release_tag_verification.py \
             tests/test_verify_packaged_certs.py tests/test_proof_graph_lib.py \
             tests/test_mcp_server.py tests/test_mcp_p10_tools.py -q
