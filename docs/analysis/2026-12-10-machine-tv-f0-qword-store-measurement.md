@@ -113,12 +113,12 @@ That binding is the extent of the object-contract justification used here: contr
 
 ## 5. Structural and Adversarial Test Coverage
 
-The implementation adds 13 focused F0 unit tests plus a CLI-level positive/negative regression in `tests/test_native_bundle.rs`. They cover:
+The implementation adds 15 focused F0 unit tests plus a CLI-level positive/negative regression in `tests/test_native_bundle.rs`. They cover:
 
 - exact-cover positives, copy chains, branch joins, multiple returns, and leaf counts 4, 5 and 16;
 - byte-order anchoring (`0x0102030405060708` encoded as memory-order bytes `0x0807060504030201` under the artifact's byte-vector convention);
 - missing leaf, duplicate leaf, under-coverage, out-of-range coverage, wrong displacement, unaligned/non-qword stores, result-object reads, wrong return pointer, and path-dependent missing writes;
-- direct calls and tail calls inside an otherwise exact-cover function;
+- direct calls and tail calls inside an otherwise exact-cover function, plus no-`retq` fallthrough exits;
 - mixed-width/SSE result lanes staying outside F0;
 - lower/upper leaf-count boundaries;
 - producer-state tampering of stored byte value, displacement and store count, each exposed as a mismatch rather than trusted;
