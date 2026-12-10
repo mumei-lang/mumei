@@ -565,8 +565,12 @@ fn double_check_decoded(
             report.record(instruction, form.family, verdict);
             continue;
         }
-        let producer =
-            flag_producer(instructions, index, targets.as_ref(), layout).filter(|producer| {
+        let producer = form
+            .op
+            .consumes_flags()
+            .then(|| flag_producer(instructions, index, targets.as_ref(), layout))
+            .flatten()
+            .filter(|producer| {
                 // Reconstructing the consumer input state is only meaningful on
                 // the straight-line prefix. A control-flow instruction inside
                 // that prefix can produce several reaching states, so the chain

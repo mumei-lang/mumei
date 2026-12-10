@@ -840,6 +840,24 @@ fn recheck_object_reports_single_bundle_symbol_surface() {
     );
     assert_eq!(descriptor["external_references"], serde_json::json!([]));
     assert_eq!(
+        descriptor["production_admission"],
+        serde_json::json!({
+            "schema_version": "mumei.machine-tv-production-admission/v1",
+            "scope": "f0_scalar_qword_callee_sret_result_store_admission",
+            "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "stores": [],
+            "counts": {
+                "store_count": 0,
+                "direct_exact_ast_store_count": 0,
+                "f0a0_canonicalized_exact_right_zero_store_count": 0,
+                "zero_right_rewrite_count": 0,
+                "bvadd_zero_right_rewrite_count": 0,
+                "bvsub_zero_right_rewrite_count": 0,
+                "path_occurrence_count": 0,
+            },
+        })
+    );
+    assert_eq!(
         descriptor["checks_performed"],
         serde_json::json!([
             "toolchain_object_executable_reproduction",

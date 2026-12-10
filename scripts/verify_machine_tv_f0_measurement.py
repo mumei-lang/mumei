@@ -51,7 +51,10 @@ def is_sha256_hex(value: object) -> bool:
 
 
 def verify_case_cohort_bindings(
-    bench: dict, cases: list[dict], errors: list[str]
+    bench: dict,
+    cases: list[dict],
+    errors: list[str],
+    require_production_admission: bool = False,
 ) -> None:
     """Bind the independent cohort to exactly the fixed-accepted bench cases.
 
@@ -140,6 +143,24 @@ def verify_case_cohort_bindings(
                 expected_build,
                 errors,
             )
+            if require_production_admission:
+                validate_production_admission(
+                    stdout_json.get("production_admission"),
+                    f"{label}.{mode}.stdout_json.production_admission",
+                    errors,
+                )
+        if require_production_admission:
+            advisory = case.get("advisory")
+            required = case.get("required")
+            advisory_json = advisory.get("stdout_json") if isinstance(advisory, dict) else None
+            required_json = required.get("stdout_json") if isinstance(required, dict) else None
+            if isinstance(advisory_json, dict) and isinstance(required_json, dict):
+                compare(
+                    f"{label}.production_admission advisory/required equality",
+                    required_json.get("production_admission"),
+                    advisory_json.get("production_admission"),
+                    errors,
+                )
 
 
 def outcome_counts(bench: dict, compiler: str) -> dict[str, int]:
@@ -213,6 +234,256 @@ def independent_totals(cases: list[dict], mode: str) -> dict:
     }
 
 
+
+def expect_exact_keys(label: str, value: object, keys: set[str], errors: list[str]) -> bool:
+    if not isinstance(value, dict):
+        errors.append(f"{label}: missing or not an object")
+        return False
+    actual = set(value)
+    if actual != keys:
+        errors.append(
+            f"{label}: key set mismatch, missing {sorted(keys - actual)!r}, unexpected {sorted(actual - keys)!r}"
+        )
+        return False
+    return True
+
+
+def nonnegative_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+PRODUCTION_STORE_KEYS = {
+    "function",
+    "instruction_offset",
+    "instruction",
+    "displacement",
+    "recognition",
+    "rewrite_operations",
+    "path_occurrences",
+}
+SYNTHETIC_STORE_KEYS = PRODUCTION_STORE_KEYS - {"function"}
+PRODUCTION_COUNT_KEYS = {
+    "store_count",
+    "direct_exact_ast_store_count",
+    "f0a0_canonicalized_exact_right_zero_store_count",
+    "zero_right_rewrite_count",
+    "bvadd_zero_right_rewrite_count",
+    "bvsub_zero_right_rewrite_count",
+    "path_occurrence_count",
+}
+RECOGNITIONS = {"direct_exact_ast", "f0a0_canonicalized_exact_right_zero"}
+ZERO_OPERATIONS = {"bvadd", "bvsub"}
+
+
+def validate_admission_stores(
+    stores: object,
+    label: str,
+    errors: list[str],
+    *,
+    require_function: bool,
+) -> dict[str, int]:
+    totals = {
+        "store_count": 0,
+        "direct_exact_ast_store_count": 0,
+        "f0a0_canonicalized_exact_right_zero_store_count": 0,
+        "zero_right_rewrite_count": 0,
+        "bvadd_zero_right_rewrite_count": 0,
+        "bvsub_zero_right_rewrite_count": 0,
+        "path_occurrence_count": 0,
+    }
+    if not isinstance(stores, list):
+        errors.append(f"{label}: missing or not a list")
+        return totals
+    keys = PRODUCTION_STORE_KEYS if require_function else SYNTHETIC_STORE_KEYS
+    totals["store_count"] = len(stores)
+    for index, store in enumerate(stores):
+        store_label = f"{label}[{index}]"
+        if not expect_exact_keys(store_label, store, keys, errors):
+            continue
+        assert isinstance(store, dict)
+        if require_function and (
+            not isinstance(store.get("function"), str) or not store.get("function")
+        ):
+            errors.append(f"{store_label}.function: missing or not a non-empty string")
+        if not nonnegative_int(store.get("instruction_offset")):
+            errors.append(f"{store_label}.instruction_offset: not a non-negative integer")
+        if not isinstance(store.get("instruction"), str) or not store.get("instruction"):
+            errors.append(f"{store_label}.instruction: missing or not a non-empty string")
+        if not nonnegative_int(store.get("displacement")):
+            errors.append(f"{store_label}.displacement: not a non-negative integer")
+        recognition = store.get("recognition")
+        if recognition not in RECOGNITIONS:
+            errors.append(f"{store_label}.recognition: unknown enum value {recognition!r}")
+            continue
+        operations = store.get("rewrite_operations")
+        if not isinstance(operations, list) or any(
+            operation not in ZERO_OPERATIONS for operation in operations
+        ):
+            errors.append(f"{store_label}.rewrite_operations: not a bvadd/bvsub enum list")
+            continue
+        if recognition == "direct_exact_ast" and operations:
+            errors.append(
+                f"{store_label}: direct exact-AST admission non-exclusively carries rewrites"
+            )
+        if recognition == "f0a0_canonicalized_exact_right_zero" and not operations:
+            errors.append(
+                f"{store_label}: canonicalized admission has no zero-right rewrite attribution"
+            )
+        occurrences = store.get("path_occurrences")
+        if not nonnegative_int(occurrences) or occurrences == 0:
+            errors.append(f"{store_label}.path_occurrences: not a positive integer")
+            occurrences = 0
+        if recognition == "direct_exact_ast":
+            totals["direct_exact_ast_store_count"] += 1
+        else:
+            totals["f0a0_canonicalized_exact_right_zero_store_count"] += 1
+        totals["zero_right_rewrite_count"] += len(operations)
+        totals["bvadd_zero_right_rewrite_count"] += operations.count("bvadd")
+        totals["bvsub_zero_right_rewrite_count"] += operations.count("bvsub")
+        totals["path_occurrence_count"] += occurrences
+    return totals
+
+
+def validate_production_admission(
+    admission: object, label: str, errors: list[str]
+) -> dict[str, int]:
+    empty = {key: 0 for key in PRODUCTION_COUNT_KEYS}
+    if not expect_exact_keys(
+        label,
+        admission,
+        {
+            "schema_version",
+            "scope",
+            "canonicalization_fragment",
+            "stores",
+            "counts",
+        },
+        errors,
+    ):
+        return empty
+    assert isinstance(admission, dict)
+    compare(
+        f"{label}.schema_version",
+        admission.get("schema_version"),
+        "mumei.machine-tv-production-admission/v1",
+        errors,
+    )
+    compare(
+        f"{label}.scope",
+        admission.get("scope"),
+        "f0_scalar_qword_callee_sret_result_store_admission",
+        errors,
+    )
+    compare(
+        f"{label}.canonicalization_fragment",
+        admission.get("canonicalization_fragment"),
+        "semantic_exact_right_zero_qword_add_sub",
+        errors,
+    )
+    recomputed = validate_admission_stores(
+        admission.get("stores"), f"{label}.stores", errors, require_function=True
+    )
+    counts = admission.get("counts")
+    if expect_exact_keys(f"{label}.counts", counts, PRODUCTION_COUNT_KEYS, errors):
+        assert isinstance(counts, dict)
+        for key in sorted(PRODUCTION_COUNT_KEYS):
+            if not nonnegative_int(counts.get(key)):
+                errors.append(f"{label}.counts.{key}: not a non-negative integer")
+            compare(f"{label}.counts.{key}", counts.get(key), recomputed[key], errors)
+    compare(
+        f"{label}.counts recognition exclusivity",
+        recomputed["direct_exact_ast_store_count"]
+        + recomputed["f0a0_canonicalized_exact_right_zero_store_count"],
+        recomputed["store_count"],
+        errors,
+    )
+    compare(
+        f"{label}.counts operation attribution",
+        recomputed["bvadd_zero_right_rewrite_count"]
+        + recomputed["bvsub_zero_right_rewrite_count"],
+        recomputed["zero_right_rewrite_count"],
+        errors,
+    )
+    return recomputed
+
+
+def production_admission_totals(cases: list[dict], mode: str) -> dict[str, int]:
+    totals = {key: 0 for key in PRODUCTION_COUNT_KEYS}
+    for case in cases:
+        record = case.get(mode)
+        doc = record.get("stdout_json") if isinstance(record, dict) else None
+        admission = doc.get("production_admission") if isinstance(doc, dict) else None
+        counts = admission.get("counts") if isinstance(admission, dict) else None
+        if not isinstance(counts, dict):
+            continue
+        for key in totals:
+            value = counts.get(key)
+            if nonnegative_int(value):
+                totals[key] += value
+    return totals
+
+
+def validate_synthetic_positive(fixture: object, errors: list[str]) -> dict[str, int]:
+    label = "synthetic_positive"
+    empty = {key: 0 for key in PRODUCTION_COUNT_KEYS}
+    if not expect_exact_keys(
+        label,
+        fixture,
+        {
+            "schema_version",
+            "fixture_id",
+            "source",
+            "machine_code_hex",
+            "expected_outcome",
+            "expected_admissions",
+        },
+        errors,
+    ):
+        return empty
+    assert isinstance(fixture, dict)
+    compare(
+        "synthetic_positive.schema_version",
+        fixture.get("schema_version"),
+        "mumei.machine-tv-f0a0-synthetic-positive/v1",
+        errors,
+    )
+    compare(
+        "synthetic_positive.fixture_id",
+        fixture.get("fixture_id"),
+        "f0a0_add_zero_hidden_pointer_qword_sret_store",
+        errors,
+    )
+    compare(
+        "synthetic_positive.expected_outcome",
+        fixture.get("expected_outcome"),
+        "equivalent_within_profile",
+        errors,
+    )
+    if not isinstance(fixture.get("source"), str) or "atom make" not in fixture.get("source", ""):
+        errors.append("synthetic_positive.source: missing pinned source text")
+    machine_hex = fixture.get("machine_code_hex")
+    if (
+        not isinstance(machine_hex, str)
+        or not machine_hex
+        or len(machine_hex) % 2 != 0
+        or any(c not in "0123456789abcdef" for c in machine_hex)
+    ):
+        errors.append("synthetic_positive.machine_code_hex: not non-empty lowercase hex bytes")
+    totals = validate_admission_stores(
+        fixture.get("expected_admissions"),
+        "synthetic_positive.expected_admissions",
+        errors,
+        require_function=False,
+    )
+    if totals["f0a0_canonicalized_exact_right_zero_store_count"] == 0:
+        errors.append("synthetic_positive: canonicalization did not fire in pinned positive fixture")
+    if totals["direct_exact_ast_store_count"] != 0:
+        errors.append("synthetic_positive: canonical firing is not exclusively attributed")
+    if totals["zero_right_rewrite_count"] == 0:
+        errors.append("synthetic_positive: no zero-right rewrite operation attributed")
+    return totals
+
+
 def compare(label: str, actual: object, expected: object, errors: list[str]) -> None:
     if actual != expected:
         errors.append(f"{label}: expected {expected!r}, recomputed {actual!r}")
@@ -229,8 +500,14 @@ def verify(manifest_path: Path) -> list[str]:
         return ["manifest: top-level JSON value is not an object"]
     root = manifest_path.parent
     artifacts = manifest.get("artifacts") or {}
+    f0a0_manifest = (
+        manifest.get("schema_version") == "mumei.machine-tv-f0a0-measurement-manifest/v1"
+    )
+    artifact_names = ["machine_tv_bench", "independent_semantics"]
+    if f0a0_manifest or "synthetic_positive" in artifacts:
+        artifact_names.append("synthetic_positive")
     loaded: dict[str, tuple[Path, object, str]] = {}
-    for name in ("machine_tv_bench", "independent_semantics"):
+    for name in artifact_names:
         spec = artifacts.get(name) or {}
         relative = spec.get("path")
         expected_digest = spec.get("sha256")
@@ -286,7 +563,21 @@ def verify(manifest_path: Path) -> list[str]:
         errors.append("independent.cases: not a list")
         return errors
 
-    verify_case_cohort_bindings(bench, cases, errors)
+    verify_case_cohort_bindings(
+        bench, cases, errors, require_production_admission=f0a0_manifest
+    )
+
+    production_totals_by_mode = {}
+    synthetic_totals = None
+    if f0a0_manifest:
+        if "synthetic_positive" not in loaded:
+            errors.append("artifacts.synthetic_positive: required by F0-A0 manifest")
+        else:
+            synthetic_totals = validate_synthetic_positive(
+                loaded["synthetic_positive"][1], errors
+            )
+        for mode in ("advisory", "required"):
+            production_totals_by_mode[mode] = production_admission_totals(cases, mode)
 
     try:
         expected = manifest.get("expected") or {}
@@ -334,6 +625,21 @@ def verify(manifest_path: Path) -> list[str]:
                 f"expected.independent.{mode}",
                 (independent.get("summary") or {}).get(mode),
                 (expected_independent.get(mode) or {}),
+                errors,
+            )
+        if f0a0_manifest:
+            expected_production = expected.get("production_admission") or {}
+            for mode in ("advisory", "required"):
+                compare(
+                    f"expected.production_admission.{mode}",
+                    production_totals_by_mode.get(mode),
+                    expected_production.get(mode),
+                    errors,
+                )
+            compare(
+                "expected.synthetic_positive",
+                synthetic_totals,
+                expected.get("synthetic_positive"),
                 errors,
             )
     except (AttributeError, KeyError, TypeError) as exc:

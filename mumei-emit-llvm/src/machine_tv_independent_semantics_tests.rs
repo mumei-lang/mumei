@@ -1930,6 +1930,69 @@ fn f0_copy_chain_and_branch_joined_exact_coverage_are_checked() {
 }
 
 #[test]
+fn f0a0_neutral_add_still_drives_flag_consumers_on_every_path() {
+    // Both arms write leaf zero, then join for the remaining leaves. The
+    // conditional branch is feasible in both directions because the hidden
+    // result pointer is symbolic; if the neutral add were skipped rather
+    // than executed with flags, the `je` consumer could not check cleanly.
+    let report = f0_report(&[
+        "movq %rdi, %rax",
+        "addq $0, %rdi",
+        "je 8",
+        "movq %rsi, (%rdi)",
+        "jmp 4",
+        "movq %rsi, (%rdi)",
+        "movq %rdx, 8(%rdi)",
+        "movq %rcx, 16(%rdi)",
+        "movq %r8, 24(%rdi)",
+        "retq",
+    ]);
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    assert!(report.unchecked.is_empty(), "{report:?}");
+    assert!(
+        report.checked.iter().any(|checked| checked.mnemonic == "je"
+            && checked.family == IndependentSemanticsFamily::Flags),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn f0a0_tampered_neutral_add_flags_are_rejected() {
+    let assembly = [
+        "movq %rdi, %rax",
+        "addq $0, %rdi",
+        "movq %rsi, (%rdi)",
+        "movq %rdx, 8(%rdi)",
+        "movq %rcx, 16(%rdi)",
+        "movq %r8, 24(%rdi)",
+        "retq",
+    ];
+    let corrupt_flags = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "addq" && instruction.operands == "$0, %rdi" {
+            state.flags = FlagState::Unknown;
+        }
+    };
+    let report = synthetic_boundary_report(
+        &sret_source_with_parameters(6),
+        &assembly,
+        Tampers {
+            window: Some(&corrupt_flags),
+            boundary: None,
+        },
+    );
+    assert!(
+        report.mismatches.iter().any(|mismatch| {
+            mismatch.mnemonic == "addq"
+                && mismatch
+                    .observables
+                    .iter()
+                    .any(|observable| observable == "flags")
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn f0_exact_coverage_is_checked_independently_at_multiple_returns() {
     let report = f0_report(&[
         "movq %rdi, %rax",
@@ -2199,22 +2262,24 @@ fn f0_tampered_producer_store_fields_are_exposed_as_mismatches() {
 
 #[test]
 fn f0_semantic_base_copy_chain_and_memory_input_read_boundaries_hold() {
-    // The production lifter's outer admission still requires the exact
-    // pointer AST for caller-memory stores. A semantically equal but
-    // rewritten base therefore fails closed before the independent base
-    // proof runs; this test pins that conservative boundary rather than
-    // treating exact-AST coincidence as the semantic proof.
+    // F0-A0 admission canonicalizes only the scalar-qword result-store
+    // base candidate. The neutral add still executes as an integer/flags
+    // instruction in both production and the independent reference.
     let zero_adjusted = f0_report(&[
         "movq %rdi, %rax",
-        "addq $0, %rax",
-        "movq %rsi, (%rax)",
-        "movq %rdx, 8(%rax)",
-        "movq %rcx, 16(%rax)",
-        "movq %r8, 24(%rax)",
+        "addq $0, %rdi",
+        "movq %rsi, (%rdi)",
+        "movq %rdx, 8(%rdi)",
+        "movq %rcx, 16(%rdi)",
+        "movq %r8, 24(%rdi)",
         "retq",
     ]);
+    assert!(zero_adjusted.mismatches.is_empty(), "{zero_adjusted:?}");
+    assert!(zero_adjusted.unchecked.is_empty(), "{zero_adjusted:?}");
     assert!(
-        unchecked_reasons(&zero_adjusted).contains("lifter_rejected_function"),
+        zero_adjusted.checked.iter().any(|checked| {
+            checked.mnemonic == "addq" && checked.family == IndependentSemanticsFamily::IntegerAlu
+        }),
         "{zero_adjusted:?}"
     );
 

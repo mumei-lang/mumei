@@ -13,9 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 use z3::{
-    ast::{Array, Ast, Bool, BV},
+    ast::{Array, Ast, Bool, Dynamic, BV},
     Context, Params, SatResult, Solver, Sort, Tactic,
 };
+use z3_sys::DeclKind;
 
 /// Wall-clock solver timeouts are hang-prevention backstops only: the
 /// deterministic z3 `rlimit` caps are the binding constraint in every
@@ -217,6 +218,67 @@ pub enum FunctionOutcome {
     Different,
     Unknown,
     OutsideProfile(&'static str),
+}
+
+/// How one callee-side scalar-qword `sret` result-store candidate passed
+/// the production lifter's outer admission check. This is provenance about
+/// admission only: the neutral arithmetic instruction itself is still
+/// executed normally, including its flags, in both production and
+/// independent semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SretStoreAdmissionRecognition {
+    DirectExactAst,
+    F0A0CanonicalizedExactRightZero,
+}
+
+impl SretStoreAdmissionRecognition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DirectExactAst => "direct_exact_ast",
+            Self::F0A0CanonicalizedExactRightZero => "f0a0_canonicalized_exact_right_zero",
+        }
+    }
+}
+
+/// The exact-right-zero operation stripped by the F0-A0 admission-local
+/// canonicalizer. `right` means the BV-term right operand, matching the
+/// x86 source operand of `addq`/`subq`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum F0A0ZeroRewriteOperation {
+    Bvadd,
+    Bvsub,
+}
+
+impl F0A0ZeroRewriteOperation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bvadd => "bvadd",
+            Self::Bvsub => "bvsub",
+        }
+    }
+}
+
+/// Admission provenance for one static scalar-qword callee-side `sret`
+/// result-store site. `path_occurrences` counts completed-path admissions;
+/// path-sensitive stores may therefore occur more than once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SretStoreAdmission {
+    pub instruction_offset: u64,
+    pub instruction: String,
+    pub displacement: i64,
+    pub recognition: SretStoreAdmissionRecognition,
+    pub rewrite_operations: Vec<F0A0ZeroRewriteOperation>,
+    pub path_occurrences: usize,
+}
+
+/// Detailed machine-TV result, adding production-admission provenance to
+/// the legacy outcome/preservation/frame-memory triple.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineTvFunctionCheck {
+    pub outcome: FunctionOutcome,
+    pub preservation: Option<CalleeSavedPreservation>,
+    pub frame_memory: FrameMemoryUse,
+    pub sret_store_admissions: Vec<SretStoreAdmission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -702,7 +764,28 @@ pub fn check_function_with_frame_memory<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
+    let detailed =
+        check_function_with_frame_memory_detailed(bytes, address, model, call_targets, context);
+    (
+        detailed.outcome,
+        detailed.preservation,
+        detailed.frame_memory,
+    )
+}
+
+/// Detailed form of `check_function_with_frame_memory` retaining the
+/// production-admission provenance collected while lifting. The semantic
+/// outcome and fail-closed solver-budget handling are identical to the
+/// legacy tuple-returning wrapper.
+pub fn check_function_with_frame_memory_detailed<'ctx>(
+    bytes: &[u8],
+    address: u64,
+    model: &PureI64Body<'ctx>,
+    call_targets: &BTreeMap<u64, CallTarget>,
+    context: &'ctx Context,
+) -> MachineTvFunctionCheck {
     let scope = EscalationScope::new();
+    let mut sret_store_admissions = Vec::new();
     let (outcome, preservation, frame_memory) = check_function_with_result_width(
         bytes,
         address,
@@ -711,12 +794,14 @@ pub fn check_function_with_frame_memory<'ctx>(
         context,
         ResultWidth::I64,
         None,
+        Some(&mut sret_store_admissions),
     );
-    (
-        fail_closed_function_outcome(outcome, scope.exhausted()),
-        fail_closed_preservation(preservation, scope.exhausted()),
+    MachineTvFunctionCheck {
+        outcome: fail_closed_function_outcome(outcome, scope.exhausted()),
+        preservation: fail_closed_preservation(preservation, scope.exhausted()),
         frame_memory,
-    )
+        sret_store_admissions,
+    }
 }
 
 /// Like `check_function_with_frame_memory` but the expected value is
@@ -742,7 +827,34 @@ pub fn check_function_with_frame_memory_against_ir<'ctx>(
     Option<CalleeSavedPreservation>,
     FrameMemoryUse,
 ) {
+    let detailed = check_function_with_frame_memory_against_ir_detailed(
+        bytes,
+        address,
+        model,
+        ir_returns,
+        ir_definedness,
+        call_targets,
+        context,
+    );
+    (
+        detailed.outcome,
+        detailed.preservation,
+        detailed.frame_memory,
+    )
+}
+
+/// Detailed IR-comparison form retaining production-admission provenance.
+pub fn check_function_with_frame_memory_against_ir_detailed<'ctx>(
+    bytes: &[u8],
+    address: u64,
+    model: &PureI64Body<'ctx>,
+    ir_returns: &[(Bool<'ctx>, BV<'ctx>)],
+    ir_definedness: &[(Bool<'ctx>, Bool<'ctx>)],
+    call_targets: &BTreeMap<u64, CallTarget>,
+    context: &'ctx Context,
+) -> MachineTvFunctionCheck {
     let scope = EscalationScope::new();
+    let mut sret_store_admissions = Vec::new();
     let (outcome, preservation, frame_memory) = (|| {
         if !ir_object_signature_liftable(model) {
             return (
@@ -773,13 +885,15 @@ pub fn check_function_with_frame_memory_against_ir<'ctx>(
             context,
             ResultWidth::I64,
             Some((ir_returns, ir_definedness)),
+            Some(&mut sret_store_admissions),
         )
     })();
-    (
-        fail_closed_function_outcome(outcome, scope.exhausted()),
-        fail_closed_preservation(preservation, scope.exhausted()),
+    MachineTvFunctionCheck {
+        outcome: fail_closed_function_outcome(outcome, scope.exhausted()),
+        preservation: fail_closed_preservation(preservation, scope.exhausted()),
         frame_memory,
-    )
+        sret_store_admissions,
+    }
 }
 
 /// Check the C entry wrapper's low-32-bit result. Its call model assumes
@@ -816,6 +930,7 @@ pub fn check_entry_wrapper_with_preservation(
         call_targets,
         context,
         ResultWidth::I32,
+        None,
         None,
     );
     (
@@ -856,6 +971,7 @@ fn fail_closed_ir_object_equivalence(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_function_with_result_width<'ctx>(
     bytes: &[u8],
     address: u64,
@@ -864,6 +980,7 @@ fn check_function_with_result_width<'ctx>(
     context: &'ctx Context,
     result_width: ResultWidth,
     expected_ir: Option<ExpectedIr<'_, 'ctx>>,
+    admissions_out: Option<&mut Vec<SretStoreAdmission>>,
 ) -> (
     FunctionOutcome,
     Option<CalleeSavedPreservation>,
@@ -945,6 +1062,9 @@ fn check_function_with_result_width<'ctx>(
         Ok(lifted) => lifted,
         Err(outcome) => return (outcome, None, FrameMemoryUse::default()),
     };
+    if let Some(out) = admissions_out {
+        *out = lifted.sret_store_admissions.clone();
+    }
     // The IR-edge mode covers scalar-i64 and register-resident integer
     // aggregate signatures — enforced by
     // `check_function_with_frame_memory_against_ir`, the only caller
@@ -1702,6 +1822,7 @@ struct LiftedFunction<'ctx> {
     callee_saved_initial: Vec<BV<'ctx>>,
     paths: Vec<LiftedPath<'ctx>>,
     frame_memory_use: FrameMemoryUse,
+    sret_store_admissions: Vec<SretStoreAdmission>,
 }
 
 struct LiftedPath<'ctx> {
@@ -1718,6 +1839,7 @@ struct LiftedPath<'ctx> {
     used_frame_memory: bool,
     used_allocated_frame_memory: bool,
     used_input_memory: bool,
+    sret_store_admissions: Vec<SretStoreAdmission>,
 }
 
 #[derive(Clone)]
@@ -1793,6 +1915,15 @@ struct MachineState<'ctx> {
     /// `(byte offset inside the result buffer, value)` — the last
     /// store to an offset wins.
     sret_stores: Vec<(i64, BV<'ctx>)>,
+    /// Static-site admission provenance for scalar-qword callee-side
+    /// result stores accepted on this path. Entries are instrumentation
+    /// metadata only; they do not change the store semantics.
+    sret_store_admissions: Vec<SretStoreAdmission>,
+    /// Whether this signature is the F0 qword-only memory-class result
+    /// lane whose scalar store admission may use the F0-A0 local
+    /// canonicalizer. Mixed-class, caller-side, load, vector and non-F0
+    /// memory lanes never consult this flag.
+    f0a0_scalar_sret_admission: bool,
     /// Branch-edge lineage used only by observers to distinguish otherwise
     /// identical path-condition vectors. It is instrumentation metadata, not
     /// a semantic machine value.
@@ -2030,6 +2161,12 @@ fn lift_inner<'ctx>(
         sret_pointer,
         path_edges: Vec::new(),
         sret_stores: Vec::new(),
+        sret_store_admissions: Vec::new(),
+        f0a0_scalar_sret_admission: sret_result_leaf_count(model).is_some()
+            && model
+                .result_leaf_doubles
+                .iter()
+                .all(|is_double| !*is_double),
         sret_call_buffers: Vec::new(),
     }];
     let mut paths = Vec::new();
@@ -2300,10 +2437,12 @@ fn lift_inner<'ctx>(
                 let destination = operands
                     .get(1)
                     .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-                if sret_memory_offset(destination, &state).is_some_and(|offset| {
-                    sret_leaf_count.is_some_and(|leaf_count| offset < 8 * leaf_count as i64)
+                if let Some(admission) = sret_leaf_count.and_then(|leaf_count| {
+                    scalar_sret_store_admission(destination, &state, leaf_count)
                 }) {
-                    lift_sret_store(instruction, &mut state, context)?;
+                    let offset = admission.offset;
+                    let provenance = state.f0a0_scalar_sret_admission.then_some(admission);
+                    lift_sret_store(instruction, &mut state, context, offset, provenance)?;
                 } else if sret_call_memory_offset(destination, &state).is_some() {
                     lift_sret_call_store(instruction, &mut state, context)?;
                 } else if is_incoming_stack_argument_operand(destination, state.rsp_offset) {
@@ -2436,10 +2575,10 @@ fn lift_inner<'ctx>(
                 let destination = operands
                     .get(1)
                     .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
-                if sret_memory_offset(destination, &state).is_some_and(|offset| {
-                    sret_leaf_count.is_some_and(|leaf_count| offset < 8 * leaf_count as i64)
+                if let Some(offset) = sret_memory_offset(destination, &state).filter(|offset| {
+                    sret_leaf_count.is_some_and(|leaf_count| *offset < 8 * leaf_count as i64)
                 }) {
-                    lift_sret_store(instruction, &mut state, context)?;
+                    lift_sret_store(instruction, &mut state, context, offset, None)?;
                 } else if sret_call_memory_offset(destination, &state).is_some() {
                     lift_sret_call_store(instruction, &mut state, context)?;
                 } else if should_use_allocated_frame_memory(
@@ -2730,11 +2869,34 @@ fn lift_inner<'ctx>(
         allocated: paths.iter().any(|path| path.used_allocated_frame_memory),
         input: paths.iter().any(|path| path.used_input_memory),
     };
+    let mut admission_groups = BTreeMap::new();
+    for admission in paths
+        .iter()
+        .flat_map(|path| path.sret_store_admissions.iter())
+    {
+        let key = (
+            admission.instruction_offset,
+            admission.instruction.clone(),
+            admission.displacement,
+            admission.recognition.as_str(),
+            admission
+                .rewrite_operations
+                .iter()
+                .map(|operation| operation.as_str())
+                .collect::<Vec<_>>(),
+        );
+        admission_groups
+            .entry(key)
+            .or_insert_with(|| admission.clone())
+            .path_occurrences += 1;
+    }
+    let sret_store_admissions = admission_groups.into_values().collect();
     Ok(LiftedFunction {
         arguments,
         callee_saved_initial,
         paths,
         frame_memory_use,
+        sret_store_admissions,
     })
 }
 
@@ -3213,6 +3375,7 @@ fn finish_path<'ctx>(
         used_frame_memory: state.used_frame_memory,
         used_allocated_frame_memory: state.used_allocated_frame_memory,
         used_input_memory: state.used_input_memory,
+        sret_store_admissions: state.sret_store_admissions,
     })
 }
 
@@ -3663,6 +3826,14 @@ fn rsp_memory_entry_offset(operand: &str, rsp_offset: i64) -> Result<i64, Functi
 /// stack/frame paths.
 fn sret_memory_offset<'ctx>(operand: &str, state: &MachineState<'ctx>) -> Option<i64> {
     let sret_pointer = state.sret_pointer.as_ref()?;
+    let (register_index, offset) = memory_operand_base_offset(operand)?;
+    if state.registers[register_index].get_z3_ast() != sret_pointer.get_z3_ast() {
+        return None;
+    }
+    Some(offset)
+}
+
+fn memory_operand_base_offset(operand: &str) -> Option<(usize, i64)> {
     let open = operand.find('(')?;
     let close = operand.rfind(')')?;
     if close + 1 != operand.len() {
@@ -3672,16 +3843,102 @@ fn sret_memory_offset<'ctx>(operand: &str, state: &MachineState<'ctx>) -> Option
     if width != 64 || register_index == 4 {
         return None;
     }
-    if state.registers[register_index].get_z3_ast() != sret_pointer.get_z3_ast() {
-        return None;
-    }
     let displacement = operand[..open].trim();
     let offset = if displacement.is_empty() {
         0
     } else {
         parse_integer(displacement)? as i64
     };
-    (offset % 8 == 0 && offset >= 0).then_some(offset)
+    (offset % 8 == 0 && offset >= 0).then_some((register_index, offset))
+}
+
+const F0A0_CANONICALIZATION_DEPTH_CAP: usize = 8;
+
+fn exact_bv64_zero(value: &BV<'_>) -> bool {
+    value.get_size() == 64
+        && matches!(value.decl().kind(), DeclKind::BNUM)
+        && value.as_u64() == Some(0)
+}
+
+/// Strips only a chain of 64-bit `bvadd`/`bvsub` terms whose right child
+/// is an exact constant-zero BV numeral. This is an admission-local AST
+/// shape inspection, not a solver query and not Z3 simplification: bitwise
+/// identities, cancellation, distribution, identity `leaq`, memory-dependent
+/// equality and arbitrary arithmetic congruence all remain unrecognized.
+fn canonicalize_f0a0_exact_right_zero<'ctx>(
+    value: &BV<'ctx>,
+) -> Option<(BV<'ctx>, Vec<F0A0ZeroRewriteOperation>)> {
+    fn visit<'ctx>(
+        value: &BV<'ctx>,
+        depth: usize,
+    ) -> Option<(BV<'ctx>, Vec<F0A0ZeroRewriteOperation>)> {
+        let expression = Dynamic::from(value);
+        let operation = match expression.decl().kind() {
+            DeclKind::BADD => F0A0ZeroRewriteOperation::Bvadd,
+            DeclKind::BSUB => F0A0ZeroRewriteOperation::Bvsub,
+            _ => return Some((value.clone(), Vec::new())),
+        };
+        if depth >= F0A0_CANONICALIZATION_DEPTH_CAP {
+            return None;
+        }
+        let children = expression.children();
+        if children.len() != 2 {
+            return None;
+        }
+        let right = children[1].as_bv()?;
+        if !exact_bv64_zero(&right) {
+            return Some((value.clone(), Vec::new()));
+        }
+        let left = children[0].as_bv()?;
+        let (canonical, mut operations) = visit(&left, depth + 1)?;
+        operations.push(operation);
+        Some((canonical, operations))
+    }
+    visit(value, 0)
+}
+
+struct SretStoreAdmissionDecision {
+    offset: i64,
+    recognition: SretStoreAdmissionRecognition,
+    rewrite_operations: Vec<F0A0ZeroRewriteOperation>,
+}
+
+/// Admission check for the F0 scalar-qword callee-side result-store lane
+/// only. Direct exact-AST admission is unchanged. The F0-A0 fallback
+/// canonicalizes the candidate representation locally; it does not rewrite
+/// the register value, skip the neutral arithmetic instruction, or widen
+/// the shared helper used by loads, vector stores, caller-side `sret`,
+/// input memory or frame memory.
+fn scalar_sret_store_admission<'ctx>(
+    operand: &str,
+    state: &MachineState<'ctx>,
+    leaf_count: usize,
+) -> Option<SretStoreAdmissionDecision> {
+    let sret_pointer = state.sret_pointer.as_ref()?;
+    let (register_index, offset) = memory_operand_base_offset(operand)?;
+    if offset >= 8 * leaf_count as i64 {
+        return None;
+    }
+    let value = &state.registers[register_index];
+    if value.get_z3_ast() == sret_pointer.get_z3_ast() {
+        return Some(SretStoreAdmissionDecision {
+            offset,
+            recognition: SretStoreAdmissionRecognition::DirectExactAst,
+            rewrite_operations: Vec::new(),
+        });
+    }
+    if !state.f0a0_scalar_sret_admission {
+        return None;
+    }
+    let (candidate, rewrite_operations) = canonicalize_f0a0_exact_right_zero(value)?;
+    if rewrite_operations.is_empty() || candidate.get_z3_ast() != sret_pointer.get_z3_ast() {
+        return None;
+    }
+    Some(SretStoreAdmissionDecision {
+        offset,
+        recognition: SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero,
+        rewrite_operations,
+    })
 }
 
 /// Records a `movq %r, N(%reg)` store through the sret pointer into the
@@ -3693,13 +3950,13 @@ fn lift_sret_store<'ctx>(
     instruction: &Instruction,
     state: &mut MachineState<'ctx>,
     context: &'ctx Context,
+    offset: i64,
+    admission: Option<SretStoreAdmissionDecision>,
 ) -> Result<(), FunctionOutcome> {
     let operands = split_operands(&instruction.operands);
-    let [source, destination] = operands.as_slice() else {
+    let [source, _destination] = operands.as_slice() else {
         return Err(FunctionOutcome::OutsideProfile("unsupported_instruction"));
     };
-    let offset = sret_memory_offset(destination, state)
-        .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?;
     let value = if instruction.mnemonic == "movsd" {
         parse_xmm_register(source)
             .map(|index| state.xmm_registers[index].extract(63, 0))
@@ -3708,6 +3965,18 @@ fn lift_sret_store<'ctx>(
         operand_value(source, &state.registers, context, 64)
             .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
     };
+    if let Some(admission) = admission {
+        state.sret_store_admissions.push(SretStoreAdmission {
+            instruction_offset: instruction.offset,
+            instruction: format!("{} {}", instruction.mnemonic, instruction.operands)
+                .trim()
+                .to_owned(),
+            displacement: admission.offset,
+            recognition: admission.recognition,
+            rewrite_operations: admission.rewrite_operations,
+            path_occurrences: 0,
+        });
+    }
     if let Some((_, stored)) = state
         .sret_stores
         .iter_mut()
@@ -15354,6 +15623,279 @@ entry:
             ),
             FunctionOutcome::Equivalent
         );
+    }
+
+    fn f0a0_source_model<'ctx>(context: &'ctx Context) -> PureI64Body<'ctx> {
+        source_model_named_with_admission(
+            "struct Q { a: i64, b: i64, c: i64, d: i64 }\n\
+             atom make(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { Q { a: a, b: b, c: c, d: d } };",
+            "make",
+            context,
+            RefinedAdmission::CompositeV26,
+        )
+    }
+
+    fn synthetic_instructions(assembly: &[&str]) -> Vec<Instruction> {
+        assembly
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let (mnemonic, operands) = text.split_once(' ').unwrap_or((text, ""));
+                Instruction {
+                    offset: 4 * index as u64,
+                    mnemonic: mnemonic.to_owned(),
+                    operands: operands.to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    fn f0a0_admissions(bytes: &[u8], context: &Context) -> MachineTvFunctionCheck {
+        let model = f0a0_source_model(context);
+        check_function_with_frame_memory_detailed(bytes, 0, &model, &BTreeMap::new(), context)
+    }
+
+    #[test]
+    fn f0a0_direct_and_exact_right_zero_admissions_are_distinguished() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        // movq %rdi,%rax; movq %rsi,(%rax); movq %rdx,8(%rax);
+        // movq %rcx,16(%rax); movq %r8,24(%rax); retq
+        let direct = [
+            0x48, 0x89, 0xf8, 0x48, 0x89, 0x30, 0x48, 0x89, 0x50, 0x08, 0x48, 0x89, 0x48, 0x10,
+            0x4c, 0x89, 0x40, 0x18, 0xc3,
+        ];
+        let direct_check = f0a0_admissions(&direct, &context);
+        assert_eq!(direct_check.outcome, FunctionOutcome::Equivalent);
+        assert_eq!(direct_check.sret_store_admissions.len(), 4);
+        assert!(
+            direct_check
+                .sret_store_admissions
+                .iter()
+                .all(|admission| admission.recognition
+                    == SretStoreAdmissionRecognition::DirectExactAst
+                    && admission.rewrite_operations.is_empty()
+                    && admission.path_occurrences == 1),
+            "{:?}",
+            direct_check.sret_store_admissions
+        );
+
+        // movq %rdi,%rax; addq $0,%rdi; four qword stores through %rdi; retq.
+        // The add remains in the lifted path and updates flags; only the
+        // store-base candidate is canonicalized for F0 admission.
+        let add_zero_hidden_pointer = [
+            0x48, 0x89, 0xf8, 0x48, 0x83, 0xc7, 0x00, 0x48, 0x89, 0x37, 0x48, 0x89, 0x57, 0x08,
+            0x48, 0x89, 0x4f, 0x10, 0x4c, 0x89, 0x47, 0x18, 0xc3,
+        ];
+        let add_check = f0a0_admissions(&add_zero_hidden_pointer, &context);
+        assert_eq!(add_check.outcome, FunctionOutcome::Equivalent);
+        assert_eq!(add_check.sret_store_admissions.len(), 4);
+        assert!(
+            add_check
+                .sret_store_admissions
+                .iter()
+                .all(|admission| admission.recognition
+                    == SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero
+                    && admission.rewrite_operations == [F0A0ZeroRewriteOperation::Bvadd]
+                    && admission.path_occurrences == 1),
+            "{:?}",
+            add_check.sret_store_admissions
+        );
+
+        // movq %rdi,%rax; subq $0,%rdi; four qword stores through %rdi; retq.
+        let sub_zero_hidden_pointer = [
+            0x48, 0x89, 0xf8, 0x48, 0x83, 0xef, 0x00, 0x48, 0x89, 0x37, 0x48, 0x89, 0x57, 0x08,
+            0x48, 0x89, 0x4f, 0x10, 0x4c, 0x89, 0x47, 0x18, 0xc3,
+        ];
+        let sub_check = f0a0_admissions(&sub_zero_hidden_pointer, &context);
+        assert_eq!(sub_check.outcome, FunctionOutcome::Equivalent);
+        assert!(
+            sub_check
+                .sret_store_admissions
+                .iter()
+                .all(|admission| admission.rewrite_operations == [F0A0ZeroRewriteOperation::Bvsub]),
+            "{:?}",
+            sub_check.sret_store_admissions
+        );
+    }
+
+    #[test]
+    fn f0a0_register_source_zero_and_nested_chain_are_semantic_not_lexical() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+
+        // movq %rdi,%rax; movq $0,%r10; addq %r10,%rax;
+        // four qword stores through %rax; retq. The zero is carried by a
+        // register source, so a lexical-immediate matcher would miss it;
+        // the exact BV right operand is still the constant zero numeral.
+        let register_zero = [
+            0x48, 0x89, 0xf8, 0x49, 0xc7, 0xc2, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x01, 0xd0, 0x48,
+            0x89, 0x30, 0x48, 0x89, 0x50, 0x08, 0x48, 0x89, 0x48, 0x10, 0x4c, 0x89, 0x40, 0x18,
+            0xc3,
+        ];
+        let check = f0a0_admissions(&register_zero, &context);
+        assert_eq!(check.outcome, FunctionOutcome::Equivalent);
+        assert_eq!(check.sret_store_admissions.len(), 4);
+        assert!(
+            check
+                .sret_store_admissions
+                .iter()
+                .all(|admission| admission.recognition
+                    == SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero
+                    && admission.rewrite_operations == [F0A0ZeroRewriteOperation::Bvadd]),
+            "{:?}",
+            check.sret_store_admissions
+        );
+
+        let model = f0a0_source_model(&context);
+        let nested = synthetic_instructions(&[
+            "movq %rdi, %r9",
+            "movq %r9, %rax",
+            "movq $0, %r10",
+            "addq %r10, %rax",
+            "subq $0, %rax",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ]);
+        let lifted = lift(
+            &nested,
+            4 * nested.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(lifted.sret_store_admissions.len(), 4);
+        assert!(
+            lifted
+                .sret_store_admissions
+                .iter()
+                .all(|admission| admission.rewrite_operations
+                    == [
+                        F0A0ZeroRewriteOperation::Bvadd,
+                        F0A0ZeroRewriteOperation::Bvsub,
+                    ]),
+            "{:?}",
+            lifted.sret_store_admissions
+        );
+    }
+
+    #[test]
+    fn f0a0_depth_cap_and_excluded_identity_forms_fail_closed() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = f0a0_source_model(&context);
+        let stores = [
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ];
+
+        let mut deep = vec!["movq %rdi, %rax"];
+        deep.extend(std::iter::repeat("addq $0, %rax").take(9));
+        deep.extend(stores);
+        let deep = synthetic_instructions(&deep);
+        assert!(lift(
+            &deep,
+            4 * deep.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .is_err());
+
+        for excluded in [
+            "addq $1, %rax",
+            "subq $1, %rax",
+            "leaq (%rax), %rax",
+            "andq $-1, %rax",
+            "orq $0, %rax",
+            "xorq $0, %rax",
+        ] {
+            let assembly = synthetic_instructions(&[
+                "movq %rdi, %rax",
+                excluded,
+                "movq %rsi, (%rax)",
+                "movq %rdx, 8(%rax)",
+                "movq %rcx, 16(%rax)",
+                "movq %r8, 24(%rax)",
+                "retq",
+            ]);
+            assert!(
+                lift(
+                    &assembly,
+                    4 * assembly.len() as u64,
+                    &model,
+                    &BTreeMap::new(),
+                    &context,
+                )
+                .is_err(),
+                "{excluded}"
+            );
+        }
+    }
+
+    #[test]
+    fn f0a0_canonicalization_does_not_expand_mixed_class_result_stores() {
+        let mut config = Config::new();
+        config.set_timeout_msec(u64::from(TIMEOUT_MS));
+        config.set_param_value("rlimit", &RESOURCE_LIMIT.to_string());
+        let context = Context::new(&config);
+        let model = source_model_named_with_admission(
+            "struct BigF { a: i64, b: i64, c: i64, d: i64, e: f64 }\n\
+             atom mk_mixed(x: i64, v: f64) -> BigF requires: true; ensures: true; body: {\n\
+               BigF { a: x, b: x, c: x, d: x, e: v }\n\
+             };",
+            "mk_mixed",
+            &context,
+            RefinedAdmission::CompositeV23,
+        );
+        let direct = synthetic_instructions(&[
+            "movq %rdi, %rax",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ]);
+        let direct_lifted = lift(
+            &direct,
+            4 * direct.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap();
+        assert!(direct_lifted.sret_store_admissions.is_empty());
+        let rewritten = synthetic_instructions(&[
+            "movq %rdi, %rax",
+            "addq $0, %rax",
+            "movq %rsi, (%rax)",
+            "movq %rdx, 8(%rax)",
+            "movq %rcx, 16(%rax)",
+            "movq %r8, 24(%rax)",
+            "retq",
+        ]);
+        assert!(lift(
+            &rewritten,
+            4 * rewritten.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .is_err());
     }
 
     #[test]
