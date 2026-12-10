@@ -50,7 +50,7 @@ The `movq` memory-destination arm of the production lifter first calls `sret_mem
 
 If exact-AST recognition fails, the same operand is instead tried against the other memory profiles: caller-side `sret_call_memory_offset`, incoming stack-argument storage, allocated frame memory, ordinary stack storage when `%rsp` has a nonzero offset, and finally legacy frame/red-zone memory. For a typical rewritten base such as `movq %rdi, %rax; addq $0, %rax; movq %rsi, (%rax)`, none of those profiles applies: the base is not `%rsp`, is not a caller-side `sret` buffer pointer under the exact-AST rule, and the read-only input-memory lane does not admit stores. Production therefore returns an outside-profile outcome rather than recording an abstract result-object store.
 
-The existing focused regression `f0_semantic_base_copy_chain_and_memory_input_read_boundaries_hold` pins this behavior: the zero-adjusted base currently surfaces as `lifter_rejected_function` in the independent report. That test was re-run read-only for this assessment and passed.
+The existing focused regression `f0_semantic_base_copy_chain_and_memory_input_read_boundaries_hold` pins this behavior: the zero-adjusted base currently surfaces as `lifter_rejected_function` in the independent report. That test was re-run without changing code or evidence for this assessment and passed.
 
 ### 2.4 Independent checker is not the blocker
 
@@ -149,6 +149,8 @@ The canonicalized candidate may be used only by the scalar qword callee-side res
 
 Implementation may thread a precomputed scalar-store admission decision/offset into the store recorder rather than changing the shared `sret_memory_offset` helper. Either implementation shape is acceptable only if all non-F0 uses retain today's exact-AST behavior.
 
+The canonicalizer itself should inspect the existing bit-vector AST shape directly: only a 64-bit `bvadd`/`bvsub` whose right operand is the literal zero bit-vector may be rewritten, with a small recursion/depth cap and no broad `simplify` call. A cap overflow is conservative incompleteness, not an error proof. If the term shape is not recognized — including because Z3 has already simplified it, represents it differently, or the proof-relevant provenance is unclear — admission remains fail-closed. Exact-AST equality still covers the already-canonical case.
+
 This is still an admission heuristic, not the correctness proof. Failure to recognize a canonical form is fail-closed incompleteness, not unsoundness.
 
 ### 4.2 Placement evaluation: register normalization versus admission-local use
@@ -225,7 +227,7 @@ Only qword forms are included. A 32-bit write zero-extends into the full registe
 
 ### 6.3 LLVM optimization
 
-Current optimized pinned fixtures may not contain literal zero-add rewrites; LLVM often eliminates such no-op identities. This slice is therefore primarily robustness/incompleteness reduction, not a claim that the current benchmark distribution requires it. Vectorization, unoptimized frame traffic, mixed-width lowering and memory-copy lowering remain outside F0.
+Optimized LLVM often eliminates literal zero-add identities, so this slice is primarily robustness/incompleteness reduction rather than a claim that the current benchmark distribution requires it. As a local read-only impact scan, the 58 fixed-accepted cases in the pinned F0 benchmark artifact were checked through their retained `native-bundle.json` build IDs and embedded object SHA-256 fields; all 58 local object files matched those digest bindings, and an `objdump` scan found zero literal-zero `add`/`sub` immediate instructions. This scan is not fresh measurement, not semantic evidence, and not a committed raw artifact; it only estimates current-cohort impact. Vectorization, unoptimized frame traffic, mixed-width lowering and memory-copy lowering remain outside F0.
 
 ### 6.4 Path sensitivity
 
