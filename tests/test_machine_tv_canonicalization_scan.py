@@ -5,6 +5,7 @@ copy the pinned artifacts into tmp directories and tamper with the copies;
 the committed evidence bytes are never modified.
 """
 
+import hashlib
 import copy
 import json
 import shutil
@@ -1826,3 +1827,44 @@ def test_cohort_binding_positive_control():
         scan_mod.validate_cohort_binding(
             docs["machine_tv_bench"], docs["independent_semantics"], "control"
         )
+
+
+def _mutate_bench_and_isem_build_ids(tmp_path, new_value):
+    """Rewrite every build identity to `new_value` in bench, isem cases and
+    stdout, then repin the manifest — the uniform-nonhex acceptance repro."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate_bench(doc):
+        for case in doc["cases"]:
+            native = case.get("fixed", {}).get("native")
+            if isinstance(native, dict) and native.get("outcome") == "accepted":
+                native["build_id"] = new_value
+
+    bench_path = evidence / "machine_tv_bench.json"
+    _rewrite_json(evidence, "machine_tv_bench.json", mutate_bench)
+    mutated_bench_sha = hashlib.sha256(bench_path.read_bytes()).hexdigest()
+
+    def mutate_isem(doc):
+        doc["machine_tv_bench_sha256"] = mutated_bench_sha
+        for case in doc["cases"]:
+            case["build_id"] = new_value
+            case["manifest_sha256"] = new_value
+            for mode in ("advisory", "required"):
+                case[mode]["stdout_json"]["build_id"] = new_value
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate_isem)
+    _repin_manifest(evidence)
+    return evidence
+
+
+def test_cohort_binding_nonhex_build_identity_rejected(tmp_path):
+    """Uniform 'nothex' binding must not satisfy the cohort: hex64 format is required."""
+    evidence = _mutate_bench_and_isem_build_ids(tmp_path, "nothex")
+    with pytest.raises(ScanError, match="hex64"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_cohort_binding_uppercase_hex_rejected(tmp_path):
+    evidence = _mutate_bench_and_isem_build_ids(tmp_path, "A" * 64)
+    with pytest.raises(ScanError, match="hex64"):
+        build_scan(evidence, PREDECESSOR)

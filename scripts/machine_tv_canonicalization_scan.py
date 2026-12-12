@@ -598,6 +598,9 @@ def validate_cohort_binding(bench: dict, doc: dict, label: str) -> None:
         native = bench_case.get("fixed", {}).get("native") if isinstance(bench_case.get("fixed"), dict) else None
         if isinstance(native, dict) and native.get("outcome") == "accepted" and isinstance(bench_case.get("id"), str):
             accepted[bench_case["id"]] = (bench_case.get("atom"), native.get("build_id"))
+    for case_id, (_, build_id) in accepted.items():
+        if not (isinstance(build_id, str) and HEX64.fullmatch(build_id)):
+            raise ScanError(f"{label} bench case {case_id}: fixed.native build_id must be lowercase hex64")
     cases = doc.get("cases")
     if not isinstance(cases, list):
         raise ScanError(f"{label}: cases must be a list")
@@ -613,13 +616,20 @@ def validate_cohort_binding(bench: dict, doc: dict, label: str) -> None:
             raise ScanError(f"{where}: atom does not match the bench fixed-accepted atom")
         if case.get("build_id") != expected_build:
             raise ScanError(f"{where}: build_id does not match the bench fixed-accepted build")
+        for field in ("build_id", "manifest_sha256"):
+            value = case.get(field)
+            if not (isinstance(value, str) and HEX64.fullmatch(value)):
+                raise ScanError(f"{where}: {field} must be lowercase hex64")
         if case.get("manifest_sha256") != case.get("build_id"):
             raise ScanError(f"{where}: manifest_sha256 does not match the case build identity")
         for mode in ("advisory", "required"):
             entry = case.get(mode)
             stdout = entry.get("stdout_json") if isinstance(entry, dict) else None
-            if isinstance(stdout, dict) and stdout.get("build_id") != expected_build:
-                raise ScanError(f"{where} {mode}: stdout_json build_id does not match the bench fixed-accepted build")
+            if isinstance(stdout, dict):
+                if stdout.get("build_id") != expected_build:
+                    raise ScanError(f"{where} {mode}: stdout_json build_id does not match the bench fixed-accepted build")
+                if not (isinstance(stdout.get("build_id"), str) and HEX64.fullmatch(stdout["build_id"])):
+                    raise ScanError(f"{where} {mode}: stdout_json build_id must be lowercase hex64")
 
 
 def scan_independent_semantics(doc: dict, population: list[str], label: str) -> dict:
