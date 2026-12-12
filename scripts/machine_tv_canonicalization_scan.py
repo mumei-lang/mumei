@@ -148,7 +148,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _load_pinned_artifacts(evidence_dir: Path) -> tuple[dict, dict]:
+def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | None = None) -> tuple[dict, dict]:
     """Read a measurement evidence dir, verify its manifest digest pins, return (docs, pins).
 
     Fails closed on: missing/invalid manifest, wrong schema, digest mismatch,
@@ -162,6 +162,11 @@ def _load_pinned_artifacts(evidence_dir: Path) -> tuple[dict, dict]:
         raise ScanError(f"manifest missing: {manifest_path}")
     manifest_bytes = manifest_path.read_bytes()
     manifest = strict_json_loads(manifest_bytes, "manifest.json")
+    if expected_manifest_schema is not None and manifest.get("schema_version") != expected_manifest_schema:
+        raise ScanError(
+            f"manifest.json: unexpected schema_version {manifest.get('schema_version')!r} "
+            f"(expected exactly {expected_manifest_schema!r})"
+        )
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, dict) or not artifacts:
         raise ScanError("manifest.json: artifacts must be a non-empty object")
@@ -197,8 +202,16 @@ def _load_pinned_artifacts(evidence_dir: Path) -> tuple[dict, dict]:
     return docs, pins
 
 
+BENCH_SCHEMA = "mumei-demo.machine-tv-bench/v1"
+F0A0_MANIFEST_SCHEMA = "mumei.machine-tv-f0a0-measurement-manifest/v1"
+F0_MANIFEST_SCHEMA = "mumei.machine-tv-f0-measurement-manifest/v1"
+F0_INDEPENDENT_SEMANTICS_SCHEMA = "mumei.machine-tv-f0-independent-semantics/v1"
+
+
 def derive_population(bench: dict) -> list[str]:
     """Fixed-side accepted case ids from the pinned benchmark JSON — the pre-registered population."""
+    if bench.get("schema_version") != BENCH_SCHEMA:
+        raise ScanError(f"machine_tv_bench.json: unexpected schema_version {bench.get('schema_version')!r}")
     cases = bench.get("cases")
     if not isinstance(cases, list) or not cases:
         raise ScanError("machine_tv_bench.json: cases must be a non-empty list")
@@ -264,6 +277,12 @@ def _validate_production_admission(pa: dict, label: str) -> dict:
             for operation in row["rewrite_operations"]
         ):
             raise ScanError(f"{row_label}: rewrite_operations must be a list of {sorted(REWRITE_OPERATION_VOCABULARY)}")
+        if row["path_occurrences"] < 1:
+            raise ScanError(f"{row_label}: path_occurrences must be at least 1 for a completed-path admission row")
+        if row["recognition"] == "direct_exact_ast" and row["rewrite_operations"]:
+            raise ScanError(f"{row_label}: direct_exact_ast rows never carry rewrite operations")
+        if row["recognition"] == "f0a0_canonicalized_exact_right_zero" and not row["rewrite_operations"]:
+            raise ScanError(f"{row_label}: canonicalized rows must carry at least one rewrite operation")
     # recomputation cross-check: every count is re-derived from the rows, matching the producer
     # semantics in src/commands/native_bundle.rs production_admission_json exactly.
     canonical_rows = sum(1 for row in stores if row["recognition"] == "f0a0_canonicalized_exact_right_zero")
@@ -299,6 +318,8 @@ def scan_independent_semantics(doc: dict, population: list[str], label: str) -> 
     Returns {case_id: {mode: counts}} plus validates exact population match and
     per-case cross-mode agreement.
     """
+    if doc.get("schema_version") != F0_INDEPENDENT_SEMANTICS_SCHEMA:
+        raise ScanError(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
     cases = doc.get("cases")
     if not isinstance(cases, list):
         raise ScanError(f"{label}: cases must be a list")
@@ -388,7 +409,7 @@ def compare_predecessor(current: dict, predecessor: dict) -> dict:
         if not isinstance(doc, dict) or set(doc) != INDEPENDENT_SEMANTICS_TOP_KEYS:
             problems.append(f"{label}: top-level keys must be exactly {sorted(INDEPENDENT_SEMANTICS_TOP_KEYS)}")
             return False
-        if doc.get("schema_version") != "mumei.machine-tv-f0-independent-semantics/v1":
+        if doc.get("schema_version") != F0_INDEPENDENT_SEMANTICS_SCHEMA:
             problems.append(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
             return False
         ok = True
@@ -535,7 +556,7 @@ def canonical_input_path(path: Path) -> str:
 
 
 def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
-    docs, pins = _load_pinned_artifacts(evidence_dir)
+    docs, pins = _load_pinned_artifacts(evidence_dir, expected_manifest_schema=F0A0_MANIFEST_SCHEMA)
     for required in ("machine_tv_bench", "independent_semantics"):
         if required not in docs:
             raise ScanError(f"evidence manifest does not pin required artifact {required!r}")
@@ -578,7 +599,7 @@ def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
         artifact["synthetic_positive_control"] = scan_synthetic_positive_fixture(docs["synthetic_positive"])
 
     if predecessor_dir is not None:
-        pre_docs, pre_pins = _load_pinned_artifacts(predecessor_dir)
+        pre_docs, pre_pins = _load_pinned_artifacts(predecessor_dir, expected_manifest_schema=F0_MANIFEST_SCHEMA)
         if "independent_semantics" not in pre_docs:
             raise ScanError("predecessor manifest does not pin independent_semantics")
         artifact["predecessor_invariance"] = compare_predecessor(

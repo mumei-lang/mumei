@@ -1022,3 +1022,158 @@ def test_json_number_overflow_rejected(literal):
 def test_json_finite_floats_accepted():
     doc = strict_json_loads(b'{"x": 1e10, "y": 0.5, "z": -2.25}', "t")
     assert doc == {"x": 1e10, "y": 0.5, "z": -2.25}
+
+
+# ---------------------------------------------------------------------------
+# Delta-review regressions: recognition/rewrite semantic relation, input
+# artifact schema exact pins on every path
+# ---------------------------------------------------------------------------
+
+
+def test_direct_row_with_rewrite_operations_rejected(tmp_path):
+    """Blocking repro: direct_exact_ast rows never carry rewrite operations."""
+    def mutate(pa):
+        if pa["stores"]:
+            row = pa["stores"][0]
+            assert row["recognition"] == "direct_exact_ast"
+            row["rewrite_operations"] = ["bvadd"]
+            pa["counts"]["bvadd_zero_right_rewrite_count"] += 1
+            pa["counts"]["zero_right_rewrite_count"] += 1
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match="direct_exact_ast rows never carry rewrite operations"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_canonical_row_with_empty_rewrite_operations_rejected(tmp_path):
+    """Blocking repro: canonicalized rows must carry at least one rewrite operation."""
+    def mutate(pa):
+        if pa["stores"]:
+            row = pa["stores"][0]
+            row["recognition"] = "f0a0_canonicalized_exact_right_zero"
+            row["rewrite_operations"] = []
+            pa["counts"]["direct_exact_ast_store_count"] -= 1
+            pa["counts"]["f0a0_canonicalized_exact_right_zero_store_count"] += 1
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match="at least one rewrite operation"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_zero_path_occurrences_rejected(tmp_path):
+    """Blocking repro: path_occurrences=0 is not a completed-path admission."""
+    def mutate(pa):
+        if pa["stores"]:
+            row = pa["stores"][0]
+            pa["counts"]["path_occurrence_count"] -= row["path_occurrences"]
+            row["path_occurrences"] = 0
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match="at least 1"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_positive_control_canonical_row_accepted(tmp_path):
+    """Non-vacuity control: a well-formed canonical row (non-empty rewrites) passes."""
+    evidence = _copy_evidence(tmp_path)
+
+    def apply(doc):
+        for case in doc["cases"]:
+            pa_a = case["advisory"]["stdout_json"]["production_admission"]
+            if pa_a["counts"]["store_count"] > 0:
+                for mode in ("advisory", "required"):
+                    pa = case[mode]["stdout_json"]["production_admission"]
+                    row = dict(pa["stores"][0])
+                    row["recognition"] = "f0a0_canonicalized_exact_right_zero"
+                    row["rewrite_operations"] = ["bvadd"]
+                    row["path_occurrences"] = 2
+                    pa["stores"] = [row]
+                    pa["counts"]["direct_exact_ast_store_count"] = 0
+                    pa["counts"]["f0a0_canonicalized_exact_right_zero_store_count"] = 1
+                    pa["counts"]["store_count"] = 1
+                    pa["counts"]["distinct_static_store_site_count"] = 1
+                    pa["counts"]["path_occurrence_count"] = 2
+                    pa["counts"]["zero_right_rewrite_count"] = 1
+                    pa["counts"]["bvadd_zero_right_rewrite_count"] = 1
+                    pa["counts"]["bvsub_zero_right_rewrite_count"] = 0
+                return
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", apply)
+    _repin_manifest(evidence)
+    artifact = build_scan(evidence, PREDECESSOR)
+    assert artifact["cohort"]["canonicalized_firing_case_count"] == 1
+
+
+def test_bench_wrong_schema_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(doc):
+        doc["schema_version"] = "mumei-demo.machine-tv-bench/v0"
+
+    _rewrite_json(evidence, "machine_tv_bench.json", mutate)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="machine_tv_bench.json: unexpected schema_version"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_independent_semantics_wrong_schema_rejected_with_predecessor(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(doc):
+        doc["schema_version"] = "mumei.machine-tv-f0-independent-semantics/v0"
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="unexpected schema_version"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_independent_semantics_wrong_schema_rejected_without_predecessor(tmp_path):
+    """The schema pin must hold on the --no-predecessor path too."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(doc):
+        doc["schema_version"] = "mumei.machine-tv-f0-independent-semantics/v0"
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="unexpected schema_version"):
+        build_scan(evidence, None)
+
+
+def test_no_predecessor_path_scans_clean(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    artifact = build_scan(evidence, None)
+    assert "predecessor_invariance" not in artifact
+    assert artifact["cohort"]["case_count"] == 58
+
+
+def test_current_manifest_wrong_schema_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        manifest["schema_version"] = "mumei.machine-tv-f0-measurement-manifest/v1"
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="manifest.json: unexpected schema_version"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_predecessor_manifest_wrong_schema_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    predecessor = _copy_evidence(tmp_path, src=PREDECESSOR, name="predecessor")
+
+    def mutate(manifest):
+        manifest["schema_version"] = "mumei.machine-tv-f0a0-measurement-manifest/v1"
+
+    _rewrite_json(predecessor, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="manifest.json: unexpected schema_version"):
+        build_scan(evidence, predecessor)
+
+
+def test_schema_pins_match_pinned_artifacts():
+    """The exact schema constants must match the committed pinned artifacts."""
+    assert scan_mod.BENCH_SCHEMA == "mumei-demo.machine-tv-bench/v1"
+    assert scan_mod.F0A0_MANIFEST_SCHEMA == "mumei.machine-tv-f0a0-measurement-manifest/v1"
+    assert scan_mod.F0_MANIFEST_SCHEMA == "mumei.machine-tv-f0-measurement-manifest/v1"
+    assert scan_mod.F0_INDEPENDENT_SEMANTICS_SCHEMA == "mumei.machine-tv-f0-independent-semantics/v1"
