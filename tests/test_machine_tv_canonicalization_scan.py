@@ -5,8 +5,8 @@ copy the pinned artifacts into tmp directories and tamper with the copies;
 the committed evidence bytes are never modified.
 """
 
-import hashlib
 import copy
+import hashlib
 import json
 import shutil
 import subprocess
