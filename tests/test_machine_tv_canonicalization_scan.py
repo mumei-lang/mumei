@@ -590,6 +590,7 @@ def _run_cli(*args, stdin=None):
         [sys.executable, str(CLI), *args],
         capture_output=True,
         text=True,
+        check=False,
         input=stdin,
         cwd=REPO_ROOT,
     )
@@ -746,7 +747,7 @@ def _run_scan(evidence, predecessor, output):
             "--predecessor-dir", str(predecessor),
             "--output", str(output),
         ],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
 
 
