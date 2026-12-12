@@ -1,0 +1,566 @@
+"""Machine-TV canonicalization cohort scan: deterministic offline aggregation machinery.
+
+Scans the pinned Machine-TV F0-A0 production-admission evidence set and emits a
+canonical JSON artifact answering exactly one question: how much F0-A0
+canonicalization fired across the pre-registered natural cohort, as recorded in
+the committed per-case ``production_admission`` provenance. Optionally compares
+the F0 predecessor measurement for the conservative-fallback invariance surface
+the two measurements share.
+
+Honesty boundaries this module is written to preserve:
+
+- the population is derived from the pinned input artifacts (fixed-side
+  ``accepted`` cases in the pinned benchmark JSON), never selected after
+  outcomes; the independent-semantics case set must match it exactly or the
+  scan fails closed
+- input artifacts are digest-pinned (sha256 + byte counts) and verified against
+  the measurement manifest before any number is read
+- canonicalization counts are semantic provenance emitted by the measured
+  verifier; the lexical immediate-operand scan is a strictly lexical subset
+  signal and is never presented as semantic evidence
+- nothing here claims correctness, semantic equivalence in general, defect
+  absence, production acceptance, or that compiler-generated natural code will
+  use the canonicalization fragment
+
+The module also provides the generalized lexical zero-immediate scanner
+(:func:`scan_objdump_lines`) that generalizes the one-off read-only scan
+documented in the F0-A0 measurement report (docs/analysis/
+2026-12-11-machine-tv-f0a0-production-admission-measurement.md section 4).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+SCAN_SCHEMA = "mumei.machine-tv-canonicalization-cohort-scan/v1"
+PRODUCTION_ADMISSION_SCHEMA = "mumei.machine-tv-production-admission/v1"
+MANIFEST_SCHEMA = "mumei.machine-tv-f0a0-measurement-manifest/v1"
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_EVIDENCE_DIR = Path("docs/evidence/machine-tv/2026-12-11-f0a0-production-admission")
+DEFAULT_PREDECESSOR_DIR = Path("docs/evidence/machine-tv/2026-12-10-f0-qword-store")
+DEFAULT_OUTPUT = Path("docs/evidence/machine-tv/canonicalization-cohort-scan/canonicalization-cohort-scan.v1.json")
+
+EXPECTED_FALLBACK_PROVENANCE = {
+    "direct_exact_ast": "unchanged_by_fallback_provenance",
+    "memory_loads": "opaque_to_canonicalized_fallback",
+    "memory_source_arithmetic": "not_canonicalized",
+}
+
+COUNT_KEYS = (
+    "bvadd_zero_right_rewrite_count",
+    "bvsub_zero_right_rewrite_count",
+    "direct_exact_ast_store_count",
+    "distinct_static_store_site_count",
+    "f0a0_canonicalized_exact_right_zero_store_count",
+    "path_occurrence_count",
+    "store_count",
+    "zero_right_rewrite_count",
+)
+
+BOUNDARY_STATEMENTS = [
+    "population_derived_from_pinned_inputs_never_post_outcome",
+    "canonicalization_counts_are_semantic_provenance_of_the_measured_verifier_not_independent_recomputation",
+    "lexical_scan_is_a_strictly_lexical_subset_signal_not_semantic_evidence",
+    "no_correctness_claim",
+    "no_general_semantic_equivalence_claim",
+    "no_defect_absence_claim",
+    "no_production_acceptance_claim",
+    "no_claim_that_natural_compiler_output_will_use_the_fragment",
+    "natural_cohort_object_bytes_are_not_committed_in_this_repository",
+]
+
+
+class ScanError(Exception):
+    """A scan input or invariant failed; the scan fails closed."""
+
+
+def strict_json_loads(data: bytes, label: str):
+    """Parse JSON rejecting duplicate object keys and non-finite constants, fail-closed."""
+
+    def no_duplicates(pairs):
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ScanError(f"{label}: duplicate object keys")
+        return dict(pairs)
+
+    def reject_nonfinite(value):
+        raise ScanError(f"{label}: non-finite JSON constant {value}")
+
+    try:
+        return json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=no_duplicates,
+            parse_constant=reject_nonfinite,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ScanError(f"{label}: invalid JSON: {exc}") from exc
+
+
+def canonical_json(document) -> bytes:
+    return (json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _load_pinned_artifacts(evidence_dir: Path) -> tuple[dict, dict]:
+    """Read a measurement evidence dir, verify its manifest digest pins, return (docs, pins).
+
+    Fails closed on: missing/invalid manifest, wrong schema, digest mismatch,
+    missing artifact file, or any artifact file not pinned by the manifest
+    beyond the allowlisted manifest itself.
+    """
+    if evidence_dir.is_symlink():
+        raise ScanError(f"evidence dir must not be a symlink: {evidence_dir}")
+    manifest_path = evidence_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise ScanError(f"manifest missing: {manifest_path}")
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = strict_json_loads(manifest_bytes, "manifest.json")
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, dict) or not artifacts:
+        raise ScanError("manifest.json: artifacts must be a non-empty object")
+
+    docs = {}
+    pins = {}
+    for logical_name, entry in sorted(artifacts.items()):
+        if not isinstance(entry, dict) or set(entry) != {"path", "sha256"}:
+            raise ScanError(f"manifest artifact {logical_name}: exact keys path/sha256 required")
+        rel = entry["path"]
+        if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/"):
+            raise ScanError(f"manifest artifact {logical_name}: unsafe path {rel!r}")
+        target = evidence_dir / rel
+        if target.is_symlink() or not target.is_file():
+            raise ScanError(f"pinned artifact missing or symlink: {target}")
+        data = target.read_bytes()
+        if sha256_hex(data) != entry["sha256"]:
+            raise ScanError(f"pinned artifact digest mismatch: {target}")
+        docs[logical_name] = strict_json_loads(data, rel)
+        pins[logical_name] = {"path": rel, "sha256": entry["sha256"], "bytes": len(data)}
+    pins["manifest"] = {
+        "path": "manifest.json",
+        "sha256": sha256_hex(manifest_bytes),
+        "bytes": len(manifest_bytes),
+    }
+    return docs, pins
+
+
+def derive_population(bench: dict) -> list[str]:
+    """Fixed-side accepted case ids from the pinned benchmark JSON — the pre-registered population."""
+    cases = bench.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise ScanError("machine_tv_bench.json: cases must be a non-empty list")
+    population = []
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            raise ScanError("machine_tv_bench.json: every case needs a string id")
+        fixed = case.get("fixed", {})
+        native = fixed.get("native", {}) if isinstance(fixed, dict) else {}
+        if isinstance(native, dict) and native.get("outcome") == "accepted":
+            population.append(case["id"])
+    if not population:
+        raise ScanError("machine_tv_bench.json: empty accepted population")
+    if len(population) != len(set(population)):
+        raise ScanError("machine_tv_bench.json: duplicate case ids in population")
+    return sorted(population)
+
+
+def _validate_production_admission(pa: dict, label: str) -> dict:
+    if pa.get("schema_version") != PRODUCTION_ADMISSION_SCHEMA:
+        raise ScanError(f"{label}: unexpected production_admission schema {pa.get('schema_version')!r}")
+    if pa.get("scope") != "f0_scalar_qword_callee_sret_result_store_admission":
+        raise ScanError(f"{label}: unexpected production_admission scope {pa.get('scope')!r}")
+    semantics = pa.get("count_semantics")
+    if semantics != {
+        "rewrite_operations": "row_attributions_not_path_occurrences",
+        "stores": "grouped_admission_rows_not_unique_static_store_sites",
+    }:
+        raise ScanError(f"{label}: unexpected count_semantics pins")
+    counts = pa.get("counts")
+    if not isinstance(counts, dict) or set(counts) != set(COUNT_KEYS):
+        raise ScanError(f"{label}: counts keys must be exactly {sorted(COUNT_KEYS)}")
+    for key in COUNT_KEYS:
+        if not isinstance(counts[key], int) or isinstance(counts[key], bool) or counts[key] < 0:
+            raise ScanError(f"{label}: counts.{key} must be a non-negative integer")
+    fallback = pa.get("fallback_provenance")
+    if fallback != EXPECTED_FALLBACK_PROVENANCE:
+        raise ScanError(f"{label}: fallback provenance deviates from pinned expectation: {fallback!r}")
+    stores = pa.get("stores")
+    if not isinstance(stores, list):
+        raise ScanError(f"{label}: stores must be a list")
+    # recomputation cross-check: grouped rows and operation attributions must agree with counts
+    canonical_rows = sum(
+        1 for row in stores if isinstance(row, dict) and row.get("recognition") == "f0a0_canonicalized_exact_right_zero"
+    )
+    if canonical_rows != counts["f0a0_canonicalized_exact_right_zero_store_count"]:
+        raise ScanError(f"{label}: canonicalized row recount disagrees with counts")
+    direct_rows = sum(
+        1 for row in stores if isinstance(row, dict) and row.get("recognition") == "direct_exact_ast"
+    )
+    if direct_rows != counts["direct_exact_ast_store_count"]:
+        raise ScanError(f"{label}: direct row recount disagrees with counts")
+    if len(stores) != counts["store_count"]:
+        raise ScanError(f"{label}: grouped row count disagrees with counts.store_count")
+    return counts
+
+
+def scan_independent_semantics(doc: dict, population: list[str], label: str) -> dict:
+    """Extract per-case production_admission counts in both modes, fail-closed.
+
+    Returns {case_id: {mode: counts}} plus validates exact population match and
+    per-case cross-mode agreement.
+    """
+    cases = doc.get("cases")
+    if not isinstance(cases, list):
+        raise ScanError(f"{label}: cases must be a list")
+    by_id = {}
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            raise ScanError(f"{label}: every case needs a string id")
+        if case["id"] in by_id:
+            raise ScanError(f"{label}: duplicate case id {case['id']}")
+        by_id[case["id"]] = case
+    artifact_ids = sorted(by_id)
+    if artifact_ids != population:
+        raise ScanError(
+            f"{label}: case set does not equal the derived population "
+            f"(missing: {sorted(set(population) - set(artifact_ids))}, extra: {sorted(set(artifact_ids) - set(population))})"
+        )
+    result = {}
+    for case_id in population:
+        case = by_id[case_id]
+        modes = {}
+        for mode in ("advisory", "required"):
+            entry = case.get(mode)
+            if not isinstance(entry, dict):
+                raise ScanError(f"{label} case {case_id}: missing mode {mode}")
+            stdout = entry.get("stdout_json")
+            if not isinstance(stdout, dict):
+                raise ScanError(f"{label} case {case_id} {mode}: missing stdout_json")
+            pa = stdout.get("production_admission")
+            if not isinstance(pa, dict):
+                raise ScanError(f"{label} case {case_id} {mode}: missing production_admission")
+            modes[mode] = _validate_production_admission(pa, f"{label} case {case_id} {mode}")
+        if modes["advisory"] != modes["required"]:
+            raise ScanError(f"{label} case {case_id}: advisory/required production counts diverge")
+        result[case_id] = {
+            "atom": case.get("atom"),
+            "modes": modes,
+            "modes_agree": True,
+        }
+    return result
+
+
+def aggregate_cohort(per_case: dict) -> dict:
+    totals = {key: 0 for key in COUNT_KEYS}
+    canonical_cases = []
+    for case_id in sorted(per_case):
+        counts = per_case[case_id]["modes"]["advisory"]
+        for key in COUNT_KEYS:
+            totals[key] += counts[key]
+        if counts["f0a0_canonicalized_exact_right_zero_store_count"] > 0:
+            canonical_cases.append(case_id)
+    return {
+        "case_count": len(per_case),
+        "totals": totals,
+        "canonicalized_firing_case_ids": canonical_cases,
+        "canonicalized_firing_case_count": len(canonical_cases),
+    }
+
+
+def compare_predecessor(current: dict, predecessor: dict) -> dict:
+    """Mechanize the conservative-fallback negative-evidence surface shared by both measurements.
+
+    Compares exactly the invariance surface the two pinned measurements share:
+    case-id sets, per-case exit codes, mismatches, checked/unchecked instruction
+    totals and family counts. It does not compare production_admission (absent
+    from the predecessor schema) and says so explicitly.
+    """
+    problems = []
+
+    def case_index(doc):
+        return {case["id"]: case for case in doc["cases"]}
+
+    cur_cases = case_index(current)
+    pre_cases = case_index(predecessor)
+    case_set_equal = sorted(cur_cases) == sorted(pre_cases)
+    if not case_set_equal:
+        problems.append("case-id sets differ between measurements")
+
+    per_case_exit_equal = True
+    mismatches_equal = True
+    for case_id in sorted(set(cur_cases) & set(pre_cases)):
+        for mode in ("advisory", "required"):
+            cur_mode = cur_cases[case_id].get(mode, {})
+            pre_mode = pre_cases[case_id].get(mode, {})
+            if cur_mode.get("exit") != pre_mode.get("exit"):
+                per_case_exit_equal = False
+                problems.append(f"case {case_id} {mode}: exit differs")
+            cur_mism = cur_mode.get("stdout_json", {}).get("independent_semantics", {}).get("mismatches")
+            pre_mism = pre_mode.get("stdout_json", {}).get("independent_semantics", {}).get("mismatches")
+            if cur_mism is not None and pre_mism is not None and cur_mism != pre_mism:
+                mismatches_equal = False
+                problems.append(f"case {case_id} {mode}: mismatch count differs")
+
+    summary_equal = {}
+    for mode in ("advisory", "required"):
+        for field in ("cases_passing", "cases_total", "checked_instructions", "unchecked_instructions", "mismatches", "family_counts", "functions_checked_all", "functions_total"):
+            cur_value = current.get("summary", {}).get(mode, {}).get(field)
+            pre_value = predecessor.get("summary", {}).get(mode, {}).get(field)
+            summary_equal[f"{mode}.{field}"] = cur_value == pre_value
+            if cur_value != pre_value:
+                problems.append(f"summary.{mode}.{field} differs: {cur_value!r} vs {pre_value!r}")
+
+    return {
+        "scope": "shared_measurement_surface_only",
+        "compared_fields": sorted(summary_equal),
+        "not_compared": ["production_admission (absent from the predecessor schema)"],
+        "case_set_equal": case_set_equal,
+        "per_case_exit_equal": per_case_exit_equal,
+        "mismatches_equal": mismatches_equal,
+        "summary_fields_equal": summary_equal,
+        "invariant_holds": not problems,
+        "problems": problems,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Generalized lexical zero-immediate scan (strictly lexical subset signal)
+# ---------------------------------------------------------------------------
+
+# objdump AT&T disassembly lines look like:
+#    3:\t48 83 c7 00          \tadd    $0x0,%rdi
+_OBJDUMP_LINE = re.compile(r"^\s*([0-9a-f]+):\t(?:[0-9a-f]{2} )+\s*\t?([a-z0-9.]+)\s+(.*)$")
+_ZERO_IMMEDIATE = re.compile(r"^\$0x0+(?:,|$)")
+
+
+def scan_objdump_lines(lines, source_label: str) -> list[dict]:
+    """Detect literal zero-immediate add/sub instruction rows in objdump AT&T text.
+
+    Strictly lexical: a hit means the instruction text carries a literal zero
+    immediate on add/sub; it says nothing about whether the register is an F0
+    store-base candidate, whether the arithmetic is semantically neutral in
+    context, or whether canonicalization would fire. Subtract forms using
+    objdump's Intel operand order are not supported; AT&T only.
+    """
+    rows = []
+    for line in lines:
+        match = _OBJDUMP_LINE.match(line)
+        if not match:
+            continue
+        offset, mnemonic, operands = match.groups()
+        if not re.fullmatch(r"(add|sub)([bwlq])?", mnemonic):
+            continue
+        if _ZERO_IMMEDIATE.match(operands.strip()):
+            rows.append({
+                "source": source_label,
+                "instruction_offset": int(offset, 16),
+                "mnemonic": mnemonic,
+                "operands": operands.strip(),
+            })
+    return rows
+
+
+def scan_synthetic_positive_fixture(fixture: dict) -> dict:
+    """Recompute the positive-control canonicalization counts from the pinned fixture rows."""
+    admissions = fixture.get("expected_admissions")
+    if not isinstance(admissions, list) or not admissions:
+        raise ScanError("synthetic positive fixture: expected_admissions must be a non-empty list")
+    canonical = sum(1 for row in admissions if row.get("recognition") == "f0a0_canonicalized_exact_right_zero")
+    bvadd = sum(1 for row in admissions if row.get("rewrite_operations") == ["bvadd"])
+    bvsub = sum(1 for row in admissions if row.get("rewrite_operations") == ["bvsub"])
+    if fixture.get("schema_version") != "mumei.machine-tv-f0a0-synthetic-positive/v1":
+        raise ScanError("synthetic positive fixture: unexpected schema_version")
+    return {
+        "fixture_id": fixture.get("fixture_id"),
+        "grouped_admission_rows": len(admissions),
+        "canonicalized_rows": canonical,
+        "bvadd_zero_right_rewrites": bvadd,
+        "bvsub_zero_right_rewrites": bvsub,
+        "fires_canonicalization": canonical > 0,
+    }
+
+
+def canonical_input_path(path: Path) -> str:
+    """Stable repo-relative rendering of an input path, independent of how the caller wrote it.
+
+    Artifact bytes must not depend on whether the evidence dir was passed as a
+    relative or absolute path; both resolve to the same canonical form.
+    """
+    try:
+        return str(Path(path).resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
+    docs, pins = _load_pinned_artifacts(evidence_dir)
+    for required in ("machine_tv_bench", "independent_semantics"):
+        if required not in docs:
+            raise ScanError(f"evidence manifest does not pin required artifact {required!r}")
+
+    manifest_schema_docs = strict_json_loads((evidence_dir / "manifest.json").read_bytes(), "manifest.json")
+    if manifest_schema_docs.get("schema_version") != MANIFEST_SCHEMA:
+        raise ScanError(f"unexpected measurement manifest schema {manifest_schema_docs.get('schema_version')!r}")
+
+    bench = docs["machine_tv_bench"]
+    population = derive_population(bench)
+    per_case = scan_independent_semantics(docs["independent_semantics"], population, "independent_semantics")
+    cohort = aggregate_cohort(per_case)
+
+    artifact = {
+        "schema_version": SCAN_SCHEMA,
+        "inputs": {
+            "evidence_dir": canonical_input_path(evidence_dir),
+            "artifact_digests": pins,
+            "measured_implementation": manifest_schema_docs.get("measured_implementation"),
+        },
+        "population": {
+            "derivation": "fixed.native.outcome == 'accepted' in the pinned machine_tv_bench.json; never selected after outcomes",
+            "case_count": len(population),
+            "case_ids": population,
+        },
+        "per_case": [
+            {
+                "id": case_id,
+                "atom": per_case[case_id]["atom"],
+                "modes_agree": per_case[case_id]["modes_agree"],
+                "counts": per_case[case_id]["modes"]["advisory"],
+            }
+            for case_id in population
+        ],
+        "cohort": cohort,
+        "boundary": list(BOUNDARY_STATEMENTS),
+    }
+
+    if "synthetic_positive" in docs:
+        artifact["synthetic_positive_control"] = scan_synthetic_positive_fixture(docs["synthetic_positive"])
+
+    if predecessor_dir is not None:
+        pre_docs, pre_pins = _load_pinned_artifacts(predecessor_dir)
+        if "independent_semantics" not in pre_docs:
+            raise ScanError("predecessor manifest does not pin independent_semantics")
+        artifact["predecessor_invariance"] = compare_predecessor(
+            docs["independent_semantics"], pre_docs["independent_semantics"]
+        )
+        artifact["inputs"]["predecessor_dir"] = canonical_input_path(predecessor_dir)
+        artifact["inputs"]["predecessor_artifact_digests"] = pre_pins
+
+    return artifact
+
+
+def validate_scan_artifact(artifact_bytes: bytes, evidence_dir: Path, predecessor_dir: Path | None) -> list[str]:
+    """Strict fail-closed validation of a committed scan artifact.
+
+    Recomputes the scan from the pinned inputs and requires byte identity, then
+    applies structural checks the recomputation cannot see (schema id, exact
+    boundary statements, key sets). Returns a list of problems; empty means valid.
+    """
+    problems = []
+    try:
+        artifact = strict_json_loads(artifact_bytes, "scan artifact")
+    except ScanError as exc:
+        return [str(exc)]
+    if artifact.get("schema_version") != SCAN_SCHEMA:
+        problems.append(f"unexpected schema_version {artifact.get('schema_version')!r}")
+    expected_keys = {"schema_version", "inputs", "population", "per_case", "cohort", "boundary"}
+    if "synthetic_positive_control" in artifact:
+        expected_keys.add("synthetic_positive_control")
+    if predecessor_dir is not None or "predecessor_invariance" in artifact:
+        expected_keys.add("predecessor_invariance")
+    if set(artifact) != expected_keys:
+        problems.append(f"top-level keys {sorted(artifact)} != expected {sorted(expected_keys)}")
+    boundary = artifact.get("boundary")
+    if boundary != BOUNDARY_STATEMENTS:
+        problems.append("boundary statements deviate from the pinned non-claim list")
+    try:
+        recomputed = build_scan(evidence_dir, predecessor_dir)
+        if canonical_json(recomputed) != artifact_bytes:
+            problems.append("artifact bytes differ from deterministic recomputation over the pinned inputs")
+    except ScanError as exc:
+        problems.append(f"recomputation failed closed: {exc}")
+    return problems
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    scan = sub.add_parser("scan", help="build the canonical cohort-scan artifact deterministically")
+    scan.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE_DIR)
+    scan.add_argument("--predecessor-dir", type=Path, default=DEFAULT_PREDECESSOR_DIR)
+    scan.add_argument("--no-predecessor", action="store_true")
+    scan.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+
+    validate = sub.add_parser("validate", help="strict fail-closed validation of a committed scan artifact")
+    validate.add_argument("artifact", type=Path)
+    validate.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE_DIR)
+    validate.add_argument("--predecessor-dir", type=Path, default=DEFAULT_PREDECESSOR_DIR)
+    validate.add_argument("--no-predecessor", action="store_true")
+
+    lexical = sub.add_parser("scan-objdump", help="lexical zero-immediate scan over objdump AT&T text on stdin")
+    lexical.add_argument("--source-label", default="stdin")
+
+    return parser
+
+
+def _write_bytes_once_or_identical(path: Path, payload: bytes) -> str:
+    if path.is_symlink():
+        raise ScanError(f"refusing symlink output path: {path}")
+    if path.exists():
+        if path.read_bytes() == payload:
+            return "identical"
+        raise ScanError(f"refusing to overwrite differing existing artifact: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return "written"
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "scan":
+            predecessor = None if args.no_predecessor else args.predecessor_dir
+            artifact = build_scan(args.evidence_dir, predecessor)
+            payload = canonical_json(artifact)
+            outcome = _write_bytes_once_or_identical(args.output, payload)
+            print(json.dumps({
+                "outcome": outcome,
+                "output": str(args.output),
+                "sha256": sha256_hex(payload),
+                "bytes": len(payload),
+                "cohort_cases": artifact["cohort"]["case_count"],
+                "canonicalized_firing_cases": artifact["cohort"]["canonicalized_firing_case_count"],
+            }, sort_keys=True))
+            return 0
+        if args.command == "validate":
+            if args.artifact.is_symlink() or not args.artifact.is_file():
+                print(f"scan artifact missing or symlink: {args.artifact}", file=sys.stderr)
+                return 1
+            predecessor = None if args.no_predecessor else args.predecessor_dir
+            problems = validate_scan_artifact(args.artifact.read_bytes(), args.evidence_dir, predecessor)
+            if problems:
+                for problem in problems:
+                    print(f"invalid: {problem}", file=sys.stderr)
+                return 1
+            print(json.dumps({"outcome": "verified", "artifact": str(args.artifact)}, sort_keys=True))
+            return 0
+        if args.command == "scan-objdump":
+            rows = scan_objdump_lines(sys.stdin.read().splitlines(), args.source_label)
+            print(json.dumps({"rows": rows, "zero_immediate_row_count": len(rows)}, sort_keys=True, indent=2))
+            return 0
+    except ScanError as exc:
+        print(f"scan error: {exc}", file=sys.stderr)
+        return 2
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
