@@ -1725,3 +1725,104 @@ def test_predecessor_case_shape_enforced(tmp_path):
     evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
     with pytest.raises(ScanError, match="atom"):
         build_scan(evidence, predecessor)
+
+
+# ---------------------------------------------------------------------------
+# Blocking A/B regressions: evidence root ancestor symlinks, cohort binding
+# ---------------------------------------------------------------------------
+
+
+def test_evidence_root_ancestor_symlink_rejected(tmp_path):
+    """Blocking A repro: linkroot/parent -> tmp must not expose the evidence tree."""
+    _copy_evidence(tmp_path, name="real-evidence")
+    linkroot = tmp_path / "linkroot"
+    linkroot.symlink_to(tmp_path)
+    escaped = linkroot / "real-evidence"
+    with pytest.raises(ScanError, match="symlink"):
+        scan_mod._load_pinned_artifacts(escaped)
+
+
+def test_evidence_root_ancestor_symlink_build_scan_rejected(tmp_path):
+    _copy_evidence(tmp_path, name="real-evidence")
+    linkroot = tmp_path / "linkroot"
+    linkroot.symlink_to(tmp_path)
+    with pytest.raises(ScanError, match="symlink"):
+        build_scan(linkroot / "real-evidence", PREDECESSOR)
+
+
+def test_evidence_root_real_ancestors_positive_control(tmp_path):
+    """Positive control: real ancestor components pass the containment check."""
+    evidence = _copy_evidence(tmp_path)
+    docs, __pins, _ = scan_mod._load_pinned_artifacts(evidence)
+    assert "machine_tv_bench" in docs
+
+
+def test_cohort_binding_atom_mutation_detected(tmp_path):
+    """Blocking B repro: case atom mutation with repin must fail closed."""
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["atom"] = "wrong_atom"
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="atom does not match"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_cohort_binding_build_id_mutation_detected(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["build_id"] = "0" * 64
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="build_id does not match"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_cohort_binding_manifest_sha_mutation_detected(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["manifest_sha256"] = "0" * 64
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="manifest_sha256"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_cohort_binding_stdout_build_id_mutation_detected(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                case[mode]["stdout_json"]["build_id"] = "0" * 64
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="stdout_json build_id"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_cohort_binding_applies_on_no_predecessor_path(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["atom"] = "wrong_atom"
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="atom does not match"):
+        build_scan(evidence, None)
+
+
+def test_cohort_binding_predecessor_enforced(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["atom"] = "wrong_atom"
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    with pytest.raises(ScanError, match="atom does not match"):
+        build_scan(evidence, predecessor)
+
+
+def test_cohort_binding_positive_control():
+    """Positive control: both pinned evidence sets satisfy the cohort binding."""
+    for directory in (EVIDENCE, PREDECESSOR):
+        docs, _, _ = scan_mod._load_pinned_artifacts(directory)
+        scan_mod.validate_cohort_binding(
+            docs["machine_tv_bench"], docs["independent_semantics"], "control"
+        )

@@ -158,6 +158,13 @@ def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | N
     """
     if evidence_dir.is_symlink():
         raise ScanError(f"evidence dir must not be a symlink: {evidence_dir}")
+    # every existing ancestor component must be real before a single byte is read:
+    # a symlinked ancestor silently relocates the entire evidence tree
+    probe = evidence_dir
+    while probe != probe.parent:
+        if probe.is_symlink():
+            raise ScanError(f"evidence dir ancestor path has a symlink component: {probe}")
+        probe = probe.parent
     manifest_path = evidence_dir / "manifest.json"
     if not manifest_path.is_file():
         raise ScanError(f"manifest missing: {manifest_path}")
@@ -577,6 +584,44 @@ def validate_isem_case_shape(case, label: str) -> None:
             raise ScanError(f"{label}: case.{field} must be a non-empty string")
 
 
+def validate_cohort_binding(bench: dict, doc: dict, label: str) -> None:
+    """Bind the independent-semantics cases back to the exact fixed-accepted bench
+    cohort — the scan-specific equivalent of verify_case_cohort_bindings in
+    verify_machine_tv_f0_measurement.py. Count equality alone is not evidence:
+    atom, build identity and manifest digest must match the bench bytes that
+    selected the population, in both execution modes.
+    """
+    accepted = {}
+    for bench_case in bench.get("cases", []):
+        if not isinstance(bench_case, dict):
+            continue
+        native = bench_case.get("fixed", {}).get("native") if isinstance(bench_case.get("fixed"), dict) else None
+        if isinstance(native, dict) and native.get("outcome") == "accepted" and isinstance(bench_case.get("id"), str):
+            accepted[bench_case["id"]] = (bench_case.get("atom"), native.get("build_id"))
+    cases = doc.get("cases")
+    if not isinstance(cases, list):
+        raise ScanError(f"{label}: cases must be a list")
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            raise ScanError(f"{label}: every case needs a string id")
+        case_id = case["id"]
+        if case_id not in accepted:
+            raise ScanError(f"{label} case {case_id}: not a fixed-accepted bench case")
+        expected_atom, expected_build = accepted[case_id]
+        where = f"{label} case {case_id}"
+        if case.get("atom") != expected_atom:
+            raise ScanError(f"{where}: atom does not match the bench fixed-accepted atom")
+        if case.get("build_id") != expected_build:
+            raise ScanError(f"{where}: build_id does not match the bench fixed-accepted build")
+        if case.get("manifest_sha256") != case.get("build_id"):
+            raise ScanError(f"{where}: manifest_sha256 does not match the case build identity")
+        for mode in ("advisory", "required"):
+            entry = case.get(mode)
+            stdout = entry.get("stdout_json") if isinstance(entry, dict) else None
+            if isinstance(stdout, dict) and stdout.get("build_id") != expected_build:
+                raise ScanError(f"{where} {mode}: stdout_json build_id does not match the bench fixed-accepted build")
+
+
 def scan_independent_semantics(doc: dict, population: list[str], label: str) -> dict:
     """Extract per-case production_admission counts in both modes, fail-closed.
 
@@ -862,6 +907,7 @@ def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
     bench = docs["machine_tv_bench"]
     population = derive_population(bench)
     per_case = scan_independent_semantics(docs["independent_semantics"], population, "independent_semantics")
+    validate_cohort_binding(bench, docs["independent_semantics"], "independent_semantics")
     cohort = aggregate_cohort(per_case)
 
     artifact = {
@@ -900,9 +946,12 @@ def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
             pre_docs["independent_semantics"], pre_pins, pre_manifest,
             "predecessor independent_semantics", require_measured_implementation=False,
         )
+        if "machine_tv_bench" not in pre_docs:
+            raise ScanError("predecessor manifest does not pin machine_tv_bench")
         artifact["predecessor_invariance"] = compare_predecessor(
             docs["independent_semantics"], pre_docs["independent_semantics"]
         )
+        validate_cohort_binding(pre_docs["machine_tv_bench"], pre_docs["independent_semantics"], "predecessor independent_semantics")
         artifact["inputs"]["predecessor_dir"] = canonical_input_path(predecessor_dir)
         artifact["inputs"]["predecessor_artifact_digests"] = pre_pins
 
