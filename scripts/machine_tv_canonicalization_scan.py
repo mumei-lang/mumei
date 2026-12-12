@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -511,6 +512,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def path_has_symlink_component(path: Path) -> bool:
+    """True when any existing component of the path is a symlink.
+
+    A symlinked intermediate directory defeats containment checks based on
+    lexical paths, so such outputs are rejected fail-closed. Missing trailing
+    components are fine — they are exactly what a fresh output looks like.
+    """
+    current = path if path.is_absolute() else Path.cwd() / path
+    probe = current
+    while not probe.exists():
+        parent = probe.parent
+        if parent == probe:
+            return False
+        probe = parent
+    while True:
+        if probe.is_symlink():
+            return True
+        parent = probe.parent
+        if parent == probe:
+            return False
+        probe = parent
+
+
+def output_containment_problems(output_path: Path, protected_roots: list[Path]) -> list[str]:
+    """Fail-closed containment check for scan outputs.
+
+    The scan derives from closed evidence sets; writing the output inside (or
+    as, or around) a protected root would contaminate the evidence it claims
+    to leave untouched. Rejects output inside a root, output equal to a root,
+    a root inside the output path, and any symlink component.
+    """
+    problems = []
+    if path_has_symlink_component(output_path):
+        problems.append(f"output path has a symlink component: {output_path}")
+        return problems
+    out_real = Path(os.path.realpath(output_path))
+    for root in protected_roots:
+        if root is None:
+            continue
+        root_real = Path(os.path.realpath(root))
+        if out_real == root_real:
+            problems.append(f"output path is the evidence root itself: {output_path}")
+            continue
+        if root_real in out_real.parents or out_real == root_real:
+            problems.append(f"output path is inside the closed evidence root {root}: {output_path}")
+        elif out_real in root_real.parents:
+            problems.append(f"output path contains the closed evidence root {root}: {output_path}")
+    return problems
+
+
 def _write_bytes_once_or_identical(path: Path, payload: bytes) -> str:
     if path.is_symlink():
         raise ScanError(f"refusing symlink output path: {path}")
@@ -528,6 +579,11 @@ def main(argv=None) -> int:
     try:
         if args.command == "scan":
             predecessor = None if args.no_predecessor else args.predecessor_dir
+            problems = output_containment_problems(
+                args.output, [args.evidence_dir, predecessor]
+            )
+            if problems:
+                raise ScanError("output containment violation: " + "; ".join(problems))
             artifact = build_scan(args.evidence_dir, predecessor)
             payload = canonical_json(artifact)
             outcome = _write_bytes_once_or_identical(args.output, payload)

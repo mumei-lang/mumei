@@ -16,6 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import scripts.machine_tv_canonicalization_scan as scan_mod
 from scripts.machine_tv_canonicalization_scan import (
     BOUNDARY_STATEMENTS,
     COUNT_KEYS,
@@ -25,6 +26,7 @@ from scripts.machine_tv_canonicalization_scan import (
     EXPECTED_FALLBACK_PROVENANCE,
     SCAN_SCHEMA,
     ScanError,
+    _load_pinned_artifacts,
     aggregate_cohort,
     build_scan,
     canonical_json,
@@ -34,7 +36,6 @@ from scripts.machine_tv_canonicalization_scan import (
     scan_objdump_lines,
     strict_json_loads,
     validate_scan_artifact,
-    _load_pinned_artifacts,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -717,3 +718,107 @@ def test_measurement_doc_digest_pins_match_live_bytes():
         data = target.read_bytes()
         assert len(data) == int(size), rel
         assert hashlib.sha256(data).hexdigest() == digest, rel
+
+
+# ---------------------------------------------------------------------------
+# Output containment regressions (closed evidence roots must stay untouched)
+# ---------------------------------------------------------------------------
+
+
+def _copy_roots(tmp_path):
+    evidence = tmp_path / "evidence"
+    predecessor = tmp_path / "predecessor"
+    shutil.copytree(EVIDENCE, evidence)
+    shutil.copytree(PREDECESSOR, predecessor)
+    return evidence, predecessor
+
+
+def _tree_listing(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def _run_scan(evidence, predecessor, output):
+    return subprocess.run(
+        [
+            sys.executable, str(CLI), "scan",
+            "--evidence-dir", str(evidence),
+            "--predecessor-dir", str(predecessor),
+            "--output", str(output),
+        ],
+        capture_output=True, text=True,
+    )
+
+
+def test_output_inside_evidence_root_rejected(tmp_path):
+    """Review blocking repro: output inside the evidence root must fail closed."""
+    evidence, predecessor = _copy_roots(tmp_path)
+    before = _tree_listing(evidence)
+    result = _run_scan(evidence, predecessor, evidence / "injected-scan.json")
+    assert result.returncode != 0
+    assert "containment" in result.stderr or "containment" in result.stdout
+    assert _tree_listing(evidence) == before
+
+
+def test_output_inside_predecessor_root_rejected(tmp_path):
+    evidence, predecessor = _copy_roots(tmp_path)
+    before = _tree_listing(predecessor)
+    result = _run_scan(evidence, predecessor, predecessor / "injected-scan.json")
+    assert result.returncode != 0
+    assert _tree_listing(predecessor) == before
+
+
+def test_output_equal_to_evidence_root_rejected(tmp_path):
+    evidence, predecessor = _copy_roots(tmp_path)
+    result = _run_scan(evidence, predecessor, evidence)
+    assert result.returncode != 0
+
+
+def test_output_containing_evidence_root_rejected(tmp_path):
+    evidence, predecessor = _copy_roots(tmp_path)
+    result = _run_scan(evidence, predecessor, evidence.parent)
+    assert result.returncode != 0
+
+
+def test_output_symlink_component_rejected(tmp_path):
+    evidence, predecessor = _copy_roots(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path)
+    result = _run_scan(evidence, predecessor, alias / "outside" / "scan.json")
+    assert result.returncode != 0
+    assert not (tmp_path / "outside").exists()
+
+
+def test_output_through_symlinked_evidence_root_rejected(tmp_path):
+    """Containment holds when the evidence root itself is reached via symlink."""
+    evidence, predecessor = _copy_roots(tmp_path)
+    link_root = tmp_path / "linked"
+    link_root.mkdir()
+    ev_link = link_root / "evidence"
+    ev_link.symlink_to(evidence)
+    before = _tree_listing(evidence)
+    result = _run_scan(ev_link, predecessor, ev_link / "injected.json")
+    assert result.returncode != 0
+    assert _tree_listing(evidence) == before
+
+
+def test_sibling_output_accepted(tmp_path):
+    evidence, predecessor = _copy_roots(tmp_path)
+    output = tmp_path / "scan-out" / "scan.json"
+    result = _run_scan(evidence, predecessor, output)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert output.is_file()
+
+
+def test_containment_problems_matrix(tmp_path):
+    evidence, _predecessor = _copy_roots(tmp_path)
+    inside = scan_mod.output_containment_problems(evidence / "x.json", [evidence])
+    assert inside
+    sibling = scan_mod.output_containment_problems(tmp_path / "outside" / "x.json", [evidence])
+    assert not sibling
+
+
+def test_committed_artifact_location_outside_roots():
+    """The committed scan artifact must itself satisfy containment."""
+    assert not scan_mod.output_containment_problems(
+        REPO_ROOT / scan_mod.DEFAULT_OUTPUT, [scan_mod.DEFAULT_EVIDENCE_DIR, scan_mod.DEFAULT_PREDECESSOR_DIR]
+    )
