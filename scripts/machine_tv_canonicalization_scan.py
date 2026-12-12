@@ -148,7 +148,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | None = None) -> tuple[dict, dict]:
+def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | None = None) -> tuple[dict, dict, dict]:
     """Read a measurement evidence dir, verify its manifest digest pins, return (docs, pins).
 
     Fails closed on: missing/invalid manifest, wrong schema, digest mismatch,
@@ -199,7 +199,7 @@ def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | N
         "sha256": sha256_hex(manifest_bytes),
         "bytes": len(manifest_bytes),
     }
-    return docs, pins
+    return docs, pins, manifest
 
 
 BENCH_SCHEMA = "mumei-demo.machine-tv-bench/v1"
@@ -312,6 +312,49 @@ def _validate_production_admission(pa: dict, label: str) -> dict:
     return counts
 
 
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+MEASURED_IMPLEMENTATION_KEYS = {"binary_sha256", "commit", "dirty"}
+
+
+def validate_independent_semantics_crosslinks(
+    isem: dict, pins: dict, manifest: dict, label: str, require_measured_implementation: bool
+) -> None:
+    """Bind the independent-semantics document to the evidence set it lives in.
+
+    The document records which bench bytes and which binary produced it; both must
+    match the digest-pinned inputs of the same closed evidence set, or the scan has
+    no evidence the numbers came from the pinned measurement at all.
+    """
+    bench_pin = pins.get("machine_tv_bench")
+    if bench_pin is None:
+        raise ScanError(f"{label}: manifest does not pin machine_tv_bench")
+    recorded_bench = isem.get("machine_tv_bench_sha256")
+    if not isinstance(recorded_bench, str) or not HEX64.fullmatch(recorded_bench or ""):
+        raise ScanError(f"{label}: machine_tv_bench_sha256 must be lowercase hex64")
+    if recorded_bench != bench_pin["sha256"]:
+        raise ScanError(
+            f"{label}: machine_tv_bench_sha256 does not match the pinned bench bytes of this evidence set"
+        )
+    recorded_binary = isem.get("mumei_binary_sha256")
+    if not isinstance(recorded_binary, str) or not HEX64.fullmatch(recorded_binary or ""):
+        raise ScanError(f"{label}: mumei_binary_sha256 must be lowercase hex64")
+    if require_measured_implementation:
+        measured = manifest.get("measured_implementation")
+        if not isinstance(measured, dict) or set(measured) != MEASURED_IMPLEMENTATION_KEYS:
+            raise ScanError(f"{label}: manifest measured_implementation must have exact keys {sorted(MEASURED_IMPLEMENTATION_KEYS)}")
+        if not isinstance(measured["binary_sha256"], str) or not HEX64.fullmatch(measured["binary_sha256"] or ""):
+            raise ScanError(f"{label}: measured_implementation.binary_sha256 must be lowercase hex64")
+        if not isinstance(measured["commit"], str) or not HEX40.fullmatch(measured["commit"] or ""):
+            raise ScanError(f"{label}: measured_implementation.commit must be lowercase hex40")
+        if measured["dirty"] is not False:
+            raise ScanError(f"{label}: measured_implementation.dirty must be exactly false")
+        if recorded_binary != measured["binary_sha256"]:
+            raise ScanError(
+                f"{label}: mumei_binary_sha256 does not match manifest measured_implementation.binary_sha256"
+            )
+
+
 def scan_independent_semantics(doc: dict, population: list[str], label: str) -> dict:
     """Extract per-case production_admission counts in both modes, fail-closed.
 
@@ -340,6 +383,7 @@ def scan_independent_semantics(doc: dict, population: list[str], label: str) -> 
     for case_id in population:
         case = by_id[case_id]
         modes = {}
+        full = {}
         for mode in ("advisory", "required"):
             entry = case.get(mode)
             if not isinstance(entry, dict):
@@ -351,8 +395,14 @@ def scan_independent_semantics(doc: dict, population: list[str], label: str) -> 
             if not isinstance(pa, dict):
                 raise ScanError(f"{label} case {case_id} {mode}: missing production_admission")
             modes[mode] = _validate_production_admission(pa, f"{label} case {case_id} {mode}")
+            full[mode] = pa
         if modes["advisory"] != modes["required"]:
             raise ScanError(f"{label} case {case_id}: advisory/required production counts diverge")
+        if full["advisory"] != full["required"]:
+            raise ScanError(
+                f"{label} case {case_id}: advisory/required production_admission objects diverge "
+                "(rows/provenance differ even though counts agree)"
+            )
         result[case_id] = {
             "atom": case.get("atom"),
             "modes": modes,
@@ -556,7 +606,7 @@ def canonical_input_path(path: Path) -> str:
 
 
 def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
-    docs, pins = _load_pinned_artifacts(evidence_dir, expected_manifest_schema=F0A0_MANIFEST_SCHEMA)
+    docs, pins, manifest = _load_pinned_artifacts(evidence_dir, expected_manifest_schema=F0A0_MANIFEST_SCHEMA)
     for required in ("machine_tv_bench", "independent_semantics"):
         if required not in docs:
             raise ScanError(f"evidence manifest does not pin required artifact {required!r}")
@@ -564,6 +614,10 @@ def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
     manifest_schema_docs = strict_json_loads((evidence_dir / "manifest.json").read_bytes(), "manifest.json")
     if manifest_schema_docs.get("schema_version") != MANIFEST_SCHEMA:
         raise ScanError(f"unexpected measurement manifest schema {manifest_schema_docs.get('schema_version')!r}")
+
+    validate_independent_semantics_crosslinks(
+        docs["independent_semantics"], pins, manifest, "independent_semantics", require_measured_implementation=True
+    )
 
     bench = docs["machine_tv_bench"]
     population = derive_population(bench)
@@ -599,9 +653,13 @@ def build_scan(evidence_dir: Path, predecessor_dir: Path | None) -> dict:
         artifact["synthetic_positive_control"] = scan_synthetic_positive_fixture(docs["synthetic_positive"])
 
     if predecessor_dir is not None:
-        pre_docs, pre_pins = _load_pinned_artifacts(predecessor_dir, expected_manifest_schema=F0_MANIFEST_SCHEMA)
+        pre_docs, pre_pins, pre_manifest = _load_pinned_artifacts(predecessor_dir, expected_manifest_schema=F0_MANIFEST_SCHEMA)
         if "independent_semantics" not in pre_docs:
             raise ScanError("predecessor manifest does not pin independent_semantics")
+        validate_independent_semantics_crosslinks(
+            pre_docs["independent_semantics"], pre_pins, pre_manifest,
+            "predecessor independent_semantics", require_measured_implementation=False,
+        )
         artifact["predecessor_invariance"] = compare_predecessor(
             docs["independent_semantics"], pre_docs["independent_semantics"]
         )

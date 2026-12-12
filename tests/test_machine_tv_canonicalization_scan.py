@@ -133,7 +133,7 @@ def test_artifact_boundary_statements_exact():
 
 
 def test_population_is_58_fixed_accepted_cases():
-    docs, _ = _load_pinned_artifacts(EVIDENCE)
+    docs, _, _ = _load_pinned_artifacts(EVIDENCE)
     population = derive_population(docs["machine_tv_bench"])
     assert len(population) == 58
     assert population == sorted(population)
@@ -221,8 +221,8 @@ def test_predecessor_invariance_scope_is_explicit():
 
 
 def test_compare_predecessor_detects_summary_divergence():
-    cur_docs, _ = _load_pinned_artifacts(EVIDENCE)
-    pre_docs, _ = _load_pinned_artifacts(PREDECESSOR)
+    cur_docs, _, _ = _load_pinned_artifacts(EVIDENCE)
+    pre_docs, _, _ = _load_pinned_artifacts(PREDECESSOR)
     mutated = copy.deepcopy(pre_docs["independent_semantics"])
     mutated["summary"]["advisory"]["checked_instructions"] += 1
     result = compare_predecessor(cur_docs["independent_semantics"], mutated)
@@ -231,8 +231,8 @@ def test_compare_predecessor_detects_summary_divergence():
 
 
 def test_compare_predecessor_detects_case_drop():
-    cur_docs, _ = _load_pinned_artifacts(EVIDENCE)
-    pre_docs, _ = _load_pinned_artifacts(PREDECESSOR)
+    cur_docs, _, _ = _load_pinned_artifacts(EVIDENCE)
+    pre_docs, _, _ = _load_pinned_artifacts(PREDECESSOR)
     mutated = copy.deepcopy(pre_docs["independent_semantics"])
     mutated["cases"] = mutated["cases"][1:]
     result = compare_predecessor(cur_docs["independent_semantics"], mutated)
@@ -241,8 +241,8 @@ def test_compare_predecessor_detects_case_drop():
 
 
 def test_compare_predecessor_detects_exit_flip():
-    cur_docs, _ = _load_pinned_artifacts(EVIDENCE)
-    pre_docs, _ = _load_pinned_artifacts(PREDECESSOR)
+    cur_docs, _, _ = _load_pinned_artifacts(EVIDENCE)
+    pre_docs, _, _ = _load_pinned_artifacts(PREDECESSOR)
     mutated = copy.deepcopy(pre_docs["independent_semantics"])
     mutated["cases"][0]["advisory"]["exit"] = 1
     result = compare_predecessor(cur_docs["independent_semantics"], mutated)
@@ -256,7 +256,7 @@ def test_compare_predecessor_detects_exit_flip():
 
 
 def test_fallback_provenance_pinned_in_artifact_scan():
-    docs, _ = _load_pinned_artifacts(EVIDENCE)
+    docs, _, _ = _load_pinned_artifacts(EVIDENCE)
     population = derive_population(docs["machine_tv_bench"])
     per_case = scan_independent_semantics(docs["independent_semantics"], population, "test")
     assert len(per_case) == 58
@@ -696,7 +696,7 @@ def test_pinned_input_digests_match_live_evidence_bytes():
 
 
 def test_aggregate_cohort_is_pure_over_per_case():
-    docs, _ = _load_pinned_artifacts(EVIDENCE)
+    docs, _, _ = _load_pinned_artifacts(EVIDENCE)
     population = derive_population(docs["machine_tv_bench"])
     per_case = scan_independent_semantics(docs["independent_semantics"], population, "test")
     cohort = aggregate_cohort(per_case)
@@ -1009,7 +1009,7 @@ def test_intermediate_real_directory_accepted(tmp_path):
 
     _rewrite_json(evidence, "manifest.json", mutate)
     _repin_manifest(evidence)
-    docs, _pins = scan_mod._load_pinned_artifacts(evidence)
+    docs, _pins, _manifest = scan_mod._load_pinned_artifacts(evidence)
     assert "machine_tv_bench" in docs
 
 
@@ -1111,6 +1111,11 @@ def test_bench_wrong_schema_rejected(tmp_path):
         doc["schema_version"] = "mumei-demo.machine-tv-bench/v0"
 
     _rewrite_json(evidence, "machine_tv_bench.json", mutate)
+
+    def sync_isem(isem):
+        isem["machine_tv_bench_sha256"] = scan_mod.sha256_hex((evidence / "machine_tv_bench.json").read_bytes())
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", sync_isem)
     _repin_manifest(evidence)
     with pytest.raises(ScanError, match="machine_tv_bench.json: unexpected schema_version"):
         build_scan(evidence, PREDECESSOR)
@@ -1177,3 +1182,131 @@ def test_schema_pins_match_pinned_artifacts():
     assert scan_mod.F0A0_MANIFEST_SCHEMA == "mumei.machine-tv-f0a0-measurement-manifest/v1"
     assert scan_mod.F0_MANIFEST_SCHEMA == "mumei.machine-tv-f0-measurement-manifest/v1"
     assert scan_mod.F0_INDEPENDENT_SEMANTICS_SCHEMA == "mumei.machine-tv-f0-independent-semantics/v1"
+
+
+# ---------------------------------------------------------------------------
+# Delta-review 2 regressions: full production_admission mode equality,
+# evidence-internal digest cross-links, measured_implementation shape
+# ---------------------------------------------------------------------------
+
+
+def test_advisory_only_row_mutation_rejected(tmp_path):
+    """Blocking repro: mutating advisory stores[0].instruction with counts unchanged
+    must break full production_admission equality even though counts still agree."""
+    evidence = _copy_evidence(tmp_path)
+
+    def apply(doc):
+        for case in doc["cases"]:
+            pa = case["advisory"]["stdout_json"]["production_admission"]
+            if pa["counts"]["store_count"] > 0:
+                pa["stores"][0]["instruction"] = "movq %rax, (%rdi)"
+                return
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", apply)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="production_admission objects diverge"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_full_mode_equality_holds_on_committed_evidence():
+    """Positive equality control: all 58 committed cases satisfy full-object equality."""
+    docs, _, _ = scan_mod._load_pinned_artifacts(EVIDENCE)
+    bench = docs["machine_tv_bench"]
+    population = derive_population(bench)
+    per_case = scan_independent_semantics(docs["independent_semantics"], population, "independent_semantics")
+    assert len(per_case) == 58
+    assert all(entry["modes_agree"] for entry in per_case.values())
+
+
+def test_bench_digest_crosslink_mismatch_rejected(tmp_path):
+    """Blocking repro: isem.machine_tv_bench_sha256 must match the pinned bench bytes."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(isem):
+        isem["machine_tv_bench_sha256"] = "0" * 64
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="machine_tv_bench_sha256 does not match"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_binary_digest_crosslink_mismatch_rejected(tmp_path):
+    """Blocking repro: isem.mumei_binary_sha256 must match measured_implementation."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(isem):
+        isem["mumei_binary_sha256"] = "0" * 64
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
+    _repin_manifest(evidence)
+    with pytest.raises(ScanError, match="mumei_binary_sha256 does not match"):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize("mutation", ["delete", "null", "empty"])
+def test_measured_implementation_shape_enforced(tmp_path, mutation):
+    """Blocking repro: deleting/nulling/emptying measured_implementation must fail closed."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        if mutation == "delete":
+            del manifest["measured_implementation"]
+        elif mutation == "null":
+            manifest["measured_implementation"] = None
+        else:
+            manifest["measured_implementation"] = {}
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="measured_implementation"):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("binary_sha256", "z" * 64),
+        ("commit", "xyz"),
+        ("dirty", True),
+    ],
+)
+def test_measured_implementation_field_validation(tmp_path, field, value):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        manifest["measured_implementation"][field] = value
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="measured_implementation"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_measured_implementation_extra_key_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        manifest["measured_implementation"]["extra"] = 1
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="measured_implementation"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_crosslinks_pass_on_no_predecessor_path(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    artifact = build_scan(evidence, None)
+    assert artifact["cohort"]["case_count"] == 58
+
+
+def test_predecessor_bench_crosslink_enforced(tmp_path):
+    """The bench digest binding applies to the predecessor evidence set too."""
+    evidence = _copy_evidence(tmp_path)
+    predecessor = _copy_evidence(tmp_path, src=PREDECESSOR, name="predecessor")
+
+    def mutate(isem):
+        isem["machine_tv_bench_sha256"] = "0" * 64
+
+    _rewrite_json(predecessor, "f0_independent_semantics.json", mutate)
+    _repin_manifest(predecessor)
+    with pytest.raises(ScanError, match="machine_tv_bench_sha256 does not match"):
+        build_scan(evidence, predecessor)
