@@ -348,6 +348,7 @@ def test_population_mismatch_detected_when_case_dropped(tmp_path):
 
     def mutate(doc):
         doc["cases"] = doc["cases"][1:]
+        doc["accepted_cases"] = len(doc["cases"])
 
     _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
     _repin_manifest(evidence)
@@ -362,6 +363,7 @@ def test_extra_case_detected(tmp_path):
         extra = copy.deepcopy(doc["cases"][0])
         extra["id"] = "ZZ99-INJECTED"
         doc["cases"].append(extra)
+        doc["accepted_cases"] = len(doc["cases"])
 
     _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
     _repin_manifest(evidence)
@@ -684,11 +686,23 @@ def test_pinned_input_digests_match_live_evidence_bytes():
     import hashlib
 
     for name, pin in artifact["inputs"]["artifact_digests"].items():
+        if name == "non_input_metadata":
+            for filename, meta_pin in pin.items():
+                data = (EVIDENCE / filename).read_bytes()
+                assert len(data) == meta_pin["bytes"], filename
+                assert hashlib.sha256(data).hexdigest() == meta_pin["sha256"], filename
+            continue
         target = EVIDENCE / pin["path"]
         data = target.read_bytes()
         assert len(data) == pin["bytes"], name
         assert hashlib.sha256(data).hexdigest() == pin["sha256"], name
     for name, pin in artifact["inputs"]["predecessor_artifact_digests"].items():
+        if name == "non_input_metadata":
+            for filename, meta_pin in pin.items():
+                data = (PREDECESSOR / filename).read_bytes()
+                assert len(data) == meta_pin["bytes"], filename
+                assert hashlib.sha256(data).hexdigest() == meta_pin["sha256"], filename
+            continue
         target = PREDECESSOR / pin["path"]
         data = target.read_bytes()
         assert len(data) == pin["bytes"], name
@@ -863,16 +877,14 @@ def test_predecessor_unmutated_invariance_holds(tmp_path):
 
 
 def test_predecessor_mismatch_comparison_not_vacuous_when_key_missing(tmp_path):
-    """A missing mismatch_count must never pass as a vacuous None/None comparison."""
+    """A missing mismatch_count is malformed input: validation failure, never a vacuous comparison."""
     def mutate(doc):
         case = doc["cases"][0]
         del case["advisory"]["stdout_json"]["independent_semantics"]["mismatch_count"]
 
     evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
-    artifact = build_scan(evidence, predecessor)
-    comparison = artifact["predecessor_invariance"]
-    assert comparison["invariant_holds"] is False
-    assert comparison["mismatches_equal"] is False
+    with pytest.raises(ScanError, match="independent_semantics"):
+        build_scan(evidence, predecessor)
 
 
 def test_predecessor_duplicate_case_id_rejected(tmp_path):
@@ -891,8 +903,8 @@ def test_predecessor_schema_violation_detected(tmp_path):
         doc["schema_version"] = "mumei.machine-tv-f0-independent-semantics/v0"
 
     evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
-    artifact = build_scan(evidence, predecessor)
-    assert any("schema_version" in problem for problem in artifact["predecessor_invariance"]["problems"])
+    with pytest.raises(ScanError, match="schema_version"):
+        build_scan(evidence, predecessor)
 
 
 def test_predecessor_extra_top_key_detected(tmp_path):
@@ -900,8 +912,8 @@ def test_predecessor_extra_top_key_detected(tmp_path):
         doc["invented_key"] = 1
 
     evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
-    artifact = build_scan(evidence, predecessor)
-    assert any("top-level keys" in problem for problem in artifact["predecessor_invariance"]["problems"])
+    with pytest.raises(ScanError, match="top-level keys"):
+        build_scan(evidence, predecessor)
 
 
 def _build_with_mutated_pa(tmp_path, mutate):
@@ -1003,6 +1015,7 @@ def test_intermediate_real_directory_accepted(tmp_path):
     sub = evidence / "sub"
     sub.mkdir()
     (sub / "bench_copy.json").write_bytes((evidence / "machine_tv_bench.json").read_bytes())
+    (evidence / "machine_tv_bench.json").unlink()
 
     def mutate(manifest):
         manifest["artifacts"]["machine_tv_bench"]["path"] = "sub/bench_copy.json"
@@ -1309,4 +1322,406 @@ def test_predecessor_bench_crosslink_enforced(tmp_path):
     _rewrite_json(predecessor, "f0_independent_semantics.json", mutate)
     _repin_manifest(predecessor)
     with pytest.raises(ScanError, match="machine_tv_bench_sha256 does not match"):
+        build_scan(evidence, predecessor)
+
+
+# ---------------------------------------------------------------------------
+# c91a blocking regressions: closed-shape validation of summary/mode entries,
+# no-predecessor top-level shape, production_admission exact keyset
+# ---------------------------------------------------------------------------
+
+
+def _mutate_current_isem(tmp_path, mutate, name="evidence", use_predecessor=True):
+    evidence = _copy_evidence(tmp_path, name=name)
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", mutate)
+    _repin_manifest(evidence)
+    return evidence, PREDECESSOR if use_predecessor else None
+
+
+@pytest.mark.parametrize("summary_mutation", ["empty", "modes-empty", "none-summary", "none-modes"])
+def test_vacuous_or_crashing_summary_rejected_scan_path(tmp_path, summary_mutation):
+    def mutate(doc):
+        if summary_mutation == "empty":
+            doc["summary"] = {}
+        elif summary_mutation == "modes-empty":
+            doc["summary"] = {"advisory": {}, "required": {}}
+        elif summary_mutation == "none-summary":
+            doc["summary"] = None
+        else:
+            doc["summary"] = {"advisory": None, "required": None}
+
+    evidence, _predecessor = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="summary"):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize("summary_mutation", ["empty", "modes-empty", "none-summary", "none-modes"])
+def test_vacuous_or_crashing_summary_rejected_predecessor_path(tmp_path, summary_mutation):
+    """The same malformed shapes in the predecessor doc must yield problems,
+    never invariant_holds=True and never an AttributeError crash."""
+    def mutate(doc):
+        if summary_mutation == "empty":
+            doc["summary"] = {}
+        elif summary_mutation == "modes-empty":
+            doc["summary"] = {"advisory": {}, "required": {}}
+        elif summary_mutation == "none-summary":
+            doc["summary"] = None
+        else:
+            doc["summary"] = {"advisory": None, "required": None}
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    with pytest.raises(ScanError, match="summary"):
+        build_scan(evidence, predecessor)
+
+
+def test_committed_summaries_pass_positive_control():
+    """Positive control: both pinned artifacts satisfy the closed summary shape."""
+    cur_docs, _, _ = scan_mod._load_pinned_artifacts(EVIDENCE)
+    pre_docs, _, _ = scan_mod._load_pinned_artifacts(PREDECESSOR)
+    scan_mod.validate_summary_shape(cur_docs["independent_semantics"]["summary"], "cur")
+    scan_mod.validate_summary_shape(pre_docs["independent_semantics"]["summary"], "pre")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("exit", "0"),
+        ("seconds", "fast"),
+        ("stderr", None),
+        ("exit", True),
+        ("seconds", -1.0),
+        ("stdout_json", None),
+    ],
+)
+def test_mode_entry_type_mutations_rejected_scan_path(tmp_path, field, value):
+    """Blocking repro: exit/seconds/stderr/stdout_json type confusion must fail closed."""
+    def mutate(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                case[mode][field] = value
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="exit|seconds|stderr|stdout_json"):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("exit", "0"),
+        ("seconds", "fast"),
+        ("stderr", None),
+    ],
+)
+def test_mode_entry_type_mutations_rejected_predecessor_path(tmp_path, field, value):
+    def mutate(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                case[mode][field] = value
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    with pytest.raises(ScanError, match="exit|seconds|stderr"):
+        build_scan(evidence, predecessor)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(lambda doc: doc.pop("recorded_at"), id="recorded_at-removed"),
+        pytest.param(lambda doc: doc.update(unknown_key=1), id="unknown-key-added"),
+    ],
+)
+def test_no_predecessor_top_level_shape_enforced(tmp_path, mutate):
+    """Blocking 3 repro: --no-predecessor must apply the same closed-shape validation."""
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="top-level keys"):
+        build_scan(evidence, None)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(lambda case: case["advisory"].update(unknown=1), id="mode-unknown-key"),
+        pytest.param(lambda case: case["advisory"].pop("exit"), id="mode-exit-removed"),
+    ],
+)
+def test_no_predecessor_mode_entry_shape_enforced(tmp_path, mutate):
+    def apply(doc):
+        for case in doc["cases"]:
+            mutate(case)
+
+    evidence, _ = _mutate_current_isem(tmp_path, apply)
+    with pytest.raises(ScanError, match="mode entry|exact keys"):
+        build_scan(evidence, None)
+
+
+def test_production_admission_unknown_top_key_rejected(tmp_path):
+    """Blocking 4 repro: adding the same unknown key to both modes must fail closed."""
+    def mutate(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                case[mode]["stdout_json"]["production_admission"]["injected"] = {"anything": 1}
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="production_admission must have exact keys"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_production_admission_missing_top_key_rejected(tmp_path):
+    def mutate(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                del case[mode]["stdout_json"]["production_admission"]["fallback_provenance"]
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="production_admission must have exact keys"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_production_admission_exact_keyset_positive_control():
+    """Positive control: all 58 committed cases carry exactly the real key set."""
+    docs, _, _ = scan_mod._load_pinned_artifacts(EVIDENCE)
+    for case in docs["independent_semantics"]["cases"]:
+        for mode in ("advisory", "required"):
+            pa = case[mode]["stdout_json"]["production_admission"]
+            assert set(pa) == scan_mod.PRODUCTION_ADMISSION_TOP_KEYS
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("cases_passing", "58"),
+        ("cases_passing", -1),
+        ("cases_passing", True),
+        ("mismatches", 1.5),
+    ],
+)
+def test_summary_int_field_type_enforced(tmp_path, field, value):
+    def mutate(doc):
+        doc["summary"]["advisory"][field] = value
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="non-negative integer"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_summary_family_counts_shape_enforced(tmp_path):
+    def mutate(doc):
+        doc["summary"]["advisory"]["family_counts"] = {}
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="family_counts"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_summary_function_roles_shape_enforced(tmp_path):
+    def mutate(doc):
+        first_role = next(iter(doc["summary"]["advisory"]["function_roles"]))
+        doc["summary"]["advisory"]["function_roles"][first_role] = {"checked": 1}
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="function_roles"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_summary_reason_key_agreement_enforced(tmp_path):
+    def mutate(doc):
+        doc["summary"]["advisory"]["unchecked_reason_case_counts"]["invented_reason"] = 3
+
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match="reason keys must agree"):
+        build_scan(evidence, PREDECESSOR)
+
+
+# ---------------------------------------------------------------------------
+# Blocking 5-8 regressions: evidence dir closure, manifest keysets,
+# case/top-level shape, embedded independent_semantics closed validation
+# ---------------------------------------------------------------------------
+
+
+def test_unpinned_extra_file_rejected(tmp_path):
+    """Blocking 5 repro: evil-unpinned.json added to the evidence copy must fail closed."""
+    evidence = _copy_evidence(tmp_path)
+    (evidence / "evil-unpinned.json").write_text("{}")
+    with pytest.raises(ScanError, match="unpinned artifact"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_unpinned_extra_in_subdirectory_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    sub = evidence / "sub"
+    sub.mkdir()
+    (sub / "evil.json").write_text("{}")
+    with pytest.raises(ScanError, match="unpinned artifact"):
+        scan_mod._load_pinned_artifacts(evidence)
+
+
+def test_unpinned_empty_directory_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    (evidence / "empty-dir").mkdir()
+    with pytest.raises(ScanError, match="unpinned empty directory"):
+        scan_mod._load_pinned_artifacts(evidence)
+
+
+def test_allowlisted_metadata_accepted_positive_control():
+    """Positive control: the committed evidence sets carry only allowlisted metadata."""
+    for directory in (EVIDENCE, PREDECESSOR):
+        _docs, pins, _ = scan_mod._load_pinned_artifacts(directory)
+        extras = pins["non_input_metadata"]
+        assert set(extras) <= set(scan_mod.NON_INPUT_METADATA_PINS)
+        assert ".gitattributes" in extras
+
+
+def test_metadata_rename_rejected(tmp_path):
+    """A renamed metadata file is no longer allowlisted metadata."""
+    evidence = _copy_evidence(tmp_path)
+    (evidence / "evil-notes.md").write_text("notes")
+    with pytest.raises(ScanError, match="unpinned artifact"):
+        scan_mod._load_pinned_artifacts(evidence)
+
+
+@pytest.mark.parametrize("key", ["unexpected", "extra_field"])
+def test_manifest_unknown_top_key_rejected(tmp_path, key):
+    """Blocking 6 repro: unknown manifest top-level keys must fail closed."""
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        manifest[key] = "anything"
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="top-level keys"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_manifest_missing_measured_implementation_key_rejected(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+
+    def mutate(manifest):
+        del manifest["measured_implementation"]
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="top-level keys|measured_implementation"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_predecessor_manifest_commit_type_enforced(tmp_path):
+    evidence = _copy_evidence(tmp_path)
+    predecessor = _copy_evidence(tmp_path, src=PREDECESSOR, name="predecessor")
+
+    def mutate(manifest):
+        manifest["measured_implementation_commit"] = "not-a-commit"
+
+    _rewrite_json(predecessor, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="measured_implementation_commit"):
+        build_scan(evidence, predecessor)
+
+
+@pytest.mark.parametrize(
+    "mutate,pattern",
+    [
+        pytest.param(lambda case: case.update(unknown=1), "exact keys", id="case-unknown-key"),
+        pytest.param(lambda case: case.pop("atom"), "exact keys", id="case-missing-atom"),
+        pytest.param(lambda case: case.update(atom=7), "non-empty string", id="case-atom-type"),
+        pytest.param(lambda case: case.update(build_id=None), "non-empty string", id="case-build-id-null"),
+    ],
+)
+def test_case_shape_mutations_rejected(tmp_path, mutate, pattern):
+    """Blocking 7 repro: case exact keyset/scalar types."""
+    def apply(doc):
+        for case in doc["cases"]:
+            mutate(case)
+
+    evidence, _ = _mutate_current_isem(tmp_path, apply)
+    with pytest.raises(ScanError, match=pattern):
+        build_scan(evidence, None)
+
+
+@pytest.mark.parametrize(
+    "mutate,pattern",
+    [
+        pytest.param(lambda doc: doc.update(accepted_cases="58"), "non-negative integer", id="accepted-str"),
+        pytest.param(lambda doc: doc.update(accepted_cases=57), "does not match the case count", id="accepted-mismatch"),
+        pytest.param(lambda doc: doc.update(recorded_at=None), "recorded_at", id="recorded-at-null"),
+        pytest.param(lambda doc: doc.update(seconds="fast"), "seconds", id="seconds-str"),
+        pytest.param(lambda doc: doc.update(seconds=-1.0), "seconds", id="seconds-negative"),
+    ],
+)
+def test_top_level_scalar_mutations_rejected(tmp_path, mutate, pattern):
+    """Blocking 7 repro: top-level scalar shape, no-predecessor path included."""
+    evidence, _ = _mutate_current_isem(tmp_path, mutate)
+    with pytest.raises(ScanError, match=pattern):
+        build_scan(evidence, None)
+
+
+def test_top_level_scalars_positive_control():
+    for directory, logical in ((EVIDENCE, "f0a0_independent_semantics.json"), (PREDECESSOR, "f0_independent_semantics.json")):
+        docs, _, _ = scan_mod._load_pinned_artifacts(directory)
+        scan_mod.validate_isem_top_level_scalars(docs["independent_semantics"], "control")
+        isem = docs["independent_semantics"]
+        assert isem["accepted_cases"] == len(isem["cases"]) == 58
+
+
+@pytest.mark.parametrize(
+    "mutate,pattern",
+    [
+        pytest.param(lambda sj: sj.update(unknown=1), "keysets", id="stdout-unknown-key"),
+        pytest.param(lambda sj: sj.pop("checks_performed"), "keysets", id="stdout-missing-key"),
+        pytest.param(lambda sj: sj.update(schema_version="wrong/v1"), "machine-code-tv", id="stdout-schema"),
+    ],
+)
+def test_stdout_json_shape_mutations_rejected(tmp_path, mutate, pattern):
+    """Blocking 8 repro: stdout_json exact keyset and schema label."""
+    def apply(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                mutate(case[mode]["stdout_json"])
+
+    evidence, _ = _mutate_current_isem(tmp_path, apply)
+    with pytest.raises(ScanError, match=pattern):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize(
+    "mutate,pattern",
+    [
+        pytest.param(lambda ise: ise.update(unknown=1), "exact keys", id="isem-unknown-key"),
+        pytest.param(lambda ise: ise.pop("mode"), "exact keys", id="isem-missing-mode"),
+        pytest.param(lambda ise: ise.update(mismatch_count=-1), "non-negative integer", id="mismatch-negative"),
+        pytest.param(lambda ise: ise.update(mismatch_count="0"), "non-negative integer", id="mismatch-str"),
+        pytest.param(lambda ise: ise.update(functions=[]), "functions must be an object", id="functions-list"),
+        pytest.param(lambda ise: ise.update(unchecked_reasons="none"), "unchecked_reasons", id="reasons-str"),
+        pytest.param(lambda ise: ise.update(status=None), "status", id="status-null"),
+    ],
+)
+def test_embedded_semantics_mutations_rejected(tmp_path, mutate, pattern):
+    """Blocking 8 repro: embedded independent_semantics closed validation."""
+    def apply(doc):
+        for case in doc["cases"]:
+            for mode in ("advisory", "required"):
+                mutate(case[mode]["stdout_json"]["independent_semantics"])
+
+    evidence, _ = _mutate_current_isem(tmp_path, apply)
+    with pytest.raises(ScanError, match=pattern):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_embedded_semantics_positive_control():
+    docs, _, _ = scan_mod._load_pinned_artifacts(EVIDENCE)
+    for case in docs["independent_semantics"]["cases"]:
+        for mode in ("advisory", "required"):
+            scan_mod.validate_stdout_json_shape(case[mode]["stdout_json"], "control")
+    pre_docs, _, _ = scan_mod._load_pinned_artifacts(PREDECESSOR)
+    for case in pre_docs["independent_semantics"]["cases"]:
+        for mode in ("advisory", "required"):
+            scan_mod.validate_stdout_json_shape(case[mode]["stdout_json"], "control")
+
+
+def test_predecessor_case_shape_enforced(tmp_path):
+    """Case shape validation applies on the predecessor comparison path too."""
+    def mutate(doc):
+        for case in doc["cases"]:
+            case["atom"] = None
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    with pytest.raises(ScanError, match="atom"):
         build_scan(evidence, predecessor)

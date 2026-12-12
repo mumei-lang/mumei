@@ -8,7 +8,8 @@
     "no_defect_absence_claim",
     "no_production_acceptance_claim",
     "no_claim_that_natural_compiler_output_will_use_the_fragment",
-    "natural_cohort_object_bytes_are_not_committed_in_this_repository"
+    "natural_cohort_object_bytes_are_not_committed_in_this_repository",
+    "predecessor_binary_digest_is_not_bound_by_the_predecessor_manifest_schema"
   ],
   "cohort": {
     "canonicalized_firing_case_count": 0,
@@ -42,6 +43,12 @@
         "path": "manifest.json",
         "sha256": "9c579e87cd31e14b1f8d4e46bb9ceb1bf50eebb5865d4b154e63f4d1344c8161"
       },
+      "non_input_metadata": {
+        ".gitattributes": {
+          "bytes": 8,
+          "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+        }
+      },
       "synthetic_positive": {
         "bytes": 1492,
         "path": "synthetic_positive_f0a0.json",
@@ -69,6 +76,16 @@
         "bytes": 3319,
         "path": "manifest.json",
         "sha256": "55109d563be888417946e7d343c7d2bce9ea9fc31350bac7c5651e39f5af827c"
+      },
+      "non_input_metadata": {
+        ".gitattributes": {
+          "bytes": 8,
+          "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+        },
+        "MANIFEST.md": {
+          "bytes": 678,
+          "sha256": "c5619c4a37e6342ea9008262e589e4c2a27d1831bd71bcf246343c4bbd721386"
+        }
       }
     },
     "predecessor_dir": "docs/evidence/machine-tv/2026-12-10-f0-qword-store"

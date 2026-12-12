@@ -108,7 +108,7 @@ Every artifact this report derives numbers from, sha256 + bytes:
 
 | artifact | bytes | sha256 |
 |---|---:|---|
-| `docs/evidence/machine-tv/canonicalization-cohort-scan/canonicalization-cohort-scan.v1.json` | 32781 | `49c2f2058c07cf3d32af054ef105f7c062e9708965c5ee93ac480217abd0a7c4` |
+| `docs/evidence/machine-tv/canonicalization-cohort-scan/canonicalization-cohort-scan.v1.json` | 33381 | `6db2ae5a9df731356aa576b7b599fc03fb4d96f8a2049d313b87a438ba29e65e` |
 | `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/f0a0_independent_semantics.json` | 1483811 | `df72a9c69de3da86479d1d62e91e232b7814cc2a08ec210f592038a6971f32b8` |
 | `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/machine_tv_bench.json` | 142310 | `d4bdbda4577ee27560faac73b6a5d93a710d9f3484072dc6606ac0a6368eb8fe` |
 | `docs/evidence/machine-tv/2026-12-11-f0a0-production-admission/synthetic_positive_f0a0.json` | 1492 | `954e0a8d8c5e864d5dac59edbb1fe729eca012e633649a76f7dbde57ba33df1e` |
@@ -125,3 +125,17 @@ equivalence, absence of defects, production acceptance, that natural compiler
 output will use the canonicalization fragment, or that the lexical scan is
 semantic evidence. The input measurements' own non-claims continue to apply
 in full.
+
+## 7. Binding limitations
+
+The current evidence set binds the independent-semantics document to the
+pinned bench bytes (`machine_tv_bench_sha256`) and to the measured binary
+(`mumei_binary_sha256` == manifest `measured_implementation.binary_sha256`,
+exact shape enforced). The predecessor evidence set's manifest schema carries
+only `measured_implementation_commit` — no binary digest field exists — so
+the predecessor binary digest is **not** bound by its own evidence set. The
+scan validates the bench-bytes binding on both paths but cannot bind the
+predecessor binary; this is recorded in the artifact boundary statement
+`predecessor_binary_digest_is_not_bound_by_the_predecessor_manifest_schema`.
+Predecessor comparison invariance therefore covers the shared measurement
+surface only, exactly as documented in section 3.

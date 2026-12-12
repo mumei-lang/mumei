@@ -104,6 +104,7 @@ BOUNDARY_STATEMENTS = [
     "no_production_acceptance_claim",
     "no_claim_that_natural_compiler_output_will_use_the_fragment",
     "natural_cohort_object_bytes_are_not_committed_in_this_repository",
+    "predecessor_binary_digest_is_not_bound_by_the_predecessor_manifest_schema",
 ]
 
 
@@ -167,9 +168,26 @@ def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | N
             f"manifest.json: unexpected schema_version {manifest.get('schema_version')!r} "
             f"(expected exactly {expected_manifest_schema!r})"
         )
+    expected_keys = MANIFEST_TOP_KEYS_BY_SCHEMA.get(manifest.get("schema_version"))
+    if expected_keys is not None and set(manifest) != expected_keys:
+        raise ScanError(f"manifest.json: top-level keys must be exactly {sorted(expected_keys)}")
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, dict) or not artifacts:
         raise ScanError("manifest.json: artifacts must be a non-empty object")
+    expected_artifact_sets = {
+        F0A0_MANIFEST_SCHEMA: {"machine_tv_bench", "independent_semantics", "synthetic_positive"},
+        F0_MANIFEST_SCHEMA: {"machine_tv_bench", "independent_semantics"},
+    }
+    artifact_set = expected_artifact_sets.get(manifest.get("schema_version"))
+    if artifact_set is not None and set(artifacts) != artifact_set:
+        raise ScanError(f"manifest.json: artifacts must be exactly {sorted(artifact_set)}")
+    expected = manifest.get("expected")
+    if expected_keys is not None and not isinstance(expected, dict):
+        raise ScanError("manifest.json: expected must be an object")
+    if manifest.get("schema_version") == F0_MANIFEST_SCHEMA:
+        commit = manifest.get("measured_implementation_commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+            raise ScanError("manifest.json: measured_implementation_commit must be lowercase hex40")
 
     docs = {}
     pins = {}
@@ -199,6 +217,40 @@ def _load_pinned_artifacts(evidence_dir: Path, expected_manifest_schema: str | N
         "sha256": sha256_hex(manifest_bytes),
         "bytes": len(manifest_bytes),
     }
+
+    # exact artifact closure: the evidence dir must contain exactly the manifest-pinned
+    # inputs plus allowlisted non-input metadata. Anything else is unaccounted bytes in a
+    # closed evidence set and fails closed. Metadata digests are recorded in the scan
+    # artifact for transparency; they are never inputs to any derived number.
+    pinned_paths = {entry["path"] for entry in artifacts.values() if isinstance(entry, dict)} | {"manifest.json"}
+    extras = {}
+    needed_dirs = set()
+    for rel in pinned_paths:
+        parts = rel.split("/")
+        for depth in range(1, len(parts)):
+            needed_dirs.add("/".join(parts[:depth]))
+    for item in sorted(evidence_dir.rglob("*")):
+        rel = item.relative_to(evidence_dir).as_posix()
+        if rel in pinned_paths:
+            continue
+        if item.is_symlink():
+            raise ScanError(f"symlink in closed evidence set: {rel}")
+        if item.is_dir():
+            if rel in needed_dirs:
+                continue
+            if not any(item.iterdir()):
+                raise ScanError(f"unpinned empty directory in closed evidence set: {rel}")
+            continue  # non-empty dirs are closed by the recursive file walk
+        pin = NON_INPUT_METADATA_PINS.get(item.name)
+        if pin is not None and item.parent == evidence_dir:
+            data = item.read_bytes()
+            digest = sha256_hex(data)
+            if digest != pin["sha256"] or len(data) != pin["bytes"]:
+                raise ScanError(f"non-input metadata bytes differ from the exact pin: {item.name}")
+            extras[item.name] = {"sha256": digest, "bytes": len(data)}
+            continue
+        raise ScanError(f"unpinned artifact in closed evidence set: {rel}")
+    pins["non_input_metadata"] = extras
     return docs, pins, manifest
 
 
@@ -206,6 +258,37 @@ BENCH_SCHEMA = "mumei-demo.machine-tv-bench/v1"
 F0A0_MANIFEST_SCHEMA = "mumei.machine-tv-f0a0-measurement-manifest/v1"
 F0_MANIFEST_SCHEMA = "mumei.machine-tv-f0-measurement-manifest/v1"
 F0_INDEPENDENT_SEMANTICS_SCHEMA = "mumei.machine-tv-f0-independent-semantics/v1"
+MACHINE_CODE_TV_SCHEMA = "mumei.machine-code-tv/v1"
+
+MANIFEST_TOP_KEYS_BY_SCHEMA = {
+    F0A0_MANIFEST_SCHEMA: {"artifacts", "expected", "measured_implementation", "schema_version"},
+    F0_MANIFEST_SCHEMA: {"artifacts", "expected", "measured_implementation_commit", "schema_version"},
+}
+# Non-input metadata pinned by exact name/sha256/bytes, derived from the committed
+# historical evidence bytes. These files are never inputs to any derived number;
+# the pins exist so the closed evidence set contains zero unaccounted bytes while
+# the immutable historical evidence dirs remain scannable.
+NON_INPUT_METADATA_PINS = {
+    ".gitattributes": {
+        "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
+        "bytes": 8,
+    },
+    "MANIFEST.md": {
+        "sha256": "c5619c4a37e6342ea9008262e589e4c2a27d1831bd71bcf246343c4bbd721386",
+        "bytes": 678,
+    },
+}
+CASE_KEYS = {"advisory", "atom", "build_id", "id", "manifest_sha256", "required"}
+EMBEDDED_SEMANTICS_KEYS = {
+    "checked_instruction_count", "functions", "mismatch_count", "mode",
+    "status", "unchecked_instruction_count", "unchecked_reasons",
+}
+STDOUT_JSON_KEYS_WITH_PA = {
+    "build_id", "checks_not_performed", "checks_performed", "functions",
+    "independent_semantics", "input_domain", "object_translation", "production_admission",
+    "register_convention_assumed", "schema_version", "scope", "source_machine_tv",
+}
+STDOUT_JSON_KEYS_WITHOUT_PA = STDOUT_JSON_KEYS_WITH_PA - {"production_admission"}
 
 
 def derive_population(bench: dict) -> list[str]:
@@ -230,7 +313,15 @@ def derive_population(bench: dict) -> list[str]:
     return sorted(population)
 
 
+PRODUCTION_ADMISSION_TOP_KEYS = {
+    "canonicalization_fragment", "count_semantics", "counts", "fallback_provenance",
+    "schema_version", "scope", "stores",
+}
+
+
 def _validate_production_admission(pa: dict, label: str) -> dict:
+    if set(pa) != PRODUCTION_ADMISSION_TOP_KEYS:
+        raise ScanError(f"{label}: production_admission must have exact keys {sorted(PRODUCTION_ADMISSION_TOP_KEYS)}")
     if pa.get("schema_version") != PRODUCTION_ADMISSION_SCHEMA:
         raise ScanError(f"{label}: unexpected production_admission schema {pa.get('schema_version')!r}")
     if pa.get("scope") != "f0_scalar_qword_callee_sret_result_store_admission":
@@ -355,17 +446,154 @@ def validate_independent_semantics_crosslinks(
             )
 
 
+SUMMARY_MODE_KEYS = {
+    "cases_passing", "cases_total", "checked_instructions", "family_counts",
+    "function_roles", "functions_checked_all", "functions_total", "mismatches",
+    "unchecked_instructions", "unchecked_reason_case_counts", "unchecked_reason_case_ids",
+}
+SUMMARY_INT_FIELDS = (
+    "cases_passing", "cases_total", "checked_instructions",
+    "functions_checked_all", "functions_total", "mismatches", "unchecked_instructions",
+)
+FUNCTION_ROLE_KEYS = {"checked", "checked_all", "total", "unchecked"}
+
+
+def _nonneg_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def validate_mode_entry_shape(entry, label: str) -> None:
+    """Closed validation of one per-case mode entry, derived from the pinned artifacts."""
+    if not isinstance(entry, dict) or set(entry) != MODE_ENTRY_KEYS:
+        raise ScanError(f"{label}: mode entry must have exact keys {sorted(MODE_ENTRY_KEYS)}")
+    if not isinstance(entry["exit"], int) or isinstance(entry["exit"], bool):
+        raise ScanError(f"{label}: exit must be an integer")
+    seconds = entry["seconds"]
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
+        raise ScanError(f"{label}: seconds must be a finite non-negative number")
+    if not isinstance(entry["stderr"], str):
+        raise ScanError(f"{label}: stderr must be a string")
+    if not isinstance(entry["stdout_json"], dict):
+        raise ScanError(f"{label}: stdout_json must be an object")
+
+
+def validate_summary_shape(summary, label: str) -> None:
+    """Closed validation of the document summary block, derived from the pinned artifacts.
+
+    The summary is compared field-by-field across measurements, so every compared
+    field must exist with the right type; otherwise None == None comparisons pass
+    vacuously and malformed summaries crash with AttributeError instead of failing
+    closed.
+    """
+    if not isinstance(summary, dict) or set(summary) != {"advisory", "required"}:
+        raise ScanError(f"{label}: summary must have exact keys ['advisory', 'required']")
+    for mode in ("advisory", "required"):
+        mode_summary = summary[mode]
+        where = f"{label} summary.{mode}"
+        if not isinstance(mode_summary, dict) or set(mode_summary) != SUMMARY_MODE_KEYS:
+            raise ScanError(f"{where}: must have exact keys {sorted(SUMMARY_MODE_KEYS)}")
+        for field in SUMMARY_INT_FIELDS:
+            if not _nonneg_int(mode_summary[field]):
+                raise ScanError(f"{where}.{field}: must be a non-negative integer")
+        family_counts = mode_summary["family_counts"]
+        if not isinstance(family_counts, dict) or not family_counts:
+            raise ScanError(f"{where}.family_counts: must be a non-empty object")
+        for family, count in family_counts.items():
+            if not isinstance(family, str) or not family:
+                raise ScanError(f"{where}.family_counts: family names must be non-empty strings")
+            if not _nonneg_int(count):
+                raise ScanError(f"{where}.family_counts.{family}: must be a non-negative integer")
+        roles = mode_summary["function_roles"]
+        if not isinstance(roles, dict) or not roles:
+            raise ScanError(f"{where}.function_roles: must be a non-empty object")
+        for role, counts in roles.items():
+            if not isinstance(counts, dict) or set(counts) != FUNCTION_ROLE_KEYS:
+                raise ScanError(f"{where}.function_roles.{role!r}: must have exact keys {sorted(FUNCTION_ROLE_KEYS)}")
+            for field, count in counts.items():
+                if not _nonneg_int(count):
+                    raise ScanError(f"{where}.function_roles.{role!r}.{field}: must be a non-negative integer")
+        reason_counts = mode_summary["unchecked_reason_case_counts"]
+        if not isinstance(reason_counts, dict) or any(not _nonneg_int(v) for v in reason_counts.values()):
+            raise ScanError(f"{where}.unchecked_reason_case_counts: must map reasons to non-negative integers")
+        reason_ids = mode_summary["unchecked_reason_case_ids"]
+        if not isinstance(reason_ids, dict) or any(
+            not isinstance(v, list) or any(not isinstance(item, str) for item in v) for v in reason_ids.values()
+        ):
+            raise ScanError(f"{where}.unchecked_reason_case_ids: must map reasons to string id lists")
+        if set(reason_counts) != set(reason_ids):
+            raise ScanError(f"{where}: unchecked reason keys must agree between counts and case-id lists")
+
+
+def validate_embedded_semantics_shape(isem, label: str) -> None:
+    """Closed validation of the per-mode embedded independent_semantics object,
+    shape derived from the pinned artifacts."""
+    if not isinstance(isem, dict) or set(isem) != EMBEDDED_SEMANTICS_KEYS:
+        raise ScanError(f"{label}: embedded independent_semantics must have exact keys {sorted(EMBEDDED_SEMANTICS_KEYS)}")
+    for field in ("checked_instruction_count", "unchecked_instruction_count", "mismatch_count"):
+        if not _nonneg_int(isem[field]):
+            raise ScanError(f"{label}: independent_semantics.{field} must be a non-negative integer")
+    if not isinstance(isem["mode"], str) or not isem["mode"]:
+        raise ScanError(f"{label}: independent_semantics.mode must be a non-empty string")
+    if not isinstance(isem["status"], str) or not isem["status"]:
+        raise ScanError(f"{label}: independent_semantics.status must be a non-empty string")
+    if not isinstance(isem["functions"], dict):
+        raise ScanError(f"{label}: independent_semantics.functions must be an object")
+    if not isinstance(isem["unchecked_reasons"], list) or any(not isinstance(item, str) for item in isem["unchecked_reasons"]):
+        raise ScanError(f"{label}: independent_semantics.unchecked_reasons must be a list of strings")
+
+
+def validate_stdout_json_shape(stdout, label: str) -> None:
+    """Closed validation of the per-mode stdout_json object. Exactly two keysets
+    exist in the pinned artifacts: with production_admission (current evidence)
+    and without (predecessor evidence). Nothing else is accepted."""
+    if not isinstance(stdout, dict):
+        raise ScanError(f"{label}: stdout_json must be an object")
+    keys = set(stdout)
+    if keys not in (STDOUT_JSON_KEYS_WITH_PA, STDOUT_JSON_KEYS_WITHOUT_PA):
+        raise ScanError(f"{label}: stdout_json keys must be exactly one of the two pinned artifact keysets")
+    if stdout.get("schema_version") != MACHINE_CODE_TV_SCHEMA:
+        raise ScanError(f"{label}: stdout_json schema must be exactly {MACHINE_CODE_TV_SCHEMA!r}")
+    validate_embedded_semantics_shape(stdout.get("independent_semantics"), label)
+
+
+def validate_isem_top_level_scalars(doc, label: str) -> None:
+    """Top-level scalar shape derived from the pinned artifacts."""
+    accepted = doc.get("accepted_cases")
+    if not _nonneg_int(accepted):
+        raise ScanError(f"{label}: accepted_cases must be a non-negative integer")
+    if not isinstance(doc.get("recorded_at"), str) or not doc["recorded_at"]:
+        raise ScanError(f"{label}: recorded_at must be a non-empty string")
+    seconds = doc.get("seconds")
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
+        raise ScanError(f"{label}: seconds must be a finite non-negative number")
+
+
+def validate_isem_case_shape(case, label: str) -> None:
+    """Per-case exact keyset and scalar types derived from the pinned artifacts."""
+    if not isinstance(case, dict) or set(case) != CASE_KEYS:
+        raise ScanError(f"{label}: case must have exact keys {sorted(CASE_KEYS)}")
+    for field in ("atom", "build_id", "manifest_sha256"):
+        if not isinstance(case[field], str) or not case[field]:
+            raise ScanError(f"{label}: case.{field} must be a non-empty string")
+
+
 def scan_independent_semantics(doc: dict, population: list[str], label: str) -> dict:
     """Extract per-case production_admission counts in both modes, fail-closed.
 
     Returns {case_id: {mode: counts}} plus validates exact population match and
     per-case cross-mode agreement.
     """
+    if not isinstance(doc, dict) or set(doc) != INDEPENDENT_SEMANTICS_TOP_KEYS:
+        raise ScanError(f"{label}: top-level keys must be exactly {sorted(INDEPENDENT_SEMANTICS_TOP_KEYS)}")
     if doc.get("schema_version") != F0_INDEPENDENT_SEMANTICS_SCHEMA:
         raise ScanError(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
+    validate_summary_shape(doc.get("summary"), label)
+    validate_isem_top_level_scalars(doc, label)
     cases = doc.get("cases")
     if not isinstance(cases, list):
         raise ScanError(f"{label}: cases must be a list")
+    if isinstance(doc.get("accepted_cases"), int) and not isinstance(doc.get("accepted_cases"), bool) and doc["accepted_cases"] != len(cases):
+        raise ScanError(f"{label}: accepted_cases does not match the case count")
     by_id = {}
     for case in cases:
         if not isinstance(case, dict) or not isinstance(case.get("id"), str):
@@ -384,13 +612,16 @@ def scan_independent_semantics(doc: dict, population: list[str], label: str) -> 
         case = by_id[case_id]
         modes = {}
         full = {}
+        validate_isem_case_shape(case, f"{label} case {case_id}")
         for mode in ("advisory", "required"):
             entry = case.get(mode)
             if not isinstance(entry, dict):
                 raise ScanError(f"{label} case {case_id}: missing mode {mode}")
+            validate_mode_entry_shape(entry, f"{label} case {case_id} {mode}")
             stdout = entry.get("stdout_json")
             if not isinstance(stdout, dict):
                 raise ScanError(f"{label} case {case_id} {mode}: missing stdout_json")
+            validate_stdout_json_shape(stdout, f"{label} case {case_id} {mode}")
             pa = stdout.get("production_admission")
             if not isinstance(pa, dict):
                 raise ScanError(f"{label} case {case_id} {mode}: missing production_admission")
@@ -455,33 +686,34 @@ def compare_predecessor(current: dict, predecessor: dict) -> dict:
         return index
 
     def validate_independent_doc(doc, label):
-        """Closed-shape validation of an independent-semantics document before comparing."""
+        """Closed-shape validation of an independent-semantics document before comparing.
+
+        Malformed input is a validation failure, never an invariance outcome: shape
+        violations raise ScanError rather than degrading to invariant_holds=False,
+        because a malformed document is not evidence at all — it cannot even be
+        compared. Only well-formed documents with differing values produce
+        invariance problems.
+        """
         if not isinstance(doc, dict) or set(doc) != INDEPENDENT_SEMANTICS_TOP_KEYS:
-            problems.append(f"{label}: top-level keys must be exactly {sorted(INDEPENDENT_SEMANTICS_TOP_KEYS)}")
-            return False
+            raise ScanError(f"{label}: top-level keys must be exactly {sorted(INDEPENDENT_SEMANTICS_TOP_KEYS)}")
         if doc.get("schema_version") != F0_INDEPENDENT_SEMANTICS_SCHEMA:
-            problems.append(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
-            return False
-        ok = True
-        for case in doc.get("cases", []):
-            if not isinstance(case, dict):
-                ok = False
-                continue
+            raise ScanError(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
+        validate_summary_shape(doc.get("summary"), label)
+        validate_isem_top_level_scalars(doc, label)
+        cases = doc.get("cases")
+        if not isinstance(cases, list):
+            raise ScanError(f"{label}: cases must be a list")
+        for case in cases:
+            validate_isem_case_shape(case, f"{label} case {case.get('id') if isinstance(case, dict) else '?'}")
             for mode in ("advisory", "required"):
                 entry = case.get(mode)
-                if not isinstance(entry, dict) or set(entry) != MODE_ENTRY_KEYS:
-                    problems.append(f"{label} case {case.get('id')}: mode {mode} must have exact keys {sorted(MODE_ENTRY_KEYS)}")
-                    ok = False
-                    continue
-                stdout = entry.get("stdout_json")
-                isem = stdout.get("independent_semantics") if isinstance(stdout, dict) else None
-                if not isinstance(isem, dict) or not isinstance(isem.get("mismatch_count"), int) or isinstance(isem.get("mismatch_count"), bool):
-                    problems.append(f"{label} case {case.get('id')} {mode}: independent_semantics.mismatch_count must be an integer")
-                    ok = False
-        return ok
+                validate_mode_entry_shape(entry, f"{label} case {case.get('id')} {mode}")
+                validate_stdout_json_shape(entry.get("stdout_json"), f"{label} case {case.get('id')} {mode}")
+        return True
 
-    cur_shape_ok = validate_independent_doc(current, "current")
-    pre_shape_ok = validate_independent_doc(predecessor, "predecessor")
+    validate_independent_doc(current, "current")
+    validate_independent_doc(predecessor, "predecessor")
+    cur_shape_ok = pre_shape_ok = True
 
     cur_cases = case_index(current, "current")
     pre_cases = case_index(predecessor, "predecessor")
@@ -514,11 +746,19 @@ def compare_predecessor(current: dict, predecessor: dict) -> dict:
                 mismatches_equal = False
                 problems.append(f"case {case_id} {mode}: mismatch count differs")
 
+    def nested_summary(doc_summary, mode, field):
+        if not isinstance(doc_summary, dict):
+            return None
+        mode_summary = doc_summary.get(mode)
+        if not isinstance(mode_summary, dict):
+            return None
+        return mode_summary.get(field)
+
     summary_equal = {}
     for mode in ("advisory", "required"):
         for field in ("cases_passing", "cases_total", "checked_instructions", "unchecked_instructions", "mismatches", "family_counts", "functions_checked_all", "functions_total"):
-            cur_value = current.get("summary", {}).get(mode, {}).get(field)
-            pre_value = predecessor.get("summary", {}).get(mode, {}).get(field)
+            cur_value = nested_summary(current.get("summary"), mode, field)
+            pre_value = nested_summary(predecessor.get("summary"), mode, field)
             summary_equal[f"{mode}.{field}"] = cur_value == pre_value
             if cur_value != pre_value:
                 problems.append(f"summary.{mode}.{field} differs: {cur_value!r} vs {pre_value!r}")
