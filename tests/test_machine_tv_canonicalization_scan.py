@@ -289,7 +289,7 @@ def test_digest_mismatch_detected_on_tampered_artifact(tmp_path):
 def test_missing_pinned_artifact_detected(tmp_path):
     evidence = _copy_evidence(tmp_path)
     (evidence / "machine_tv_bench.json").unlink()
-    with pytest.raises(ScanError, match="missing or symlink"):
+    with pytest.raises(ScanError, match="symlink"):
         _load_pinned_artifacts(evidence)
 
 
@@ -301,7 +301,7 @@ def test_symlinked_pinned_artifact_rejected(tmp_path):
     other = tmp_path / "elsewhere.json"
     other.write_bytes(original)
     target.symlink_to(other)
-    with pytest.raises(ScanError, match="missing or symlink"):
+    with pytest.raises(ScanError, match="symlink"):
         _load_pinned_artifacts(evidence)
 
 
@@ -449,6 +449,7 @@ def test_canonicalized_firing_would_be_counted(tmp_path):
                 "instruction": "movq %rsi, (%rdi)",
                 "displacement": 0,
                 "path_occurrences": 1,
+                "function": "transfer",
             }
             pa["stores"] = [row]
             for key in COUNT_KEYS:
@@ -822,3 +823,201 @@ def test_committed_artifact_location_outside_roots():
     assert not scan_mod.output_containment_problems(
         REPO_ROOT / scan_mod.DEFAULT_OUTPUT, [scan_mod.DEFAULT_EVIDENCE_DIR, scan_mod.DEFAULT_PREDECESSOR_DIR]
     )
+
+
+# ---------------------------------------------------------------------------
+# Review-fix regressions: non-vacuous predecessor comparison, deep count
+# recompilation, fragment exactness, symlink components, finite JSON numbers
+# ---------------------------------------------------------------------------
+
+
+def _build_with_mutated_predecessor(tmp_path, mutate):
+    evidence = _copy_evidence(tmp_path)
+    predecessor = _copy_evidence(tmp_path, src=PREDECESSOR, name="predecessor")
+    _rewrite_json(predecessor, "f0_independent_semantics.json", mutate)
+    _repin_manifest(predecessor)
+    return evidence, predecessor
+
+
+def test_predecessor_mismatch_count_mutation_detected(tmp_path):
+    """Blocking repro: predecessor mismatch_count 0->1 must break the invariance."""
+    def mutate(doc):
+        case = doc["cases"][0]
+        before = case["advisory"]["stdout_json"]["independent_semantics"]["mismatch_count"]
+        case["advisory"]["stdout_json"]["independent_semantics"]["mismatch_count"] = before + 1
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    artifact = build_scan(evidence, predecessor)
+    comparison = artifact["predecessor_invariance"]
+    assert comparison["invariant_holds"] is False
+    assert any("mismatch count differs" in problem for problem in comparison["problems"])
+
+
+def test_predecessor_unmutated_invariance_holds(tmp_path):
+    """Non-vacuity control: unmutated comparison still holds."""
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, lambda doc: None)
+    artifact = build_scan(evidence, predecessor)
+    assert artifact["predecessor_invariance"]["invariant_holds"] is True
+    assert artifact["predecessor_invariance"]["problems"] == []
+
+
+def test_predecessor_mismatch_comparison_not_vacuous_when_key_missing(tmp_path):
+    """A missing mismatch_count must never pass as a vacuous None/None comparison."""
+    def mutate(doc):
+        case = doc["cases"][0]
+        del case["advisory"]["stdout_json"]["independent_semantics"]["mismatch_count"]
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    artifact = build_scan(evidence, predecessor)
+    comparison = artifact["predecessor_invariance"]
+    assert comparison["invariant_holds"] is False
+    assert comparison["mismatches_equal"] is False
+
+
+def test_predecessor_duplicate_case_id_rejected(tmp_path):
+    def mutate(doc):
+        doc["cases"].append(copy.deepcopy(doc["cases"][0]))
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    artifact = build_scan(evidence, predecessor)
+    comparison = artifact["predecessor_invariance"]
+    assert comparison["invariant_holds"] is False
+    assert any("duplicate case id" in problem for problem in comparison["problems"])
+
+
+def test_predecessor_schema_violation_detected(tmp_path):
+    def mutate(doc):
+        doc["schema_version"] = "mumei.machine-tv-f0-independent-semantics/v0"
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    artifact = build_scan(evidence, predecessor)
+    assert any("schema_version" in problem for problem in artifact["predecessor_invariance"]["problems"])
+
+
+def test_predecessor_extra_top_key_detected(tmp_path):
+    def mutate(doc):
+        doc["invented_key"] = 1
+
+    evidence, predecessor = _build_with_mutated_predecessor(tmp_path, mutate)
+    artifact = build_scan(evidence, predecessor)
+    assert any("top-level keys" in problem for problem in artifact["predecessor_invariance"]["problems"])
+
+
+def _build_with_mutated_pa(tmp_path, mutate):
+    evidence = _copy_evidence(tmp_path)
+
+    def apply(doc):
+        for case in doc["cases"]:
+            if case["advisory"]["stdout_json"]["production_admission"]["counts"]["store_count"] > 0:
+                for mode in ("advisory", "required"):
+                    mutate(case[mode]["stdout_json"]["production_admission"])
+                return
+
+    _rewrite_json(evidence, "f0a0_independent_semantics.json", apply)
+    _repin_manifest(evidence)
+    return evidence
+
+
+@pytest.mark.parametrize(
+    "count_key",
+    [
+        "path_occurrence_count",
+        "distinct_static_store_site_count",
+        "zero_right_rewrite_count",
+        "bvadd_zero_right_rewrite_count",
+        "bvsub_zero_right_rewrite_count",
+    ],
+)
+def test_inflated_count_detected(tmp_path, count_key):
+    """Blocking repro: inflating any recomputable count must fail closed."""
+    def mutate(pa):
+        pa["counts"][count_key] += 1
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match="recount disagrees"):
+        build_scan(evidence, PREDECESSOR)
+
+
+@pytest.mark.parametrize("fragment", ["different_fragment", None, {}, "semantic_exact_right_zero_qword_add_sub_v2"])
+def test_canonicalization_fragment_exact_pin(tmp_path, fragment):
+    def mutate(pa):
+        pa["canonicalization_fragment"] = fragment
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match="canonicalization_fragment"):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_canonicalization_fragment_unmutated_accepted():
+    scan_independent_semantics(
+        scan_mod.strict_json_loads((EVIDENCE / "f0a0_independent_semantics.json").read_bytes(), "x"),
+        derive_population(scan_mod.strict_json_loads((EVIDENCE / "machine_tv_bench.json").read_bytes(), "x")),
+        "x",
+    )
+
+
+@pytest.mark.parametrize(
+    "row_mutation,match",
+    [
+        (lambda row: row.update(extra_key=1), "exact keys"),
+        (lambda row: row.update(recognition="invented_recognition"), "unknown recognition"),
+        (lambda row: row.update(rewrite_operations=["invented_op"]), "rewrite_operations"),
+        (lambda row: row.update(path_occurrences=-1), "non-negative"),
+        (lambda row: row.update(instruction_offset="7"), "must be an integer"),
+        (lambda row: row.update(function=None), "must be strings"),
+    ],
+)
+def test_store_row_shape_enforced(tmp_path, row_mutation, match):
+    def mutate(pa):
+        if pa["stores"]:
+            row_mutation(pa["stores"][0])
+
+    evidence = _build_with_mutated_pa(tmp_path, mutate)
+    with pytest.raises(ScanError, match=match):
+        build_scan(evidence, PREDECESSOR)
+
+
+def test_intermediate_directory_symlink_rejected(tmp_path):
+    """Blocking repro: a symlinked intermediate directory component must fail closed."""
+    evidence = _copy_evidence(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    original = (evidence / "machine_tv_bench.json").read_bytes()
+    (outside / "bench_copy.json").write_bytes(original)
+    sub = evidence / "sub"
+    sub.symlink_to(outside)
+
+    def mutate(manifest):
+        entry = manifest["artifacts"]["machine_tv_bench"]
+        entry["path"] = "sub/bench_copy.json"
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    with pytest.raises(ScanError, match="symlink component"):
+        scan_mod._load_pinned_artifacts(evidence)
+
+
+def test_intermediate_real_directory_accepted(tmp_path):
+    """Non-vacuity: the same repin through a real directory passes digest verification."""
+    evidence = _copy_evidence(tmp_path)
+    sub = evidence / "sub"
+    sub.mkdir()
+    (sub / "bench_copy.json").write_bytes((evidence / "machine_tv_bench.json").read_bytes())
+
+    def mutate(manifest):
+        manifest["artifacts"]["machine_tv_bench"]["path"] = "sub/bench_copy.json"
+
+    _rewrite_json(evidence, "manifest.json", mutate)
+    _repin_manifest(evidence)
+    docs, _pins = scan_mod._load_pinned_artifacts(evidence)
+    assert "machine_tv_bench" in docs
+
+
+@pytest.mark.parametrize("literal", ["1e999", "-1e999", "1e309"])
+def test_json_number_overflow_rejected(literal):
+    with pytest.raises(ScanError, match="non-finite"):
+        strict_json_loads(('{"x": ' + literal + '}').encode(), "t")
+
+
+def test_json_finite_floats_accepted():
+    doc = strict_json_loads(b'{"x": 1e10, "y": 0.5, "z": -2.25}', "t")
+    assert doc == {"x": 1e10, "y": 0.5, "z": -2.25}

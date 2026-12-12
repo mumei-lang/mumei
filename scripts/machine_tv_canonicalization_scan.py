@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -46,6 +47,35 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EVIDENCE_DIR = Path("docs/evidence/machine-tv/2026-12-11-f0a0-production-admission")
 DEFAULT_PREDECESSOR_DIR = Path("docs/evidence/machine-tv/2026-12-10-f0-qword-store")
 DEFAULT_OUTPUT = Path("docs/evidence/machine-tv/canonicalization-cohort-scan/canonicalization-cohort-scan.v1.json")
+
+CANONICALIZATION_FRAGMENT = "semantic_exact_right_zero_qword_add_sub"
+
+RECOGNITION_VOCABULARY = {"direct_exact_ast", "f0a0_canonicalized_exact_right_zero"}
+
+REWRITE_OPERATION_VOCABULARY = {"bvadd", "bvsub"}
+
+STORE_ROW_KEYS = {
+    "displacement",
+    "function",
+    "instruction",
+    "instruction_offset",
+    "path_occurrences",
+    "recognition",
+    "rewrite_operations",
+}
+
+INDEPENDENT_SEMANTICS_TOP_KEYS = {
+    "accepted_cases",
+    "cases",
+    "machine_tv_bench_sha256",
+    "mumei_binary_sha256",
+    "recorded_at",
+    "schema_version",
+    "seconds",
+    "summary",
+}
+
+MODE_ENTRY_KEYS = {"exit", "seconds", "stderr", "stdout_json"}
 
 EXPECTED_FALLBACK_PROVENANCE = {
     "direct_exact_ast": "unchanged_by_fallback_provenance",
@@ -93,11 +123,18 @@ def strict_json_loads(data: bytes, label: str):
     def reject_nonfinite(value):
         raise ScanError(f"{label}: non-finite JSON constant {value}")
 
+    def finite_float(value):
+        result = float(value)
+        if not math.isfinite(result):
+            raise ScanError(f"{label}: non-finite JSON number {value}")
+        return result
+
     try:
         return json.loads(
             data.decode("utf-8"),
             object_pairs_hook=no_duplicates,
             parse_constant=reject_nonfinite,
+            parse_float=finite_float,
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ScanError(f"{label}: invalid JSON: {exc}") from exc
@@ -135,8 +172,15 @@ def _load_pinned_artifacts(evidence_dir: Path) -> tuple[dict, dict]:
         if not isinstance(entry, dict) or set(entry) != {"path", "sha256"}:
             raise ScanError(f"manifest artifact {logical_name}: exact keys path/sha256 required")
         rel = entry["path"]
-        if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/"):
+        if not isinstance(rel, str) or rel.startswith("/") or ".." in rel.split("/") or not rel:
             raise ScanError(f"manifest artifact {logical_name}: unsafe path {rel!r}")
+        if any(component in ("", ".") for component in rel.split("/")):
+            raise ScanError(f"manifest artifact {logical_name}: unsafe path {rel!r}")
+        probe = evidence_dir
+        for component in rel.split("/"):
+            probe = probe / component
+            if probe.is_symlink():
+                raise ScanError(f"pinned artifact path has a symlink component: {probe}")
         target = evidence_dir / rel
         if target.is_symlink() or not target.is_file():
             raise ScanError(f"pinned artifact missing or symlink: {target}")
@@ -193,22 +237,59 @@ def _validate_production_admission(pa: dict, label: str) -> dict:
     fallback = pa.get("fallback_provenance")
     if fallback != EXPECTED_FALLBACK_PROVENANCE:
         raise ScanError(f"{label}: fallback provenance deviates from pinned expectation: {fallback!r}")
+    if pa.get("canonicalization_fragment") != CANONICALIZATION_FRAGMENT:
+        raise ScanError(
+            f"{label}: canonicalization_fragment must be exactly {CANONICALIZATION_FRAGMENT!r}, "
+            f"got {pa.get('canonicalization_fragment')!r}"
+        )
     stores = pa.get("stores")
     if not isinstance(stores, list):
         raise ScanError(f"{label}: stores must be a list")
-    # recomputation cross-check: grouped rows and operation attributions must agree with counts
-    canonical_rows = sum(
-        1 for row in stores if isinstance(row, dict) and row.get("recognition") == "f0a0_canonicalized_exact_right_zero"
-    )
+    for index, row in enumerate(stores):
+        row_label = f"{label} stores[{index}]"
+        if not isinstance(row, dict) or set(row) != STORE_ROW_KEYS:
+            raise ScanError(f"{row_label}: exact keys required: {sorted(STORE_ROW_KEYS)}")
+        if row["recognition"] not in RECOGNITION_VOCABULARY:
+            raise ScanError(f"{row_label}: unknown recognition {row['recognition']!r}")
+        if not isinstance(row["function"], str) or not isinstance(row["instruction"], str):
+            raise ScanError(f"{row_label}: function/instruction must be strings")
+        for int_field in ("instruction_offset", "displacement", "path_occurrences"):
+            value = row[int_field]
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ScanError(f"{row_label}: {int_field} must be an integer")
+        if row["instruction_offset"] < 0 or row["path_occurrences"] < 0:
+            raise ScanError(f"{row_label}: instruction_offset/path_occurrences must be non-negative")
+        if not isinstance(row["rewrite_operations"], list) or any(
+            not isinstance(operation, str) or operation not in REWRITE_OPERATION_VOCABULARY
+            for operation in row["rewrite_operations"]
+        ):
+            raise ScanError(f"{row_label}: rewrite_operations must be a list of {sorted(REWRITE_OPERATION_VOCABULARY)}")
+    # recomputation cross-check: every count is re-derived from the rows, matching the producer
+    # semantics in src/commands/native_bundle.rs production_admission_json exactly.
+    canonical_rows = sum(1 for row in stores if row["recognition"] == "f0a0_canonicalized_exact_right_zero")
     if canonical_rows != counts["f0a0_canonicalized_exact_right_zero_store_count"]:
         raise ScanError(f"{label}: canonicalized row recount disagrees with counts")
-    direct_rows = sum(
-        1 for row in stores if isinstance(row, dict) and row.get("recognition") == "direct_exact_ast"
-    )
+    direct_rows = sum(1 for row in stores if row["recognition"] == "direct_exact_ast")
     if direct_rows != counts["direct_exact_ast_store_count"]:
         raise ScanError(f"{label}: direct row recount disagrees with counts")
-    if len(stores) != counts["store_count"]:
+    if direct_rows + canonical_rows != counts["store_count"]:
         raise ScanError(f"{label}: grouped row count disagrees with counts.store_count")
+    bvadd = sum(row["rewrite_operations"].count("bvadd") for row in stores)
+    if bvadd != counts["bvadd_zero_right_rewrite_count"]:
+        raise ScanError(f"{label}: bvadd rewrite recount disagrees with counts")
+    bvsub = sum(row["rewrite_operations"].count("bvsub") for row in stores)
+    if bvsub != counts["bvsub_zero_right_rewrite_count"]:
+        raise ScanError(f"{label}: bvsub rewrite recount disagrees with counts")
+    if bvadd + bvsub != counts["zero_right_rewrite_count"]:
+        raise ScanError(f"{label}: zero-right rewrite recount disagrees with counts")
+    path_occurrences = sum(row["path_occurrences"] for row in stores)
+    if path_occurrences != counts["path_occurrence_count"]:
+        raise ScanError(f"{label}: path occurrence recount disagrees with counts")
+    distinct_sites = {
+        (row["function"], row["instruction_offset"], row["instruction"], row["displacement"]) for row in stores
+    }
+    if len(distinct_sites) != counts["distinct_static_store_site_count"]:
+        raise ScanError(f"{label}: distinct static store site recount disagrees with counts")
     return counts
 
 
@@ -286,11 +367,53 @@ def compare_predecessor(current: dict, predecessor: dict) -> dict:
     """
     problems = []
 
-    def case_index(doc):
-        return {case["id"]: case for case in doc["cases"]}
+    def case_index(doc, label):
+        cases = doc.get("cases")
+        if not isinstance(cases, list) or not cases:
+            problems.append(f"{label}: cases must be a non-empty list")
+            return {}
+        index = {}
+        for case in cases:
+            if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+                problems.append(f"{label}: every case needs a string id")
+                return {}
+            if case["id"] in index:
+                problems.append(f"{label}: duplicate case id {case['id']}")
+                return {}
+            index[case["id"]] = case
+        return index
 
-    cur_cases = case_index(current)
-    pre_cases = case_index(predecessor)
+    def validate_independent_doc(doc, label):
+        """Closed-shape validation of an independent-semantics document before comparing."""
+        if not isinstance(doc, dict) or set(doc) != INDEPENDENT_SEMANTICS_TOP_KEYS:
+            problems.append(f"{label}: top-level keys must be exactly {sorted(INDEPENDENT_SEMANTICS_TOP_KEYS)}")
+            return False
+        if doc.get("schema_version") != "mumei.machine-tv-f0-independent-semantics/v1":
+            problems.append(f"{label}: unexpected schema_version {doc.get('schema_version')!r}")
+            return False
+        ok = True
+        for case in doc.get("cases", []):
+            if not isinstance(case, dict):
+                ok = False
+                continue
+            for mode in ("advisory", "required"):
+                entry = case.get(mode)
+                if not isinstance(entry, dict) or set(entry) != MODE_ENTRY_KEYS:
+                    problems.append(f"{label} case {case.get('id')}: mode {mode} must have exact keys {sorted(MODE_ENTRY_KEYS)}")
+                    ok = False
+                    continue
+                stdout = entry.get("stdout_json")
+                isem = stdout.get("independent_semantics") if isinstance(stdout, dict) else None
+                if not isinstance(isem, dict) or not isinstance(isem.get("mismatch_count"), int) or isinstance(isem.get("mismatch_count"), bool):
+                    problems.append(f"{label} case {case.get('id')} {mode}: independent_semantics.mismatch_count must be an integer")
+                    ok = False
+        return ok
+
+    cur_shape_ok = validate_independent_doc(current, "current")
+    pre_shape_ok = validate_independent_doc(predecessor, "predecessor")
+
+    cur_cases = case_index(current, "current")
+    pre_cases = case_index(predecessor, "predecessor")
     case_set_equal = sorted(cur_cases) == sorted(pre_cases)
     if not case_set_equal:
         problems.append("case-id sets differ between measurements")
@@ -304,9 +427,19 @@ def compare_predecessor(current: dict, predecessor: dict) -> dict:
             if cur_mode.get("exit") != pre_mode.get("exit"):
                 per_case_exit_equal = False
                 problems.append(f"case {case_id} {mode}: exit differs")
-            cur_mism = cur_mode.get("stdout_json", {}).get("independent_semantics", {}).get("mismatches")
-            pre_mism = pre_mode.get("stdout_json", {}).get("independent_semantics", {}).get("mismatches")
-            if cur_mism is not None and pre_mism is not None and cur_mism != pre_mism:
+            cur_stdout = cur_mode.get("stdout_json") if isinstance(cur_mode, dict) else None
+            pre_stdout = pre_mode.get("stdout_json") if isinstance(pre_mode, dict) else None
+            cur_isem = cur_stdout.get("independent_semantics") if isinstance(cur_stdout, dict) else None
+            pre_isem = pre_stdout.get("independent_semantics") if isinstance(pre_stdout, dict) else None
+            cur_mism = cur_isem.get("mismatch_count") if isinstance(cur_isem, dict) else None
+            pre_mism = pre_isem.get("mismatch_count") if isinstance(pre_isem, dict) else None
+            if cur_mism is None or pre_mism is None:
+                # fail closed: a missing mismatch count means the comparison cannot run,
+                # never a vacuous pass (the shape validator already recorded the problem)
+                if cur_shape_ok and pre_shape_ok:
+                    problems.append(f"case {case_id} {mode}: mismatch count missing; comparison impossible")
+                mismatches_equal = False
+            elif cur_mism != pre_mism:
                 mismatches_equal = False
                 problems.append(f"case {case_id} {mode}: mismatch count differs")
 
