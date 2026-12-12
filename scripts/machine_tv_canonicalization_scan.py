@@ -869,15 +869,27 @@ def scan_objdump_lines(lines, source_label: str) -> list[dict]:
 
 
 def scan_synthetic_positive_fixture(fixture: dict) -> dict:
-    """Recompute the positive-control canonicalization counts from the pinned fixture rows."""
+    """Recompute the positive-control canonicalization counts from the pinned fixture rows.
+
+    Shape validation is shared with verify_machine_tv_f0_measurement.validate_synthetic_positive
+    — exact keys, pinned schema/fixture_id/outcome, source atom text, machine hex and
+    admission-row shape — converted to fail-closed ScanError.
+    """
+    import importlib.util
+
+    verifier_path = Path(__file__).resolve().parent / "verify_machine_tv_f0_measurement.py"
+    spec = importlib.util.spec_from_file_location("verify_machine_tv_f0_measurement", verifier_path)
+    f0verify = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(f0verify)
+
+    errors: list[str] = []
+    f0verify.validate_synthetic_positive(fixture, errors)
+    if errors:
+        raise ScanError(f"synthetic positive fixture: {'; '.join(errors)}")
     admissions = fixture.get("expected_admissions")
-    if not isinstance(admissions, list) or not admissions:
-        raise ScanError("synthetic positive fixture: expected_admissions must be a non-empty list")
     canonical = sum(1 for row in admissions if row.get("recognition") == "f0a0_canonicalized_exact_right_zero")
     bvadd = sum(1 for row in admissions if row.get("rewrite_operations") == ["bvadd"])
     bvsub = sum(1 for row in admissions if row.get("rewrite_operations") == ["bvsub"])
-    if fixture.get("schema_version") != "mumei.machine-tv-f0a0-synthetic-positive/v1":
-        raise ScanError("synthetic positive fixture: unexpected schema_version")
     return {
         "fixture_id": fixture.get("fixture_id"),
         "grouped_admission_rows": len(admissions),

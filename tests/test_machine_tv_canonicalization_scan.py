@@ -1868,3 +1868,43 @@ def test_cohort_binding_uppercase_hex_rejected(tmp_path):
     evidence = _mutate_bench_and_isem_build_ids(tmp_path, "A" * 64)
     with pytest.raises(ScanError, match="hex64"):
         build_scan(evidence, PREDECESSOR)
+
+
+# ---------------------------------------------------------------------------
+# Synthetic positive fixture closed-shape regressions
+# ---------------------------------------------------------------------------
+
+
+def _mutate_synthetic_fixture(tmp_path, mutate):
+    evidence = _copy_evidence(tmp_path)
+    _rewrite_json(evidence, "synthetic_positive_f0a0.json", mutate)
+    _repin_manifest(evidence)
+    return evidence
+
+
+def test_synthetic_fixture_positive_control_validates():
+    docs, _, _ = scan_mod._load_pinned_artifacts(EVIDENCE)
+    result = scan_mod.scan_synthetic_positive_fixture(docs["synthetic_positive"])
+    assert result["fires_canonicalization"] is True
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["empty-machine-hex", "wrong-outcome", "unknown-top-key", "source-atom-missing", "admission-row-malformed"],
+)
+def test_synthetic_fixture_shape_mutations_rejected(tmp_path, mutation):
+    def mutate(doc):
+        if mutation == "empty-machine-hex":
+            doc["machine_code_hex"] = ""
+        elif mutation == "wrong-outcome":
+            doc["expected_outcome"] = "wrong"
+        elif mutation == "unknown-top-key":
+            doc["unexpected_key"] = True
+        elif mutation == "source-atom-missing":
+            doc["source"] = "fn main() {}"
+        elif mutation == "admission-row-malformed":
+            doc["expected_admissions"] = [{"recognition": "f0a0_canonicalized_exact_right_zero"}]
+
+    evidence = _mutate_synthetic_fixture(tmp_path, mutate)
+    with pytest.raises(ScanError, match="synthetic positive"):
+        build_scan(evidence, PREDECESSOR)
