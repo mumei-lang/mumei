@@ -1306,7 +1306,7 @@ fn frame_step<'ctx>(
                 entry: &before.registers,
                 input_memory: &before.input_memory,
                 elements: None,
-                array_pointer: usize::MAX,
+                array_base_seed: None,
             };
             flags = Some(reference.arithmetic(
                 &before.registers[RSP],

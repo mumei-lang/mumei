@@ -1995,7 +1995,7 @@ fn step_prefix<'ctx>(
     entry: &[BV<'ctx>],
     input_memory: &Array<'ctx>,
     elements: Option<&Array<'ctx>>,
-    array_pointer: usize,
+    array_base_seed: Option<&BV<'ctx>>,
     prefix: &[Instruction],
 ) -> Option<(Vec<BV<'ctx>>, Option<Flags<'ctx>>)> {
     let mut registers = entry.to_vec();
@@ -2011,7 +2011,7 @@ fn step_prefix<'ctx>(
                 entry: &registers,
                 input_memory,
                 elements,
-                array_pointer,
+                array_base_seed,
             };
             reference.step(form.op, flags.as_ref()).ok()?
         };
@@ -2099,7 +2099,7 @@ fn check_instruction(
     };
     let mut entry = observer.seeds.clone();
     let mut elements = None;
-    let mut array_pointer = usize::MAX;
+    let mut array_base_seed = None;
     if let Some((length_register, pointer_register)) = layout.array.registers() {
         let Some(Some((length, store))) = model.array_params.iter().find(|array| array.is_some())
         else {
@@ -2107,7 +2107,7 @@ fn check_instruction(
         };
         entry[length_register] = length.clone();
         elements = Some(store.clone());
-        array_pointer = pointer_register;
+        array_base_seed = Some(observer.seeds[pointer_register].clone());
     }
     let Some(input_memory) = observer.initial_input_memory.clone() else {
         return Verdict::Unchecked("lifter_rejected_window");
@@ -2127,7 +2127,7 @@ fn check_instruction(
             &entry,
             &input_memory,
             elements.as_ref(),
-            array_pointer,
+            array_base_seed.as_ref(),
             prefix,
         )
     });
@@ -2146,7 +2146,7 @@ fn check_instruction(
         entry: &producer_registers,
         input_memory: &input_memory,
         elements: elements.as_ref(),
-        array_pointer,
+        array_base_seed: array_base_seed.as_ref(),
     };
     let prefix_flags = prefix_flags.as_ref();
     let mut observables = Vec::new();
@@ -2624,8 +2624,13 @@ struct Reference<'a, 'ctx> {
     entry: &'a [BV<'ctx>],
     input_memory: &'a Array<'ctx>,
     elements: Option<&'a Array<'ctx>>,
-    /// Register holding the array data pointer when `elements` is set.
-    array_pointer: usize,
+    /// Original entry seed of the array data pointer when `elements` is
+    /// set. Element binding follows the lifter's copy-transparent rule:
+    /// the load binds when the base register's *term* is syntactically
+    /// identical to this seed, whatever register holds it — copies of the
+    /// pointer share the seed term, so binding is a property of the
+    /// address term shape rather than the register number.
+    array_base_seed: Option<&'a BV<'ctx>>,
 }
 
 impl<'ctx> Reference<'_, 'ctx> {
@@ -2635,14 +2640,23 @@ impl<'ctx> Reference<'_, 'ctx> {
 
     fn read(&self, operand: Operand, width: u32) -> BV<'ctx> {
         match operand {
-            Operand::Register { index, .. } => self.entry[index].extract(width - 1, 0),
+            Operand::Register { index, .. } => self.register(index, width),
             Operand::Immediate(value) => self.constant(value, width),
             Operand::Memory(_) => unreachable!("memory operands are classified as loads"),
         }
     }
 
     fn register(&self, index: usize, width: u32) -> BV<'ctx> {
-        self.entry[index].extract(width - 1, 0)
+        // Registers hold the semantic 64-bit value, so a full-width
+        // `extract(63, 0)` is the identity. Skipping the redundant node
+        // mirrors the lifter exactly: a width-64 copy reproduces the
+        // source term itself, which is what makes array element binding
+        // copy-transparent in both semantics.
+        if width == 64 {
+            self.entry[index].clone()
+        } else {
+            self.entry[index].extract(width - 1, 0)
+        }
     }
 
     /// Architectural register write: 64-bit replaces, 32-bit zero-extends,
@@ -2934,18 +2948,29 @@ impl<'ctx> Reference<'_, 'ctx> {
                     }
                     address
                 };
-                let value = match self.elements {
-                    Some(elements)
-                        if memory.base == self.array_pointer
+                let value = match (self.elements, self.array_base_seed) {
+                    (Some(elements), Some(array_base_seed))
+                        if self.entry[memory.base].get_z3_ast() == array_base_seed.get_z3_ast()
                             && (memory.index.is_none() || memory.scale == 8) =>
                     {
                         if memory.displacement % 8 != 0 {
                             return Err("array_parameter_layout_outside_reference");
                         }
-                        let mut element = BV::from_i64(context, memory.displacement / 8, 64);
-                        if let Some(index) = memory.index {
-                            element = element.bvadd(&self.entry[index]);
-                        }
+                        // Element-index arithmetic in the lifter's exact
+                        // construction order: the index term first, the
+                        // displacement constant second. Bit-vector addition
+                        // terms are structurally hash-consed rather than
+                        // canonicalized, so the order is part of the
+                        // copy-transparent term shape the comparison relies
+                        // on.
+                        let element = match memory.index {
+                            Some(index) => self.entry[index].bvadd(&BV::from_i64(
+                                context,
+                                memory.displacement / 8,
+                                64,
+                            )),
+                            None => BV::from_i64(context, memory.displacement / 8, 64),
+                        };
                         elements.select(&element)
                     }
                     _ => {
