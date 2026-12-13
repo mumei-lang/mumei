@@ -1,0 +1,27 @@
+{
+  "host": {
+    "arch": "x86_64",
+    "family": "unix",
+    "os": "linux"
+  },
+  "link": {
+    "driver": "cc",
+    "driver_target": "x86_64-linux-gnu",
+    "driver_version": "11.4.0",
+    "linker": "gnu-ld",
+    "linker_version": "2.38"
+  },
+  "llvm": {
+    "binding": "linked",
+    "version": "17.0.6"
+  },
+  "schema_version": "mumei.native-toolchain-observation/v1",
+  "scope": "effective_toolchain_identity_observation_only/no_environment_or_artifact_semantic_attestation",
+  "solvers": {
+    "z3": {
+      "binding": "linked",
+      "version": "4.14.1.0"
+    }
+  },
+  "target_triple": "x86_64-pc-linux-gnu"
+}

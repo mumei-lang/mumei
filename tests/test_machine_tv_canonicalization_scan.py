@@ -6,6 +6,7 @@ the committed evidence bytes are never modified.
 """
 
 import copy
+import gzip
 import hashlib
 import json
 import shutil
@@ -45,6 +46,62 @@ PREDECESSOR = REPO_ROOT / DEFAULT_PREDECESSOR_DIR
 ARTIFACT = REPO_ROOT / DEFAULT_OUTPUT
 CLI = REPO_ROOT / "scripts" / "machine_tv_canonicalization_scan.py"
 FIXTURE_OBJDUMP = REPO_ROOT / "tests" / "fixtures" / "machine-tv" / "synthetic_positive_f0a0.objdump.txt"
+_STAGE3_MANIFEST = (
+    REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
+)
+
+
+def _run_stage3_verifier(manifest):
+    return subprocess.run(
+        [sys.executable, REPO_ROOT / "scripts/verify_machine_tv_stage3_measurement.py", manifest],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_stage3_head_measurement_recomputes_pinned_coverage():
+    result = _run_stage3_verifier(_STAGE3_MANIFEST)
+    assert result.returncode == 0, result.stderr
+    summary, message = result.stdout.splitlines()
+    assert message == "Stage-3 measurement evidence verified"
+    assert json.loads(summary)["read_only_sib"]["required"] == {"PY02-D04": {"parse_row": 1}}
+
+
+def test_stage3_head_measurement_rejects_unpinned_bytes_and_changed_summary(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    doc = json.loads(manifest.read_bytes())
+    doc["expected"]["read_only_sib"]["required"] = {}
+    manifest.write_text(json.dumps(doc))
+    changed_summary = _run_stage3_verifier(manifest)
+    assert changed_summary.returncode == 1
+    assert "recomputed coverage differs from manifest" in changed_summary.stderr
+
+    (tmp_path / "machine-tv-controls.log.gz").write_bytes(b"replaced")
+    tampered = _run_stage3_verifier(manifest)
+    assert tampered.returncode == 1
+    assert "machine-tv-controls.log.gz: digest/size mismatch" in tampered.stderr
+
+
+def test_stage3_head_measurement_rejects_repinned_object_mismatch(tmp_path):
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    archive = tmp_path / "retained-observations.json.gz"
+    observations = json.loads(gzip.decompress(archive.read_bytes()))
+    observations["records"][0]["object_sha256"] = "0" * 64
+    updated = gzip.compress(json.dumps(observations).encode(), mtime=0)
+    archive.write_bytes(updated)
+
+    manifest = tmp_path / "manifest.json"
+    doc = json.loads(manifest.read_bytes())
+    doc["artifacts"][archive.name] = {
+        "bytes": len(updated),
+        "sha256": hashlib.sha256(updated).hexdigest(),
+    }
+    manifest.write_text(json.dumps(doc))
+    result = _run_stage3_verifier(manifest)
+    assert result.returncode == 1
+    assert "object digest mismatch" in result.stderr
 
 
 def _copy_evidence(tmp_path, src=EVIDENCE, name="evidence"):
