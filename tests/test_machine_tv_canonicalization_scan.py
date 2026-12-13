@@ -6,8 +6,10 @@ the committed evidence bytes are never modified.
 """
 
 import copy
+import gzip
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +47,143 @@ PREDECESSOR = REPO_ROOT / DEFAULT_PREDECESSOR_DIR
 ARTIFACT = REPO_ROOT / DEFAULT_OUTPUT
 CLI = REPO_ROOT / "scripts" / "machine_tv_canonicalization_scan.py"
 FIXTURE_OBJDUMP = REPO_ROOT / "tests" / "fixtures" / "machine-tv" / "synthetic_positive_f0a0.objdump.txt"
+_STAGE3_MANIFEST = (
+    REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
+)
+
+
+def _run_stage3_verifier(manifest):
+    return subprocess.run(
+        [sys.executable, REPO_ROOT / "scripts/verify_machine_tv_stage3_measurement.py", manifest],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_stage3_head_measurement_recomputes_pinned_coverage():
+    result = _run_stage3_verifier(_STAGE3_MANIFEST)
+    assert result.returncode == 0, result.stderr
+    summary, message = result.stdout.splitlines()
+    assert message == "Stage-3 measurement evidence verified"
+    coverage = json.loads(summary)
+    assert coverage["false_acceptance"] == {"buggy": 0, "fixed": 0}
+    assert coverage["default"]["buggy"] == {"source_outside_profile": 2, "source_refuted": 69}
+    for mode in ("advisory", "required"):
+        assert coverage["read_only_sib"][mode] == {"PY02-D04": {"parse_row": 1}}
+        stats = coverage["opt_in"][mode]
+        assert stats["cases_passing"] == stats["cases_total"] == 58
+        assert stats["functions_checked_all"] == stats["functions_total"] == 183
+        assert stats["checked_instructions"] == sum(stats["family_counts"].values()) == 1173
+        assert stats["unchecked_instructions"] == stats["mismatches"] == 0
+
+
+def test_stage3_head_measurement_report_pins_every_artifact():
+    report = REPO_ROOT / "docs/analysis/2026-12-13-machine-tv-stage3-head-coverage.md"
+    _, pins = report.read_text().split("## Digest pins\n", maxsplit=1)
+    rows = re.findall(r"^\| `([^`]+)` \| (\d+) \| `([0-9a-f]{64})` \|$", pins, re.MULTILINE)
+    artifacts = {*json.loads(_STAGE3_MANIFEST.read_bytes())["artifacts"], _STAGE3_MANIFEST.name}
+    assert len(rows) == len(artifacts)
+    assert {name for name, _, _ in rows} == artifacts
+    for name, size, digest in rows:
+        data = (_STAGE3_MANIFEST.parent / name).read_bytes()
+        assert (int(size), digest) == (len(data), hashlib.sha256(data).hexdigest())
+
+
+def test_stage3_head_measurement_rejects_unpinned_bytes_and_changed_summary(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    doc = json.loads(manifest.read_bytes())
+    doc["expected"]["read_only_sib"]["required"] = {}
+    manifest.write_text(json.dumps(doc))
+    changed_summary = _run_stage3_verifier(manifest)
+    assert changed_summary.returncode == 1
+    assert "recomputed coverage differs from manifest" in changed_summary.stderr
+
+    (tmp_path / "machine-tv-controls.log.gz").write_bytes(b"replaced")
+    tampered = _run_stage3_verifier(manifest)
+    assert tampered.returncode == 1
+    assert "machine-tv-controls.log.gz: digest/size mismatch" in tampered.stderr
+
+
+def test_stage3_head_measurement_rejects_repinned_object_mismatch(tmp_path):
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    archive = tmp_path / "retained-observations.json.gz"
+    observations = json.loads(gzip.decompress(archive.read_bytes()))
+    observations["records"][0]["object_sha256"] = "0" * 64
+    updated = gzip.compress(json.dumps(observations).encode(), mtime=0)
+    archive.write_bytes(updated)
+
+    manifest = tmp_path / "manifest.json"
+    doc = json.loads(manifest.read_bytes())
+    doc["artifacts"][archive.name] = {
+        "bytes": len(updated),
+        "sha256": hashlib.sha256(updated).hexdigest(),
+    }
+    manifest.write_text(json.dumps(doc))
+    result = _run_stage3_verifier(manifest)
+    assert result.returncode == 1
+    assert "object digest mismatch" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("mutation", "error"),
+    [
+        ("report_total", "report counters disagree with function totals"),
+        ("family_count_bool", "invalid checked family counts"),
+        ("unknown_report_field", "independent report: unexpected shape"),
+        ("duplicate_descriptor_key", "duplicate JSON object key"),
+        ("check_overlap", "recheck check lists disagree"),
+    ],
+)
+def test_stage3_head_measurement_rejects_repinned_descriptor(tmp_path, mutation, error):
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    archive = tmp_path / "retained-observations.json.gz"
+    observations = json.loads(gzip.decompress(archive.read_bytes()))
+    run = next(r["modes"]["required"] for r in observations["records"] if r["modes"])
+    descriptor = json.loads(run["stdout"])
+    report = descriptor["independent_semantics"]
+    if mutation == "report_total":
+        report["checked_instruction_count"] += 1
+    elif mutation == "family_count_bool":
+        forms = next(iter(report["functions"].values()))["checked_forms"]
+        forms[next(iter(forms))] = True
+    elif mutation == "unknown_report_field":
+        report["unexpected"] = None
+    elif mutation == "check_overlap":
+        descriptor["checks_performed"].append(descriptor["checks_not_performed"][0])
+    run["stdout"] = json.dumps(descriptor)
+    if mutation == "duplicate_descriptor_key":
+        run["stdout"] = '{"independent_semantics": null, ' + run["stdout"][1:]
+    manifest = _repin_stage3_artifact(
+        tmp_path, archive.name, gzip.compress(json.dumps(observations).encode(), mtime=0)
+    )
+    result = _run_stage3_verifier(manifest)
+    assert result.returncode == 1
+    assert error in result.stderr
+
+
+def _repin_stage3_artifact(directory, name, data):
+    (directory / name).write_bytes(data)
+    manifest = directory / "manifest.json"
+    doc = json.loads(manifest.read_bytes())
+    doc["artifacts"][name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    manifest.write_text(json.dumps(doc))
+    return manifest
+
+
+def test_stage3_head_measurement_rejects_duplicate_control_result(tmp_path):
+    shutil.copytree(_STAGE3_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    name = "machine-tv-controls.log.gz"
+    log = gzip.decompress((tmp_path / name).read_bytes())
+    control = next(line for line in log.splitlines()
+                   if b"::sib_rsp_index_and_unencodable_scale_are_fail_closed ... ok" in line)
+    manifest = _repin_stage3_artifact(
+        tmp_path, name, gzip.compress(log + control.replace(b"... ok", b"... FAILED") + b"\n", mtime=0)
+    )
+    result = _run_stage3_verifier(manifest)
+    assert result.returncode == 1
+    assert "control missing, duplicate or failed:" in result.stderr
 
 
 def _copy_evidence(tmp_path, src=EVIDENCE, name="evidence"):
