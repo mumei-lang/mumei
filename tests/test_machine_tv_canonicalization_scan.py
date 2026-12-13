@@ -53,6 +53,13 @@ _STAGE3_MANIFEST = (
 _STAGE4_MANIFEST = (
     REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage4-re-decision/manifest.json"
 )
+_STAGE4_RERUN_MANIFEST = (
+    REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage4-re-decision-2/manifest.json"
+)
+_STAGE4_EVIDENCE = (
+    (_STAGE4_MANIFEST, "--stage4"),
+    (_STAGE4_RERUN_MANIFEST, "--stage4-rerun"),
+)
 
 
 def _run_stage3_verifier(manifest, *options):
@@ -94,8 +101,9 @@ def test_stage3_head_measurement_report_pins_every_artifact():
         assert (int(size), digest) == (len(data), hashlib.sha256(data).hexdigest())
 
 
-def test_stage4_redecision_recomputes_pinned_evidence():
-    result = _run_stage3_verifier(_STAGE4_MANIFEST, "--stage4")
+@pytest.mark.parametrize(("manifest", "option"), _STAGE4_EVIDENCE)
+def test_stage4_redecision_recomputes_pinned_evidence(manifest, option):
+    result = _run_stage3_verifier(manifest, option)
     assert result.returncode == 0, result.stderr
     summary, message = result.stdout.splitlines()
     assert message == "Stage-4 measurement evidence verified"
@@ -116,36 +124,39 @@ def test_stage4_redecision_recomputes_pinned_evidence():
     assert coverage == baseline_coverage
 
     inventories = []
-    for manifest in (_STAGE3_MANIFEST, _STAGE4_MANIFEST):
+    for evidence in (_STAGE3_MANIFEST, manifest):
         records = json.loads(gzip.decompress(
-            (manifest.parent / "retained-observations.json.gz").read_bytes()
+            (evidence.parent / "retained-observations.json.gz").read_bytes()
         ))["records"]
         inventories.append({(r["id"], r["variant"]): (r["object_sha256"], set(r["modes"]))
                             for r in records})
     assert len(inventories[1]) == 69
     assert inventories[0] == inventories[1]
 
-    bench = json.loads((_STAGE4_MANIFEST.parent / "machine_tv_bench.json").read_bytes())
+    bench = json.loads((manifest.parent / "machine_tv_bench.json").read_bytes())
     py02_d05 = next(case for case in bench["cases"] if case["id"] == "PY02-D05")
     for variant in ("fixed", "buggy"):
         assert py02_d05[variant]["native"]["outcome"] == "source_outside_profile"
         assert "build_id" not in py02_d05[variant]["native"]
 
 
-def test_stage4_report_pins_every_artifact():
-    report = REPO_ROOT / "docs/analysis/2026-12-13-machine-tv-stage4-re-decision.md"
+@pytest.mark.parametrize("manifest", [_STAGE4_MANIFEST, _STAGE4_RERUN_MANIFEST])
+def test_stage4_report_pins_every_artifact(manifest):
+    report_name = manifest.parent.name.replace("stage4", "machine-tv-stage4")
+    report = REPO_ROOT / "docs/analysis" / f"{report_name}.md"
     _, pins = report.read_text().split("## Digest pins\n", maxsplit=1)
     rows = re.findall(r"^\| `([^`]+)` \| (\d+) \| `([0-9a-f]{64})` \|$", pins, re.MULTILINE)
-    artifacts = {*json.loads(_STAGE4_MANIFEST.read_bytes())["artifacts"], _STAGE4_MANIFEST.name}
+    artifacts = {*json.loads(manifest.read_bytes())["artifacts"], manifest.name}
     assert len(rows) == len(artifacts)
     assert {name for name, _, _ in rows} == artifacts
     for name, size, digest in rows:
-        data = (_STAGE4_MANIFEST.parent / name).read_bytes()
+        data = (manifest.parent / name).read_bytes()
         assert (int(size), digest) == (len(data), hashlib.sha256(data).hexdigest())
 
 
-def test_stage4_redecision_rejects_missing_oracle_even_with_new_digest(tmp_path):
-    shutil.copytree(_STAGE4_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+@pytest.mark.parametrize(("manifest", "option"), _STAGE4_EVIDENCE)
+def test_stage4_redecision_rejects_missing_oracle_even_with_new_digest(tmp_path, manifest, option):
+    shutil.copytree(manifest.parent, tmp_path, dirs_exist_ok=True)
     name = "machine-tv-controls.log.gz"
     original = gzip.decompress((tmp_path / name).read_bytes())
     changed, count = re.subn(
@@ -154,14 +165,29 @@ def test_stage4_redecision_rejects_missing_oracle_even_with_new_digest(tmp_path)
     )
     assert count == 1
     (tmp_path / name).write_bytes(gzip.compress(changed, mtime=0))
-    result = _run_stage3_verifier(tmp_path / "manifest.json", "--stage4")
+    result = _run_stage3_verifier(tmp_path / "manifest.json", option)
     assert result.returncode == 1
     assert "digest/size mismatch" in result.stderr
     manifest = _repin_stage3_artifact(tmp_path, name, gzip.compress(changed, mtime=0))
-    result = _run_stage3_verifier(manifest, "--stage4")
+    result = _run_stage3_verifier(manifest, option)
     assert result.returncode == 1
     assert ("Stage 4 oracle missing, duplicate or failed: "
             "pinned_f0_adapter_raw_controls_and_object_lease") in result.stderr
+
+
+def test_stage4_rerun_rejects_previous_revision_and_control_log(tmp_path):
+    result = _run_stage3_verifier(_STAGE4_MANIFEST, "--stage4-rerun")
+    assert result.returncode == 1
+    assert "wrong Stage 4 measured revision" in result.stderr
+
+    shutil.copytree(_STAGE4_RERUN_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    name = "machine-tv-controls.log.gz"
+    old_log = (_STAGE4_MANIFEST.parent / name).read_bytes()
+    manifest = _repin_stage3_artifact(tmp_path, name, old_log)
+    result = _run_stage3_verifier(manifest, "--stage4-rerun")
+    assert result.returncode == 1
+    assert ("Stage 4 oracle missing, duplicate or failed: "
+            "py02_d05_compiled_ports_match_bounded_body_and_check_original_sum") in result.stderr
 
 
 def test_stage3_head_measurement_rejects_unpinned_bytes_and_changed_summary(tmp_path):

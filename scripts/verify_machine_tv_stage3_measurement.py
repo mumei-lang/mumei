@@ -48,6 +48,7 @@ FAMILIES = {
 }
 COUNT_FIELDS = ("checked_instruction_count", "unchecked_instruction_count", "mismatch_count")
 STAGE4_REVISION = "37ee74bfa6e8c83a40242c2edf99f1661afa2583"
+STAGE4_RERUN_REVISION = "736392cc93f0cefa860833ff78a5bc6928756d8e"
 STAGE4_BASELINE = Path(__file__).resolve().parent.parent / (
     "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
 )
@@ -61,6 +62,10 @@ STAGE4_CONTROLS = (
     "caller_memory_overtime_loop_matches_finite_sum_modulo_word_size",
     "wrong_folds_and_widened_signed_results_have_counterexamples",
     "py02_d05_sum_postcondition_stays_outside_native_source_admission",
+)
+STAGE4_RERUN_CONTROLS = (
+    *STAGE4_CONTROLS,
+    "py02_d05_compiled_ports_match_bounded_body_and_check_original_sum",
 )
 
 
@@ -287,12 +292,14 @@ def verify(path: Path) -> dict:
     return verify_observations(*load_evidence(path))[0]
 
 
-def verify_stage4(path: Path) -> dict:
+def verify_stage4(path: Path, *, rerun_after_frame_proof: bool = False) -> dict:
     _, baseline, baseline_raw, _ = verify_observations(
         *load_evidence(STAGE4_BASELINE, STAGE4_BASELINE_SHA)
     )
     result, rerun, rerun_raw, log = verify_observations(*load_evidence(path))
-    require(rerun["verifier"]["commit"] == STAGE4_REVISION, "wrong Stage 4 measured revision")
+    revision = STAGE4_RERUN_REVISION if rerun_after_frame_proof else STAGE4_REVISION
+    controls = STAGE4_RERUN_CONTROLS if rerun_after_frame_proof else STAGE4_CONTROLS
+    require(rerun["verifier"]["commit"] == revision, "wrong Stage 4 measured revision")
     require(rerun["demo"]["commit"] == baseline["demo"]["commit"], "different demo revision")
     require({(c["id"], c["atom"]) for c in rerun["cases"]}
             == {(c["id"], c["atom"]) for c in baseline["cases"]}, "different pinned case inventory")
@@ -301,7 +308,7 @@ def verify_stage4(path: Path) -> dict:
         pair = (record["id"], record["variant"])
         if pair in old_sources:
             require(record["source"] == old_sources[pair], f"changed pinned case source: {pair}")
-    for control in STAGE4_CONTROLS:
+    for control in controls:
         require(re.findall(rf"^test [\w:]+::{control} \.\.\. (.+)$", log, re.MULTILINE) == ["ok"],
                 f"Stage 4 oracle missing, duplicate or failed: {control}")
     return result
@@ -309,16 +316,16 @@ def verify_stage4(path: Path) -> dict:
 
 def main() -> int:
     args = sys.argv[1:]
-    stage4 = args[:1] == ["--stage4"]
-    if stage4:
-        args = args[1:]
+    option = args.pop(0) if args and args[0] in ("--stage4", "--stage4-rerun") else None
     if len(args) != 1:
-        print("usage: verify_machine_tv_stage3_measurement.py [--stage4] MANIFEST.json",
+        print("usage: verify_machine_tv_stage3_measurement.py [--stage4 | --stage4-rerun] MANIFEST.json",
               file=sys.stderr)
         return 2
-    label = "Stage-4" if stage4 else "Stage-3"
+    label = "Stage-4" if option else "Stage-3"
     try:
-        result = (verify_stage4 if stage4 else verify)(Path(args[0]))
+        path = Path(args[0])
+        result = (verify_stage4(path, rerun_after_frame_proof=option == "--stage4-rerun")
+                  if option else verify(path))
     except (EOFError, OSError, TypeError, KeyError, AttributeError, ValueError, RecursionError,
             zlib.error) as error:
         print(f"{label} measurement evidence rejected: {error}", file=sys.stderr)
