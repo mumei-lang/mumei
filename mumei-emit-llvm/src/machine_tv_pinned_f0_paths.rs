@@ -14,6 +14,9 @@ use z3::{
 const IR_SHA: &str = "3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824";
 const RESULT_REGS: [usize; 4] = [7, 6, 2, 1];
 
+#[path = "machine_tv_pinned_f0_adapter_contract.rs"]
+mod adapter_contract;
+
 #[derive(Clone)]
 struct State<'ctx> {
     pc: usize,
@@ -427,6 +430,7 @@ fn pinned_f0_all_feasible_paths_match_source_ir_and_captured_post_state() {
             compare_exit(path, &base, &source.value, &ir, &solver).unwrap();
         }
         check_captures(case, result_hashes, code, inputs, &base, &paths, &solver);
+        adapter_contract::check_adapter(case, result_hashes, code, inputs, &base, &paths, &solver);
 
         if case == "py03-d01" {
             let mut bad = paths.clone();
