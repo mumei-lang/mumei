@@ -5,9 +5,11 @@ Not yet released. This draft covers changes merged into `develop` since
 remaining steps before tagging.
 
 - **Machine-TV independent double-check**: connected LLVM 17 instruction
-  decoding to the independent semantics checker and added an opt-in
-  `recheck-machine-tv` mode. The checked subset now includes selected
-  flag-producing arithmetic and branches, SIB addressing, entry wrappers,
+  decoding to the independent semantics checker. Opt in with
+  `recheck-machine-tv --independent-semantics advisory` or
+  `recheck-machine-tv --independent-semantics required`. The checked subset
+  now includes selected flag-producing arithmetic and branches, SIB
+  addressing, entry wrappers,
   frame/call/return boundaries, division and carry chains, and SysV INTEGER
   incoming stack-argument reads. The independent double-check remains disabled
   by default. (#1715, #1716, #1719, #1725–#1728)
@@ -31,11 +33,11 @@ remaining steps before tagging.
   version and evidence fingerprint inputs did not change, but affected saved
   descriptors fail exact replay; regenerate them and any detached signatures
   over their bytes. (#1733)
-- **Release artifact authenticity**: the new release workflow publishes
-  `SHA256SUMS.txt` and GitHub build provenance attestations for archives and
-  the checksum manifest. It rejects release tags that are unsigned, cannot be
-  verified against the maintainer allowlist on `main`, do not match the
-  tagged Cargo version, or point outside `main`. The
+- **Release artifact authenticity**: the release workflow is configured to
+  publish `SHA256SUMS.txt` and attest build provenance for the archives and
+  the checksum manifest. Before publishing from a tag, it requires an
+  annotated SSH-signed tag verified against the maintainer allowlist on
+  `main`, a matching Cargo version, and a tagged commit on `main`. The
   [consumer verification guide](RELEASE_VERIFICATION.md) explains how to
   verify all three checks. (#1717, #1718, #1731)
 - **Specification Refinement design**: documented the closed loop from
