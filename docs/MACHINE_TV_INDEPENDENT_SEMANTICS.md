@@ -59,7 +59,10 @@ flags, the stack and frame slots, caller memory and the path condition;
 a lifted visit whose after-state is not observed is reported as
 `unpaired_lifted_state`, never skipped. For each direct scalar INTEGER call,
 the boundary resolves the next source site from the pre-call cursor, path
-guard and relocated callee. For each appended equality obligation it
+guard and relocated callee. Guard selection requires a satisfiable lifted
+path without assuming source preconditions or array-length constraints.
+A visit excluded by those constraints still gets the same ABI checks.
+For each appended equality obligation the checker
 compares the source and machine operands separately against the source
 argument leaf and the independently selected ABI location. Equivalent
 Boolean outcomes alone do not establish that the operands match.

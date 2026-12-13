@@ -1467,9 +1467,28 @@ fn call_boundary<'ctx>(
     let Some(remaining) = model.call_sites.get(start..) else {
         return Verdict::Disagree(vec!["call site cursor".to_owned()]);
     };
+    // Resolve guards on the lifted path, not the contract domain: a
+    // requires clause may exclude this visit, but cannot establish which
+    // source call it implements. Keep checking its ABI bindings.
+    let substitutions = input_substitutions(model, arguments);
+    let guard_solver = Solver::new(context);
+    for assumption in model
+        .param_domain
+        .iter()
+        .chain(&model.definedness)
+        .chain(&model.call_result_bounds)
+        .chain(&model.loop_bound_exits)
+        .chain(&before.path_conditions)
+    {
+        guard_solver.assert(&assumption.substitute(&substitutions));
+    }
+    if guard_solver.check() != SatResult::Sat {
+        return Verdict::Unchecked("call_guard_outside_reference");
+    }
     let mut selected = None;
     for (position, site) in remaining.iter().enumerate() {
-        match reference_call_guard(context, model, arguments, before, &site.guard) {
+        let guard = site.guard.substitute(&substitutions);
+        match reference_call_guard(&guard_solver, &guard) {
             Some(false) => (),
             Some(true) => {
                 selected = Some((start + position, site));
@@ -1669,23 +1688,12 @@ fn call_boundary<'ctx>(
     }
 }
 
-fn reference_call_guard<'ctx>(
-    context: &'ctx Context,
-    model: &PureI64Body<'ctx>,
-    arguments: &[BV<'ctx>],
-    before: &MachineState<'ctx>,
-    guard: &Bool<'ctx>,
-) -> Option<bool> {
-    let guard = guard.substitute(&input_substitutions(model, arguments));
+fn reference_call_guard<'ctx>(solver: &Solver<'ctx>, guard: &Bool<'ctx>) -> Option<bool> {
     if let Some(value) = guard.simplify().as_bool() {
         return Some(value);
     }
-    let solver = Solver::new(context);
-    for assumption in model_assumptions(model, arguments, before) {
-        solver.assert(&assumption);
-    }
     match (
-        solver.check_assumptions(std::slice::from_ref(&guard)),
+        solver.check_assumptions(std::slice::from_ref(guard)),
         solver.check_assumptions(&[guard.not()]),
     ) {
         (SatResult::Sat, SatResult::Unsat) => Some(true),

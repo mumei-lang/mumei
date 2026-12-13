@@ -1318,6 +1318,66 @@ define i64 @helper() {{
 }
 
 #[test]
+fn direct_call_on_branch_excluded_by_requires_still_checks_bindings() {
+    let ir = r#"
+declare i64 @callee(i64)
+define i64 @helper(i64 %x) {
+entry:
+  %take = icmp sgt i64 %x, 5
+  br i1 %take, label %call, label %skip
+call:
+  %result = notail call i64 @callee(i64 %x)
+  ret i64 %result
+skip:
+  ret i64 0
+}
+"#;
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    for requires in ["true", "x <= 5"] {
+        let source = format!("atom callee(x: i64) -> i64 requires: true; ensures: true; body: {{ x }};
+atom helper(x: i64) -> i64 requires: {requires}; ensures: true; body: {{ if x > 5 {{ callee(x) }} else {{ 0 }} }};");
+        let context = Context::new(&Config::new());
+        let model = source_model(&source, &context).unwrap();
+        assert_eq!(
+            check_function(&bytes, address, &model, &targets, &context),
+            FunctionOutcome::Equivalent,
+            "{requires}"
+        );
+        let good = check_with_boundary(&bytes, address, &source, &targets, Tampers::default());
+        assert_eq!(good.status(), "checked_all", "{requires}: {good:?}");
+        assert!(good.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        assert_eq!(good.rejection(IndependentSemanticsMode::Required), None);
+        let result = boundary_tamper(|instruction, _, after| {
+            if instruction.mnemonic == "callq" {
+                after.registers[0] = flip(&after.registers[0]);
+            }
+        });
+        let bad = check_with_boundary(
+            &bytes,
+            address,
+            &source,
+            &targets,
+            Tampers {
+                boundary: Some(&result),
+                ..Tampers::default()
+            },
+        );
+        assert!(
+            bad.mismatches.iter().any(|entry| entry.mnemonic == "callq"
+                && entry
+                    .observables
+                    .iter()
+                    .any(|label| label == "call result %rax")),
+            "{requires}: {bad:?}"
+        );
+        assert_eq!(
+            bad.rejection(IndependentSemanticsMode::Required),
+            Some(INDEPENDENT_SEMANTICS_MISMATCH)
+        );
+    }
+}
+
+#[test]
 fn direct_call_forwards_an_incoming_integer_stack_qword() {
     let source = "
 atom callee(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64
