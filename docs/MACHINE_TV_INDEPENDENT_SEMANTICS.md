@@ -41,7 +41,7 @@ these forms (see the [production plan](analysis/2026-12-08-machine-tv-independen
 | `read_only_sib` | scale-8 element reads also for an array parameter after scalar parameters | narrow or extending loads (`mixed_width_load_outside_reference`), negative or non-qword-aligned displacements (`negative_displacement_outside_reference`, `misaligned_displacement_outside_reference`) |
 | `frame` | `pushq`/`popq`, `addq`/`subq $imm, %rsp` (result and flags), `movq` to and from `N(%rsp)` slots including the leaf red zone; a `popq` releasing an outgoing stack argument must yield an unknown value, since the callee may overwrite it; qword `movq` reads of valid INTEGER incoming stack-argument slots use an independently recomputed SysV spill layout and independent symbolic argument seeds | non-qword slot access, indexed `%rsp` operands, `%rbp`-relative memory, memory-source ALU on a slot, writes to incoming stack arguments, out-of-range/misaligned incoming slots, SSE-class incoming slots, sret buffers |
 | division boundary (reported under `integer_alu`) | register `idivq`, `divq` and `divl` on their architecturally defined non-trapping domain: quotient/remainder in `rax`/`rdx`, other registers, memory, stack shape and sret state unchanged, flags unknown; signed wide dividends may be refined to the narrower signed recurrence only after the reference proves `rdx` is exactly the sign extension of `rax` under the source/path assumptions, unsigned `divq` may use the narrow recurrence only after `rdx == 0` is proved, and `divl` may use the positive signed 64-bit recurrence only after zero-extension of the 32-bit operands is proved. `idivq`/`divq` also admit a read-only qword input-memory divisor in the same non-negative aligned SIB subset as explicit input loads, including array-parameter element divisors | memory divisors outside that input-memory subset, `divl` memory divisors, other widths, and trapping/overflowing executions (`memory_operand_outside_reference`, `unsupported_operand`, `operand_width_outside_reference`, or fail-closed division safety) |
-| `call_boundary` | direct `callq`: `%rbx`/`%rbp`/`%r12`–`%r15` and `%rsp` preserved, flags clobbered, `%rsi`/`%rdi`/`%r8`–`%r11`/`%xmm2`–`%xmm15` not retained, no invented caller slots, input memory unchanged | indirect calls (`indirect_call_outside_reference`), sret calls |
+| `call_boundary` | direct scalar INTEGER `callq`: independent argument binding in `%rdi`, `%rsi`, `%rdx`, `%rcx`, `%r8`, `%r9`, then qword stack slots; one result leaf in `%rax`; callee-saved GPRs and caller `%rsp` preserved, flags clobbered, volatile non-result GPRs and XMM registers not retained, outgoing argument slots invalidated, other caller slots and input memory unchanged | indirect (`indirect_call_outside_reference`), sret (`sret_call_outside_reference`), SSE (`sse_call_outside_reference`), indexed frames (`indexed_frame_outside_reference`), other argument/result shapes (`call_shape_outside_reference`) |
 | `return` | scalar integer/f64/i128 returns, register-resident aggregate leaf order (`rax`/`rdx`/`rcx`, `xmm0`/`xmm1`), memory-class (`sret`) leaf count/width, and on every lifted path callee-saved registers and `%rsp` back at their entry values with an empty stack | return shapes outside those classes (`return_shape_outside_reference`); functions without a source model (`boundary_model_unavailable`) |
 | `sret_byte_content` | only the pre-registered F0 exact-cover qword-store lane: memory-class qword-only `sret` results with 4–16 leaves, no calls or tail calls, no result-object reads, aligned little-endian qword stores at exact leaf displacements, semantic base equality with the independent hidden pointer, exact-once leaf coverage on every lifted path, and `%rax` equal to that pointer at every `retq` | mixed-width/SSE leaves, calls/tail calls, no-`retq` exits, memory reads, duplicate/missing/out-of-range/unaligned/indexed/non-qword stores, unproven store bases, and wrong return pointers fail closed |
 | `control_flow` | direct unconditional `jmp`/`jmpq`: exactly one successor state, no invented path condition, registers and incoming flags preserved | indirect jumps (`indirect_jump_outside_reference`), out-of-window targets or targets inside the reconstructed producer prefix (`branch_target_layout_outside_reference`) |
@@ -57,10 +57,34 @@ seeds for those leaves before lifting, and fails closed if the lifter's
 layout differs. The comparison covers registers,
 flags, the stack and frame slots, caller memory and the path condition;
 a lifted visit whose after-state is not observed is reported as
-`unpaired_lifted_state`, never skipped. Call results and argument obligations
-are bound to the source call site by Machine-TV itself and are not
-re-derived. The C entry wrapper uses a separately constructed synthetic
-one-call contract in the independent checker, so its `pushq`/`callq`/`popq`/
+`unpaired_lifted_state`, never skipped. For each direct scalar INTEGER call,
+the boundary resolves the next source site from the pre-call cursor, path
+guard and relocated callee. Guard selection requires a satisfiable lifted
+path without assuming source preconditions or array-length constraints.
+A visit excluded by those constraints still gets the same ABI checks.
+For each appended equality obligation the checker
+compares the source and machine operands separately against the source
+argument leaf and the independently selected ABI location. Equivalent
+Boolean outcomes alone do not establish that the operands match.
+Post-call `%rax` is compared with the source site's symbolic result even
+when the caller discards it. Spilled qwords start at the caller's current
+`%rsp` and increase by eight bytes (`8(%rsp)`, `16(%rsp)`, and so on at
+callee entry, above the return address). The post-call state is after the
+callee returns, before caller cleanup, so it has the same `%rsp` as the
+pre-call state. This is a symbolic ABI check, not execution of the callee
+or a proof that the argument obligations hold.
+An unresolved guard, absent source site (including compiler/runtime calls
+without a source counterpart), or unavailable stack qword is unchecked, not
+inferred from the lifter's output. Indirect calls, missing/invalid call
+relocations and unsupported stack locations may be rejected by the lifter
+before a before/after pair exists; these paths cannot yield a checked CALL.
+Frame-pointer-relative stack memory remains `frame_memory_outside_reference`.
+Tail jumps do not enter this direct-`callq` boundary. A true void call has no
+source result leaf in this profile; the IR call-signature gate also excludes
+it. An ignored scalar result is not void, and a void-shaped sret lowering
+still represents a source result but follows the excluded sret ABI. The C
+entry wrapper uses a separately constructed synthetic one-call contract
+in the independent checker, so its `pushq`/`callq`/`popq`/
 `retq` sequence is checked by the same boundary semantics rather than
 reported as missing a model. Stores outside the pinned F0 exact-cover
 qword-store lane stay `store_lift_prohibited`; the default `disabled` mode

@@ -20,20 +20,21 @@
 //! input loads. Only lifter state is read, never lifter helpers.
 //!
 //! The reference treats slots below a released `rsp` as dead, so a lifter
-//! that keeps them is reported. Call results (`rax`/`rdx`/`rcx`, `xmm0`/
-//! `xmm1`) are bound to the source call site by Machine-TV itself and are
-//! not re-derived here. Caller input memory is never written in this
+//! that keeps them is reported. Direct scalar INTEGER calls independently
+//! reconstruct the argument obligations and place the source result in
+//! `rax`. Caller input memory is never written in this
 //! profile; outside the pinned F0 result-object lane, caller-memory stores
 //! remain prohibited, so input memory must be unchanged across every frame
 //! and call instruction.
 
 use super::{
     classify, compare_flags, decide, decide_with_assumptions, independent_sret_result_leaf_count,
-    independent_stack_argument_leaves, lift_inner, FlagState, IndependentBoundaryInput,
+    independent_stack_argument_leaves, lift_inner, CallTarget, FlagState, IndependentBoundaryInput,
     Instruction, Layout, LiftObserver, MachineState, Memory, Op, Operand, Reference, Verdict,
     ESCALATED_RESOURCE_LIMIT, ESCALATED_TIMEOUT_MS, GPR64, RDI, RSI, RSP,
 };
-use mumei_core::semantic_contract::PureI64Body;
+use crate::translation_validation::{native_function_name, CANCEL_POLL_INTRINSIC};
+use mumei_core::semantic_contract::{CallValueShape, PureI64Body};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use z3::{
@@ -44,11 +45,10 @@ use z3_sys::DeclKind;
 
 /// SysV callee-saved general registers: `rbx`, `rbp`, `r12`–`r15`.
 const CALLEE_SAVED: [usize; 6] = [3, 5, 12, 13, 14, 15];
-/// Caller-saved registers that never carry a call result: `rsi`, `rdi`,
-/// `r8`–`r11`. (`rax`, `rdx` and `rcx` may hold result leaves.)
-const CALLER_SAVED_NON_RESULT: [usize; 6] = [RSI, RDI, 8, 9, 10, 11];
-/// XMM registers that never carry a call result (`xmm0`/`xmm1` may).
-const XMM_CALLER_SAVED_NON_RESULT: std::ops::Range<usize> = 2..16;
+/// SysV INTEGER argument registers in ABI order: rdi, rsi, rdx, rcx, r8, r9.
+const INTEGER_ARGUMENTS: [usize; 6] = [RDI, RSI, 2, 1, 8, 9];
+/// SysV volatile GPRs other than rax, the sole result register in this lane.
+const CALLER_SAVED_NON_RESULT: [usize; 8] = [1, 2, 6, 7, 8, 9, 10, 11];
 
 pub(super) type BoundaryTamper<'a> =
     &'a dyn for<'ctx> Fn(&Instruction, &MachineState<'ctx>, &mut MachineState<'ctx>);
@@ -505,7 +505,9 @@ pub(super) fn check_boundaries(
                 ]),
                 _ => base,
             }
-        } else if indexed_frame && matches!(op, Op::FrameStore { .. } | Op::FrameLoad { .. }) {
+        } else if indexed_frame
+            && matches!(op, Op::FrameStore { .. } | Op::FrameLoad { .. } | Op::Call)
+        {
             Verdict::Unchecked("indexed_frame_outside_reference")
         } else {
             // The lifter observes each state before lifting it, so the
@@ -537,7 +539,11 @@ pub(super) fn check_boundaries(
                     }
                     let before = injected_before.as_ref().unwrap_or(before);
                     if matches!(op, Op::Call) {
-                        call_boundary(&context, before, &after)
+                        let target = instruction
+                            .offset
+                            .checked_add(1)
+                            .and_then(|offset| input.call_targets.get(&offset));
+                        call_boundary(&context, &model, &arguments, target, before, &after)
                     } else if matches!(op, Op::Division { .. }) {
                         division_step(&context, &model, &arguments, *op, before, &after)
                     } else if matches!(op, Op::SretStore { .. }) {
@@ -856,11 +862,7 @@ fn independent_input_memory_value<'ctx>(
     Some(value)
 }
 
-/// Source-domain and path assumptions, folded onto the machine argument
-/// seeds exactly once. Division is the only boundary form that needs them:
-/// the lifter may use a narrower quotient recurrence when the source domain
-/// implies the high dividend half is a zero/sign extension, and the
-/// architectural wide-dividend reference agrees on that admitted domain.
+/// Fold source-domain and path terms onto the machine argument seeds.
 fn input_substitutions<'a, 'ctx>(
     model: &'a PureI64Body<'ctx>,
     arguments: &'a [BV<'ctx>],
@@ -1446,16 +1448,148 @@ fn frame_step<'ctx>(
 
 fn call_boundary<'ctx>(
     context: &'ctx Context,
+    model: &PureI64Body<'ctx>,
+    arguments: &[BV<'ctx>],
+    target: Option<&CallTarget>,
     before: &MachineState<'ctx>,
     after: &MachineState<'ctx>,
 ) -> Verdict {
     if !before.sret_call_buffers.is_empty() || !after.sret_call_buffers.is_empty() {
         return Verdict::Unchecked("sret_call_outside_reference");
     }
-    let Some(before_slots) = slots(before) else {
+    let Some(mut before_slots) = slots(before) else {
         return Verdict::Unchecked("stack_layout_outside_reference");
     };
-    let mut observables = Vec::new();
+    let Some(target) = target.filter(|target| target.name != CANCEL_POLL_INTRINSIC) else {
+        return Verdict::Unchecked("call_target_outside_reference");
+    };
+    let start = before.call_state.call_index;
+    let Some(remaining) = model.call_sites.get(start..) else {
+        return Verdict::Disagree(vec!["call site cursor".to_owned()]);
+    };
+    // Resolve guards on the lifted path, not the contract domain: a
+    // requires clause may exclude this visit, but cannot establish which
+    // source call it implements. Keep checking its ABI bindings.
+    let substitutions = input_substitutions(model, arguments);
+    let guard_solver = Solver::new(context);
+    for assumption in model
+        .param_domain
+        .iter()
+        .chain(&model.definedness)
+        .chain(&model.call_result_bounds)
+        .chain(&model.loop_bound_exits)
+        .chain(&before.path_conditions)
+    {
+        guard_solver.assert(&assumption.substitute(&substitutions));
+    }
+    if guard_solver.check() != SatResult::Sat {
+        return Verdict::Unchecked("call_guard_outside_reference");
+    }
+    let mut selected = None;
+    for (position, site) in remaining.iter().enumerate() {
+        let guard = site.guard.substitute(&substitutions);
+        match reference_call_guard(&guard_solver, &guard) {
+            Some(false) => (),
+            Some(true) => {
+                selected = Some((start + position, site));
+                break;
+            }
+            None => return Verdict::Unchecked("call_guard_outside_reference"),
+        }
+    }
+    let Some((index, site)) =
+        selected.filter(|(_, site)| native_function_name(&site.callee) == target.name)
+    else {
+        return Verdict::Unchecked("call_target_outside_reference");
+    };
+    if site.result_is_double
+        || site.arg_leaf_doubles.contains(&true)
+        || site.result_leaf_doubles.contains(&true)
+    {
+        return Verdict::Unchecked("sse_call_outside_reference");
+    }
+    let qword = CallValueShape::Scalar { leaf_count: 1 };
+    if site.result_shape != qword
+        || site.result.get_size() != 64
+        || site.result_leaf_doubles != [false]
+        || !site.callback_arguments.is_empty()
+        || site.argument_shapes.len() != site.args.len()
+        || site.arg_leaf_doubles.len() != site.args.len()
+        || site.argument_shapes.iter().any(|shape| *shape != qword)
+        || site.args.iter().any(|arg| arg.get_size() != 64)
+    {
+        return Verdict::Unchecked("call_shape_outside_reference");
+    }
+    let prefix = &before.call_state.argument_obligations;
+    let Some(obligations) = after
+        .call_state
+        .argument_obligations
+        .strip_prefix(prefix.as_slice())
+    else {
+        return Verdict::Disagree(vec!["call argument obligation history".to_owned()]);
+    };
+    if obligations.len() != site.args.len() {
+        return Verdict::Disagree(vec!["call argument obligation count".to_owned()]);
+    }
+    let mut observables = vec![
+        (
+            "call site cursor".to_owned(),
+            Bool::from_bool(context, after.call_state.call_index == index + 1),
+        ),
+        registers_equal(
+            context,
+            "call result %rax",
+            &after.registers[0],
+            &site.result,
+        ),
+    ];
+    let mut expected_cleanup = before.outgoing_cleanup_slots.clone();
+    for (ordinal, (argument, actual)) in site.args.iter().zip(obligations).enumerate() {
+        let (location, value) = if let Some(&register) = INTEGER_ARGUMENTS.get(ordinal) {
+            (
+                format!("%{}", GPR64[register]),
+                before.registers[register].clone(),
+            )
+        } else {
+            // At callee entry this is 8(%rsp), 16(%rsp), ...: CALL pushes
+            // the return address below the caller's current stack pointer.
+            let offset = ((ordinal - INTEGER_ARGUMENTS.len()) as i64)
+                .checked_mul(8)
+                .and_then(|offset| before.rsp_offset.checked_add(offset));
+            let Some(slot) = offset.filter(|_| before.rsp_is_known && before.rsp_offset % 8 == 0)
+            else {
+                return Verdict::Unchecked("call_stack_arguments_outside_reference");
+            };
+            let Some(value) = before_slots.remove(&slot) else {
+                return Verdict::Unchecked("call_stack_arguments_outside_reference");
+            };
+            expected_cleanup.insert(slot);
+            (format!("stack slot {slot}"), value)
+        };
+        let label = format!("call argument {} ({location})", ordinal + 1);
+        if value.get_size() != 64
+            || !actual.is_app()
+            || actual.decl().kind() != DeclKind::EQ
+            || actual.num_children() != 2
+        {
+            return Verdict::Disagree(vec![label]);
+        }
+        let (Some(source_leaf), Some(abi_leaf)) = (
+            actual.nth_child(0).and_then(|leaf| leaf.as_bv()),
+            actual.nth_child(1).and_then(|leaf| leaf.as_bv()),
+        ) else {
+            return Verdict::Disagree(vec![label]);
+        };
+        // Compare each operand, not the truth value of the whole equality.
+        // Distinct wrong bindings can produce equivalent Boolean formulas.
+        observables.push(registers_equal(
+            context,
+            &format!("{label} source"),
+            &source_leaf,
+            argument,
+        ));
+        observables.push(registers_equal(context, &label, &abi_leaf, &value));
+    }
     for register in CALLEE_SAVED {
         observables.push(registers_equal(
             context,
@@ -1481,8 +1615,6 @@ fn call_boundary<'ctx>(
         "flags".to_owned(),
         Bool::from_bool(context, matches!(after.flags, FlagState::Unknown)),
     ));
-    // The callee may consume outgoing argument slots, so the lifter may
-    // drop caller slots but must not invent or change one.
     match slots(after) {
         Some(after_slots) => {
             for (offset, value) in &after_slots {
@@ -1494,9 +1626,22 @@ fn call_boundary<'ctx>(
                     None => observables.push((label, Bool::from_bool(context, false))),
                 }
             }
+            for offset in before_slots
+                .keys()
+                .filter(|offset| !after_slots.contains_key(offset))
+            {
+                observables.push((
+                    format!("stack slot {offset}"),
+                    Bool::from_bool(context, false),
+                ));
+            }
         }
         None => observables.push(("stack".to_owned(), Bool::from_bool(context, false))),
     }
+    observables.push((
+        "outgoing stack cleanup".to_owned(),
+        Bool::from_bool(context, after.outgoing_cleanup_slots == expected_cleanup),
+    ));
     untouched_memory(context, before, after, &mut observables);
     match decide(context, &observables) {
         Verdict::Agree => (),
@@ -1514,7 +1659,7 @@ fn call_boundary<'ctx>(
             &before.registers[*register],
         )
     });
-    let xmm = XMM_CALLER_SAVED_NON_RESULT.map(|register| {
+    let xmm = (0..16).map(|register| {
         (
             format!("register %xmm{register} retained across call"),
             &after.xmm_registers[register],
@@ -1523,6 +1668,7 @@ fn call_boundary<'ctx>(
     });
     for (label, actual, previous) in general.chain(xmm) {
         if actual.get_size() != previous.get_size() {
+            retained.push(label.replace(" retained across call", " has wrong width after call"));
             continue;
         }
         solver.push();
@@ -1539,6 +1685,20 @@ fn call_boundary<'ctx>(
         Verdict::Agree
     } else {
         Verdict::Disagree(retained)
+    }
+}
+
+fn reference_call_guard<'ctx>(solver: &Solver<'ctx>, guard: &Bool<'ctx>) -> Option<bool> {
+    if let Some(value) = guard.simplify().as_bool() {
+        return Some(value);
+    }
+    match (
+        solver.check_assumptions(std::slice::from_ref(guard)),
+        solver.check_assumptions(&[guard.not()]),
+    ) {
+        (SatResult::Sat, SatResult::Unsat) => Some(true),
+        (SatResult::Unsat, SatResult::Sat) => Some(false),
+        _ => None,
     }
 }
 

@@ -904,6 +904,29 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             after.registers[3] = flip(&after.registers[3]);
         }
     });
+    let call_result = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[0] = flip(&after.registers[0]);
+        }
+    });
+    let call_rsp = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            let rsp = &after.registers[RSP];
+            after.registers[RSP] = rsp.bvsub(&BV::from_u64(rsp.get_ctx(), 8, 64));
+        }
+    });
+    let call_keeps_volatile = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[2] = before.registers[2].clone();
+            after.xmm_registers[0] = before.xmm_registers[0].clone();
+        }
+    });
+    let call_drops_local_slot = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            assert!(!after.stack.is_empty());
+            after.stack.clear();
+        }
+    });
     let call_retains_argument = &boundary_tamper(|instruction, before, after| {
         if instruction.mnemonic == "callq" {
             after.registers[RDI] = before.registers[RDI].clone();
@@ -963,7 +986,7 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             }
         }
     });
-    let cases: [Case<'_>; 14] = [
+    let cases: [Case<'_>; 19] = [
         (
             1,
             "pushq",
@@ -984,6 +1007,41 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             IndependentSemanticsFamily::CallBoundary,
             "callee_saved %rbx",
             call_callee_saved,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "call result %rax",
+            call_result,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "stack_pointer",
+            call_rsp,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "register %rdx retained across call",
+            call_keeps_volatile,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "register %xmm0 retained across call",
+            call_keeps_volatile,
+        ),
+        (
+            3,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "stack slot",
+            call_drops_local_slot,
         ),
         (
             1,
@@ -1096,6 +1154,324 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
         ] {
             assert_eq!(report.rejection(mode), Some(INDEPENDENT_SEMANTICS_MISMATCH));
         }
+    }
+}
+
+#[test]
+fn direct_call_checks_integer_register_and_stack_argument_bindings() {
+    let swap = |instruction: &Instruction, before: &mut MachineState<'_>| {
+        if instruction.mnemonic == "callq" {
+            before.registers.swap(RDI, RSI);
+        }
+    };
+    let stack_word = |instruction: &Instruction, before: &mut MachineState<'_>| {
+        if instruction.mnemonic == "callq" {
+            let (_, value) = before
+                .stack
+                .iter_mut()
+                .find(|(offset, _)| *offset == before.rsp_offset)
+                .expect("first outgoing stack argument");
+            *value = flip(value);
+        }
+    };
+    let fixtures: [(usize, super::Tamper<'_>, &str); 2] = [
+        (1, &swap, "call argument 1 (%rdi)"),
+        (6, &stack_word, "call argument 7 (stack slot "),
+    ];
+    for (fixture, tamper, label) in fixtures {
+        let (source, ir) = STAGE3_IR[fixture];
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let good = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+        assert_eq!(good.status(), "checked_all", "{good:?}");
+        assert!(good.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        let bad = check_with_boundary(
+            &bytes,
+            address,
+            source,
+            &targets,
+            Tampers {
+                boundary_before: Some(tamper),
+                ..Tampers::default()
+            },
+        );
+        assert!(
+            bad.mismatches.iter().any(|entry| entry.mnemonic == "callq"
+                && entry
+                    .observables
+                    .iter()
+                    .any(|actual| actual.starts_with(label))),
+            "{bad:?}"
+        );
+        assert_eq!(
+            bad.rejection(IndependentSemanticsMode::Required),
+            Some(INDEPENDENT_SEMANTICS_MISMATCH)
+        );
+    }
+}
+
+#[test]
+fn direct_integer_call_checks_arity_edges_even_with_an_unused_result() {
+    let result = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[0] = flip(&after.registers[0]);
+        }
+    });
+    let tautology = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            let obligation = after.call_state.argument_obligations.last_mut().unwrap();
+            let wrong_value = BV::from_u64(obligation.get_ctx(), 99, 64);
+            *obligation = wrong_value._eq(&wrong_value);
+        }
+    });
+    let second_spill = |instruction: &Instruction, before: &mut MachineState<'_>| {
+        if instruction.mnemonic == "callq" {
+            let second_slot = before.rsp_offset + 8;
+            let (_, value) = before
+                .stack
+                .iter_mut()
+                .find(|(offset, _)| *offset == second_slot)
+                .unwrap();
+            *value = flip(value);
+        }
+    };
+    let cleanup = boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after
+                .outgoing_cleanup_slots
+                .remove(&(before.rsp_offset + 8));
+        }
+    });
+    for count in [0, 6, 8] {
+        let params = (1..=count)
+            .map(|index| format!("a{index}: i64"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let literal_args = (1..=count)
+            .map(|index| index.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let ir_params = vec!["i64"; count].join(", ");
+        let ir_args = (1..=count)
+            .map(|index| format!("i64 {index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            "atom callee({params}) -> i64 requires: true; ensures: true; body: {{ 0 }};
+atom helper() -> i64 requires: true; ensures: true; body: {{ callee({literal_args}); 42 }};"
+        );
+        let ir = format!(
+            "declare i64 @callee({ir_params})
+define i64 @helper() {{
+  notail call i64 @callee({ir_args})
+  ret i64 42
+}}"
+        );
+        let (address, bytes, targets) = compiled_function_with_targets(&ir, "helper");
+        let report = |tampers| check_with_boundary(&bytes, address, &source, &targets, tampers);
+        let good = report(Tampers::default());
+        assert_eq!(good.status(), "checked_all", "{count}: {good:?}");
+        assert!(good.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        let mut cases = vec![(
+            Tampers {
+                boundary: Some(&result),
+                ..Tampers::default()
+            },
+            "call result %rax",
+        )];
+        if count == 6 {
+            cases.push((
+                Tampers {
+                    boundary: Some(&tautology),
+                    ..Tampers::default()
+                },
+                "call argument 6 (%r9)",
+            ));
+        }
+        if count == 8 {
+            cases.push((
+                Tampers {
+                    boundary_before: Some(&second_spill),
+                    ..Tampers::default()
+                },
+                "call argument 8 (stack slot ",
+            ));
+            cases.push((
+                Tampers {
+                    boundary: Some(&cleanup),
+                    ..Tampers::default()
+                },
+                "outgoing stack cleanup",
+            ));
+        }
+        for (tampers, label) in cases {
+            let bad = report(tampers);
+            assert!(
+                bad.mismatches.iter().any(|entry| entry.mnemonic == "callq"
+                    && entry
+                        .observables
+                        .iter()
+                        .any(|actual| actual.starts_with(label))),
+                "{count} {label}: {bad:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_call_on_branch_excluded_by_requires_still_checks_bindings() {
+    let ir = r#"
+declare i64 @callee(i64)
+define i64 @helper(i64 %x) {
+entry:
+  %take = icmp sgt i64 %x, 5
+  br i1 %take, label %call, label %skip
+call:
+  %result = notail call i64 @callee(i64 %x)
+  ret i64 %result
+skip:
+  ret i64 0
+}
+"#;
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    for requires in ["true", "x <= 5"] {
+        let source = format!("atom callee(x: i64) -> i64 requires: true; ensures: true; body: {{ x }};
+atom helper(x: i64) -> i64 requires: {requires}; ensures: true; body: {{ if x > 5 {{ callee(x) }} else {{ 0 }} }};");
+        let context = Context::new(&Config::new());
+        let model = source_model(&source, &context).unwrap();
+        assert_eq!(
+            check_function(&bytes, address, &model, &targets, &context),
+            FunctionOutcome::Equivalent,
+            "{requires}"
+        );
+        let good = check_with_boundary(&bytes, address, &source, &targets, Tampers::default());
+        assert_eq!(good.status(), "checked_all", "{requires}: {good:?}");
+        assert!(good.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        assert_eq!(good.rejection(IndependentSemanticsMode::Required), None);
+        let result = boundary_tamper(|instruction, _, after| {
+            if instruction.mnemonic == "callq" {
+                after.registers[0] = flip(&after.registers[0]);
+            }
+        });
+        let bad = check_with_boundary(
+            &bytes,
+            address,
+            &source,
+            &targets,
+            Tampers {
+                boundary: Some(&result),
+                ..Tampers::default()
+            },
+        );
+        assert!(
+            bad.mismatches.iter().any(|entry| entry.mnemonic == "callq"
+                && entry
+                    .observables
+                    .iter()
+                    .any(|label| label == "call result %rax")),
+            "{requires}: {bad:?}"
+        );
+        assert_eq!(
+            bad.rejection(IndependentSemanticsMode::Required),
+            Some(INDEPENDENT_SEMANTICS_MISMATCH)
+        );
+    }
+}
+
+#[test]
+fn direct_call_forwards_an_incoming_integer_stack_qword() {
+    let source = "
+atom callee(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64
+    requires: true; ensures: true; body: { g };
+atom helper(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) -> i64
+    requires: true; ensures: true; body: { callee(a, b, c, d, e, f, g) };";
+    let ir = r#"
+declare i64 @callee(i64, i64, i64, i64, i64, i64, i64)
+define i64 @helper(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g) {
+  %result = notail call i64 @callee(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g)
+  ret i64 %result
+}
+"#;
+    let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+    let report = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+    assert_eq!(report.status(), "checked_all", "{report:?}");
+    assert!(report.checked.iter().any(|entry| entry.mnemonic == "callq"));
+    assert!(
+        report
+            .checked
+            .iter()
+            .any(|entry| entry.family == IndependentSemanticsFamily::Frame
+                && entry.mnemonic == "movq"
+                && entry.operands.contains("(%rsp),")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn direct_call_reports_sse_and_sret_as_unchecked() {
+    let sse_source = "atom callee(x: f64) -> f64 requires: true; ensures: true; body: { x };
+atom helper(x: f64) -> f64 requires: true; ensures: true; body: { callee(x) };";
+    let sse_ir = r#"
+declare double @callee(double)
+define double @helper(double %x) {
+  %r = notail call double @callee(double %x)
+  ret double %r
+}
+"#;
+    let sret_source = "
+struct Four { a: i64, b: i64, c: i64, d: i64 }
+atom callee(x: i64) -> Four requires: true; ensures: true; body: { Four { a: x, b: 0, c: 0, d: 0 } };
+atom helper(x: i64) -> i64 requires: true; ensures: true; body: { callee(x).a };";
+    let sret_ir = r#"
+%Four = type { i64, i64, i64, i64 }
+declare void @callee(ptr sret(%Four), i64)
+define i64 @helper(i64 %x) {
+  %slot = alloca %Four, align 8
+  call void @callee(ptr sret(%Four) %slot, i64 %x)
+  %r = load i64, ptr %slot, align 8
+  ret i64 %r
+}
+"#;
+    for (source, ir, reason) in [
+        (sse_source, sse_ir, "sse_call_outside_reference"),
+        (sret_source, sret_ir, "sret_call_outside_reference"),
+    ] {
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let report = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+        assert!(report.mismatches.is_empty(), "{report:?}");
+        assert!(
+            report
+                .unchecked
+                .iter()
+                .any(|entry| entry.mnemonic == "callq" && entry.reason == reason),
+            "{report:?}"
+        );
+        assert!(!report.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        assert_eq!(
+            report.rejection(IndependentSemanticsMode::Required),
+            Some(INDEPENDENT_SEMANTICS_UNCHECKED)
+        );
+    }
+}
+
+#[test]
+fn indirect_call_and_unsupported_stack_addressing_stay_unchecked() {
+    for (assembly, reason) in [
+        ("callq *%rax", "indirect_call_outside_reference"),
+        (
+            "movq 8(%rsp,%rcx,8), %rax",
+            "indexed_frame_outside_reference",
+        ),
+        ("movq 8(%rbp), %rax", "frame_memory_outside_reference"),
+    ] {
+        let report =
+            synthetic_boundary_report(&scalar_source(7), &[assembly, "retq"], Tampers::default());
+        assert!(
+            report
+                .unchecked
+                .iter()
+                .any(|entry| entry.offset == 0 && entry.reason == reason),
+            "{assembly}: {report:?}"
+        );
     }
 }
 
