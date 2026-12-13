@@ -3258,6 +3258,160 @@ fn array_base_copy_chain_comparison_depends_on_the_loaded_element() {
     );
 }
 
+/// `leaq`-compositional array-address binding (PR-2): fixtures mirror the
+/// PR-1 copy-chain shape but compose the base address through `leaq`
+/// inside the flag-consumer prefix window. Nonvacuity chain: the lifter
+/// unit tests in `machine_tv.rs` pin that compositional binding *fires*
+/// (the load result is the array-store select term itself, not a fallback
+/// select); these fixtures pin lifter/reference agreement — if either side
+/// bound and the other did not, the consumer would mismatch. Mutation
+/// controls below prove the comparison depends on the composed element.
+fn assert_leaq_chain_agrees(assembly: &[&str]) {
+    let report = array_copy_chain_report(assembly);
+    assert!(report.mismatches.is_empty(), "{assembly:?}: {report:?}");
+    assert!(report.unchecked.is_empty(), "{assembly:?}: {report:?}");
+    assert!(
+        report.checked.iter().any(|checked| {
+            checked.mnemonic == "cmovlq" && checked.family == IndependentSemanticsFamily::Flags
+        }),
+        "{assembly:?}: consumer must be checked, not vacuously absent: {report:?}"
+    );
+}
+
+#[test]
+fn leaq_then_load_displacement_zero_binds_and_agrees() {
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "leaq (%rsi,%rax,8), %r9",
+        "movq (%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_then_load_displacement_eight_and_sixteen_bind_and_agree() {
+    for displacement in [8, 16] {
+        let assembly = [
+            "cmpq %rdx, %rcx",
+            &format!("leaq {displacement}(%rsi,%rax,8), %r9"),
+            "movq (%r9), %r8",
+            "cmovlq %r8, %rcx",
+            "retq",
+        ];
+        assert_leaq_chain_agrees(&assembly);
+    }
+}
+
+#[test]
+fn leaq_composed_index_plus_load_index_arithmetic_agrees() {
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "leaq (%rsi,%rax,8), %r9",
+        "movq (%r9,%rdx,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_scale_one_two_four_composition_falls_back_but_agrees() {
+    for scale in [1, 2, 4] {
+        let assembly = [
+            "cmpq %rdx, %rcx",
+            &format!("leaq (%rsi,%rax,{scale}), %r9"),
+            "movq (%r9), %r8",
+            "cmovlq %r8, %rcx",
+            "retq",
+        ];
+        assert_leaq_chain_agrees(&assembly);
+    }
+}
+
+#[test]
+fn addq_composed_base_falls_back_but_agrees() {
+    // `addq` composes byte-wise without the scale-8 multiplication: the
+    // byte offset is not element-aligned for arbitrary indices, so both
+    // semantics must stay in the free input-memory fallback.
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "addq %rax, %r9",
+        "movq (%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_multi_instruction_composition_chain_agrees() {
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "leaq 8(%rsi,%rax,8), %r9",
+        "leaq 8(%r9), %r10",
+        "movq (%r10), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_copy_plus_composition_mixed_chain_agrees() {
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r10",
+        "leaq (%r10,%rax,8), %r9",
+        "movq 8(%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_non_array_base_composition_falls_back_but_agrees() {
+    assert_leaq_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "leaq (%rdi,%rax,8), %r9",
+        "movq (%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn leaq_composed_load_comparison_depends_on_the_composed_element() {
+    // Mutation control / mis-composition witness: corrupting the value the
+    // lifter loaded must be caught as a mismatch — a mis-composed binding
+    // produces `Different`, never silent false acceptance.
+    let assembly = [
+        "cmpq %rdx, %rcx",
+        "leaq 8(%rsi,%rax,8), %r9",
+        "movq (%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ];
+    let corrupt_load = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "cmovlq" {
+            state.registers[8] = flip(&state.registers[8]);
+        }
+    };
+    let tampered = array_copy_chain_report_tampered(
+        &assembly,
+        Tampers {
+            window: Some(&corrupt_load),
+            boundary: None,
+            boundary_before: None,
+        },
+    );
+    assert!(
+        tampered
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "cmovlq"),
+        "{tampered:?}"
+    );
+}
+
 #[test]
 fn array_memory_divisor_after_a_scalar_parameter_uses_the_array_pointer_value() {
     let instructions = vec![

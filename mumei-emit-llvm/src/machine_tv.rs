@@ -4768,6 +4768,97 @@ fn parse_input_memory_operand(operand: &str) -> Option<InputMemoryOperand> {
     })
 }
 
+/// Syntactic decomposition of an additive address term into the array
+/// pointer seed, scale-8 index contributions and a constant byte
+/// displacement. This is admission-local DAG inspection of the exact
+/// composition shape `leaq` produces — `bvadd` chains containing the seed
+/// exactly once, `bvmul(x, 8)` scaled indices and constant numerals — not a
+/// solver query, not Z3 simplification, and not arithmetic congruence: any
+/// other leaf (an unscaled register, a non-8 multiplier, a subtraction, a
+/// memory-dependent term) rejects the composition, which falls back to the
+/// free byte-indexed input memory. The byte displacement is the wrapping
+/// `u64` sum of the constant numerals, matching bit-vector addition
+/// semantics exactly; the caller rejects negative-signed or non-8-aligned
+/// totals rather than reasoning about wraparound.
+fn decompose_array_address_term<'ctx>(
+    term: &BV<'ctx>,
+    array_seed: &BV<'ctx>,
+) -> Option<(Vec<BV<'ctx>>, u64)> {
+    const DEPTH_CAP: usize = 64;
+    fn visit<'ctx>(
+        term: &BV<'ctx>,
+        array_seed: &BV<'ctx>,
+        seeds: &mut usize,
+        indices: &mut Vec<BV<'ctx>>,
+        displacement: &mut u64,
+        depth: usize,
+    ) -> bool {
+        if depth >= DEPTH_CAP {
+            return false;
+        }
+        if term.get_z3_ast() == array_seed.get_z3_ast() {
+            *seeds += 1;
+            return true;
+        }
+        let dynamic = Dynamic::from(term);
+        let children = dynamic.children();
+        match dynamic.decl().kind() {
+            DeclKind::BADD if children.len() == 2 => {
+                let (Some(left), Some(right)) = (children[0].as_bv(), children[1].as_bv()) else {
+                    return false;
+                };
+                visit(&left, array_seed, seeds, indices, displacement, depth + 1)
+                    && visit(&right, array_seed, seeds, indices, displacement, depth + 1)
+            }
+            DeclKind::BMUL if children.len() == 2 => {
+                let (Some(left), Some(right)) = (children[0].as_bv(), children[1].as_bv()) else {
+                    return false;
+                };
+                let scaled = if matches!(left.decl().kind(), DeclKind::BNUM)
+                    && left.as_u64() == Some(8)
+                {
+                    Some(right)
+                } else if matches!(right.decl().kind(), DeclKind::BNUM) && right.as_u64() == Some(8)
+                {
+                    Some(left)
+                } else {
+                    None
+                };
+                match scaled {
+                    Some(index) => {
+                        indices.push(index);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            DeclKind::BNUM => match term.as_u64() {
+                Some(value) => {
+                    *displacement = displacement.wrapping_add(value);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+    let mut seeds = 0;
+    let mut indices = Vec::new();
+    let mut displacement = 0u64;
+    if !visit(
+        term,
+        array_seed,
+        &mut seeds,
+        &mut indices,
+        &mut displacement,
+        0,
+    ) || seeds != 1
+    {
+        return None;
+    }
+    Some((indices, displacement))
+}
+
 /// Resolve a read-only qword input-memory operand. The effective address is
 /// the wrapping architectural sum of base, scaled index and displacement.
 /// When the base is exactly the array-parameter pointer seed and the index
@@ -4822,15 +4913,56 @@ fn input_memory_operand_value<'ctx>(
             }
             None => None,
         };
+        // Direct binding: the base register term is exactly the pointer
+        // seed (copy-transparent, per the unified term-shape rule).
+        // Compositional binding: the base term is a `leaq`-produced
+        // additive composition of the seed, scale-8 indices and constants
+        // — recognized syntactically by `decompose_array_address_term`,
+        // never guessed. The element index composes the decomposed indices
+        // first and the load's own scale-8 index last, with the total
+        // constant displacement/8 added as the final operand — the same
+        // construction order the direct path uses, so both paths produce
+        // one term shape for one logical cell.
+        let element_index = if state.registers[operand.base].get_z3_ast() == array_base.get_z3_ast()
+        {
+            element_index
+        } else {
+            decompose_array_address_term(&state.registers[operand.base], array_base).and_then(
+                |(mut indices, displacement)| {
+                    let mut displacement =
+                        displacement as u128 + (operand.displacement as u64) as u128;
+                    // u64-wrapping composition: reduce mod 2^64, then
+                    // require a non-negative-signed, 8-aligned total.
+                    displacement %= 1u128 << 64;
+                    let displacement = displacement as u64;
+                    if !displacement.is_multiple_of(8) || displacement > i64::MAX as u64 {
+                        return None;
+                    }
+                    if let Some((index_register, scale)) = operand.index {
+                        if scale != 8 {
+                            return None;
+                        }
+                        indices.push(state.registers[index_register].clone());
+                    }
+                    let constant = BV::from_i64(context, (displacement / 8) as i64, 64);
+                    match indices.len() {
+                        0 => Some(constant),
+                        _ => {
+                            let mut element = indices[0].clone();
+                            for index in &indices[1..] {
+                                element = element.bvadd(index);
+                            }
+                            Some(element.bvadd(&constant))
+                        }
+                    }
+                },
+            )
+        };
         match element_index {
-            Some(element_index)
-                if state.registers[operand.base].get_z3_ast() == array_base.get_z3_ast() =>
-            {
-                array_store
-                    .select(&element_index)
-                    .as_bv()
-                    .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?
-            }
+            Some(element_index) => array_store
+                .select(&element_index)
+                .as_bv()
+                .ok_or(FunctionOutcome::OutsideProfile("unsupported_instruction"))?,
             _ => state
                 .input_memory
                 .select(&address)
@@ -15712,6 +15844,225 @@ entry:
         )
     }
 
+    /// Machine-state builder for array-address binding unit tests: one
+    /// array parameter with the pointer seed in `%rsi` (index 6 — SysV
+    /// second INTEGER argument register is `rsi` in these seeds only as a
+    /// label; what matters is the register slot the test uses).
+    fn array_binding_state<'ctx>(
+        context: &'ctx Context,
+    ) -> (MachineState<'ctx>, BV<'ctx>, Array<'ctx>) {
+        let memory_sort = Sort::bitvector(context, 64);
+        let frame_memory = Array::fresh_const(
+            context,
+            "array_bind_frame_memory",
+            &memory_sort,
+            &memory_sort,
+        );
+        let input_memory = Array::fresh_const(
+            context,
+            "array_bind_input_memory",
+            &memory_sort,
+            &memory_sort,
+        );
+        let array_store =
+            Array::fresh_const(context, "array_bind_store", &memory_sort, &memory_sort);
+        let registers = (0..16)
+            .map(|index| BV::fresh_const(context, &format!("array_bind_register_{index}"), 64))
+            .collect::<Vec<_>>();
+        let xmm_registers = (0..16)
+            .map(|index| BV::fresh_const(context, &format!("array_bind_xmm_{index}"), 128))
+            .collect::<Vec<_>>();
+        let seed = registers[6].clone();
+        let state = MachineState {
+            instruction_index: 0,
+            instruction_visits: vec![0],
+            registers,
+            xmm_registers,
+            known_upper_32_zero: [false; 16],
+            stack: Vec::new(),
+            frame_memory,
+            input_memory,
+            array_base: Some(seed.clone()),
+            array_store: Some(array_store.clone()),
+            used_frame_memory: false,
+            used_allocated_frame_memory: false,
+            used_input_memory: false,
+            frame_region: None,
+            frame_region_closed: false,
+            outgoing_cleanup_slots: BTreeSet::new(),
+            rsp_offset: 0,
+            rsp_is_known: true,
+            flags: FlagState::Unknown,
+            call_state: CallState {
+                call_index: 0,
+                used_call_targets: BTreeSet::new(),
+                argument_obligations: Vec::new(),
+                exact_f64_argument_obligations: Vec::new(),
+            },
+            path_conditions: Vec::new(),
+            sret_pointer: None,
+            sret_stores: Vec::new(),
+            sret_store_admissions: Vec::new(),
+            f0a0_register_provenance_invalid: [false; 16],
+            f0a0_scalar_sret_admission: false,
+            path_edges: Vec::new(),
+            sret_call_buffers: Vec::new(),
+        };
+        (state, seed, array_store)
+    }
+
+    #[test]
+    fn leaq_composed_array_base_binds_the_array_store_cell() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        // `leaq 8(%rsi,%rax,8),%rbx` then a load at `(%rbx)`: the element
+        // index is `%rax + 1` — the same term the direct displaced load
+        // `movq 8(%rsi,%rax,8)` binds.
+        let composed = lea_value("8(%rsi,%rax,8)", &state.registers, &context).unwrap();
+        state.registers[3] = composed;
+        let operand = parse_input_memory_operand("(%rbx)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let expected_index = state.registers[0].bvadd(&BV::from_i64(&context, 1, 64));
+        let expected = array_store.select(&expected_index).as_bv().unwrap();
+        assert_eq!(
+            value.get_z3_ast(),
+            expected.get_z3_ast(),
+            "leaq-composed base must bind the array-store cell, not fall back to input memory"
+        );
+    }
+
+    #[test]
+    fn leaq_composition_displacements_zero_and_sixteen_bind() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        for (displacement, element_offset) in [(0, 0), (16, 2)] {
+            let (mut state, _seed, array_store) = array_binding_state(&context);
+            let operand_text = format!("{displacement}(%rsi,%rax,8)");
+            let composed = lea_value(&operand_text, &state.registers, &context).unwrap();
+            state.registers[3] = composed;
+            let operand = parse_input_memory_operand("(%rbx)").unwrap();
+            let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+            let expected_index =
+                state.registers[0].bvadd(&BV::from_i64(&context, element_offset, 64));
+            let expected = array_store.select(&expected_index).as_bv().unwrap();
+            assert_eq!(
+                value.get_z3_ast(),
+                expected.get_z3_ast(),
+                "displacement {displacement}"
+            );
+        }
+    }
+
+    #[test]
+    fn leaq_composed_base_with_load_index_composes_element_indices() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        // `leaq (%rsi,%rax,8),%rbx` then `movq (%rbx,%rdx,8)`: element index
+        // composes the lea index first, the load index last, constant final.
+        let composed = lea_value("(%rsi,%rax,8)", &state.registers, &context).unwrap();
+        state.registers[3] = composed;
+        let operand = parse_input_memory_operand("(%rbx,%rdx,8)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let expected_index = state.registers[0]
+            .bvadd(&state.registers[2])
+            .bvadd(&BV::from_i64(&context, 0, 64));
+        let expected = array_store.select(&expected_index).as_bv().unwrap();
+        assert_eq!(value.get_z3_ast(), expected.get_z3_ast());
+    }
+
+    #[test]
+    fn leaq_multi_instruction_composition_binds() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        let first = lea_value("8(%rsi,%rax,8)", &state.registers, &context).unwrap();
+        state.registers[3] = first;
+        let second = lea_value("8(%rbx)", &state.registers, &context).unwrap();
+        state.registers[1] = second;
+        let operand = parse_input_memory_operand("(%rcx)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let expected_index = state.registers[0].bvadd(&BV::from_i64(&context, 2, 64));
+        let expected = array_store.select(&expected_index).as_bv().unwrap();
+        assert_eq!(value.get_z3_ast(), expected.get_z3_ast());
+    }
+
+    #[test]
+    fn leaq_copy_plus_composition_mixed_binds() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        // Copy the pointer into %r10 first, then compose through the copy.
+        state.registers[10] = state.registers[6].clone();
+        let composed = lea_value("(%r10,%rax,8)", &state.registers, &context).unwrap();
+        state.registers[3] = composed;
+        let operand = parse_input_memory_operand("8(%rbx)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let expected_index = state.registers[0].bvadd(&BV::from_i64(&context, 1, 64));
+        let expected = array_store.select(&expected_index).as_bv().unwrap();
+        assert_eq!(value.get_z3_ast(), expected.get_z3_ast());
+    }
+
+    #[test]
+    fn leaq_non_8_scales_and_non_array_bases_stay_fallback() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        for composition in [
+            "(%rsi,%rax,4)",
+            "(%rsi,%rax,2)",
+            "(%rsi,%rax,1)",
+            "(%rdi,%rax,8)",
+        ] {
+            let (mut state, _seed, array_store) = array_binding_state(&context);
+            let composed = lea_value(composition, &state.registers, &context).unwrap();
+            state.registers[3] = composed;
+            let operand = parse_input_memory_operand("(%rbx)").unwrap();
+            let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+            // Fallback reads the free byte-indexed input memory: the result
+            // term is a select on the input-memory array, never the array
+            // store.
+            let probe = array_store.select(&state.registers[0]).as_bv().unwrap();
+            let is_array_store_select = value.get_z3_ast() == probe.get_z3_ast();
+            assert!(
+                !is_array_store_select,
+                "{composition} must not bind the array store"
+            );
+            let dynamic = Dynamic::from(&value);
+            assert!(
+                matches!(dynamic.decl().kind(), DeclKind::SELECT),
+                "{composition} fallback must still be a memory select"
+            );
+        }
+    }
+
+    #[test]
+    fn addq_style_unscaled_composition_stays_fallback() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        // `addq %rax`-style composition: the index is not scaled by 8, so
+        // the byte offset is not element-aligned for arbitrary indices.
+        state.registers[3] = state.registers[6].bvadd(&state.registers[0]);
+        let operand = parse_input_memory_operand("(%rbx)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let probe = array_store.select(&state.registers[0]).as_bv().unwrap();
+        assert_ne!(value.get_z3_ast(), probe.get_z3_ast());
+    }
+
+    #[test]
+    fn negative_displacement_composition_stays_fallback() {
+        let config = Config::new();
+        let context = Context::new(&config);
+        let (mut state, _seed, array_store) = array_binding_state(&context);
+        let composed = lea_value("-8(%rsi,%rax,8)", &state.registers, &context).unwrap();
+        state.registers[3] = composed;
+        let operand = parse_input_memory_operand("(%rbx)").unwrap();
+        let value = input_memory_operand_value(&operand, &state, &context).unwrap();
+        let probe = array_store.select(&state.registers[0]).as_bv().unwrap();
+        assert_ne!(value.get_z3_ast(), probe.get_z3_ast());
+    }
+
     fn synthetic_instructions(assembly: &[&str]) -> Vec<Instruction> {
         assembly
             .iter()
@@ -16637,9 +16988,17 @@ entry:
         assert!(scalar_sret_store_admission("(%rax)", &provenance_marked, 5).is_none());
 
         // Array input memory: the exact array base in %rsi reads the array
-        // store. After zero addition the lane must not canonicalize the base
-        // back to the array pointer; it can only fall back to free input
-        // memory, which does not establish the source array read.
+        // store. Zero addition is not canonicalized back to the array
+        // pointer — the term stays `seed + 0` — but the compositional
+        // element-address recognition decomposes that exact shape as
+        // seed + 8·0 + 0, which is the array base address as a mathematical
+        // fact in wrapping arithmetic, so the load still binds element 0.
+        // The F0-A0 hazard this lane guards — rewriting a value whose
+        // provenance does not establish the base — does not arise: the
+        // decomposition never rewrites anything, it only reads off the
+        // exact arithmetic content of the term. A misaligned addition, by
+        // contrast, is not element addressing at all and must still fall
+        // back to free input memory.
         let array_model = source_model_named_with_admission(
             "atom read_first(a: [i64]) -> i64 requires: len(a) >= 1; ensures: true; body: { a[0] };",
             "read_first",
@@ -16662,7 +17021,7 @@ entry:
             0x48, 0x8b, 0x06, // movq (%rsi),%rax
             0xc3,
         ];
-        assert_ne!(
+        assert_eq!(
             check_function(
                 &zero_rewritten_array_load,
                 0,
@@ -16671,7 +17030,23 @@ entry:
                 &context,
             ),
             FunctionOutcome::Equivalent,
-            "array input-memory exact-AST lane must not use F0-A0 canonicalization"
+            "seed + 0 decomposes exactly as the array base address in wrapping arithmetic"
+        );
+        let misaligned_array_load = [
+            0x48, 0x83, 0xc6, 0x07, // addq $7,%rsi
+            0x48, 0x8b, 0x06, // movq (%rsi),%rax
+            0xc3,
+        ];
+        assert_ne!(
+            check_function(
+                &misaligned_array_load,
+                0,
+                &array_model,
+                &BTreeMap::new(),
+                &context,
+            ),
+            FunctionOutcome::Equivalent,
+            "non-8-aligned composition is not element addressing and must fall back"
         );
     }
 
