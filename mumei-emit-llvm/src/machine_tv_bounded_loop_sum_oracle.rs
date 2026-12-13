@@ -1,8 +1,12 @@
 use super::{
     assert_path_assumptions, check_function, disassemble, input_substitutions, lift, Ast, BTreeMap,
-    Bool, Context, FunctionOutcome, SatResult, Solver, BV,
+    Bool, Context, FunctionOutcome, LiftedFunction, SatResult, Solver, BV,
 };
-use mumei_core::semantic_contract::{encode_pure_i64_module, RefinedAdmission};
+use mumei_core::native_bundle::{prepare_module_source, sha256};
+use mumei_core::semantic_contract::{
+    encode_pure_i64_module, extract_pure_i64_module_contracts, RefinedAdmission,
+    SemanticContractError,
+};
 use z3::Config;
 
 const CAP: usize = 4;
@@ -56,6 +60,298 @@ fn progression_sum<'ctx>(seed: &BV<'ctx>, first: &BV<'ctx>, step: &BV<'ctx>, k: 
     let triangle = k * k.saturating_sub(1) / 2;
     seed.bvadd(&first.bvmul(&word(k)))
         .bvadd(&step.bvmul(&word(triangle)))
+}
+
+const OVERTIME_MODEL: &str = "
+atom overtime_probe(daily: [i64], n: i64, threshold: i64) -> i64
+requires: true;
+ensures: true;
+body: { 0 };";
+
+const PY02_D05_FIXED: &str = "atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1;
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+";
+
+const OVERTIME_BYTES: &[u8] = &[
+    0x31, 0xc0, // xorl %eax, %eax
+    0x48, 0x83, 0xfa, 0x04, // cmpq $4, %rdx
+    0x77, 0x24, // ja retq (unsigned cap, including negative counts)
+    0x45, 0x31, 0xc0, // xorl %r8d, %r8d
+    0x45, 0x31, 0xd2, // xorl %r10d, %r10d
+    0x49, 0x39, 0xd0, // loop: cmpq %rdx, %r8
+    0x7d, 0x19, // jge retq
+    0x4e, 0x8b, 0x0c, 0xc6, // movq (%rsi,%r8,8), %r9
+    0x4d, 0x89, 0xcb, // movq %r9, %r11
+    0x49, 0x29, 0xcb, // subq %rcx, %r11
+    0x49, 0x39, 0xc9, // cmpq %rcx, %r9
+    0x4d, 0x0f, 0x4e, 0xda, // cmovleq %r10, %r11
+    0x4c, 0x01, 0xd8, // addq %r11, %rax
+    0x49, 0xff, 0xc0, // incq %r8
+    0xeb, 0xe2, // jmp loop
+    0xc3, // retq
+];
+
+fn overtime_reference(count: i64, threshold: i64, daily: &[i64]) -> Option<(u64, i128)> {
+    let length = usize::try_from(count).ok()?;
+    if length > CAP {
+        return None;
+    }
+    let terms = daily
+        .get(..length)?
+        .iter()
+        .map(|&minutes| (i128::from(minutes) - i128::from(threshold)).max(0));
+    let exact: i128 = terms.sum();
+    Some((exact as u64, exact))
+}
+
+const OVERTIME_OVERFLOW: [(&[i64], i64, u64, i128); 4] = [
+    (&[i64::MAX], -1, 1 << 63, 1 << 63),
+    (&[i64::MAX, 1], 0, 1 << 63, 1 << 63),
+    (&[i64::MAX, i64::MAX, 2], 0, 0, 1 << 64),
+    (&[i64::MAX], i64::MIN, u64::MAX, u64::MAX as i128),
+];
+
+#[test]
+fn overtime_finite_sum_distinguishes_bounds_and_integer_overflow() {
+    for (daily, count, threshold, expected) in [
+        (&[][..], 0, 480, (0, 0)),
+        (&[600, 100][..], 2, 480, (120, 120)),
+        (&[480, -1, 480, 600][..], 3, 480, (0, 0)),
+        (&[480, -1, 480, 600][..], 4, 480, (120, 120)),
+    ] {
+        assert_eq!(overtime_reference(count, threshold, daily), Some(expected));
+    }
+    for (daily, threshold, word, exact) in OVERTIME_OVERFLOW {
+        assert_eq!(
+            overtime_reference(daily.len() as i64, threshold, daily),
+            Some((word, exact))
+        );
+        assert_ne!(i128::from(word as i64), exact);
+    }
+    for count in [i64::MIN, -1, 5, i64::MAX] {
+        assert_eq!(overtime_reference(count, 0, &[1; 5]), None);
+    }
+    assert_eq!(overtime_reference(4, 0, &[1; 3]), None);
+    let daily = [600, 100];
+    assert_eq!(overtime_reference(1, 480, &daily[1..]), Some((0, 0)));
+    assert_eq!(overtime_reference(2, 480, &daily), Some((120, 120)));
+}
+
+#[test]
+fn caller_memory_overtime_loop_matches_finite_sum_modulo_word_size() {
+    assert_eq!(
+        sha256(OVERTIME_BYTES),
+        "873244d72f6e49ce254d4ad3b6b1c91984e50af7e891756d9e75489c5c25e8c4"
+    );
+    let context = Context::new(&Config::new());
+    let model = encode_pure_i64_module(
+        OVERTIME_MODEL,
+        &context,
+        true,
+        RefinedAdmission::CompositeV26,
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    let lift_bytes = |bytes: &[u8]| {
+        let code = disassemble(bytes, 0).unwrap();
+        lift(
+            &code,
+            bytes.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap()
+    };
+    let lifted = lift_bytes(OVERTIME_BYTES);
+    assert!(lifted.frame_memory_use.input);
+    let arguments = &lifted.arguments;
+    let [count, threshold] = arguments.as_slice() else {
+        panic!("expected the count and threshold scalar arguments");
+    };
+    let (length, array) = model.array_params[0].as_ref().unwrap();
+    let word = |bits| BV::from_u64(&context, bits, 64);
+    let zero = word(0);
+    let cells: Vec<_> = (0..CAP)
+        .map(|i| array.select(&word(i as u64)).as_bv().unwrap())
+        .collect();
+    let wide_zero = BV::from_u64(&context, 0, 128);
+    let wide_threshold = threshold.sign_ext(64);
+    for k in 0..=CAP {
+        let bound = word(k as u64);
+        let exact_sum = cells[..k]
+            .iter()
+            .rev()
+            .fold(wide_zero.clone(), |sum, daily| {
+                let difference = daily.sign_ext(64).bvsub(&wide_threshold);
+                let contribution = difference.bvsgt(&wide_zero).ite(&difference, &wide_zero);
+                contribution.bvadd(&sum)
+            });
+        let expected = exact_sum.extract(63, 0);
+        let solver = Solver::new(&context);
+        solver.assert(&count._eq(&bound));
+        solver.assert(&length._eq(&bound));
+        check_overtime_paths(&context, &solver, &lifted, |path_solver, actual| {
+            for (daily, t, bits, exact) in OVERTIME_OVERFLOW
+                .into_iter()
+                .filter(|case| case.0.len() == k)
+            {
+                path_solver.push();
+                path_solver.assert(&threshold._eq(&word(t as u64)));
+                for (cell, &minutes) in cells.iter().zip(daily) {
+                    path_solver.assert(&cell._eq(&word(minutes as u64)));
+                }
+                assert_eq!(
+                    path_solver.check(),
+                    SatResult::Sat,
+                    "missing overflow witness"
+                );
+                let expected_exact = BV::from_str(&context, 128, &exact.to_string()).unwrap();
+                let correct = Bool::and(
+                    &context,
+                    &[&actual._eq(&word(bits)), &exact_sum._eq(&expected_exact)],
+                );
+                path_solver.assert(&correct.not());
+                assert_eq!(
+                    path_solver.check(),
+                    SatResult::Unsat,
+                    "wrong overflow result"
+                );
+                path_solver.pop(1);
+            }
+            path_solver.assert(&actual._eq(&expected).not());
+            assert_eq!(
+                path_solver.check(),
+                SatResult::Unsat,
+                "caller-memory mismatch at k={k}"
+            );
+        });
+    }
+
+    let solver = Solver::new(&context);
+    solver.assert(&count.bvugt(&word(CAP as u64)));
+    check_overtime_paths(&context, &solver, &lifted, |path_solver, actual| {
+        path_solver.assert(&actual._eq(&zero).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Unsat,
+            "bad out-of-cap sentinel"
+        );
+    });
+
+    let mut skip_first = OVERTIME_BYTES.to_vec();
+    skip_first.splice(8..11, [0x41, 0xb8, 1, 0, 0, 0]); // movl $1, %r8d
+    skip_first[7] += 3; // keep the cap branch targeting retq
+    let buggy = lift_bytes(&skip_first);
+    let [buggy_count, buggy_threshold] = buggy.arguments.as_slice() else {
+        panic!("expected the count and threshold scalar arguments");
+    };
+    let solver = Solver::new(&context);
+    solver.assert(&buggy_count._eq(&word(2)));
+    solver.assert(&length._eq(&word(2)));
+    solver.assert(&buggy_threshold._eq(&word(480)));
+    solver.assert(&cells[0]._eq(&word(600)));
+    solver.assert(&cells[1]._eq(&word(100)));
+    let (expected, _) = overtime_reference(2, 480, &[600, 100]).unwrap();
+    check_overtime_paths(&context, &solver, &buggy, |path_solver, actual| {
+        path_solver.assert(&actual._eq(&word(expected)).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Sat,
+            "missed skip-first counterexample"
+        );
+        path_solver.assert(&actual._eq(&zero).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Unsat,
+            "wrong skip-first return"
+        );
+    });
+}
+
+fn check_overtime_paths<'ctx>(
+    context: &'ctx Context,
+    solver: &Solver<'ctx>,
+    lifted: &LiftedFunction<'ctx>,
+    check: impl Fn(&Solver<'ctx>, &BV<'ctx>),
+) {
+    let mut guards = Vec::new();
+    for path in &lifted.paths {
+        let guard = Bool::and(context, &path.path_conditions.iter().collect::<Vec<_>>());
+        solver.push();
+        solver.assert(&guard);
+        match solver.check() {
+            SatResult::Unsat => {
+                solver.pop(1);
+                continue;
+            }
+            SatResult::Sat => (),
+            SatResult::Unknown => panic!("unknown caller-memory path"),
+        }
+        guards.push(guard);
+        let [actual] = path.return_values.as_slice() else {
+            panic!("expected one return value");
+        };
+        check(solver, actual);
+        solver.pop(1);
+    }
+    assert!(!guards.is_empty(), "vacuous caller-memory slice");
+    solver.assert(&Bool::or(context, &guards.iter().collect::<Vec<_>>()).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "uncovered caller-memory slice"
+    );
+}
+
+#[test]
+fn py02_d05_sum_postcondition_stays_outside_native_source_admission() {
+    assert_eq!(
+        sha256(PY02_D05_FIXED.as_bytes()),
+        "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
+    );
+    let buggy = PY02_D05_FIXED
+        .replace("let i = 0;", "let i = 1;")
+        .replace("invariant: i >= 0", "invariant: i >= 1")
+        .replace("sum(k, 0, i,", "sum(k, 1, i,");
+    assert_eq!(
+        sha256(buggy.as_bytes()),
+        "2f19fcb1879485e8db1128bd19b44561220a2c5d314952331116e6bcf0e0450f"
+    );
+    let profile = RefinedAdmission::CompositeV29;
+    for source in [PY02_D05_FIXED, &buggy] {
+        assert!(matches!(
+            prepare_module_source(source, profile),
+            Err(error) if error.0 == "unsupported or invalid module source"
+        ));
+        assert!(matches!(
+            extract_pure_i64_module_contracts(source, "case.mm", None, profile),
+            Err(SemanticContractError::Unsupported(
+                "call target outside module"
+            ))
+        ));
+        let without_post_sum = source.replace(
+            " && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 })",
+            "",
+        );
+        assert!(
+            extract_pure_i64_module_contracts(&without_post_sum, "case.mm", None, profile).is_ok()
+        );
+    }
 }
 
 #[test]
