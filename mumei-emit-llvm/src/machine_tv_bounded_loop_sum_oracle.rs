@@ -2,11 +2,19 @@ use super::{
     assert_path_assumptions, check_function, disassemble, input_substitutions, lift, Ast, BTreeMap,
     Bool, Context, FunctionOutcome, LiftedFunction, SatResult, Solver, BV,
 };
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use crate::codegen::compile_to_module;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use mumei_core::hir::lower_atom_to_hir_with_env;
 use mumei_core::native_bundle::{prepare_module_source, sha256};
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use mumei_core::parser::{parse_module_checked, Item};
 use mumei_core::semantic_contract::{
     encode_pure_i64_module, extract_pure_i64_module_contracts, RefinedAdmission,
     SemanticContractError,
 };
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use mumei_core::verification::ModuleEnv;
 use z3::Config;
 
 const CAP: usize = 4;
@@ -84,6 +92,25 @@ const PY02_D05_FIXED: &str = "atom overtime_minutes(daily: [i64], n: i64, thresh
         extra
     }
 ";
+
+const PY02_D05_POST_SUM: &str =
+    " && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 })";
+
+fn py02_d05_ports() -> [(&'static str, String); 2] {
+    [
+        (
+            "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0",
+            PY02_D05_FIXED.to_owned(),
+        ),
+        (
+            "2f19fcb1879485e8db1128bd19b44561220a2c5d314952331116e6bcf0e0450f",
+            PY02_D05_FIXED
+                .replace("let i = 0;", "let i = 1;")
+                .replace("invariant: i >= 0", "invariant: i >= 1")
+                .replace("sum(k, 0, i,", "sum(k, 1, i,"),
+        ),
+    ]
+}
 
 const OVERTIME_BYTES: &[u8] = &[
     0x31, 0xc0, // xorl %eax, %eax
@@ -320,38 +347,264 @@ fn check_overtime_paths<'ctx>(
 
 #[test]
 fn py02_d05_sum_postcondition_stays_outside_native_source_admission() {
-    assert_eq!(
-        sha256(PY02_D05_FIXED.as_bytes()),
-        "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0"
-    );
-    let buggy = PY02_D05_FIXED
-        .replace("let i = 0;", "let i = 1;")
-        .replace("invariant: i >= 0", "invariant: i >= 1")
-        .replace("sum(k, 0, i,", "sum(k, 1, i,");
-    assert_eq!(
-        sha256(buggy.as_bytes()),
-        "2f19fcb1879485e8db1128bd19b44561220a2c5d314952331116e6bcf0e0450f"
-    );
     let profile = RefinedAdmission::CompositeV29;
-    for source in [PY02_D05_FIXED, &buggy] {
+    for (digest, source) in py02_d05_ports() {
+        assert_eq!(sha256(source.as_bytes()), digest);
         assert!(matches!(
-            prepare_module_source(source, profile),
+            prepare_module_source(&source, profile),
             Err(error) if error.0 == "unsupported or invalid module source"
         ));
         assert!(matches!(
-            extract_pure_i64_module_contracts(source, "case.mm", None, profile),
+            extract_pure_i64_module_contracts(&source, "case.mm", None, profile),
             Err(SemanticContractError::Unsupported(
                 "call target outside module"
             ))
         ));
-        let without_post_sum = source.replace(
-            " && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 })",
-            "",
-        );
+        let without_post_sum = source.replace(PY02_D05_POST_SUM, "");
         assert!(
             extract_pure_i64_module_contracts(&without_post_sum, "case.mm", None, profile).is_ok()
         );
+        assert!(matches!(
+            prepare_module_source(&without_post_sum, profile),
+            Err(error) if error.0 == "profile requires exactly one main atom"
+        ));
+        let with_main =
+            format!("{source}\natom main() -> i64 requires: true; ensures: true; body: {{ 0 }};");
+        assert!(matches!(
+            extract_pure_i64_module_contracts(&with_main, "case.mm", None, profile),
+            Err(SemanticContractError::Unsupported(
+                "call target outside module"
+            ))
+        ));
     }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn assert_query(solver: &Solver<'_>, predicate: &Bool<'_>, expected: SatResult, label: &str) {
+    solver.push();
+    solver.assert(predicate);
+    assert_eq!(solver.check(), expected, "{label}");
+    solver.pop(1);
+}
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn py02_d05_compiled_ports_match_bounded_body_and_check_original_sum() {
+    let mut config = Config::new();
+    config.set_timeout_msec(5_000);
+    let context = Context::new(&config);
+    let word = |n| BV::from_i64(&context, n, 64);
+    let zero = word(0);
+    let wide_zero = zero.sign_ext(64);
+    let signed_max = word(i64::MAX).sign_ext(64);
+    let profile = RefinedAdmission::CompositeV29;
+    for (start, (digest, source)) in py02_d05_ports().into_iter().enumerate() {
+        assert_eq!(sha256(source.as_bytes()), digest);
+        assert_eq!(source.matches(PY02_D05_POST_SUM).count(), 1);
+        let model_source = source.replace(PY02_D05_POST_SUM, "");
+        let items = parse_module_checked(&source).unwrap();
+        let [Item::Atom(atom)] = items.as_slice() else {
+            panic!("expected exactly one pinned atom");
+        };
+        let model_items = parse_module_checked(&model_source).unwrap();
+        let [Item::Atom(model_atom)] = model_items.as_slice() else {
+            panic!("expected exactly one model atom");
+        };
+        assert_eq!(atom.body_expr, model_atom.body_expr);
+        assert_eq!(atom.requires, model_atom.requires);
+        let env = ModuleEnv::new();
+        let hir = lower_atom_to_hir_with_env(atom, Some(&env));
+        let ir = compile_to_module(&hir.emit_view(), &env, &[]).unwrap();
+        let mut models = encode_pure_i64_module(&model_source, &context, true, profile).unwrap();
+        let model = models.pop().unwrap();
+        assert!(models.is_empty());
+        let [count, threshold] = model.inputs.as_slice() else {
+            panic!("expected exactly two scalar inputs");
+        };
+        let (length, cells) = model.array_params[0].as_ref().unwrap();
+        let source_exit = model.loop_bound_exits.as_ref().unwrap();
+        if start == 0 {
+            let solver = Solver::new(&context);
+            solver.assert(&count._eq(&word(CAP as i64)));
+            solver.assert(&length._eq(count));
+            assert_query(
+                &solver,
+                source_exit,
+                SatResult::Unsat,
+                "fixed body does not record its fourth-iteration exit",
+            );
+        }
+        for k in 1..=SOURCE_LAST_COUNT {
+            let solver = Solver::new(&context);
+            solver.assert(&count._eq(&word(k as i64)));
+            solver.assert(&length._eq(count));
+            assert_eq!(solver.check(), SatResult::Sat);
+            for obligation in model
+                .requires_domain
+                .iter()
+                .chain(&model.array_len_domain)
+                .chain(&model.definedness)
+                .chain(&model.perform_definedness)
+                .chain(std::iter::once(source_exit))
+            {
+                assert_query(
+                    &solver,
+                    &obligation.not(),
+                    SatResult::Unsat,
+                    "source precondition, definedness or bounded exit",
+                );
+            }
+            let terms: Vec<_> = (0..k)
+                .map(|i| {
+                    let cell = cells.select(&word(i as i64)).as_bv().unwrap();
+                    let difference = cell.sign_ext(64).bvsub(&threshold.sign_ext(64));
+                    cell.bvsgt(threshold).ite(&difference, &wide_zero)
+                })
+                .collect();
+            let expected = terms[start..]
+                .iter()
+                .fold(wide_zero.clone(), |a, b| a.bvadd(b));
+            let contract = if start == 0 {
+                expected.clone()
+            } else {
+                expected.bvadd(&terms[0])
+            };
+            let projected = expected.extract(63, 0);
+            assert_query(
+                &solver,
+                &model.value._eq(&projected).not(),
+                SatResult::Unsat,
+                "source body vs finite fold",
+            );
+            let fits = contract.bvsle(&signed_max);
+            assert_query(
+                &solver,
+                &fits,
+                SatResult::Sat,
+                "nonempty Int/BV64 agreement domain",
+            );
+            assert_query(
+                &solver,
+                &fits.not(),
+                SatResult::Sat,
+                "overflow must remain excluded",
+            );
+            assert_query(
+                &solver,
+                &Bool::and(
+                    &context,
+                    &[&fits, &projected.sign_ext(64)._eq(&expected).not()],
+                ),
+                SatResult::Unsat,
+                "Int/BV64 bridge",
+            );
+            assert_query(
+                &solver,
+                &Bool::and(&context, &[&fits, &expected._eq(&contract).not()]),
+                if start == 0 {
+                    SatResult::Unsat
+                } else {
+                    SatResult::Sat
+                },
+                "original sum postcondition",
+            );
+            if start == 1 && k == 1 {
+                let cell = cells.select(&zero).as_bv().unwrap();
+                solver.assert(&cell._eq(&word(1)));
+                solver.assert(&threshold._eq(&zero));
+                assert_eq!(solver.check(), SatResult::Sat);
+                assert_query(
+                    &solver,
+                    &Bool::and(
+                        &context,
+                        &[
+                            &model.value._eq(&zero),
+                            &contract._eq(&word(1).sign_ext(64)),
+                        ],
+                    )
+                    .not(),
+                    SatResult::Unsat,
+                    "concrete skip-first witness also exercised by the compiled harness",
+                );
+            }
+        }
+        check_compiled_py02_d05_cases(&ir, &atom.name, start);
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn check_compiled_py02_d05_cases(ir: &str, atom: &str, start: usize) {
+    use std::{fmt::Write as _, fs, path::Path, process::Command};
+
+    let values = [-1, 0, 1];
+    let mut cases = Vec::new();
+    for count in 1..=SOURCE_LAST_COUNT as usize {
+        for encoded in 0..values.len().pow(count as u32) {
+            let daily: Vec<_> = (0..count)
+                .map(|i| values[encoded / values.len().pow(i as u32) % values.len()])
+                .collect();
+            for threshold in values {
+                cases.push((daily.clone(), threshold));
+            }
+        }
+    }
+    cases.extend(OVERTIME_OVERFLOW.map(|(daily, threshold, _, _)| (daily.to_vec(), threshold)));
+    let declaration = format!(
+        "declare i64 @{}()",
+        crate::translation_validation::CANCEL_POLL_INTRINSIC
+    );
+    assert_eq!(ir.matches(&declaration).count(), 1);
+    let poll = declaration.replacen("declare", "define", 1) + " { ret i64 0 }";
+    let mut harness = ir.replace(&declaration, &poll);
+    for (i, (daily, _)) in cases.iter().enumerate() {
+        let fields = daily.iter().map(|v| format!("i64 {v}")).collect::<Vec<_>>();
+        writeln!(
+            harness,
+            "@a{i} = private constant [{} x i64] [{}], align 8",
+            daily.len(),
+            fields.join(", ")
+        )
+        .unwrap();
+    }
+    writeln!(harness, "define i32 @main() {{").unwrap();
+    for (i, (daily, threshold)) in cases.iter().enumerate() {
+        let count = daily.len();
+        let suffix = &daily[start..];
+        let (bits, _) = overtime_reference(suffix.len() as i64, *threshold, suffix).unwrap();
+        writeln!(harness,
+            "case{i}:\n  %got{i} = call i64 @{atom}({{ i64, ptr }} {{ i64 {count}, ptr @a{i} }}, i64 {count}, i64 {threshold})\n  %ok{i} = icmp eq i64 %got{i}, {}\n  br i1 %ok{i}, label %case{}, label %fail{i}\nfail{i}:\n  ret i32 {}",
+            bits as i64, i + 1, i + 1).unwrap();
+    }
+    assert!(cases.len() < 256, "failure index must fit an exit code");
+    writeln!(harness, "case{}:\n  ret i32 0\n}}", cases.len()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ir_path = dir.path().join("comparison.ll");
+    let object = dir.path().join("comparison.o");
+    let executable = dir.path().join("comparison");
+    fs::write(&ir_path, harness).unwrap();
+    crate::codegen::compile_llvm_ir_to_object_recorded(&ir_path, &object).unwrap();
+    let llvm = option_env!("LLVM_SYS_170_PREFIX").unwrap_or("/usr/lib/llvm-17");
+    let lli = Path::new(llvm).join("bin/lli");
+    check_process(
+        Command::new(lli).arg("--force-interpreter").arg(&ir_path),
+        "LLVM interpreter",
+    );
+    check_process(
+        Command::new("cc").arg(&object).arg("-o").arg(&executable),
+        "object link",
+    );
+    check_process(&mut Command::new(executable), "machine execution");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn check_process(command: &mut std::process::Command, label: &str) {
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{label}: {}\n{}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]
