@@ -50,11 +50,15 @@ FIXTURE_OBJDUMP = REPO_ROOT / "tests" / "fixtures" / "machine-tv" / "synthetic_p
 _STAGE3_MANIFEST = (
     REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
 )
+_STAGE4_MANIFEST = (
+    REPO_ROOT / "docs/evidence/machine-tv/2026-12-13-stage4-re-decision/manifest.json"
+)
 
 
-def _run_stage3_verifier(manifest):
+def _run_stage3_verifier(manifest, *options):
     return subprocess.run(
-        [sys.executable, REPO_ROOT / "scripts/verify_machine_tv_stage3_measurement.py", manifest],
+        [sys.executable, REPO_ROOT / "scripts/verify_machine_tv_stage3_measurement.py",
+         *options, manifest],
         capture_output=True,
         text=True,
         check=False,
@@ -88,6 +92,56 @@ def test_stage3_head_measurement_report_pins_every_artifact():
     for name, size, digest in rows:
         data = (_STAGE3_MANIFEST.parent / name).read_bytes()
         assert (int(size), digest) == (len(data), hashlib.sha256(data).hexdigest())
+
+
+def test_stage4_redecision_recomputes_pinned_evidence():
+    result = _run_stage3_verifier(_STAGE4_MANIFEST, "--stage4")
+    assert result.returncode == 0, result.stderr
+    summary, message = result.stdout.splitlines()
+    assert message == "Stage-4 measurement evidence verified"
+    coverage = json.loads(summary)
+    assert coverage["default"] == {
+        "fixed": {"accepted": 58, "inconclusive": 1, "source_outside_profile": 2,
+                  "source_recheck_refuted": 10},
+        "buggy": {"source_outside_profile": 2, "source_refuted": 69},
+    }
+    assert coverage["false_acceptance"] == {"buggy": 0, "fixed": 0}
+    for mode in ("advisory", "required"):
+        stats = coverage["opt_in"][mode]
+        assert stats["cases_passing"] == stats["cases_total"] == 58
+        assert stats["unchecked_instructions"] == stats["mismatches"] == 0
+
+
+def test_stage4_report_pins_every_artifact():
+    report = REPO_ROOT / "docs/analysis/2026-12-13-machine-tv-stage4-re-decision.md"
+    _, pins = report.read_text().split("## Digest pins\n", maxsplit=1)
+    rows = re.findall(r"^\| `([^`]+)` \| (\d+) \| `([0-9a-f]{64})` \|$", pins, re.MULTILINE)
+    artifacts = {*json.loads(_STAGE4_MANIFEST.read_bytes())["artifacts"], _STAGE4_MANIFEST.name}
+    assert len(rows) == len(artifacts)
+    assert {name for name, _, _ in rows} == artifacts
+    for name, size, digest in rows:
+        data = (_STAGE4_MANIFEST.parent / name).read_bytes()
+        assert (int(size), digest) == (len(data), hashlib.sha256(data).hexdigest())
+
+
+def test_stage4_redecision_rejects_missing_oracle_even_with_new_digest(tmp_path):
+    shutil.copytree(_STAGE4_MANIFEST.parent, tmp_path, dirs_exist_ok=True)
+    name = "machine-tv-controls.log.gz"
+    original = gzip.decompress((tmp_path / name).read_bytes())
+    changed, count = re.subn(
+        rb"^test [\w:]+::pinned_f0_adapter_raw_controls_and_object_lease \.\.\. ok\n",
+        b"", original, flags=re.MULTILINE,
+    )
+    assert count == 1
+    (tmp_path / name).write_bytes(gzip.compress(changed, mtime=0))
+    result = _run_stage3_verifier(tmp_path / "manifest.json", "--stage4")
+    assert result.returncode == 1
+    assert "digest/size mismatch" in result.stderr
+    manifest = _repin_stage3_artifact(tmp_path, name, gzip.compress(changed, mtime=0))
+    result = _run_stage3_verifier(manifest, "--stage4")
+    assert result.returncode == 1
+    assert ("Stage 4 oracle missing, duplicate or failed: "
+            "pinned_f0_adapter_raw_controls_and_object_lease") in result.stderr
 
 
 def test_stage3_head_measurement_rejects_unpinned_bytes_and_changed_summary(tmp_path):
