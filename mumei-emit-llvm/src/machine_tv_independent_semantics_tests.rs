@@ -909,6 +909,24 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             after.registers[0] = flip(&after.registers[0]);
         }
     });
+    let call_rsp = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            let rsp = &after.registers[RSP];
+            after.registers[RSP] = rsp.bvsub(&BV::from_u64(rsp.get_ctx(), 8, 64));
+        }
+    });
+    let call_keeps_volatile = &boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[2] = before.registers[2].clone();
+            after.xmm_registers[0] = before.xmm_registers[0].clone();
+        }
+    });
+    let call_drops_local_slot = &boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            assert!(!after.stack.is_empty());
+            after.stack.clear();
+        }
+    });
     let call_retains_argument = &boundary_tamper(|instruction, before, after| {
         if instruction.mnemonic == "callq" {
             after.registers[RDI] = before.registers[RDI].clone();
@@ -968,7 +986,7 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             }
         }
     });
-    let cases: [Case<'_>; 15] = [
+    let cases: [Case<'_>; 19] = [
         (
             1,
             "pushq",
@@ -996,6 +1014,34 @@ fn tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode() {
             IndependentSemanticsFamily::CallBoundary,
             "call result %rax",
             call_result,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "stack_pointer",
+            call_rsp,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "register %rdx retained across call",
+            call_keeps_volatile,
+        ),
+        (
+            1,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "register %xmm0 retained across call",
+            call_keeps_volatile,
+        ),
+        (
+            3,
+            "callq",
+            IndependentSemanticsFamily::CallBoundary,
+            "stack slot",
+            call_drops_local_slot,
         ),
         (
             1,
@@ -1160,6 +1206,114 @@ fn direct_call_checks_integer_register_and_stack_argument_bindings() {
             bad.rejection(IndependentSemanticsMode::Required),
             Some(INDEPENDENT_SEMANTICS_MISMATCH)
         );
+    }
+}
+
+#[test]
+fn direct_integer_call_checks_arity_edges_even_with_an_unused_result() {
+    let result = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            after.registers[0] = flip(&after.registers[0]);
+        }
+    });
+    let tautology = boundary_tamper(|instruction, _, after| {
+        if instruction.mnemonic == "callq" {
+            let obligation = after.call_state.argument_obligations.last_mut().unwrap();
+            let wrong_value = BV::from_u64(obligation.get_ctx(), 99, 64);
+            *obligation = wrong_value._eq(&wrong_value);
+        }
+    });
+    let second_spill = |instruction: &Instruction, before: &mut MachineState<'_>| {
+        if instruction.mnemonic == "callq" {
+            let second_slot = before.rsp_offset + 8;
+            let (_, value) = before
+                .stack
+                .iter_mut()
+                .find(|(offset, _)| *offset == second_slot)
+                .unwrap();
+            *value = flip(value);
+        }
+    };
+    let cleanup = boundary_tamper(|instruction, before, after| {
+        if instruction.mnemonic == "callq" {
+            after
+                .outgoing_cleanup_slots
+                .remove(&(before.rsp_offset + 8));
+        }
+    });
+    for count in [0, 6, 8] {
+        let params = (1..=count)
+            .map(|index| format!("a{index}: i64"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let literal_args = (1..=count)
+            .map(|index| index.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let ir_params = vec!["i64"; count].join(", ");
+        let ir_args = (1..=count)
+            .map(|index| format!("i64 {index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            "atom callee({params}) -> i64 requires: true; ensures: true; body: {{ 0 }};
+atom helper() -> i64 requires: true; ensures: true; body: {{ callee({literal_args}); 42 }};"
+        );
+        let ir = format!(
+            "declare i64 @callee({ir_params})
+define i64 @helper() {{
+  notail call i64 @callee({ir_args})
+  ret i64 42
+}}"
+        );
+        let (address, bytes, targets) = compiled_function_with_targets(&ir, "helper");
+        let report = |tampers| check_with_boundary(&bytes, address, &source, &targets, tampers);
+        let good = report(Tampers::default());
+        assert_eq!(good.status(), "checked_all", "{count}: {good:?}");
+        assert!(good.checked.iter().any(|entry| entry.mnemonic == "callq"));
+        let mut cases = vec![(
+            Tampers {
+                boundary: Some(&result),
+                ..Tampers::default()
+            },
+            "call result %rax",
+        )];
+        if count == 6 {
+            cases.push((
+                Tampers {
+                    boundary: Some(&tautology),
+                    ..Tampers::default()
+                },
+                "call argument 6 (%r9)",
+            ));
+        }
+        if count == 8 {
+            cases.push((
+                Tampers {
+                    boundary_before: Some(&second_spill),
+                    ..Tampers::default()
+                },
+                "call argument 8 (stack slot ",
+            ));
+            cases.push((
+                Tampers {
+                    boundary: Some(&cleanup),
+                    ..Tampers::default()
+                },
+                "outgoing stack cleanup",
+            ));
+        }
+        for (tampers, label) in cases {
+            let bad = report(tampers);
+            assert!(
+                bad.mismatches.iter().any(|entry| entry.mnemonic == "callq"
+                    && entry
+                        .observables
+                        .iter()
+                        .any(|actual| actual.starts_with(label))),
+                "{count} {label}: {bad:?}"
+            );
+        }
     }
 }
 

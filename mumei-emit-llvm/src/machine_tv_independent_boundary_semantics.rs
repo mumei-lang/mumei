@@ -46,12 +46,9 @@ use z3_sys::DeclKind;
 /// SysV callee-saved general registers: `rbx`, `rbp`, `r12`–`r15`.
 const CALLEE_SAVED: [usize; 6] = [3, 5, 12, 13, 14, 15];
 /// SysV INTEGER argument registers in ABI order: rdi, rsi, rdx, rcx, r8, r9.
-const INTEGER_ARGUMENTS: [usize; 6] = [7, 6, 2, 1, 8, 9];
-/// Caller-saved registers that never carry a call result: `rsi`, `rdi`,
-/// `r8`–`r11`. (`rax`, `rdx` and `rcx` may hold result leaves.)
-const CALLER_SAVED_NON_RESULT: [usize; 6] = [RSI, RDI, 8, 9, 10, 11];
-/// XMM registers that never carry a call result (`xmm0`/`xmm1` may).
-const XMM_CALLER_SAVED_NON_RESULT: std::ops::Range<usize> = 2..16;
+const INTEGER_ARGUMENTS: [usize; 6] = [RDI, RSI, 2, 1, 8, 9];
+/// SysV volatile GPRs other than rax, the sole result register in this lane.
+const CALLER_SAVED_NON_RESULT: [usize; 8] = [1, 2, 6, 7, 8, 9, 10, 11];
 
 pub(super) type BoundaryTamper<'a> =
     &'a dyn for<'ctx> Fn(&Instruction, &MachineState<'ctx>, &mut MachineState<'ctx>);
@@ -1460,7 +1457,7 @@ fn call_boundary<'ctx>(
     if !before.sret_call_buffers.is_empty() || !after.sret_call_buffers.is_empty() {
         return Verdict::Unchecked("sret_call_outside_reference");
     }
-    let Some(before_slots) = slots(before) else {
+    let Some(mut before_slots) = slots(before) else {
         return Verdict::Unchecked("stack_layout_outside_reference");
     };
     let Some(target) = target.filter(|target| target.name != CANCEL_POLL_INTRINSIC) else {
@@ -1527,9 +1524,13 @@ fn call_boundary<'ctx>(
             &site.result,
         ),
     ];
+    let mut expected_cleanup = before.outgoing_cleanup_slots.clone();
     for (ordinal, (argument, actual)) in site.args.iter().zip(obligations).enumerate() {
         let (location, value) = if let Some(&register) = INTEGER_ARGUMENTS.get(ordinal) {
-            (format!("%{}", GPR64[register]), &before.registers[register])
+            (
+                format!("%{}", GPR64[register]),
+                before.registers[register].clone(),
+            )
         } else {
             // At callee entry this is 8(%rsp), 16(%rsp), ...: CALL pushes
             // the return address below the caller's current stack pointer.
@@ -1540,16 +1541,35 @@ fn call_boundary<'ctx>(
             else {
                 return Verdict::Unchecked("call_stack_arguments_outside_reference");
             };
-            let Some(value) = before_slots.get(&slot) else {
+            let Some(value) = before_slots.remove(&slot) else {
                 return Verdict::Unchecked("call_stack_arguments_outside_reference");
             };
+            expected_cleanup.insert(slot);
             (format!("stack slot {slot}"), value)
         };
         let label = format!("call argument {} ({location})", ordinal + 1);
-        if value.get_size() != 64 {
+        if value.get_size() != 64
+            || !actual.is_app()
+            || actual.decl().kind() != DeclKind::EQ
+            || actual.num_children() != 2
+        {
             return Verdict::Disagree(vec![label]);
         }
-        observables.push((label, actual._eq(&argument._eq(value))));
+        let (Some(source_leaf), Some(abi_leaf)) = (
+            actual.nth_child(0).and_then(|leaf| leaf.as_bv()),
+            actual.nth_child(1).and_then(|leaf| leaf.as_bv()),
+        ) else {
+            return Verdict::Disagree(vec![label]);
+        };
+        // Compare each operand, not the truth value of the whole equality.
+        // Distinct wrong bindings can produce equivalent Boolean formulas.
+        observables.push(registers_equal(
+            context,
+            &format!("{label} source"),
+            &source_leaf,
+            argument,
+        ));
+        observables.push(registers_equal(context, &label, &abi_leaf, &value));
     }
     for register in CALLEE_SAVED {
         observables.push(registers_equal(
@@ -1576,8 +1596,6 @@ fn call_boundary<'ctx>(
         "flags".to_owned(),
         Bool::from_bool(context, matches!(after.flags, FlagState::Unknown)),
     ));
-    // The callee may consume outgoing argument slots, so the lifter may
-    // drop caller slots but must not invent or change one.
     match slots(after) {
         Some(after_slots) => {
             for (offset, value) in &after_slots {
@@ -1589,9 +1607,22 @@ fn call_boundary<'ctx>(
                     None => observables.push((label, Bool::from_bool(context, false))),
                 }
             }
+            for offset in before_slots
+                .keys()
+                .filter(|offset| !after_slots.contains_key(offset))
+            {
+                observables.push((
+                    format!("stack slot {offset}"),
+                    Bool::from_bool(context, false),
+                ));
+            }
         }
         None => observables.push(("stack".to_owned(), Bool::from_bool(context, false))),
     }
+    observables.push((
+        "outgoing stack cleanup".to_owned(),
+        Bool::from_bool(context, after.outgoing_cleanup_slots == expected_cleanup),
+    ));
     untouched_memory(context, before, after, &mut observables);
     match decide(context, &observables) {
         Verdict::Agree => (),
@@ -1609,7 +1640,7 @@ fn call_boundary<'ctx>(
             &before.registers[*register],
         )
     });
-    let xmm = XMM_CALLER_SAVED_NON_RESULT.map(|register| {
+    let xmm = (0..16).map(|register| {
         (
             format!("register %xmm{register} retained across call"),
             &after.xmm_registers[register],
@@ -1618,6 +1649,7 @@ fn call_boundary<'ctx>(
     });
     for (label, actual, previous) in general.chain(xmm) {
         if actual.get_size() != previous.get_size() {
+            retained.push(label.replace(" retained across call", " has wrong width after call"));
             continue;
         }
         solver.push();
