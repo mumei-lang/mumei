@@ -1,6 +1,6 @@
 use super::{
     assert_path_assumptions, check_function, disassemble, input_substitutions, lift, Ast, BTreeMap,
-    Bool, Context, FunctionOutcome, SatResult, Solver, BV,
+    Bool, Context, FunctionOutcome, LiftedFunction, SatResult, Solver, BV,
 };
 use mumei_core::native_bundle::{prepare_module_source, sha256};
 use mumei_core::semantic_contract::{
@@ -64,7 +64,7 @@ fn progression_sum<'ctx>(seed: &BV<'ctx>, first: &BV<'ctx>, step: &BV<'ctx>, k: 
 
 const OVERTIME_MODEL: &str = "
 atom overtime_probe(daily: [i64], n: i64, threshold: i64) -> i64
-requires: len(daily) == n && n >= 0;
+requires: true;
 ensures: true;
 body: { 0 };";
 
@@ -152,6 +152,10 @@ fn overtime_finite_sum_distinguishes_bounds_and_integer_overflow() {
 
 #[test]
 fn caller_memory_overtime_loop_matches_finite_sum_modulo_word_size() {
+    assert_eq!(
+        sha256(OVERTIME_BYTES),
+        "873244d72f6e49ce254d4ad3b6b1c91984e50af7e891756d9e75489c5c25e8c4"
+    );
     let context = Context::new(&Config::new());
     let model = encode_pure_i64_module(
         OVERTIME_MODEL,
@@ -162,15 +166,18 @@ fn caller_memory_overtime_loop_matches_finite_sum_modulo_word_size() {
     .unwrap()
     .pop()
     .unwrap();
-    let code = disassemble(OVERTIME_BYTES, 0).unwrap();
-    let lifted = lift(
-        &code,
-        OVERTIME_BYTES.len() as u64,
-        &model,
-        &BTreeMap::new(),
-        &context,
-    )
-    .unwrap();
+    let lift_bytes = |bytes: &[u8]| {
+        let code = disassemble(bytes, 0).unwrap();
+        lift(
+            &code,
+            bytes.len() as u64,
+            &model,
+            &BTreeMap::new(),
+            &context,
+        )
+        .unwrap()
+    };
+    let lifted = lift_bytes(OVERTIME_BYTES);
     assert!(lifted.frame_memory_use.input);
     let arguments = &lifted.arguments;
     let [count, threshold] = arguments.as_slice() else {
@@ -182,73 +189,133 @@ fn caller_memory_overtime_loop_matches_finite_sum_modulo_word_size() {
     let cells: Vec<_> = (0..CAP)
         .map(|i| array.select(&word(i as u64)).as_bv().unwrap())
         .collect();
-    let substitutions = input_substitutions(&model, arguments);
+    let wide_zero = BV::from_u64(&context, 0, 128);
+    let wide_threshold = threshold.sign_ext(64);
     for k in 0..=CAP {
         let bound = word(k as u64);
-        let expected = cells[..k].iter().rev().fold(zero.clone(), |sum, daily| {
-            let contribution = daily.bvsgt(threshold).ite(&daily.bvsub(threshold), &zero);
-            contribution.bvadd(&sum)
-        });
-        let mut guards = Vec::new();
+        let exact_sum = cells[..k]
+            .iter()
+            .rev()
+            .fold(wide_zero.clone(), |sum, daily| {
+                let difference = daily.sign_ext(64).bvsub(&wide_threshold);
+                let contribution = difference.bvsgt(&wide_zero).ite(&difference, &wide_zero);
+                contribution.bvadd(&sum)
+            });
+        let expected = exact_sum.extract(63, 0);
         let solver = Solver::new(&context);
         solver.assert(&count._eq(&bound));
         solver.assert(&length._eq(&bound));
-        for path in &lifted.paths {
-            solver.push();
-            assert_path_assumptions(&solver, &model, arguments, path);
-            match solver.check() {
-                SatResult::Unsat => {
-                    solver.pop(1);
-                    continue;
-                }
-                SatResult::Sat => (),
-                SatResult::Unknown => panic!("unknown caller-memory path at k={k}"),
-            }
-            let conditions: Vec<_> = path
-                .path_conditions
-                .iter()
-                .map(|c| c.substitute(&substitutions))
-                .collect();
-            guards.push(Bool::and(&context, &conditions.iter().collect::<Vec<_>>()));
-            let actual = path.return_values[0].substitute(&substitutions);
-            for (daily, t, bits, _) in OVERTIME_OVERFLOW
+        check_overtime_paths(&context, &solver, &lifted, |path_solver, actual| {
+            for (daily, t, bits, exact) in OVERTIME_OVERFLOW
                 .into_iter()
                 .filter(|case| case.0.len() == k)
             {
-                solver.push();
-                solver.assert(&threshold._eq(&word(t as u64)));
+                path_solver.push();
+                path_solver.assert(&threshold._eq(&word(t as u64)));
                 for (cell, &minutes) in cells.iter().zip(daily) {
-                    solver.assert(&cell._eq(&word(minutes as u64)));
+                    path_solver.assert(&cell._eq(&word(minutes as u64)));
                 }
                 assert_eq!(
-                    solver.check(),
+                    path_solver.check(),
                     SatResult::Sat,
-                    "missing concrete overflow witness"
+                    "missing overflow witness"
                 );
-                solver.assert(&actual._eq(&word(bits)).not());
+                let expected_exact = BV::from_str(&context, 128, &exact.to_string()).unwrap();
+                let correct = Bool::and(
+                    &context,
+                    &[&actual._eq(&word(bits)), &exact_sum._eq(&expected_exact)],
+                );
+                path_solver.assert(&correct.not());
                 assert_eq!(
-                    solver.check(),
+                    path_solver.check(),
                     SatResult::Unsat,
-                    "wrong overflow bits at k={k}"
+                    "wrong overflow result"
                 );
-                solver.pop(1);
+                path_solver.pop(1);
             }
-            solver.assert(&actual._eq(&expected).not());
+            path_solver.assert(&actual._eq(&expected).not());
             assert_eq!(
-                solver.check(),
+                path_solver.check(),
                 SatResult::Unsat,
                 "caller-memory mismatch at k={k}"
             );
-            solver.pop(1);
-        }
-        assert!(!guards.is_empty(), "vacuous caller-memory slice at k={k}");
-        solver.assert(&Bool::or(&context, &guards.iter().collect::<Vec<_>>()).not());
-        assert_eq!(
-            solver.check(),
-            SatResult::Unsat,
-            "uncovered caller-memory slice at k={k}"
-        );
+        });
     }
+
+    let solver = Solver::new(&context);
+    solver.assert(&count.bvugt(&word(CAP as u64)));
+    check_overtime_paths(&context, &solver, &lifted, |path_solver, actual| {
+        path_solver.assert(&actual._eq(&zero).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Unsat,
+            "bad out-of-cap sentinel"
+        );
+    });
+
+    let mut skip_first = OVERTIME_BYTES.to_vec();
+    skip_first.splice(8..11, [0x41, 0xb8, 1, 0, 0, 0]); // movl $1, %r8d
+    skip_first[7] += 3; // keep the cap branch targeting retq
+    let buggy = lift_bytes(&skip_first);
+    let [buggy_count, buggy_threshold] = buggy.arguments.as_slice() else {
+        panic!("expected the count and threshold scalar arguments");
+    };
+    let solver = Solver::new(&context);
+    solver.assert(&buggy_count._eq(&word(2)));
+    solver.assert(&length._eq(&word(2)));
+    solver.assert(&buggy_threshold._eq(&word(480)));
+    solver.assert(&cells[0]._eq(&word(600)));
+    solver.assert(&cells[1]._eq(&word(100)));
+    let (expected, _) = overtime_reference(2, 480, &[600, 100]).unwrap();
+    check_overtime_paths(&context, &solver, &buggy, |path_solver, actual| {
+        path_solver.assert(&actual._eq(&word(expected)).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Sat,
+            "missed skip-first counterexample"
+        );
+        path_solver.assert(&actual._eq(&zero).not());
+        assert_eq!(
+            path_solver.check(),
+            SatResult::Unsat,
+            "wrong skip-first return"
+        );
+    });
+}
+
+fn check_overtime_paths<'ctx>(
+    context: &'ctx Context,
+    solver: &Solver<'ctx>,
+    lifted: &LiftedFunction<'ctx>,
+    check: impl Fn(&Solver<'ctx>, &BV<'ctx>),
+) {
+    let mut guards = Vec::new();
+    for path in &lifted.paths {
+        let guard = Bool::and(context, &path.path_conditions.iter().collect::<Vec<_>>());
+        solver.push();
+        solver.assert(&guard);
+        match solver.check() {
+            SatResult::Unsat => {
+                solver.pop(1);
+                continue;
+            }
+            SatResult::Sat => (),
+            SatResult::Unknown => panic!("unknown caller-memory path"),
+        }
+        guards.push(guard);
+        let [actual] = path.return_values.as_slice() else {
+            panic!("expected one return value");
+        };
+        check(solver, actual);
+        solver.pop(1);
+    }
+    assert!(!guards.is_empty(), "vacuous caller-memory slice");
+    solver.assert(&Bool::or(context, &guards.iter().collect::<Vec<_>>()).not());
+    assert_eq!(
+        solver.check(),
+        SatResult::Unsat,
+        "uncovered caller-memory slice"
+    );
 }
 
 #[test]
