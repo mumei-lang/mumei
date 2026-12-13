@@ -2,6 +2,9 @@ use super::{compare, replay_stores, ByteMemory, Bytes, Rejection, Span, Store};
 use mumei_core::native_bundle::sha256;
 use object::{Architecture, Object, ObjectSection, ObjectSymbol};
 
+#[path = "machine_tv_pinned_f0_paths.rs"]
+mod all_paths;
+
 const EVIDENCE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../docs/evidence/machine-tv/2026-12-10-sret-controlled-adapter/"
@@ -55,6 +58,10 @@ fn verify_pin(bytes: Vec<u8>, expected: &str) -> Result<Vec<u8>, String> {
 }
 
 fn transfer_tail(object: &[u8]) -> &[u8] {
+    &transfer_bytes(object)[TAIL..RET_END]
+}
+
+fn transfer_bytes(object: &[u8]) -> &[u8] {
     let file = object::File::parse(object).unwrap();
     assert_eq!(file.architecture(), Architecture::X86_64);
     let symbol = file.symbols().find(|s| s.name() == Ok("transfer")).unwrap();
@@ -62,11 +69,10 @@ fn transfer_tail(object: &[u8]) -> &[u8] {
     let section = file
         .section_by_index(symbol.section_index().unwrap())
         .unwrap();
-    let bytes = section
+    section
         .data_range(symbol.address(), symbol.size())
         .unwrap()
-        .unwrap();
-    &bytes[TAIL..RET_END]
+        .unwrap()
 }
 
 fn qword(bytes: &[u8], offset: usize) -> u64 {
