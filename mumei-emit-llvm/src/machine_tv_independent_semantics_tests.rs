@@ -1251,7 +1251,7 @@ fn stack_adjustment_flags_follow_the_written_operation() {
                 entry: &before.registers,
                 input_memory: &before.input_memory,
                 elements: None,
-                array_pointer: usize::MAX,
+                array_base_seed: None,
             };
             let context = reference.context;
             let flags = reference.arithmetic(
@@ -3053,6 +3053,208 @@ fn array_backed_memory_divisors_are_checked_without_store_lift() {
                     .any(|observable| observable == "input_memory_use")
         }),
         "{hidden_use:?}"
+    );
+}
+
+/// Array element binding follows the lifter's copy-transparent term-shape
+/// rule: a load whose base register *term* is the array pointer seed binds
+/// the array store regardless of which register holds it. Copy-propagated
+/// bases are exercised inside flag-consumer producer prefixes, the one
+/// window shape where both the lifter and the independent reference
+/// re-execute the copy chain before the load. Before the binding-rule
+/// unification the independent reference compared register numbers, so
+/// every copy-propagated fixture below disagreed; the agreement assertions
+/// pin the unified rule.
+fn array_copy_chain_report(assembly: &[&str]) -> IndependentSemanticsReport {
+    array_copy_chain_report_tampered(assembly, Tampers::default())
+}
+
+fn array_copy_chain_report_tampered(
+    assembly: &[&str],
+    tampers: Tampers<'_>,
+) -> IndependentSemanticsReport {
+    let source =
+        "atom helper(parts: [i64]) -> i64 requires: len(parts) >= 4; ensures: true; body: { 0 };";
+    let (instructions, size) = synthetic(assembly);
+    let layout = Layout {
+        array: ArrayLayout::Indexed { preceding: 0 },
+        return_shape: ReturnShape::ScalarI64,
+    };
+    let boundary_model = independent_boundary_model(|context| source_model(source, context));
+    let no_calls = BTreeMap::new();
+    let boundary = IndependentBoundaryInput {
+        call_targets: &no_calls,
+        model: &boundary_model,
+    };
+    double_check_decoded(&instructions, size, layout, Some(&boundary), tampers)
+}
+
+fn assert_copy_chain_agrees(assembly: &[&str]) {
+    let report = array_copy_chain_report(assembly);
+    assert!(report.mismatches.is_empty(), "{assembly:?}: {report:?}");
+    assert!(report.unchecked.is_empty(), "{assembly:?}: {report:?}");
+    assert!(
+        report.checked.iter().any(|checked| {
+            checked.mnemonic == "cmovlq" && checked.family == IndependentSemanticsFamily::Flags
+        }),
+        "{assembly:?}: consumer must be checked, not vacuously absent: {report:?}"
+    );
+}
+
+#[test]
+fn array_base_copy_chain_depth_one_binds_the_element() {
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq (%r9,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_copy_chain_depth_two_binds_the_element() {
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq %r9, %r10",
+        "movq (%r10,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_copy_chain_depth_three_binds_the_element() {
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq %r9, %r10",
+        "movq %r10, %r11",
+        "movq (%r11,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_copies_through_multiple_registers_each_bind() {
+    for base in ["%r9", "%r10"] {
+        let assembly = [
+            "cmpq %rdx, %rcx",
+            "movq %rsi, %r9",
+            "movq %rsi, %r10",
+            &format!("movq ({base},%rax,8), %r8"),
+            "cmovlq %r8, %rcx",
+            "retq",
+        ];
+        assert_copy_chain_agrees(&assembly);
+    }
+}
+
+#[test]
+fn array_base_direct_register_still_binds_after_unification() {
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq (%rsi,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_overwritten_copy_does_not_bind_but_still_agrees() {
+    // The overwritten copy is not the pointer term in either semantics:
+    // both fall back to input memory, so the negative control agrees
+    // without exercising element binding.
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "xorq %r9, %r9",
+        "movq (%r9,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_non_copy_distractor_does_not_bind_but_still_agrees() {
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rdi, %r9",
+        "movq (%r9,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_copy_with_scale_one_two_four_falls_back_but_agrees() {
+    for scale in [1, 2, 4] {
+        let assembly = [
+            "cmpq %rdx, %rcx",
+            "movq %rsi, %r9",
+            &format!("movq (%r9,%rax,{scale}), %r8"),
+            "cmovlq %r8, %rcx",
+            "retq",
+        ];
+        assert_copy_chain_agrees(&assembly);
+    }
+}
+
+#[test]
+fn array_base_displaced_copy_binds_the_shifted_element() {
+    // Displacement composition is leaq-free address arithmetic on the same
+    // base term: the element index is index + displacement/8 in both
+    // semantics.
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq 8(%r9,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+    assert_copy_chain_agrees(&[
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq 16(%r9), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ]);
+}
+
+#[test]
+fn array_base_copy_chain_comparison_depends_on_the_loaded_element() {
+    // Mutation control: corrupting the value the lifter loaded into the
+    // consumer input must be caught as a mismatch — the agreement above is
+    // only meaningful if the comparison actually depends on the element
+    // the load produced.
+    let assembly = [
+        "cmpq %rdx, %rcx",
+        "movq %rsi, %r9",
+        "movq (%r9,%rax,8), %r8",
+        "cmovlq %r8, %rcx",
+        "retq",
+    ];
+    let corrupt_load = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "cmovlq" {
+            state.registers[8] = flip(&state.registers[8]);
+        }
+    };
+    let tampered = array_copy_chain_report_tampered(
+        &assembly,
+        Tampers {
+            window: Some(&corrupt_load),
+            boundary: None,
+            boundary_before: None,
+        },
+    );
+    assert!(
+        tampered
+            .mismatches
+            .iter()
+            .any(|mismatch| mismatch.mnemonic == "cmovlq"),
+        "{tampered:?}"
     );
 }
 
