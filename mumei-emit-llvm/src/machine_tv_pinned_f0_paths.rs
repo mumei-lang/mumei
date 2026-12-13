@@ -473,6 +473,37 @@ fn pinned_f0_all_feasible_paths_match_source_ir_and_captured_post_state() {
                 Err("IR post-state mismatch")
             );
             let mut bad_bytes = code.to_vec();
+            bad_bytes[0xb] = 0x74; // jle -> je
+            let bad = enumerate(&bad_bytes, inputs, &base, &solver).unwrap();
+            assert_eq!(
+                check_partition(&bad, &cases, &solver),
+                Err("unexpected feasible path guard")
+            );
+
+            let mut bad_bytes = code.to_vec();
+            bad_bytes[0x7c] = 0xe8; // addq $-25, %rsi -> addq $-24, %rsi
+            let bad = enumerate(&bad_bytes, inputs, &base, &solver).unwrap();
+            check_partition(&bad, &cases, &solver).unwrap();
+            assert_eq!(
+                bad.iter()
+                    .filter_map(|path| compare_exit(path, &base, &source.value, &ir, &solver).err())
+                    .collect::<Vec<_>>(),
+                ["source live-in mismatch"]
+            );
+
+            let mut bad_bytes = code.to_vec();
+            let (first, second) = bad_bytes[0x5e..0x66].split_at_mut(4);
+            first.swap_with_slice(second);
+            let bad = enumerate(&bad_bytes, inputs, &base, &solver).unwrap();
+            check_partition(&bad, &cases, &solver).unwrap();
+            for path in &bad {
+                assert_eq!(
+                    compare_exit(path, &base, &source.value, &ir, &solver),
+                    Err("incorrect ordered write trace")
+                );
+            }
+
+            let mut bad_bytes = code.to_vec();
             bad_bytes[0] = 0x90;
             assert!(matches!(
                 enumerate(&bad_bytes, inputs, &base, &solver),
@@ -540,11 +571,9 @@ fn check_captures<'ctx>(
             .collect::<Vec<_>>();
         let returned = model.eval(&path.pointer, false).unwrap().as_u64().unwrap();
         assert_eq!(returned, qword(&result, 40));
-        let initial = initial_bytes(
-            address,
-            &result[96..128],
-            u8::try_from(qword(&config, 64)).unwrap(),
-        );
+        let before = &result[96..128];
+        assert_eq!(before, [u8::try_from(qword(&config, 72)).unwrap(); 32]);
+        let initial = initial_bytes(address, before, u8::try_from(qword(&config, 64)).unwrap());
         let (trace, post) = replay_stores(
             &code[TAIL..RET_END],
             TAIL,

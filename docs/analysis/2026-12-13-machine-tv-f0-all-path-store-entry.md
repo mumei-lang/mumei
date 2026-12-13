@@ -41,7 +41,10 @@ nonnegative, with both subtractions in range. Overflowing executions
 are not classified here; this is not proof that the original source
 precondition implies no overflow.
 
-The test decodes instruction boundaries but does not call the lifter.
+The test uses the shared disassembler only for instruction boundaries
+and does not call the lifter. The machine entry uses the source encoder's
+ordered input symbols as shared variables, not any encoded result, path
+predicate, or store-block value.
 It independently executes a closed subset of raw encodings, forks on
 each conditional branch, and requires a satisfiability decision for
 each successor. Exactly five feasible paths reach the store block:
@@ -69,11 +72,15 @@ with the capture. The captures are not dynamic instruction traces.
 
 Controls reject missing, duplicated and infeasible paths, modified
 live-ins, reordered stores, changed payloads, and a wrong IR result.
+Raw-byte controls independently change the entry conditional branch,
+the success-path subtraction, and the order of two disjoint stores;
+the last preserves the final bytes but must still fail the trace check.
 Unsupported reachable instructions, misdirected branches and cycles
 fail closed, as does a solver `unknown`; the oracle makes no claim
 about calls, SSE, indirect branches, arbitrary incoming stack reads,
 or alternate store shapes. Validation of the adapter's own machine
-semantics, actual caller ownership/lifetime, frame disjointness and
+semantics (including verification of its executed sret call),
+actual caller ownership/lifetime, frame disjointness and
 physical outside preservation remains [separate work](https://github.com/mumei-lang/mumei/issues/1746).
 The default verifier and policy are unchanged.
 
