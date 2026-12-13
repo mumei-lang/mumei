@@ -51,6 +51,7 @@ STAGE4_REVISION = "37ee74bfa6e8c83a40242c2edf99f1661afa2583"
 STAGE4_BASELINE = Path(__file__).resolve().parent.parent / (
     "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
 )
+STAGE4_BASELINE_SHA = "5d22c3e3a7b1386315574d8399a82aca847ed28d50dc78faeea4c675e5bff797"
 STAGE4_CONTROLS = (
     "pinned_f0_transfer_store_trace_matches_controlled_captures",
     "pinned_inputs_reject_byte_mutations_and_substituted_captures",
@@ -238,9 +239,12 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
     }
 
 
-def load_evidence(path: Path) -> tuple[dict, dict]:
+def load_evidence(path: Path, expected_manifest_sha: str | None = None) -> tuple[dict, dict]:
     with path.open("rb") as file:
-        manifest = strict_json_load_bytes(file.read(MAX_JSON_DOCUMENT_BYTES + 1))
+        data = file.read(MAX_JSON_DOCUMENT_BYTES + 1)
+    if expected_manifest_sha is not None:
+        require(sha(data) == expected_manifest_sha, "unexpected Stage 3 baseline manifest")
+    manifest = strict_json_load_bytes(data)
     keys(manifest, {"schema_version", "artifacts", "measurement", "expected"}, "manifest")
     require(manifest["schema_version"] == SCHEMA, "unknown measurement schema")
     keys(manifest["artifacts"], ARTIFACTS, "artifact population")
@@ -284,10 +288,9 @@ def verify(path: Path) -> dict:
 
 
 def verify_stage4(path: Path) -> dict:
-    require(sha(STAGE4_BASELINE.read_bytes()) ==
-            "5d22c3e3a7b1386315574d8399a82aca847ed28d50dc78faeea4c675e5bff797",
-            "unexpected Stage 3 baseline manifest")
-    _, baseline, baseline_raw, _ = verify_observations(*load_evidence(STAGE4_BASELINE))
+    _, baseline, baseline_raw, _ = verify_observations(
+        *load_evidence(STAGE4_BASELINE, STAGE4_BASELINE_SHA)
+    )
     result, rerun, rerun_raw, log = verify_observations(*load_evidence(path))
     require(rerun["verifier"]["commit"] == STAGE4_REVISION, "wrong Stage 4 measured revision")
     require(rerun["demo"]["commit"] == baseline["demo"]["commit"], "different demo revision")

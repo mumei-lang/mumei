@@ -109,7 +109,27 @@ def test_stage4_redecision_recomputes_pinned_evidence():
     for mode in ("advisory", "required"):
         stats = coverage["opt_in"][mode]
         assert stats["cases_passing"] == stats["cases_total"] == 58
+        assert stats["functions_checked_all"] == stats["functions_total"] == 183
+        assert stats["checked_instructions"] == 1173
         assert stats["unchecked_instructions"] == stats["mismatches"] == 0
+    baseline_coverage = json.loads(_STAGE3_MANIFEST.read_bytes())["expected"]
+    assert coverage == baseline_coverage
+
+    inventories = []
+    for manifest in (_STAGE3_MANIFEST, _STAGE4_MANIFEST):
+        records = json.loads(gzip.decompress(
+            (manifest.parent / "retained-observations.json.gz").read_bytes()
+        ))["records"]
+        inventories.append({(r["id"], r["variant"]): (r["object_sha256"], set(r["modes"]))
+                            for r in records})
+    assert len(inventories[1]) == 69
+    assert inventories[0] == inventories[1]
+
+    bench = json.loads((_STAGE4_MANIFEST.parent / "machine_tv_bench.json").read_bytes())
+    py02_d05 = next(case for case in bench["cases"] if case["id"] == "PY02-D05")
+    for variant in ("fixed", "buggy"):
+        assert py02_d05[variant]["native"]["outcome"] == "source_outside_profile"
+        assert "build_id" not in py02_d05[variant]["native"]
 
 
 def test_stage4_report_pins_every_artifact():

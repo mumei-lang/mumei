@@ -50,8 +50,9 @@ are not Machine-TV rejections.
 Each mode passed **58/58** on the same accepted fixed case IDs as #1742:
 **183 functions** and **1,173 checked instructions**, with **0 mismatches**
 and **0 unchecked instructions**. The archive holds 69 built fixed objects,
-including those not admitted. The rerun reproduces the original aggregate
-coverage and exclusion counts. In particular, all 58 descriptors still
+including those not admitted. All 69 match the Stage 3 object bytes;
+the rerun also reproduces the original aggregate coverage and exclusion
+counts. In particular, all 58 descriptors still
 exclude runtime ABI semantics; PY02-D04 still lacks input-memory base
 alignment and frame separation checks. Its one checked load in
 `parse_row` is the direct base-plus-displacement case, not a natural
@@ -98,8 +99,9 @@ case/atom inventory and common retained source bytes, and unique passing
 lines for the pinned oracles. The archive retains the benchmark, build
 manifests, source and object bytes, disassembly, recheck output and test log;
 it does not contain the compiler executable or every complete bundle. These
-checks recompute recorded evidence, not attest that a log was produced by a
-particular machine or replay the executable as part of offline verification.
+checks recompute recorded evidence. They do not attest to who produced the
+log or replay the executable. The F0 oracle reruns use the saved adapter
+captures; they do not generate new runtime captures.
 To recollect, use the same commands and inputs as the Stage 3 record, with
 the measured revision above and a fresh output directory.
 
