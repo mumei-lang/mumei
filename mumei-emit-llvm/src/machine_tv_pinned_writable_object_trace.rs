@@ -16,9 +16,10 @@ const CONFIG_SHA: [&str; 4] = [
     "0bcdab095c98fbc9b3ef21a69aa2cffe2a4e11f61c3fbfb1c2128f1046d5e3c7",
     "36b13abde161cda4fb8afa20cf0364a7ac695e1bade270a2726f5d8aa6d94f07",
 ];
-const RESULTS: [(&str, [&str; 4]); 2] = [
+const CASES: [(&str, &str, [&str; 4]); 2] = [
     (
         "py03-d01",
+        "3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241",
         [
             "f3fb88919e6531867cef01e9f347bf87f2b21b7c028d5b6affc475d997765db6",
             "d0371db570398902f15e3d6b759b2089a91ac9428435ead77e8e94c697c33e5e",
@@ -28,6 +29,7 @@ const RESULTS: [(&str, [&str; 4]); 2] = [
     ),
     (
         "py03-d06",
+        "d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f",
         [
             "b353b481f81ded0cc7b075b86bdd6b020351b5f852e1a70f9f2238570d8ddeac",
             "f5d394bf9e4bc697efd51e60780c85b955075f513a6755b6e419a44b865feddb",
@@ -39,8 +41,17 @@ const RESULTS: [(&str, [&str; 4]); 2] = [
 
 fn pinned(case: &str, file: &str, digest: &str) -> Vec<u8> {
     let bytes = std::fs::read(format!("{EVIDENCE}{case}/{file}")).unwrap();
-    assert_eq!(sha256(&bytes), digest, "{case}/{file}");
-    bytes
+    verify_pin(bytes, digest)
+        .unwrap_or_else(|actual| panic!("{case}/{file}: expected SHA-256 {digest}, got {actual}"))
+}
+
+fn verify_pin(bytes: Vec<u8>, expected: &str) -> Result<Vec<u8>, String> {
+    let digest = sha256(&bytes);
+    if digest == expected {
+        Ok(bytes)
+    } else {
+        Err(digest)
+    }
 }
 
 fn transfer_tail(object: &[u8]) -> &[u8] {
@@ -96,9 +107,15 @@ fn transfer_leaves(inputs: [i64; 6]) -> [u64; 4] {
     leaves.map(|leaf| leaf as u64)
 }
 
+fn expected_trace(base: u64) -> [Store; 4] {
+    [(0x5b, 0), (0x5e, 8), (0x62, 16), (0x66, 24)]
+        .map(|(offset, displacement)| Store::new(offset, base + displacement, 8))
+}
+
 #[test]
 fn pinned_f0_transfer_store_trace_matches_controlled_captures() {
-    for (case, result_digests) in RESULTS {
+    for (case, source_digest, result_digests) in CASES {
+        pinned(case, "case.mm", source_digest);
         let object = pinned(case, "program.o", OBJECT_SHA);
         let code = transfer_tail(&object);
         for (index, (config_sha, result_sha)) in
@@ -143,9 +160,10 @@ fn pinned_f0_transfer_store_trace_matches_controlled_captures() {
             let sources = [(7, ok), (6, src), (2, dst), (1, house)];
             let (trace, post) =
                 replay_stores(code, TAIL, &[(0, base)], &sources, initial.clone()).unwrap();
-            let expected = [(0x5b, 0), (0x5e, 8), (0x62, 16), (0x66, 24)]
-                .map(|(offset, displacement)| Store::new(offset, base + displacement, 8));
-            assert_eq!(compare(&trace, &expected, &caller, &(0..0)), Ok(()));
+            assert_eq!(
+                compare(&trace, &expected_trace(base), &caller, &(0..0)),
+                Ok(())
+            );
             let span = Span::new(base, OBJECT_SIZE);
             assert!(ByteMemory(initial).unchanged_outside(&ByteMemory(post.clone()), span));
             let captured: Bytes = (base - 32..base + 64)
@@ -160,6 +178,24 @@ fn pinned_f0_transfer_store_trace_matches_controlled_captures() {
             assert_eq!(post, captured, "{case} invocation {index}");
         }
     }
+}
+
+#[test]
+fn pinned_inputs_reject_byte_mutations_and_substituted_captures() {
+    let (case, source_sha, result_sha) = CASES[0];
+    for (file, digest) in [
+        ("program.o", OBJECT_SHA),
+        ("case.mm", source_sha),
+        ("py03-d01-positive-0-config.bin", CONFIG_SHA[0]),
+        ("py03-d01-positive-0-result.bin", result_sha[0]),
+    ] {
+        let mut bytes = pinned(case, file, digest);
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        assert!(verify_pin(bytes, digest).is_err(), "{file}");
+    }
+    let other_result = pinned(case, "py03-d01-positive-1-result.bin", result_sha[1]);
+    assert!(verify_pin(other_result, result_sha[0]).is_err());
 }
 
 #[test]
@@ -179,49 +215,64 @@ fn pinned_object_trace_rejects_invisible_writes_and_changed_order() {
     let run = |code: &[u8], base| {
         replay_stores(code, TAIL, &[(0, base)], &sources, initial.clone()).unwrap()
     };
-    let (expected, final_bytes) = run(code, base);
-    for (extra, same_final, rejection) in [
+    let expected = expected_trace(base);
+    let (trace, final_bytes) = run(code, base);
+    assert_eq!(compare(&trace, &expected, &caller, &(0..0)), Ok(()));
+    let outside = Store::new(0x6a, caller.end, 8);
+    for (extra, same_final, rejection, extra_claim) in [
         (
             &[0x48, 0x89, 0x48, 0x18][..],
             true,
             Rejection::TraceMismatch,
+            &[][..],
         ),
-        (&[0x89, 0x48, 0x1c][..], false, Rejection::TraceMismatch),
+        (
+            &[0x89, 0x48, 0x1c][..],
+            false,
+            Rejection::TraceMismatch,
+            &[],
+        ),
         (
             &[0x48, 0x89, 0x58, 0x20][..],
             true,
             Rejection::OutsideBuffer,
+            &[outside],
         ),
         (
             &[0x48, 0x89, 0x48, 0x20, 0x48, 0x89, 0x58, 0x20][..],
             true,
             Rejection::OutsideBuffer,
+            &[outside, Store::new(0x6e, caller.end, 8)],
         ),
         (
             &[0x48, 0x89, 0x48, 0x19][..],
             false,
             Rejection::OutsideBuffer,
+            &[Store::new(0x6a, caller.end - 7, 8)],
         ),
     ] {
         let altered = [&code[..code.len() - 1], extra, &[0xc3]].concat();
         let (trace, post) = run(&altered, base);
         assert_eq!(post == final_bytes, same_final);
-        let claimed = if rejection == Rejection::TraceMismatch {
-            &expected
-        } else {
-            &trace
-        };
-        assert_eq!(compare(&trace, claimed, &caller, &(0..0)), Err(rejection));
+        let claimed = [&expected[..], extra_claim].concat();
+        assert_eq!(compare(&trace, &claimed, &caller, &(0..0)), Err(rejection));
     }
-    let mut reordered = expected.clone();
-    reordered.swap(0, 1);
+    let reordered = [&code[3..7], &code[..3], &code[7..]].concat();
+    let (trace, post) = run(&reordered, base);
+    assert_eq!(post, final_bytes);
     assert_eq!(
-        compare(&expected, &reordered, &caller, &(0..0)),
+        compare(&trace, &expected, &caller, &(0..0)),
         Err(Rejection::TraceMismatch)
     );
-    let (wrapped, _) = run(&[0x48, 0x89, 0x38, 0xc3], u64::MAX - 3);
+    let wrap_base = u64::MAX - 3;
+    let (wrapped, _) = run(&[0x48, 0x89, 0x38, 0xc3], wrap_base);
     assert_eq!(
-        compare(&wrapped, &wrapped, &caller, &(0..0)),
+        compare(
+            &wrapped,
+            &[Store::new(TAIL, wrap_base, 8)],
+            &caller,
+            &(0..0)
+        ),
         Err(Rejection::Wrap)
     );
 }

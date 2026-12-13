@@ -9,10 +9,15 @@ with the captured bytes; general caller-memory store lift remains
 The test reuses the original controlled-adapter `PY03-D01` and `PY03-D06`
 objects and their four positive binary config/result pairs each. No
 recapture or recompilation substitutes for the original bytes. It checks
-every input file against its SHA-256 before parsing it:
+each artifact's SHA-256 before using its bytes:
 
 - Both `program.o` files:
   `ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855`.
+- The source formula is transcribed from both `case.mm` files, pinned as
+  `3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241`
+  (`PY03-D01`) and
+  `d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f`
+  (`PY03-D06`).
 - The sixteen config/result file pins are the respective `positive-*-config.bin`
   and `positive-*-result.bin` rows in the
   [controlled-adapter manifest](../evidence/machine-tv/2026-12-10-sret-controlled-adapter/MANIFEST.md),
@@ -37,18 +42,24 @@ pre-object bytes plus the two configured guard regions. The store inputs
 come from the source transfer formula applied to the captured config,
 not the measured post-state or the lifter. The caller base comes from
 the capture; alignment, non-wrapping bounds and returned pointer equality
-are checked. Replay compares the exact ordered offset/address/width list
-and all 96 object/guard bytes with the capture. The four writes cover the
+are checked. Replay checks the offset/address/width list against an
+independent expected order and compares all 96 object/guard bytes with
+the capture. The four writes cover the
 object exactly once, so each store's payload is also checked by the
 byte comparison. Captures are **not** dynamic instruction traces.
 
-Synthetic controls using the same store encodings reject duplicate and
-partial/mixed-width stores, reordered trace entries, one-byte straddles,
-wrap, and forbidden writes that restore a guard or store its existing
-value. The last two leave the entire final byte map unchanged. The
+Synthetic controls reject duplicate, partial/mixed-width, and reordered
+writes because the trace differs from the expected exact-cover sequence,
+not because all overlapping writes are inherently forbidden. One-byte
+straddles, address wrap, and writes that restore a guard or store its
+existing value are rejected by the write footprint even when the claimed
+trace includes them. Reordering disjoint stores, restoring a guard, and
+storing its existing value leave the entire final byte map unchanged. The
 fixed target block has no way to produce those controls: its widths,
 offsets and order are fixed, and the controlled allocations are aligned
-and non-wrapping. None of the controls is claimed as an observed defect.
+and non-wrapping. Other encodings (including SIB, RIP-relative and
+register-only moves) and unseeded operands fail closed. None of the
+controls is claimed as an observed defect.
 
 ```sh
 cargo test -p mumei-emit-llvm --lib machine_tv
