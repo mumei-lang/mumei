@@ -91,9 +91,10 @@ qword-store lane stay `store_lift_prohibited`; the default `disabled` mode
 does not run any of this.
 
 The [Stage 4 decision record](analysis/2026-12-13-machine-tv-stage4-go-no-go-record.md)
-keeps caller-memory store lift and PY02-D05 admission on hold. The
-controlled write trace and bounded fold are evidence for their pinned
-slices, not for arbitrary caller memory or native aggregate admission.
+keeps general caller-memory store lift and PY02-D05 admission on hold;
+it does not change the pinned F0 exception. The controlled write trace
+and bounded fold are evidence for their pinned slices, not for arbitrary
+caller memory or native aggregate admission.
 Scale-1/2/4 array-load binding remains deferred; effective-address
 checks are not array-element binding.
 
