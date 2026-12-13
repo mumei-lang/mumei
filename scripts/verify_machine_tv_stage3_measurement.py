@@ -10,6 +10,7 @@ import io
 import json
 import re
 import sys
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -41,6 +42,11 @@ CONTROLS = {
     "unencodable_rejection": "sib_rsp_index_and_unencodable_scale_are_fail_closed",
     "real_byte_decode": "real_byte_decode_replay_matches_independent_scale_one_semantics",
 }
+FAMILIES = {
+    "integer_alu", "flags", "width_conversion", "shift", "read_only_sib",
+    "sib_address", "frame", "call_boundary", "return", "control_flow", "sret_byte_content",
+}
+COUNT_FIELDS = ("checked_instruction_count", "unchecked_instruction_count", "mismatch_count")
 
 
 def require(condition: bool, label: str) -> None:
@@ -73,6 +79,54 @@ def invocation(doc: dict) -> None:
     require(all(isinstance(doc[k], str) for k in ("stdout", "stderr")), "invocation: invalid output")
 
 
+def string_list(value: object) -> bool:
+    return (isinstance(value, list) and all(isinstance(x, str) and x for x in value)
+            and len(set(value)) == len(value))
+
+
+def verify_independent_report(report: dict, mode: str) -> None:
+    keys(report, {*COUNT_FIELDS, "mode", "status", "unchecked_reasons", "functions"},
+         "independent report")
+    require(report["mode"] == MODES[mode], "recheck mode mismatch")
+    functions = report["functions"]
+    require(isinstance(functions, dict) and functions and all(functions),
+            "independent report: missing function reports")
+    totals = Counter()
+    reasons = set()
+    for fn in functions.values():
+        keys(fn, {*COUNT_FIELDS, "status", "checked_forms", "unchecked_forms", "mismatches"},
+             "independent function")
+        forms = fn["checked_forms"]
+        require(isinstance(forms, dict) and set(forms) <= FAMILIES
+                and all(type(n) is int and n > 0 for n in forms.values()),
+                "invalid checked family counts")
+        unchecked = fn["unchecked_forms"]
+        require(isinstance(unchecked, list) and fn["mismatches"] == [],
+                "invalid unchecked or mismatched instruction rows")
+        for row in unchecked:
+            keys(row, {"offset", "instruction", "reason"}, "unchecked instruction")
+            require(type(row["offset"]) is int and row["offset"] >= 0
+                    and all(isinstance(row[k], str) and row[k] for k in ("instruction", "reason")),
+                    "invalid unchecked instruction")
+            reasons.add(row["reason"])
+        checked_count = sum(forms.values())
+        counts = (checked_count, len(unchecked), 0)
+        require(all(type(fn[k]) is int and fn[k] == n for k, n in zip(COUNT_FIELDS, counts)),
+                "function counters disagree with instruction rows")
+        status = ("not_performed" if not checked_count else
+                  "checked_partial" if unchecked else "checked_all")
+        require(fn["status"] == status, "function status disagrees with instruction rows")
+        totals.update(dict(zip(COUNT_FIELDS, counts)))
+    require(all(type(report[k]) is int and report[k] == totals[k] for k in COUNT_FIELDS),
+            "report counters disagree with function totals")
+    require(report["unchecked_reasons"] == sorted(reasons), "report unchecked reasons disagree")
+    status = ("not_performed" if not totals["checked_instruction_count"] else
+              "checked_all" if all(fn["status"] == "checked_all" for fn in functions.values())
+              else "checked_partial")
+    require(report["status"] == status and (mode != "required" or status == "checked_all"),
+            "recheck report status disagreement")
+
+
 def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict:
     require(bench["schema_version"] == "mumei-demo.machine-tv-bench/v1", "benchmark schema mismatch")
     require(bench["settings"] == {"jobs": 8, "timeout_seconds": 300, "model_calls": 0},
@@ -95,7 +149,6 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
     independent = []
     not_performed = {mode: Counter() for mode in MODES}
     read_only_sites = {mode: {} for mode in MODES}
-    without_descriptors = {mode: {} for mode in MODES}
     for record in raw["records"]:
         keys(record, {"id", "variant", "build_id", "source", "bundle_manifest", "object_base64",
                       "object_sha256", "disassembly", "disassembly_sha256", "modes"}, "observation")
@@ -126,26 +179,20 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
                  "manifest_sha256": build_id}
         for mode, run in record["modes"].items():
             invocation(run)
-            if not run["stdout"]:
-                require(run["exit"] == 3 and bool(run["stderr"]), "recheck missing descriptor")
-                without_descriptors[mode][case_id] = run["exit"]
-                continue
+            require(run["exit"] == 0 and bool(run["stdout"]), "unsuccessful recheck or missing descriptor")
             desc = strict_json(run["stdout"])
             require(desc["schema_version"] == "mumei.machine-code-tv/v1"
                     and desc["build_id"] == build_id, "recheck descriptor not bound")
             report = desc["independent_semantics"]
-            require(report["mode"] == MODES[mode], "recheck mode mismatch")
-            require(run["exit"] == 0 and report["mismatch_count"] == 0
-                    and (mode != "required" or report["unchecked_instruction_count"] == 0),
-                    "recheck verdict/report disagreement")
+            verify_independent_report(report, mode)
             excluded = desc["checks_not_performed"]
-            require(isinstance(excluded, list) and all(isinstance(x, str) for x in excluded)
-                    and len(set(excluded)) == len(excluded)
+            performed = desc["checks_performed"]
+            require(string_list(excluded) and string_list(performed) and not set(excluded) & set(performed)
                     and excluded == desc["source_machine_tv"]["unchecked_domains"],
-                    "recheck exclusion lists disagree")
+                    "recheck check lists disagree")
             require(("machine_tv_independent_semantics" in excluded) ==
                     (report["status"] != "checked_all"), "independent exclusion mismatch")
-            require(("machine_tv_independent_semantics" in desc["checks_performed"]) ==
+            require(("machine_tv_independent_semantics" in performed) ==
                     (report["status"] == "checked_all"), "independent performed check mismatch")
             not_performed[mode].update(excluded)
             for role, fn in report["functions"].items():
@@ -155,16 +202,15 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
             entry[mode] = {"exit": run["exit"], "stdout_json": desc}
         independent.append(entry)
     require(set(records) == expected, "missing build records")
-    require(not any(without_descriptors.values()),
-            f"recheck descriptor unavailable: {without_descriptors}")
     errors: list[str] = []
     verify_case_cohort_bindings(bench, independent, errors, require_production_admission=True)
     require(not errors, "; ".join(errors))
     for control in CONTROLS.values():
-        require(re.search(rf"^test [\w:]+::{control} \.\.\. ok$", control_log, re.MULTILINE)
-                is not None, f"control missing or failed: {control}")
-    require(re.search(r"^test result: ok\. \d+ passed; 0 failed;", control_log, re.MULTILINE)
-            is not None, "control suite did not pass")
+        require(re.findall(rf"^test [\w:]+::{control} \.\.\. (.+)$", control_log, re.MULTILINE)
+                == ["ok"], f"control missing, duplicate or failed: {control}")
+    results = re.findall(r"^test result: (.+)$", control_log, re.MULTILINE)
+    require(len(results) == 1 and re.match(r"ok\. \d+ passed; 0 failed;", results[0]) is not None,
+            "control suite did not pass uniquely")
     return {
         "default": {v: outcome_counts(bench, v) for v in VARIANTS},
         "false_acceptance": {v: sum(c[v]["z3"]["outcome"] == "refuted"
@@ -179,7 +225,8 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
 
 
 def verify(path: Path) -> dict:
-    manifest = strict_json_load_bytes(path.read_bytes())
+    with path.open("rb") as file:
+        manifest = strict_json_load_bytes(file.read(MAX_JSON_DOCUMENT_BYTES + 1))
     keys(manifest, {"schema_version", "artifacts", "measurement", "expected"}, "manifest")
     require(manifest["schema_version"] == SCHEMA, "unknown measurement schema")
     keys(manifest["artifacts"], ARTIFACTS, "artifact population")
@@ -190,7 +237,8 @@ def verify(path: Path) -> dict:
         require(file.is_file() and not file.is_symlink(), f"{name}: not a regular evidence file")
         require(file.stat().st_size <= MAX_JSON_DOCUMENT_BYTES, f"{name}: artifact exceeds byte cap")
         data = file.read_bytes()
-        require(spec == {"sha256": sha(data), "bytes": len(data)}, f"{name}: digest/size mismatch")
+        require(type(spec["bytes"]) is int and spec == {"sha256": sha(data), "bytes": len(data)},
+                f"{name}: digest/size mismatch")
         artifacts[name] = data
     bench = strict_json_load_bytes(artifacts["machine_tv_bench.json"])
     raw = strict_json_load_bytes(decompress(artifacts["retained-observations.json.gz"]))
@@ -208,7 +256,8 @@ def verify(path: Path) -> dict:
             "benchmark/binary binding mismatch")
     result = summarize(bench, raw, decompress(artifacts["machine-tv-controls.log.gz"]).decode(),
                        strict_json_load_bytes(artifacts["toolchain.json"]))
-    require(result == manifest["expected"], "recomputed coverage differs from manifest")
+    require(json.dumps(result, sort_keys=True) == json.dumps(manifest["expected"], sort_keys=True),
+            "recomputed coverage differs from manifest")
     return result
 
 
@@ -218,7 +267,8 @@ def main() -> int:
         return 2
     try:
         result = verify(Path(sys.argv[1]))
-    except (EOFError, OSError, TypeError, KeyError, AttributeError, ValueError) as error:
+    except (EOFError, OSError, TypeError, KeyError, AttributeError, ValueError, RecursionError,
+            zlib.error) as error:
         print(f"Stage-3 measurement evidence rejected: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))

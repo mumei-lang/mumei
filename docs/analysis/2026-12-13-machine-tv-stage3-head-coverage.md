@@ -1,6 +1,6 @@
 # Machine-TV Stage 3 coverage at develop head
 
-This report measures the first develop head containing
+This report measures the pinned develop head containing
 [#1738](https://github.com/mumei-lang/mumei/pull/1738),
 [#1739](https://github.com/mumei-lang/mumei/pull/1739), and
 [#1740](https://github.com/mumei-lang/mumei/pull/1740), following
@@ -85,12 +85,14 @@ reference form; that is not a natural array-element binding observation either.
 - **Observed negative controls, not buggy benchmark outcomes:** the Machine-TV
   unit suite checks a real-byte caller-memory store that remains outside the
   profile and boundary-state tampering that the independent checker rejects.
-- **Unreached by this cohort, not counted as unchecked instructions:** explicit
-  profile exclusions include mixed/narrow loads, negative or unaligned input
-  offsets, indexed stack accesses, indirect calls, and caller-side sret. The
+- **No coverage established by the fixed-accepted rechecks, not counted as
+  unchecked instructions:** explicit profile exclusions include mixed/narrow
+  loads, negative or unaligned input offsets, indexed stack accesses, indirect
+  calls, and caller-side sret. The
   reference inventory in [the semantics documentation](../MACHINE_TV_INDEPENDENT_SEMANTICS.md)
   provides the reasons for those exclusions; this measurement does not
-  discharge them.
+  discharge them or show whether excluded paths were encountered by cases
+  that never reached an opt-in recheck.
 - **Not encodable as written:** explicit `%rsp` index and scales 3 and 16
   are synthetic parser rejection controls, not object decode cases. The
   SIB no-index encoding and `%r12` with REX.X are not assertions of an
@@ -120,17 +122,20 @@ python3 -m pytest tests/test_machine_tv_canonicalization_scan.py -q
 The verifier checks strict JSON, file digests, complete build/cohort membership
 against the benchmark, source and object correspondence to each retained
 manifest, independent descriptor build IDs and mode, and the control log.
-It recomputes the outcome, family and exclusion counts. It does not need the
-producer, but does not rebuild the compiler or independently authenticate
+It recomputes the outcome, family and exclusion counts and reconciles each
+independent report with its per-function counters and status. It does not need
+the producer, but does not rebuild the compiler or independently authenticate
 its binary, stdout, or the recorded test execution. The archive retains the
 objects for separate offline disassembly; it does not contain complete
 executable bundles or the compiler executable.
 
 To repeat collection, run the pinned demo's `scripts/run_machine_tv_bench.py`
-with `--mumei-bin`, `--output`, `--retain-bundles`, `--jobs 8` and
+with `--mumei-bin <binary>`, `--output <report.json>`,
+`--retain-bundles <directory>`, `--jobs 8` and
 `--timeout 300`. For each accepted fixed case, use the benchmark's build ID in
 `mumei native-bundle recheck-machine-tv bundle case.mm --expected-build-id
-<build-id> --json --independent-semantics <mode>` for both modes. Extract
+<build-id> --json --independent-semantics <mode>` for both modes, using the
+same measured binary and Z3 library path. Extract
 `bundle/program.o` from each retained build and use the same objdump command
 above. Run `cargo test -p mumei-emit-llvm --lib machine_tv` for the controls.
 Repetitions need their own toolchain, timing, build and digest observations.
