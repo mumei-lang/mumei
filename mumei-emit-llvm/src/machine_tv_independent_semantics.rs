@@ -25,9 +25,10 @@ use mumei_core::semantic_contract::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use z3::{
-    ast::{Array, Ast, Bool, BV},
+    ast::{Array, Ast, Bool, Dynamic, BV},
     Config, Context, SatResult, Solver,
 };
+use z3_sys::DeclKind;
 
 /// Synthetic source-level contract of the C entry wrapper used only by the
 /// independent checker. It is separately constructed here rather than read
@@ -2619,6 +2620,106 @@ fn test_condition<'ctx>(
     })
 }
 
+/// Independent syntactic recognition of a `leaq`-composed array address:
+/// the term must be an additive tree whose leaves are exactly the array
+/// pointer seed (once), any number of scale-8 multiplications, and constant
+/// numerals. The reference recognizes the composition shape on its own —
+/// sharing no inspection code with the lifter — so a lifter-side
+/// mis-composition is still a divergence the double-check can catch.
+/// Anything else (unscaled leaves, non-8 multipliers, subtractions,
+/// memory terms) is not a composition and falls back to free input memory.
+fn decompose_composed_array_base<'ctx>(
+    term: &BV<'ctx>,
+    array_base_seed: &BV<'ctx>,
+) -> Option<(Vec<BV<'ctx>>, u64)> {
+    fn walk<'ctx>(
+        term: &BV<'ctx>,
+        array_base_seed: &BV<'ctx>,
+        seed_count: &mut usize,
+        index_terms: &mut Vec<BV<'ctx>>,
+        constant: &mut u64,
+        depth: usize,
+    ) -> bool {
+        if depth >= 64 {
+            return false;
+        }
+        if term.get_z3_ast() == array_base_seed.get_z3_ast() {
+            *seed_count += 1;
+            return true;
+        }
+        let dynamic = Dynamic::from(term);
+        let children = dynamic.children();
+        match dynamic.decl().kind() {
+            DeclKind::BADD if children.len() == 2 => {
+                let Some(left) = children[0].as_bv() else {
+                    return false;
+                };
+                let Some(right) = children[1].as_bv() else {
+                    return false;
+                };
+                walk(
+                    &left,
+                    array_base_seed,
+                    seed_count,
+                    index_terms,
+                    constant,
+                    depth + 1,
+                ) && walk(
+                    &right,
+                    array_base_seed,
+                    seed_count,
+                    index_terms,
+                    constant,
+                    depth + 1,
+                )
+            }
+            DeclKind::BMUL if children.len() == 2 => {
+                let Some(left) = children[0].as_bv() else {
+                    return false;
+                };
+                let Some(right) = children[1].as_bv() else {
+                    return false;
+                };
+                let index = if matches!(left.decl().kind(), DeclKind::BNUM)
+                    && left.as_u64() == Some(8)
+                {
+                    right
+                } else if matches!(right.decl().kind(), DeclKind::BNUM) && right.as_u64() == Some(8)
+                {
+                    left
+                } else {
+                    return false;
+                };
+                index_terms.push(index);
+                true
+            }
+            DeclKind::BNUM => {
+                let Some(value) = term.as_u64() else {
+                    return false;
+                };
+                *constant = constant.wrapping_add(value);
+                true
+            }
+            _ => false,
+        }
+    }
+    let mut seed_count = 0;
+    let mut index_terms = Vec::new();
+    let mut constant = 0u64;
+    let recognized = walk(
+        term,
+        array_base_seed,
+        &mut seed_count,
+        &mut index_terms,
+        &mut constant,
+        0,
+    );
+    if !recognized || seed_count != 1 {
+        return None;
+    }
+    Some((index_terms, constant))
+}
+
 struct Reference<'a, 'ctx> {
     context: &'ctx Context,
     entry: &'a [BV<'ctx>],
@@ -2948,31 +3049,77 @@ impl<'ctx> Reference<'_, 'ctx> {
                     }
                     address
                 };
-                let value = match (self.elements, self.array_base_seed) {
-                    (Some(elements), Some(array_base_seed))
-                        if self.entry[memory.base].get_z3_ast() == array_base_seed.get_z3_ast()
-                            && (memory.index.is_none() || memory.scale == 8) =>
+                // Element index for array-store binding, if any: direct
+                // when the base term is exactly the pointer seed,
+                // compositional when it is a `leaq`-produced additive
+                // composition recognized syntactically by the independent
+                // `decompose_composed_array_base` — never guessed. Both
+                // paths construct the index in the lifter's exact operand
+                // order: decomposed/load index terms first, the total
+                // displacement constant last, so one logical cell is one
+                // term shape in both semantics.
+                let mut composed_index_terms = Vec::new();
+                let mut composed_constant = 0u64;
+                let mut composed_recognized = false;
+                let element_index = match (self.elements, self.array_base_seed) {
+                    (Some(_), Some(array_base_seed))
+                        if memory.index.is_none() || memory.scale == 8 =>
                     {
                         if memory.displacement % 8 != 0 {
                             return Err("array_parameter_layout_outside_reference");
                         }
-                        // Element-index arithmetic in the lifter's exact
-                        // construction order: the index term first, the
-                        // displacement constant second. Bit-vector addition
-                        // terms are structurally hash-consed rather than
-                        // canonicalized, so the order is part of the
-                        // copy-transparent term shape the comparison relies
-                        // on.
-                        let element = match memory.index {
-                            Some(index) => self.entry[index].bvadd(&BV::from_i64(
-                                context,
-                                memory.displacement / 8,
-                                64,
-                            )),
-                            None => BV::from_i64(context, memory.displacement / 8, 64),
-                        };
-                        elements.select(&element)
+                        if self.entry[memory.base].get_z3_ast() == array_base_seed.get_z3_ast() {
+                            Some(match memory.index {
+                                Some(index) => self.entry[index].bvadd(&BV::from_i64(
+                                    context,
+                                    memory.displacement / 8,
+                                    64,
+                                )),
+                                None => BV::from_i64(context, memory.displacement / 8, 64),
+                            })
+                        } else if let Some((index_terms, constant)) =
+                            decompose_composed_array_base(&self.entry[memory.base], array_base_seed)
+                        {
+                            composed_index_terms = index_terms;
+                            composed_constant = constant;
+                            composed_recognized = true;
+                            None
+                        } else {
+                            None
+                        }
                     }
+                    _ => None,
+                };
+                let element_index = match element_index {
+                    Some(element_index) => Some(element_index),
+                    None if composed_recognized => {
+                        let mut total =
+                            composed_constant as u128 + (memory.displacement as u64) as u128;
+                        total %= 1u128 << 64;
+                        let total = total as u64;
+                        if !total.is_multiple_of(8) || total > i64::MAX as u64 {
+                            None
+                        } else {
+                            if let Some(index) = memory.index {
+                                composed_index_terms.push(self.entry[index].clone());
+                            }
+                            let constant = BV::from_i64(context, (total / 8) as i64, 64);
+                            match composed_index_terms.len() {
+                                0 => Some(constant),
+                                _ => {
+                                    let mut element = composed_index_terms[0].clone();
+                                    for index in &composed_index_terms[1..] {
+                                        element = element.bvadd(index);
+                                    }
+                                    Some(element.bvadd(&constant))
+                                }
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                let value = match (self.elements, element_index) {
+                    (Some(elements), Some(element)) => elements.select(&element),
                     _ => {
                         reads_input_memory = true;
                         self.input_memory.select(&address_of())

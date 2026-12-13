@@ -213,3 +213,43 @@ mechanism, recorded here honestly:
   (constant-index reads under length guards) and the `GO01-D04`-shaped
   dead array parameter all evaluate `equivalent_within_profile` with
   real compiled objects in integration tests.
+
+## Implementation status update — compositional `leaq` element-address binding (machine-TV stage-3 PR-2)
+
+The direct binding above required the load's base register to be
+syntactically the array-pointer seed (copy-transparent only). Native code
+that composes the element address through `leaq` — e.g.
+`leaq 8(%rsi,%rax,8), %rbx` followed by `movq (%rbx), %rax` — fell back to
+the disconnected `input_memory` array and could only compare `Different`.
+The compositional extension recognizes the effective-address term shape
+`seed + 8*x₁ + ... + 8*xₙ + c` exactly:
+
+- **Recognition is purely syntactic decomposition of the address term's
+  Z3 AST** — `bvadd`/`bvmul`-by-8/numeral structure — with the array seed
+  required exactly once as a leaf. There is no guessing, approximation or
+  constraint solving: for any recognized decomposition the byte address
+  equals `seed + 8·(x₁ + ... + xₙ) + c` as a mathematical fact in wrapping
+  64-bit arithmetic (multiplication distributes over addition in the
+  ring), so binding the load to
+  `array.select(x₁ + ... + xₙ + c/8)` is exact, not heuristic.
+- **Fail-closed rejection**: a composition missing the seed, mentioning
+  the seed twice, using non-8-aligned total displacement, negative
+  displacement, scale 1/2/4 multiplication or byte-wise `addq` composition
+  is not element addressing and stays in the free-memory fallback — the
+  safe direction, pinned by independence proofs (the fallback value is
+  satisfiably unequal to every array cell).
+- **Copy transparency is preserved**: copying the seed through `movq`
+  propagates the identical AST, so copy+`leaq` mixed chains bind.
+- **Reference parity**: the independent-semantics double-check reference
+  implements the same recognition independently (no shared code with the
+  lifter), so a lifter mis-binding degrades the cross-check to
+  `Different` rather than silently agreeing; mutation controls (lifter
+  off-by-one, reference off-by-one, reference recognition disabled) are
+  each caught by exactly the compositional fixtures.
+- **Admission unchanged**: the extension applies inside the existing
+  signature-gated admission only — no previously accepted object changes
+  admission status, multi-array/write/symbolic-index signatures stay
+  fail-closed, and `VERIFIER_POLICY_VERSION` bumps to 68 because
+  machine-TV verdicts can change (expansion-only: previously
+  `Different` leaq-composed objects can now prove `Equivalent`; no cached
+  success can become invalid).

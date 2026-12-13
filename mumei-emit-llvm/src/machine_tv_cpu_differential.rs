@@ -2755,6 +2755,216 @@ fn array_parameter_sib_displacement_composition_matches_independent_reference_se
     );
 }
 
+/// `leaq`-composed array addresses: the independent reference is again the
+/// architectural effective-address composition, but with the base register
+/// itself holding a composed term `seed + index*8 + disp` produced by a
+/// prior `leaq`. Element geometry is unchanged — every scale-8 step spans
+/// exactly one element — so the element index is the sum of the composed
+/// index terms and the constant byte displacements divided by 8. Written
+/// with no lifter machinery; the symbolic index register quantifies over
+/// every index value.
+#[test]
+fn array_parameter_leaq_composed_load_matches_independent_reference_semantics() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["leaq 8(%rsi,%rcx,8), %rbx", "movq (%rbx), %rax"].as_slice(),
+        &context,
+    );
+    let index = &initial[1]; // rcx
+    let element = index.bvadd(&BV::from_i64(&context, 1, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "leaq-composed scale-8 base must read element index + displacement/8",
+    );
+}
+
+#[test]
+fn array_parameter_leaq_displacement_zero_and_sixteen_compose() {
+    let context = Context::new(&Config::new());
+    for (displacement, element_offset) in [(0i64, 0i64), (16, 2)] {
+        let lea = format!("leaq {displacement}(%rsi,%rcx,8), %rbx");
+        let (state, store, initial) =
+            lift_symbolic_array_sequence([lea.as_str(), "movq (%rbx), %rax"].as_slice(), &context);
+        let index = &initial[1]; // rcx
+        let element = index.bvadd(&BV::from_i64(&context, element_offset, 64));
+        let cell = store
+            .select(&element)
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        assert_proved_equal(
+            &context,
+            &state.registers[0],
+            &cell,
+            "leaq composition must scale byte displacement into element units",
+        );
+    }
+}
+
+#[test]
+fn array_parameter_leaq_composed_base_plus_load_index_composes_indices() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["leaq (%rsi,%rcx,8), %rbx", "movq (%rbx,%rdx,8), %rax"].as_slice(),
+        &context,
+    );
+    let element = initial[1].bvadd(&initial[2]); // rcx + rdx
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "composed base index and load index must add in element units",
+    );
+}
+
+#[test]
+fn array_parameter_leaq_multi_instruction_composition_matches() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        [
+            "leaq 8(%rsi,%rcx,8), %rbx",
+            "leaq 8(%rbx), %r10",
+            "movq (%r10), %rax",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let element = initial[1].bvadd(&BV::from_i64(&context, 2, 64)); // rcx + 2
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "chained leaq composition must accumulate byte displacements",
+    );
+}
+
+#[test]
+fn array_parameter_copy_plus_leaq_composition_matches() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        [
+            "movq %rsi, %r10",
+            "leaq 8(%r10,%rcx,8), %rbx",
+            "movq (%rbx), %rax",
+        ]
+        .as_slice(),
+        &context,
+    );
+    let element = initial[1].bvadd(&BV::from_i64(&context, 1, 64)); // rcx + 1
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    assert_proved_equal(
+        &context,
+        &state.registers[0],
+        &cell,
+        "copy-propagated array seed composed through leaq must still bind",
+    );
+}
+
+/// Mis-composition witnesses: forms the recognizer must reject fall back to
+/// free input memory, so their values are independent of every array cell —
+/// the comparison can only degrade to `Different`, never silently accept a
+/// wrong element. Prove the disconnect with satisfiability.
+#[test]
+fn array_parameter_leaq_non_eight_scales_read_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    for scale in [1, 2, 4] {
+        let lea = format!("leaq (%rsi,%rcx,{scale}), %rbx");
+        let (state, store, initial) =
+            lift_symbolic_array_sequence([lea.as_str(), "movq (%rbx), %rax"].as_slice(), &context);
+        let cell = store
+            .select(&initial[1])
+            .as_bv()
+            .expect("array cells are bit-vectors");
+        let solver = Solver::new(&context);
+        solver.assert(&state.registers[0]._eq(&cell).not());
+        assert_eq!(
+            solver.check(),
+            z3::SatResult::Sat,
+            "scale-{scale} leaq composition must stay disconnected from array contents"
+        );
+    }
+}
+
+#[test]
+fn array_parameter_addq_composed_base_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["movq %rsi, %rbx", "addq %rcx, %rbx", "movq (%rbx), %rax"].as_slice(),
+        &context,
+    );
+    let cell = store
+        .select(&initial[1])
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "addq byte-wise composition is not element addressing and must stay disconnected"
+    );
+}
+
+#[test]
+fn array_parameter_leaq_non_array_base_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["leaq (%rdi,%rcx,8), %rbx", "movq (%rbx), %rax"].as_slice(),
+        &context,
+    );
+    let cell = store
+        .select(&initial[1])
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "composition off a non-array base must stay disconnected"
+    );
+}
+
+#[test]
+fn array_parameter_leaq_negative_displacement_reads_disconnected_input_memory() {
+    let context = Context::new(&Config::new());
+    let (state, store, initial) = lift_symbolic_array_sequence(
+        ["leaq -8(%rsi,%rcx,8), %rbx", "movq (%rbx), %rax"].as_slice(),
+        &context,
+    );
+    // A negative byte displacement underflows the element index for small
+    // indices; the binding must reject it and fall back, so the loaded value
+    // is independent of the would-be element cell at index rcx - 1.
+    let element = initial[1].bvadd(&BV::from_i64(&context, -1, 64));
+    let cell = store
+        .select(&element)
+        .as_bv()
+        .expect("array cells are bit-vectors");
+    let solver = Solver::new(&context);
+    solver.assert(&state.registers[0]._eq(&cell).not());
+    assert_eq!(
+        solver.check(),
+        z3::SatResult::Sat,
+        "negative displacement composition must stay disconnected"
+    );
+}
+
 /// The arithmetic justification the element-index composition rests on:
 /// byte address `base + index*8 + disp` equals `base + (index + disp/8)*8`
 /// in wrapping 64-bit arithmetic — distributivity of multiplication over
