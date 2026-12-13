@@ -232,12 +232,26 @@ The compositional extension recognizes the effective-address term shape
   64-bit arithmetic (multiplication distributes over addition in the
   ring), so binding the load to
   `array.select(x₁ + ... + xₙ + c/8)` is exact, not heuristic.
-- **Fail-closed rejection**: a composition missing the seed, mentioning
-  the seed twice, using non-8-aligned total displacement, negative
-  displacement, scale 1/2/4 multiplication or byte-wise `addq` composition
-  is not element addressing and stays in the free-memory fallback — the
-  safe direction, pinned by independence proofs (the fallback value is
-  satisfiably unequal to every array cell).
+- **Recognition is over the final address term, not the instruction
+  sequence**: any chain of `leaq`/`addq`/copy instructions whose final
+  Z3 term decomposes exactly as `seed + 8·x₁ + ... + 8·xₙ + c` binds —
+  including constant contributions arriving through byte-wise `addq`
+  (an `addq $8` composition binds exactly like the same `leaq`
+  displacement), interior constants that cancel or reassociate across
+  instructions, and index terms `xᵢ` that are themselves derived from
+  memory reads or other computation (the decomposition inspects only
+  the additive structure; an index term's provenance does not matter
+  because multiplication distributes over addition in the ring for any
+  operand whatsoever).
+- **Fail-closed rejection**: a final term that does not decompose exactly
+  — missing the seed, mentioning the seed twice, a total displacement
+  that is not a non-negative multiple of 8 within the signed 64-bit
+  range (the accumulated constant is composed in wrapping arithmetic, so
+  a net-negative total wraps and is rejected), scale 1/2/4
+  multiplication, or any non-additive structure — is not element
+  addressing and stays in the free-memory fallback: the safe direction,
+  pinned by independence proofs (the fallback value is satisfiably
+  unequal to every array cell).
 - **Copy transparency is preserved**: copying the seed through `movq`
   propagates the identical AST, so copy+`leaq` mixed chains bind.
 - **Reference parity**: the independent-semantics double-check reference
@@ -253,3 +267,60 @@ The compositional extension recognizes the effective-address term shape
   machine-TV verdicts can change (expansion-only: previously
   `Different` leaq-composed objects can now prove `Equivalent`; no cached
   success can become invalid).
+
+## Implementation status update — aliasing-boundary witnesses (machine-TV stage-3 PR-3)
+
+Evidence consolidation only: no production-code behavior change, no
+admission change, no verdict change, and `VERIFIER_POLICY_VERSION` stays
+at 68 because nothing a cached verdict depends on can change. The
+witnesses live in `machine_tv_byte_alias_oracle.rs` and are machine-checked
+in the existing lanes:
+
+- **Separation witness** (`non_frame_memory_store_forms_are_all_outside_profile`,
+  `input_memory_ast_is_identical_after_admitted_sequences`): frame writes
+  can never affect input-memory reads, pinned at the structural level the
+  design actually relies on — every non-frame memory store operand form
+  (direct pointer, displaced, negative-displaced, scaled-index,
+  leaq-composed, copy-propagated) is outside the lifter profile, and the
+  input memory array is the identical Z3 AST after lifting each admitted
+  sequence in the load/fallback/leaq-composition/red-zone-frame-store
+  matrix. This is operand-parser/lifter structural exhaustion, not a
+  semantic proof about caller memory layout: the *runtime* assumption
+  that the caller's input array region is disjoint from the frame remains
+  an assumption and stays surfaced in `checks_not_performed` as
+  `input_memory_frame_separation_validation` — the wording is exact:
+  validation of the runtime separation is not performed; the lifter-side
+  absence of a store path is mechanized.
+- **Fallback-conservativeness witness**
+  (`free_memory_fallback_admits_byte_correlated_concrete_behaviors`): for
+  concrete byte-correlated memory contents at controlled overlapping
+  offsets 0..=8 (including wrap across the address-space boundary), a
+  free-array assignment reproducing every observed read always exists —
+  the free-memory fallback admits a superset of byte-correlated memory
+  behaviors, so an equality proved against it transfers to every real
+  memory and a dependence on it can only degrade the comparison toward
+  `Different`. The reverse direction (every free-model behavior being
+  byte-realizable) is false and claimed nowhere.
+- **Byte-boundary witnesses**
+  (`fallback_byte_boundary_distinct_starts_independent_equal_starts_coupled`):
+  the exact coarseness boundary — in the fallback, reads at distinct
+  start addresses are independent cells *even when the byte spans
+  overlap* in real memory, and reads at equal starts are one cell. This
+  coarseness applies only to the free-memory fallback; array-element-bound
+  reads use the exact element-indexed binding and carry no byte-overlap
+  coarseness.
+- **Misaligned frame forms fail closed**
+  (`misaligned_frame_memory_forms_fail_closed`): frame displacements
+  require 8-alignment at the operand-parse level, so byte-overlapping
+  frame slots cannot be constructed inside the profile at all.
+- **Vacuous-witness mutation control**
+  (`unwritten_memory_comparison_is_never_provable`): a comparison against
+  unwritten memory can never prove equality in the fallback (cells are
+  unconstrained), so the witnesses above cannot pass vacuously.
+
+The `checks_not_performed` surface was audited against these mechanized
+boundaries: both entries (`input_memory_frame_separation_validation`,
+`input_memory_base_alignment_validation`) describe validation of the
+*caller memory layout* that no machine check performs — accurate as
+written, because the witnesses mechanize the lifter-internal structure,
+not the runtime layout. No wording change was required.
