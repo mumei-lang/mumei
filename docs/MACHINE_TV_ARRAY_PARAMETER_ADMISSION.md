@@ -283,7 +283,8 @@ in the existing lanes:
   (direct pointer, displaced, negative-displaced, scaled-index,
   leaq-composed, copy-propagated) is outside the lifter profile, and the
   input memory array is the identical Z3 AST after lifting each admitted
-  sequence in the load/fallback/leaq-composition matrix. This is operand-parser/lifter structural exhaustion, not a
+  sequence in the load/fallback/leaq-composition/red-zone-frame-store
+  matrix. This is operand-parser/lifter structural exhaustion, not a
   semantic proof about caller memory layout: the *runtime* assumption
   that the caller's input array region is disjoint from the frame remains
   an assumption and stays surfaced in `checks_not_performed` as
