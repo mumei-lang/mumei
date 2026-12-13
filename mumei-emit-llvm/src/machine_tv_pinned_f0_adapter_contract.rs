@@ -4,7 +4,7 @@ use crate::machine_tv::disassemble;
 use object::{Object, ObjectSection, ObjectSymbol};
 use std::{collections::BTreeMap, ops::Range};
 use z3::{
-    ast::{Ast, BV},
+    ast::{Ast, Bool, BV},
     SatResult, Solver,
 };
 
@@ -15,7 +15,9 @@ const SETUP: u64 = 0x4015ad;
 const RESUME: u64 = 0x4015ea;
 const CLEANED: u64 = 0x401600;
 const STACK: u64 = 0x100080000;
-const FRAME: Range<u64> = STACK - 0x38..STACK + 0x150;
+const SCRATCH: Range<u64> = STACK - 0x38..STACK;
+const CALLER_FRAME: Range<u64> = STACK..STACK + 0x150;
+const CALL_MARKER: Range<u64> = STACK + 0x28..STACK + 0x30;
 const INTEGER: [usize; 6] = [7, 6, 2, 1, 8, 9];
 const SAVED: [usize; 6] = [3, 5, 12, 13, 14, 15];
 type Check<T> = Result<T, &'static str>;
@@ -83,45 +85,90 @@ fn rel32(next: u64, bytes: &[u8]) -> Check<u64> {
         .ok_or("relative target wraps")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Word {
+    Known(u64),
+    Input(usize),
+    Saved(usize),
+}
+
+impl Word {
+    fn known(self) -> Check<u64> {
+        match self {
+            Self::Known(value) => Ok(value),
+            Self::Input(_) | Self::Saved(_) => Err("symbolic word used as adapter address"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Write {
+    pc: u64,
+    bytes: Range<u64>,
+}
+
+fn qword_write(pc: u64, address: u64, allowed: &Range<u64>) -> Check<Write> {
+    let end = address.checked_add(8).ok_or("write wraps")?;
+    if address < allowed.start || end > allowed.end {
+        return Err("write outside its permitted span");
+    }
+    Ok(Write {
+        pc,
+        bytes: address..end,
+    })
+}
+
+fn overlaps(a: &Range<u64>, b: &Range<u64>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
 struct Cpu {
-    regs: [Option<u64>; 16],
-    stack: BTreeMap<u64, u64>,
+    regs: [Option<Word>; 16],
+    stack: BTreeMap<u64, Word>,
+    writes: Vec<Write>,
 }
 
 impl Cpu {
-    fn reg(&self, n: usize) -> Check<u64> {
+    fn reg(&self, n: usize) -> Check<Word> {
         self.regs[n].ok_or("uninitialized adapter register")
     }
 
-    fn load(&self, address: u64) -> Check<u64> {
+    fn rsp(&self) -> Check<u64> {
+        self.reg(4)?.known()
+    }
+
+    fn load(&self, address: u64) -> Check<Word> {
         self.stack
             .get(&address)
             .copied()
             .ok_or("uninitialized adapter stack word")
     }
 
-    fn store(&mut self, address: u64, value: u64) -> Check<()> {
-        if address % 8 != 0 || !(STACK - 0x38..STACK).contains(&address) {
+    fn store(&mut self, pc: u64, address: u64, value: Word) -> Check<()> {
+        if address % 8 != 0 {
             return Err("adapter store outside call scratch");
         }
+        self.writes.push(
+            qword_write(pc, address, &SCRATCH).map_err(|_| "adapter store outside call scratch")?,
+        );
         self.stack.insert(address, value);
         Ok(())
     }
 
-    fn record_call(&mut self, address: u64) -> Check<()> {
-        if address != STACK + 0x28 {
-            return Err("wrong call observation slot");
-        }
-        self.stack.insert(address, 1);
+    fn record_call(&mut self, pc: u64, address: u64) -> Check<()> {
+        self.writes.push(
+            qword_write(pc, address, &CALL_MARKER).map_err(|_| "wrong call observation slot")?,
+        );
+        self.stack.insert(address, Word::Known(1));
         Ok(())
     }
 
     fn adjust(&mut self, n: i64) -> Check<u64> {
         let rsp = self
-            .reg(4)?
+            .rsp()?
             .checked_add_signed(n)
             .ok_or("stack arithmetic wraps")?;
-        self.regs[4] = Some(rsp);
+        self.regs[4] = Some(Word::Known(rsp));
         Ok(rsp)
     }
 
@@ -131,18 +178,18 @@ impl Cpu {
             [a, b, c, d] => i64::from(i32::from_le_bytes([*a, *b, *c, *d])),
             _ => return Err("unsupported stack address"),
         };
-        self.reg(4)?
+        self.rsp()?
             .checked_add_signed(disp)
             .ok_or("stack address wraps")
     }
 
-    fn push(&mut self, v: u64) -> Check<()> {
+    fn push(&mut self, pc: u64, v: Word) -> Check<()> {
         let rsp = self.adjust(-8)?;
-        self.store(rsp, v)
+        self.store(pc, rsp, v)
     }
 
-    fn pop(&mut self) -> Check<u64> {
-        let v = self.load(self.reg(4)?)?;
+    fn pop(&mut self) -> Check<Word> {
+        let v = self.load(self.rsp()?)?;
         self.adjust(8)?;
         Ok(v)
     }
@@ -154,9 +201,22 @@ fn replay(
     args: [u64; 6],
     callee: impl FnOnce(u64, [u64; 6]) -> Check<u64>,
 ) -> Check<u64> {
+    replay_writes(image, object, args.map(Word::Known), |ptr, words, _| {
+        let [a, b, c, d, e, f] = words.map(Word::known);
+        callee(ptr, [a?, b?, c?, d?, e?, f?])
+    })
+    .map(|(pointer, _)| pointer)
+}
+
+fn replay_writes(
+    image: &Image<'_>,
+    object: u64,
+    args: [Word; 6],
+    callee: impl FnOnce(u64, [Word; 6], &mut Vec<Write>) -> Check<u64>,
+) -> Check<(u64, Vec<Write>)> {
     let start = object.checked_sub(32).ok_or("mapping wraps")?;
     let end = object.checked_add(64).ok_or("mapping wraps")?;
-    if start < FRAME.end && FRAME.start < end {
+    if overlaps(&(start..end), &(SCRATCH.start..CALLER_FRAME.end)) {
         return Err("mapping overlaps modeled frame");
     }
     if object % 8 != 0 {
@@ -165,13 +225,14 @@ fn replay(
     let mut cpu = Cpu {
         regs: [None; 16],
         stack: BTreeMap::new(),
+        writes: Vec::new(),
     };
     for r in SAVED {
-        cpu.regs[r] = Some(0xab00 + r as u64);
+        cpu.regs[r] = Some(Word::Saved(r));
     }
-    cpu.regs[3] = Some(object);
-    cpu.regs[4] = Some(STACK);
-    cpu.stack.insert(STACK + 0xc0, 0); // Positive capture: fault selector.
+    cpu.regs[3] = Some(Word::Known(object));
+    cpu.regs[4] = Some(Word::Known(STACK));
+    cpu.stack.insert(STACK + 0xc0, Word::Known(0));
     for (i, v) in args.into_iter().enumerate() {
         cpu.stack.insert(STACK + 0xc8 + i as u64 * 8, v);
     }
@@ -188,88 +249,98 @@ fn replay(
         let next = pc + bytes.len() as u64;
         expected_pc = next;
         match bytes {
-            [0xff, 0xb4, 0x24, disp @ ..] => cpu.push(cpu.load(cpu.address(disp)?)?)?,
-            [0x48, 0x8d, 0x3d, disp @ ..] => cpu.regs[7] = Some(rel32(next, disp)?),
+            [0xff, 0xb4, 0x24, disp @ ..] => cpu.push(pc, cpu.load(cpu.address(disp)?)?)?,
+            [0x48, 0x8d, 0x3d, disp @ ..] => cpu.regs[7] = Some(Word::Known(rel32(next, disp)?)),
             [rex @ (0x48 | 0x4c), 0x8b, mode, 0x24, disp @ ..]
                 if mode & 7 == 4 && matches!(mode >> 6, 1 | 2) =>
             {
                 let reg = usize::from((mode >> 3) & 7) + 8 * usize::from(rex & 4 != 0);
+                if reg == 4 {
+                    return Err("unsupported stack pointer move");
+                }
                 cpu.regs[reg] = Some(cpu.load(cpu.address(disp)?)?);
             }
             [rex @ (0x48 | 0x49 | 0x4c | 0x4d), 0x89, mode] if mode >> 6 == 3 => {
                 let src = usize::from((mode >> 3) & 7) + 8 * usize::from(rex & 4 != 0);
                 let dst = usize::from(mode & 7) + 8 * usize::from(rex & 1 != 0);
+                if dst == 4 {
+                    return Err("unsupported stack pointer move");
+                }
                 cpu.regs[dst] = Some(cpu.reg(src)?);
             }
             [0xe8, disp @ ..] if next == RESUME => {
-                if rel32(next, disp)? != image.wrapper_pc || cpu.reg(4)? % 16 != 0 {
+                if rel32(next, disp)? != image.wrapper_pc || cpu.rsp()? % 16 != 0 {
                     return Err("invalid wrapper dispatch or alignment");
                 }
-                cpu.push(next)?;
+                cpu.push(pc, Word::Known(next))?;
                 expected_pc = image.wrapper_pc;
             }
-            [0x53] => cpu.push(cpu.reg(3)?)?,
+            [0x53] => cpu.push(pc, cpu.reg(3)?)?,
             [op @ (0x5b | 0x5a | 0x5e)] => cpu.regs[usize::from(op & 7)] = Some(cpu.pop()?),
             [0x48, 0x83, op @ (0xec | 0xc4), imm] => {
                 let n = i64::from(*imm as i8);
                 cpu.adjust(if *op == 0xec { -n } else { n })?;
             }
-            [0x4c, 0x89, 0x1c, 0x24] => cpu.store(cpu.reg(4)?, cpu.reg(11)?)?,
+            [0x4c, 0x89, 0x1c, 0x24] => cpu.store(pc, cpu.rsp()?, cpu.reg(11)?)?,
             [0xff, 0xd3] => {
-                if cpu.reg(3)? != image.transfer_pc {
+                if cpu.reg(3)?.known()? != image.transfer_pc {
                     return Err("wrong indirect target");
                 }
-                if cpu.reg(4)? % 16 != 0 {
+                if cpu.rsp()? % 16 != 0 {
                     return Err("unaligned callee call");
                 }
-                cpu.push(next)?;
+                cpu.push(pc, Word::Known(next))?;
                 let regs = INTEGER.map(|r| cpu.reg(r));
                 let [hidden, a, b, c, d, e] = regs;
-                let rsp = cpu.reg(4)?;
+                let rsp = cpu.rsp()?;
                 let entered = [a?, b?, c?, d?, e?, cpu.load(rsp + 8)?];
-                if hidden? != object {
+                if hidden?.known()? != object {
                     return Err("wrong hidden result pointer");
                 }
                 if entered != args {
                     return Err("wrong INTEGER binding");
                 }
-                let returned = callee.take().ok_or("multiple transfer calls")?(hidden?, entered)?;
-                if cpu.pop()? != next {
+                let returned = callee.take().ok_or("multiple transfer calls")?(
+                    object,
+                    entered,
+                    &mut cpu.writes,
+                )?;
+                if cpu.pop()? != Word::Known(next) {
                     return Err("bad callee continuation");
                 }
                 for r in [0, 1, 2, 6, 7, 8, 9, 10, 11] {
                     cpu.regs[r] = None;
                 }
-                cpu.regs[0] = Some(returned);
+                cpu.regs[0] = Some(Word::Known(returned));
             }
             [0xc3] => {
-                let ret = cpu.pop()?;
-                if ret != RESUME || cpu.reg(4)? != STACK - 16 {
+                let ret = cpu.pop()?.known()?;
+                if ret != RESUME || cpu.rsp()? != STACK - 16 {
                     return Err("bad wrapper continuation");
                 }
-                if cpu.reg(0)? != object {
+                if cpu.reg(0)?.known()? != object {
                     return Err("wrong sret return pointer");
                 }
                 expected_pc = ret;
             }
-            [0x48, 0xc7, 0x44, 0x24, 0x38, 1, 0, 0, 0] if pc == RESUME => {
-                cpu.record_call(cpu.reg(4)? + 0x38)?;
+            [0x48, 0xc7, 0x44, 0x24, disp, 1, 0, 0, 0] if pc == RESUME => {
+                cpu.record_call(pc, cpu.address(&[*disp])?)?;
             }
             _ => return Err("unsupported adapter instruction"),
         }
     }
     if expected_pc != CLEANED
         || callee.is_some()
-        || cpu.reg(4)? != STACK
+        || cpu.rsp()? != STACK
         || SAVED.map(|r| cpu.regs[r]) != saved
     {
         return Err("adapter did not restore frame or callee-saved registers");
     }
-    let pointer = cpu.reg(1)?;
+    let pointer = cpu.reg(1)?.known()?;
     if pointer != object {
         return Err("wrong sret return pointer");
     }
-    Ok(pointer)
+    Ok((pointer, cpu.writes))
 }
 
 fn check_lifetime_bindings(main: &[u8]) -> Check<()> {
@@ -311,6 +382,33 @@ fn check_lifetime_bindings(main: &[u8]) -> Check<()> {
             &[0x48, 0x83, 0xbc, 0x24, 0xc0, 0, 0, 0, 1, 0x75, 4][..],
         ),
         (0x4014a9, &[0xf6, 0xc3, 7, 0x0f, 0x85, 0x2f, 2, 0, 0][..]),
+        (
+            0x401500,
+            &[
+                0x8b, 0x94, 0x24, 0x80, 0, 0, 0, 0xbe, 1, 0, 0, 0, 0x48, 0x89, 0xd7, 0x48, 0x89,
+                0x14, 0x24,
+            ][..],
+        ),
+        (
+            0x401518,
+            &[
+                0x48, 0x8b, 0x14, 0x24, 0xbe, 1, 0, 0, 0, 0x49, 0x89, 0xc7, 0x48, 0x89, 0xd7, 0x48,
+                0x89, 0x54, 0x24, 0x10,
+            ][..],
+        ),
+        (
+            0x401531,
+            &[
+                0x48, 0x8b, 0xbc, 0x24, 0x98, 0, 0, 0, 0xbe, 1, 0, 0, 0, 0x48, 0x89, 0x04, 0x24,
+            ][..],
+        ),
+        (
+            0x401547,
+            &[
+                0x48, 0x8b, 0xbc, 0x24, 0xa0, 0, 0, 0, 0xbe, 1, 0, 0, 0, 0x49, 0x89, 0xc5,
+            ][..],
+        ),
+        (0x40155c, &[0x49, 0x89, 0xc6][..]),
         (
             0x40160f,
             &[
@@ -373,6 +471,10 @@ fn check_lifetime_bindings(main: &[u8]) -> Check<()> {
         (0x4014c4, 0x401080),
         (0x4014db, 0x401080),
         (0x4014fa, 0x401080),
+        (0x401513, 0x4010a0),
+        (0x40152c, 0x4010a0),
+        (0x401542, 0x4010a0),
+        (0x401557, 0x4010a0),
         (0x4015a8, 0x4010b0),
         (0x401744, 0x4010b0),
         (0x401757, 0x4010b0),
@@ -506,6 +608,114 @@ fn exit_at<'ctx>(
     outcome
 }
 
+fn observation_spans(object: u64, starts: [u64; 4]) -> Check<Vec<Range<u64>>> {
+    let mapping = object.checked_sub(32).ok_or("mapping wraps")?
+        ..object.checked_add(64).ok_or("mapping wraps")?;
+    let frame = SCRATCH.start..CALLER_FRAME.end;
+    let mut observation = Vec::new();
+    for start in starts {
+        let span = start..start.checked_add(32).ok_or("observation wraps")?;
+        if start == 0
+            || overlaps(&span, &mapping)
+            || overlaps(&span, &frame)
+            || observation.iter().any(|other| overlaps(&span, other))
+        {
+            return Err("observation buffer is not disjoint");
+        }
+        observation.push(span);
+    }
+    Ok(observation)
+}
+
+fn append_exit_writes<'ctx>(
+    image: &Image<'_>,
+    object: u64,
+    path: &Exit<'ctx>,
+    base: &BV<'ctx>,
+    solver: &Solver<'ctx>,
+    trace: &mut Vec<Write>,
+) -> Check<u64> {
+    if feasible(
+        solver,
+        &Bool::and(
+            base.get_ctx(),
+            &[&path.guard, &path.pointer._eq(base).not()],
+        ),
+    )? {
+        return Err("callee write base is not the loan");
+    }
+    let loan = object..object.checked_add(32).ok_or("loan wraps")?;
+    for (pc, disp, _) in &path.stores {
+        let address = object.checked_add(u64::from(*disp)).ok_or("write wraps")?;
+        trace.push(qword_write(image.transfer_pc + *pc as u64, address, &loan)?);
+    }
+    Ok(object)
+}
+
+fn check_frame_writes(
+    image: &Image<'_>,
+    object: u64,
+    observations: &[Range<u64>],
+    trace: &[Write],
+) -> Check<()> {
+    let loan_end = object.checked_add(32).ok_or("loan wraps")?;
+    let map_end = object.checked_add(64).ok_or("mapping wraps")?;
+    let guard_before = object.checked_sub(32).ok_or("mapping wraps")?..object;
+    let guards = [guard_before, loan_end..map_end];
+    let at_return = trace
+        .strip_suffix(&[Write {
+            pc: RESUME,
+            bytes: CALL_MARKER,
+        }])
+        .ok_or("missing post-return call marker")?;
+    if at_return.iter().any(|write| {
+        std::iter::once(&CALLER_FRAME)
+            .chain(&guards)
+            .chain(observations)
+            .any(|protected| overlaps(&write.bytes, protected))
+    }) {
+        return Err("call write overlaps a protected byte");
+    }
+    let expected = [
+        (SETUP, STACK - 8),
+        (0x4015be, STACK - 0x10),
+        (0x4015e5, STACK - 0x18),
+        (image.wrapper_pc, STACK - 0x20),
+        (image.wrapper_pc + 0x24, STACK - 0x30),
+        (image.wrapper_pc + 0x28, STACK - 0x38),
+        (image.transfer_pc + 0x5b, object),
+        (image.transfer_pc + 0x5e, object + 8),
+        (image.transfer_pc + 0x62, object + 16),
+        (image.transfer_pc + 0x66, object + 24),
+    ]
+    .map(|(pc, addr)| Write {
+        pc,
+        bytes: addr..addr + 8,
+    });
+    if at_return != expected {
+        return Err("incorrect complete call write trace");
+    }
+    Ok(())
+}
+
+fn prove_frame<'ctx>(
+    image: &Image<'_>,
+    paths: &[Exit<'ctx>],
+    base: &BV<'ctx>,
+    solver: &Solver<'ctx>,
+) -> Check<()> {
+    let object = 0x2020;
+    let observations = observation_spans(object, [0x3000, 0x4000, 0x5000, 0x6000])?;
+    let args = std::array::from_fn(Word::Input);
+    for path in paths {
+        let (_, trace) = replay_writes(image, object, args, |ptr, _, writes| {
+            append_exit_writes(image, ptr, path, base, solver, writes)
+        })?;
+        check_frame_writes(image, object, &observations, &trace)?;
+    }
+    Ok(())
+}
+
 pub(super) fn check_adapter<'ctx>(
     case: &str,
     captures: [&str; 4],
@@ -520,6 +730,7 @@ pub(super) fn check_adapter<'ctx>(
     let elf = pinned(case, &format!("{case}-adapter-executable"), ELF_SHA);
     let image = image(&elf, transfer);
     check_lifetime_bindings(image.main).unwrap();
+    prove_frame(&image, paths, base, solver).unwrap();
     for (i, (config_sha, result_sha)) in CONFIG_SHA.into_iter().zip(captures).enumerate() {
         let config = pinned(case, &format!("{case}-positive-{i}-config.bin"), config_sha);
         let result = pinned(case, &format!("{case}-positive-{i}-result.bin"), result_sha);
@@ -578,6 +789,8 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
         (16, 0xd7, "wrong hidden result pointer"),
         (41, 0xd0, "unsupported adapter instruction"),
         (35, 8, "unaligned callee call"),
+        (35, 0x30, "adapter store outside call scratch"),
+        (35, 0xe0, "adapter store outside call scratch"),
         (45, 24, "bad wrapper continuation"),
         (
             46,
@@ -594,6 +807,16 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
         assert_eq!(replay(&changed, object, args, |p, _| Ok(p)), Err(error));
     }
     let mut main = baseline.main.to_vec();
+    main[(RESUME + 4 - MAIN) as usize] = 0x40;
+    let changed = Image {
+        main: &main,
+        ..baseline
+    };
+    assert_eq!(
+        replay(&changed, object, args, |p, _| Ok(p)),
+        Err("wrong call observation slot")
+    );
+    main[(RESUME + 4 - MAIN) as usize] = 0x38;
     main[(0x4015ba - MAIN) as usize] ^= 1;
     let changed = Image {
         main: &main,
@@ -609,6 +832,46 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
     assert_eq!(
         check_lifetime_bindings(&main),
         Err("changed lifetime call target")
+    );
+
+    for starts in [
+        [STACK + 0x148, 0x4000, 0x5000, 0x6000],
+        [object + 63, 0x4000, 0x5000, 0x6000],
+        [0x3000, 0x301f, 0x5000, 0x6000],
+    ] {
+        assert_eq!(
+            observation_spans(object, starts),
+            Err("observation buffer is not disjoint")
+        );
+    }
+    let mut cpu = Cpu {
+        regs: [None; 16],
+        stack: BTreeMap::from([(CALLER_FRAME.start, Word::Known(1))]),
+        writes: Vec::new(),
+    };
+    assert_eq!(
+        cpu.store(
+            baseline.wrapper_pc + 0x24,
+            CALLER_FRAME.start,
+            Word::Known(1)
+        ),
+        Err("adapter store outside call scratch")
+    );
+    assert!(cpu.writes.is_empty());
+    let observations = observation_spans(object, [0x3000, 0x4000, 0x5000, 0x6000]).unwrap();
+    let (_, trace) = replay_writes(&baseline, object, args.map(Word::Known), |p, _, trace| {
+        for pc in [0x5b, 0x5e] {
+            trace.push(Write {
+                pc: baseline.transfer_pc + pc,
+                bytes: p + 32..p + 40,
+            });
+        }
+        Ok(p)
+    })
+    .unwrap();
+    assert_eq!(
+        check_frame_writes(&baseline, object, &observations, &trace),
+        Err("call write overlaps a protected byte")
     );
 
     let mut memory = Mapping::new(object - 32, 0xc3, 0xa5).unwrap();
