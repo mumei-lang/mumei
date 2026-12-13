@@ -47,6 +47,21 @@ FAMILIES = {
     "sib_address", "frame", "call_boundary", "return", "control_flow", "sret_byte_content",
 }
 COUNT_FIELDS = ("checked_instruction_count", "unchecked_instruction_count", "mismatch_count")
+STAGE4_REVISION = "37ee74bfa6e8c83a40242c2edf99f1661afa2583"
+STAGE4_BASELINE = Path(__file__).resolve().parent.parent / (
+    "docs/evidence/machine-tv/2026-12-13-stage3-head-coverage/manifest.json"
+)
+STAGE4_BASELINE_SHA = "5d22c3e3a7b1386315574d8399a82aca847ed28d50dc78faeea4c675e5bff797"
+STAGE4_CONTROLS = (
+    "pinned_f0_transfer_store_trace_matches_controlled_captures",
+    "pinned_inputs_reject_byte_mutations_and_substituted_captures",
+    "pinned_object_trace_rejects_invisible_writes_and_changed_order",
+    "pinned_f0_all_feasible_paths_match_source_ir_and_captured_post_state",
+    "pinned_f0_adapter_raw_controls_and_object_lease",
+    "caller_memory_overtime_loop_matches_finite_sum_modulo_word_size",
+    "wrong_folds_and_widened_signed_results_have_counterexamples",
+    "py02_d05_sum_postcondition_stays_outside_native_source_admission",
+)
 
 
 def require(condition: bool, label: str) -> None:
@@ -224,9 +239,12 @@ def summarize(bench: dict, raw: dict, control_log: str, toolchain: dict) -> dict
     }
 
 
-def verify(path: Path) -> dict:
+def load_evidence(path: Path, expected_manifest_sha: str | None = None) -> tuple[dict, dict]:
     with path.open("rb") as file:
-        manifest = strict_json_load_bytes(file.read(MAX_JSON_DOCUMENT_BYTES + 1))
+        data = file.read(MAX_JSON_DOCUMENT_BYTES + 1)
+    if expected_manifest_sha is not None:
+        require(sha(data) == expected_manifest_sha, "unexpected Stage 3 baseline manifest")
+    manifest = strict_json_load_bytes(data)
     keys(manifest, {"schema_version", "artifacts", "measurement", "expected"}, "manifest")
     require(manifest["schema_version"] == SCHEMA, "unknown measurement schema")
     keys(manifest["artifacts"], ARTIFACTS, "artifact population")
@@ -240,6 +258,10 @@ def verify(path: Path) -> dict:
         require(type(spec["bytes"]) is int and spec == {"sha256": sha(data), "bytes": len(data)},
                 f"{name}: digest/size mismatch")
         artifacts[name] = data
+    return manifest, artifacts
+
+
+def verify_observations(manifest: dict, artifacts: dict) -> tuple[dict, dict, dict, str]:
     bench = strict_json_load_bytes(artifacts["machine_tv_bench.json"])
     raw = strict_json_load_bytes(decompress(artifacts["retained-observations.json.gz"]))
     measurement = manifest["measurement"]
@@ -254,25 +276,55 @@ def verify(path: Path) -> dict:
             and measurement["mumei_binary_sha256"] == raw["mumei_binary_sha256"]
             and raw["machine_tv_bench_sha256"] == sha(artifacts["machine_tv_bench.json"]),
             "benchmark/binary binding mismatch")
-    result = summarize(bench, raw, decompress(artifacts["machine-tv-controls.log.gz"]).decode(),
-                       strict_json_load_bytes(artifacts["toolchain.json"]))
+    log = decompress(artifacts["machine-tv-controls.log.gz"]).decode()
+    result = summarize(bench, raw, log, strict_json_load_bytes(artifacts["toolchain.json"]))
     require(json.dumps(result, sort_keys=True) == json.dumps(manifest["expected"], sort_keys=True),
             "recomputed coverage differs from manifest")
+    return result, bench, raw, log
+
+
+def verify(path: Path) -> dict:
+    return verify_observations(*load_evidence(path))[0]
+
+
+def verify_stage4(path: Path) -> dict:
+    _, baseline, baseline_raw, _ = verify_observations(
+        *load_evidence(STAGE4_BASELINE, STAGE4_BASELINE_SHA)
+    )
+    result, rerun, rerun_raw, log = verify_observations(*load_evidence(path))
+    require(rerun["verifier"]["commit"] == STAGE4_REVISION, "wrong Stage 4 measured revision")
+    require(rerun["demo"]["commit"] == baseline["demo"]["commit"], "different demo revision")
+    require({(c["id"], c["atom"]) for c in rerun["cases"]}
+            == {(c["id"], c["atom"]) for c in baseline["cases"]}, "different pinned case inventory")
+    old_sources = {(r["id"], r["variant"]): r["source"] for r in baseline_raw["records"]}
+    for record in rerun_raw["records"]:
+        pair = (record["id"], record["variant"])
+        if pair in old_sources:
+            require(record["source"] == old_sources[pair], f"changed pinned case source: {pair}")
+    for control in STAGE4_CONTROLS:
+        require(re.findall(rf"^test [\w:]+::{control} \.\.\. (.+)$", log, re.MULTILINE) == ["ok"],
+                f"Stage 4 oracle missing, duplicate or failed: {control}")
     return result
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: verify_machine_tv_stage3_measurement.py MANIFEST.json", file=sys.stderr)
+    args = sys.argv[1:]
+    stage4 = args[:1] == ["--stage4"]
+    if stage4:
+        args = args[1:]
+    if len(args) != 1:
+        print("usage: verify_machine_tv_stage3_measurement.py [--stage4] MANIFEST.json",
+              file=sys.stderr)
         return 2
+    label = "Stage-4" if stage4 else "Stage-3"
     try:
-        result = verify(Path(sys.argv[1]))
+        result = (verify_stage4 if stage4 else verify)(Path(args[0]))
     except (EOFError, OSError, TypeError, KeyError, AttributeError, ValueError, RecursionError,
             zlib.error) as error:
-        print(f"Stage-3 measurement evidence rejected: {error}", file=sys.stderr)
+        print(f"{label} measurement evidence rejected: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))
-    print("Stage-3 measurement evidence verified")
+    print(f"{label} measurement evidence verified")
     return 0
 
 
