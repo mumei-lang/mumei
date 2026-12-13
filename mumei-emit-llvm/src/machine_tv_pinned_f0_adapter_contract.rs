@@ -1,3 +1,4 @@
+use super::super::EVIDENCE;
 use super::{feasible, pinned, qword, Exit, CASES, CONFIG_SHA};
 use crate::machine_tv::disassemble;
 use object::{Object, ObjectSection, ObjectSymbol};
@@ -8,11 +9,13 @@ use z3::{
 };
 
 const ELF_SHA: &str = "5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce";
+const MANIFEST_SHA: &str = "7738b38cd6f55700020ac4f4438582f50602dfa3b68178645810246868de12fb";
 const MAIN: u64 = 0x4010f0;
 const SETUP: u64 = 0x4015ad;
 const RESUME: u64 = 0x4015ea;
 const CLEANED: u64 = 0x401600;
 const STACK: u64 = 0x100080000;
+const FRAME: Range<u64> = STACK - 0x38..STACK + 0x150;
 const INTEGER: [usize; 6] = [7, 6, 2, 1, 8, 9];
 const SAVED: [usize; 6] = [3, 5, 12, 13, 14, 15];
 type Check<T> = Result<T, &'static str>;
@@ -105,6 +108,14 @@ impl Cpu {
         Ok(())
     }
 
+    fn record_call(&mut self, address: u64) -> Check<()> {
+        if address != STACK + 0x28 {
+            return Err("wrong call observation slot");
+        }
+        self.stack.insert(address, 1);
+        Ok(())
+    }
+
     fn adjust(&mut self, n: i64) -> Check<u64> {
         let rsp = self
             .reg(4)?
@@ -145,7 +156,7 @@ fn replay(
 ) -> Check<u64> {
     let start = object.checked_sub(32).ok_or("mapping wraps")?;
     let end = object.checked_add(64).ok_or("mapping wraps")?;
-    if start < STACK + 0x110 && STACK - 0xb8 < end {
+    if start < FRAME.end && FRAME.start < end {
         return Err("mapping overlaps modeled frame");
     }
     if object % 8 != 0 {
@@ -216,7 +227,10 @@ fn replay(
                 let [hidden, a, b, c, d, e] = regs;
                 let rsp = cpu.reg(4)?;
                 let entered = [a?, b?, c?, d?, e?, cpu.load(rsp + 8)?];
-                if hidden? != object || entered != args {
+                if hidden? != object {
+                    return Err("wrong hidden result pointer");
+                }
+                if entered != args {
                     return Err("wrong INTEGER binding");
                 }
                 let returned = callee.take().ok_or("multiple transfer calls")?(hidden?, entered)?;
@@ -233,10 +247,13 @@ fn replay(
                 if ret != RESUME || cpu.reg(4)? != STACK - 16 {
                     return Err("bad wrapper continuation");
                 }
+                if cpu.reg(0)? != object {
+                    return Err("wrong sret return pointer");
+                }
                 expected_pc = ret;
             }
             [0x48, 0xc7, 0x44, 0x24, 0x38, 1, 0, 0, 0] if pc == RESUME => {
-                cpu.stack.insert(cpu.reg(4)? + 0x38, 1);
+                cpu.record_call(cpu.reg(4)? + 0x38)?;
             }
             _ => return Err("unsupported adapter instruction"),
         }
@@ -261,16 +278,66 @@ fn check_lifetime_bindings(main: &[u8]) -> Check<()> {
     // adds the configured object offset in RBX, and checks RBX alignment.
     for (pc, expected) in [
         (
+            0x401102,
+            &[
+                0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0, 0,
+            ][..],
+        ),
+        (0x4010f4, &[0x41, 0x57][..]),
+        (
+            0x40141b,
+            &[
+                0x48, 0x8b, 0xb4, 0x24, 0x88, 0, 0, 0, 0x48, 0x39, 0xd6, 0x0f, 0x85, 0x3c, 0xfd,
+                0xff, 0xff,
+            ][..],
+        ),
+        (
             0x401452,
             &[
                 0x45, 0x31, 0xc9, 0x41, 0x83, 0xc8, 0xff, 0xb9, 0x22, 0, 0, 0, 0x31, 0xff, 0xba, 3,
                 0, 0, 0,
             ][..],
         ),
-        (0x40146a, &[0x49, 0x89, 0xc4, 0x48, 0x83, 0xf8, 0xff][..]),
+        (
+            0x40146a,
+            &[
+                0x49, 0x89, 0xc4, 0x48, 0x83, 0xf8, 0xff, 0x0f, 0x84, 0x63, 3, 0, 0,
+            ][..],
+        ),
         (0x401477, &[0x48, 0x8b, 0x9c, 0x24, 0x90, 0, 0, 0][..]),
         (0x401492, &[0x4c, 0x01, 0xe3][..]),
-        (0x4014a9, &[0xf6, 0xc3, 7][..]),
+        (
+            0x401495,
+            &[0x48, 0x83, 0xbc, 0x24, 0xc0, 0, 0, 0, 1, 0x75, 4][..],
+        ),
+        (0x4014a9, &[0xf6, 0xc3, 7, 0x0f, 0x85, 0x2f, 2, 0, 0][..]),
+        (
+            0x40160f,
+            &[
+                0x48, 0x83, 0xf8, 4, 0x75, 4, 0x41, 0xf6, 0x14, 0x24, 0x48, 0x83, 0xbc, 0x24, 0xc0,
+                0, 0, 0, 6, 0x0f, 0x85, 0, 1, 0, 0,
+            ][..],
+        ),
+        (
+            0x401728,
+            &[
+                0x4c, 0x8b, 0x84, 0x24, 0x80, 0, 0, 0, 0x48, 0x8b, 0x3c, 0x24, 0x48, 0x89, 0xde,
+                0x48, 0x89, 0x4c, 0x24, 0x18, 0x4c, 0x89, 0xc2, 0x4c, 0x89, 0x44, 0x24, 0x10,
+            ][..],
+        ),
+        (
+            0x401749,
+            &[
+                0x48, 0x8b, 0x94, 0x24, 0x98, 0, 0, 0, 0x4c, 0x89, 0xe6, 0x4c, 0x89, 0xef,
+            ][..],
+        ),
+        (
+            0x40175c,
+            &[
+                0x4c, 0x8b, 0x44, 0x24, 0x10, 0x48, 0x8b, 0x94, 0x24, 0xa0, 0, 0, 0, 0x4c, 0x89,
+                0xf7, 0x4a, 0x8d, 0x34, 0x03,
+            ][..],
+        ),
         (
             0x4014b2,
             &[
@@ -367,6 +434,32 @@ impl Mapping {
         self.live = false;
         Ok(())
     }
+
+    fn observe(&self, offset: usize, size: usize) -> Check<&[u8]> {
+        if !self.live {
+            return Err("observation outside mapping lifetime");
+        }
+        let end = offset.checked_add(size).ok_or("observation wraps")?;
+        self.bytes
+            .get(offset..end)
+            .ok_or("observation outside mapping")
+    }
+}
+
+fn positive_config(config: &[u8]) -> Check<()> {
+    if config.len() != 144
+        || &config[..8] != b"MSRTCFG1"
+        || [8, 16, 24, 32, 40, 48, 56, 80, 88].map(|p| qword(config, p))
+            != [1, 4, 32, 96, 32, 32, 32, 6, 0]
+    {
+        return Err("outside positive caller configuration");
+    }
+    let guard = qword(config, 64);
+    let fill = qword(config, 72);
+    if !(1..=255).contains(&guard) || !(1..=255).contains(&fill) || guard == fill {
+        return Err("invalid caller fill bytes");
+    }
+    Ok(())
 }
 
 fn exit_at<'ctx>(
@@ -422,18 +515,15 @@ pub(super) fn check_adapter<'ctx>(
     paths: &[Exit<'ctx>],
     solver: &Solver<'ctx>,
 ) {
+    let manifest = std::fs::read(format!("{EVIDENCE}MANIFEST.md")).unwrap();
+    assert_eq!(mumei_core::native_bundle::sha256(&manifest), MANIFEST_SHA);
     let elf = pinned(case, &format!("{case}-adapter-executable"), ELF_SHA);
     let image = image(&elf, transfer);
     check_lifetime_bindings(image.main).unwrap();
     for (i, (config_sha, result_sha)) in CONFIG_SHA.into_iter().zip(captures).enumerate() {
         let config = pinned(case, &format!("{case}-positive-{i}-config.bin"), config_sha);
         let result = pinned(case, &format!("{case}-positive-{i}-result.bin"), result_sha);
-        assert_eq!(config.len(), 144);
-        assert_eq!(&config[..8], b"MSRTCFG1");
-        assert_eq!(
-            [8, 16, 24, 32, 40, 48, 56, 80, 88].map(|p| qword(&config, p)),
-            [1, 4, 32, 96, 32, 32, 32, 6, 0]
-        );
+        positive_config(&config).unwrap();
         assert_eq!(result.len(), 224);
         assert_eq!(&result[..8], b"MSRTRES1");
         assert_eq!(
@@ -445,7 +535,7 @@ pub(super) fn check_adapter<'ctx>(
         let guard = u8::try_from(qword(&config, 64)).unwrap();
         let fill = u8::try_from(qword(&config, 72)).unwrap();
         let mut memory = Mapping::new(address, guard, fill).unwrap();
-        assert_eq!(memory.bytes[32..64], result[96..128]);
+        assert_eq!(memory.observe(32, 32).unwrap(), &result[96..128]);
         let args = [96, 104, 112, 120, 128, 136].map(|p| qword(&config, p));
         let returned = replay(&image, memory.object, args, |ptr, entered| {
             exit_at(inputs, base, paths, solver, ptr, entered, &mut memory)
@@ -453,9 +543,9 @@ pub(super) fn check_adapter<'ctx>(
         .unwrap();
         assert_eq!(returned, qword(&result, 40));
         assert_eq!(memory.trace, [(0x5b, 0), (0x5e, 8), (0x62, 16), (0x66, 24)]);
-        assert_eq!(memory.bytes[..32], result[160..192]);
-        assert_eq!(memory.bytes[32..64], result[128..160]);
-        assert_eq!(memory.bytes[64..], result[192..224]);
+        assert_eq!(memory.observe(32, 32).unwrap(), &result[128..160]);
+        assert_eq!(memory.observe(0, 32).unwrap(), &result[160..192]);
+        assert_eq!(memory.observe(64, 32).unwrap(), &result[192..224]);
         memory.release(address, qword(&config, 32)).unwrap();
     }
 }
@@ -485,7 +575,10 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
     );
     for (offset, byte, error) in [
         (8, 0x10, "wrong INTEGER binding"),
+        (16, 0xd7, "wrong hidden result pointer"),
+        (41, 0xd0, "unsupported adapter instruction"),
         (35, 8, "unaligned callee call"),
+        (45, 24, "bad wrapper continuation"),
         (
             46,
             0x5e,
@@ -519,6 +612,19 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
     );
 
     let mut memory = Mapping::new(object - 32, 0xc3, 0xa5).unwrap();
+    let config = pinned(
+        case,
+        &format!("{case}-positive-0-config.bin"),
+        CONFIG_SHA[0],
+    );
+    for offset in [32, 40, 88] {
+        let mut bad = config.clone();
+        bad[offset] ^= 1;
+        assert_eq!(
+            positive_config(&bad),
+            Err("outside positive caller configuration")
+        );
+    }
     let initial = memory.bytes;
     assert_eq!(
         memory.store(object, 0, 31, &[0, 0]),
@@ -542,6 +648,10 @@ fn pinned_f0_adapter_raw_controls_and_object_lease() {
         Err("invalid mapping release")
     );
     memory.release(object - 32, 96).unwrap();
+    assert_eq!(
+        memory.observe(0, 32),
+        Err("observation outside mapping lifetime")
+    );
     assert_eq!(
         memory.store(object, 0, 0, &[0]),
         Err("store outside mapping lifetime")

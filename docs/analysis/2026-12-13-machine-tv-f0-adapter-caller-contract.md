@@ -12,6 +12,7 @@ The tests verify every artifact before decoding it. The exact pins are:
 | artifact | SHA-256 |
 | --- | --- |
 | program.o (both cases) | ee8d15af4f5dc7fa1c4a5540dbf7f69973018836b74118c3b9dde249829b1855 |
+| program.ll (both cases) | 3ece18b0813b921155e1a1da55a6fb5ea12de6304ee55590c09a3669e9408824 |
 | adapter executable (both cases) | 5be27c1aa24ad82366d6eb8a715e5dd4547f7b1800a105313f1fbbc3d0833fce |
 | case.mm PY03-D01 / PY03-D06 | 3c68c8855b91556f483f4fa6e0f3a54f220977a2752f54588c5c6b5cb3e44241 / d6592204bb0b4237b41c2f63f9b054c36f06410cad4f40010c872304faf8076f |
 | MANIFEST.md | 7738b38cd6f55700020ac4f4438582f50602dfa3b68178645810246868de12fb |
@@ -21,47 +22,57 @@ The tests verify every artifact before decoding it. The exact pins are:
 
 ## Adapter machine-language TV
 
-The test independently decodes the pinned executable and checks the linked
-transfer bytes against program.o. It resolves sret_target to the same address
-as transfer, checks the executed main dispatch, and interprets the reached
-call *%rbx wrapper. The wrapper replay verifies:
+The test checks the linked transfer bytes against program.o and independently
+replays main's call preparation (0x4015ad), sret_invoke6, and main's immediate
+continuation through stack cleanup (0x401600). The reached indirect call at
+0x401c88 reads %rbx, which must name the unique pinned transfer entry (also
+named sret_target). The replay verifies:
 
 - the hidden result pointer and six INTEGER arguments, including the incoming
   stack qword, at callee entry;
-- the 16-byte stack reservation, callee-entry alignment, return address, and
-  rax propagation;
-- restoration of rsp and rbx after the call.
+- call-site alignment, both return addresses, and %rax propagation into main;
+- restoration of %rsp and preservation of %rbx, %rbp, and %r12–%r15. The
+  verified transfer subset contains no writes to those registers or the stack.
 
-The wrapper replay is composed with the five all-path exits established by
-the PR7 test in the same pinned program.o slice. All eight positive captures
-also pass the result/object checks.
+The replay binds its actual call operands to the [#1748 all-path oracle](2026-12-13-machine-tv-f0-all-path-store-entry.md).
+For each of eight pinned positive captures, exactly one of five verified
+exits supplies the concrete %rax and ordered qword stores. The final 96
+modeled bytes agree with the saved object and both guards. The captures
+provide final bytes, not a record of dynamic writes.
 
 ## Caller-owned object contract
 
-The pinned successful configuration describes a 96-byte mmap-bounded
-allocation: 32 bytes before guard, 32-byte result object, and 32 bytes after
-guard. The test checks overflow-safe range construction, 8-byte alignment,
-initialization, call execution, post-call capture completion, unchanged outer
-guard, expected four-leaf result bytes, and rax equal to the borrowed object
-pointer. A small lifetime model rejects stores after release and stores outside
-the object, including one-byte boundary crossings. The static adapter replay
-also checks that its spill slots are in the modeled call scratch range and
-disjoint from the object allocation.
+Successful mmap is the contract boundary: it supplies a fresh, writable
+96-byte range disjoint from the live stack and capture buffers. The caller
+initializes a 32-byte guard, the central 32-byte object, and a second 32-byte
+guard, lends only the object to transfer, observes the bytes while the range
+is live, and then releases it. Fixed executable byte/operand checks bind
+the allocation, object offset, initialization, capture sources, and release
+to instruction sites. These checks are not whole-main control-flow replay.
+The replay checks overflow-safe bounds, 8-byte alignment, and separation
+from its modeled frame. Each transfer store is checked against the live loan
+before applying it; a guard write is rejected even if it is later restored
+or would leave the guard unchanged.
 
-Negative controls mutate wrapper bytes, target dispatch, allocation geometry,
-returned pointer, alignment, guard bytes, frame overlap, and release lifetime;
-each is rejected at the specific contract boundary.
+Negative controls reject target and operand mutations, unsupported call
+encodings, bad alignment or continuation, loss of %rbx, incorrect return
+pointers, invalid allocation geometry, frame overlap, guard writes, and
+stores or observations after release.
 
 ## Explicit exclusions
 
 The pinned executable dynamically calls mmap, memset, calloc, memcpy, munmap,
 and other libc entry points. Their libc, kernel, loader, allocator, and
-process-wide runtime semantics are therefore an explicit contract assumption,
-not machine-TV evidence here. The test does not establish arbitrary callers,
-arbitrary function pointers, arbitrary ABI classes, SSE/variadic arguments, or
-indirect calls other than the reached call *%rbx whose target is resolved above.
-Runtime stack-map facts outside the modeled wrapper scratch range are also
-excluded. Unsupported shapes remain fail-closed. accept-object, the default
-path, and policy version 68 are unchanged.
+process-wide runtime semantics are not verified. The positive path assumes
+that libc follows SysV callee-saved rules, calloc succeeds with fresh
+disjoint buffers, memset/memcpy affect only their declared ranges, and munmap
+releases the mapping after observation. Config parsing, result serialization,
+other adapter paths (including injected faults and allocation errors), the
+actual stack address, and physical layout of capture buffers are not
+replayed. Arbitrary callers, other ABI classes such as SSE/variadic arguments,
+and general indirect calls are excluded. The existing transfer domain excludes
+its signed-overflow cases. Unsupported shapes fail closed in the test.
+The default path, accept-object, and policy version 68 are unchanged;
+store lift and PY02-D05 remain no-go.
 
     cargo test -p mumei-emit-llvm --lib pinned_f0
