@@ -432,27 +432,203 @@ fn non_frame_memory_store_forms_are_all_outside_profile() {
     }
 }
 
+/// Frame-store admission boundary pin: the only admitted frame-store form
+/// is the 8-aligned negative displacement `disp(%rsp)` inside the red-zone
+/// bounds `[-128, -8]`. Direct zero-displacement, positive displacement,
+/// out-of-red-zone negative displacement, scaled-index, copy-propagated and
+/// leaq-composed stack store forms must all fail closed — this is the
+/// admission boundary the separation witness matrix documentation relies on.
+#[test]
+fn non_red_zone_frame_store_forms_fail_closed() {
+    let context = Context::new(&Config::new());
+    let cases: &[(&str, &[u8])] = &[
+        // movq %rdi, (%rsp); ret  — zero displacement, outside [-128, -8]
+        (
+            "direct zero-displacement store",
+            &[0x48, 0x89, 0x3c, 0x24, 0xc3],
+        ),
+        // movq %rdi, 8(%rsp); ret  — positive displacement, outside red zone
+        (
+            "positive displacement store",
+            &[0x48, 0x89, 0x7c, 0x24, 0x08, 0xc3],
+        ),
+        // movq %rdi, -136(%rsp); ret  — beyond the red-zone lower bound
+        (
+            "beyond red-zone lower bound store",
+            &[0x48, 0x89, 0xbc, 0x24, 0x78, 0xff, 0xff, 0xff, 0xc3],
+        ),
+        // movq %rdi, -128(%rsp,%rcx,8); ret  — scaled-index frame store
+        (
+            "scaled-index frame store",
+            &[0x48, 0x89, 0xbc, 0xcc, 0x80, 0xff, 0xff, 0xff, 0xc3],
+        ),
+        // movq %rsp, %rbx; movq %rdi, -8(%rbx); ret  — copy-propagated rsp
+        (
+            "copy-propagated rsp store",
+            &[0x48, 0x89, 0xe3, 0x48, 0x89, 0x7b, 0xf8, 0xc3],
+        ),
+        // leaq -8(%rsp), %rbx; movq %rdi, (%rbx); ret  — leaq-composed rsp
+        (
+            "leaq-composed rsp store",
+            &[0x48, 0x8d, 0x5c, 0x24, 0xf8, 0x48, 0x89, 0x3b, 0xc3],
+        ),
+    ];
+    for (what, bytes) in cases {
+        let decoded = disassemble(bytes, 0x2000).expect("stack store forms decode");
+        let outcome = lift(
+            &decoded,
+            bytes.len() as u64,
+            &array_fixture_model(&context),
+            &BTreeMap::new(),
+            &context,
+        );
+        assert!(
+            matches!(outcome, Err(FunctionOutcome::OutsideProfile(_))),
+            "{what}: non-red-zone frame store forms must fail closed"
+        );
+    }
+    // positive control: the admitted boundary forms do lift — the matrix is
+    // not vacuously rejecting everything
+    for (what, bytes) in [
+        (
+            "admitted -8 displacement",
+            &[0x48, 0x89, 0x7c, 0x24, 0xf8, 0xc3][..],
+        ),
+        (
+            "admitted -128 red-zone boundary",
+            &[0x48, 0x89, 0xbc, 0x24, 0x80, 0xff, 0xff, 0xff, 0xc3][..],
+        ),
+    ] {
+        let decoded = disassemble(bytes, 0x2000).expect("admitted forms decode");
+        let outcome = lift(
+            &decoded,
+            bytes.len() as u64,
+            &array_fixture_model(&context),
+            &BTreeMap::new(),
+            &context,
+        );
+        assert!(
+            outcome.is_ok(),
+            "{what}: boundary frame stores must be admitted"
+        );
+    }
+}
+
 /// Separation witness, half 2 (structural identity): lifting any admitted
 /// sequence — including frame stores, input-memory reads and leaq-composed
 /// element reads — leaves the input memory array as the *identical* Z3 AST.
 /// The array is created once at lift start and never reassigned or stored;
 /// this pins that frame writes cannot influence input-memory reads even
 /// inside the lifter's own value construction.
+///
+/// Nonvacuity: the frame-store entries execute real admitted stores — the
+/// only admitted frame-store form is the 8-aligned negative displacement
+/// `disp(%rsp)` inside the red-zone bounds `[-128, -8]` (direct
+/// zero-displacement, scaled-index, copy-propagated and leaq-composed stack
+/// forms all fail closed, pinned in `non_frame_memory_store_forms_are_all_outside_profile`
+/// and `misaligned_frame_memory_forms_fail_closed`). Each store sequence
+/// carries a store-load readback positive control proved equal to the
+/// stored seed value: if the store silently failed to execute, the readback
+/// would read the disconnected initial frame cell and the control would
+/// fail. The store sources are non-argument scratch registers (`rbx`/`r8`):
+/// in this array fixture the argument register `rdi` is empirically not
+/// seed-identical after lifter setup (an `rdi`-sourced readback control
+/// fails), while `rbx`/`r8`/`rsi` are seed-identical — so the control
+/// compares readbacks against scratch-register seeds only. A production mutation that also
+/// stores frame writes into input memory breaks the AST identity half (the
+/// reviewer mutation-control patch — `input_memory.store(...)` beside the
+/// frame store — fails this witness), proving the witness load-bearing.
 #[test]
 fn input_memory_ast_is_identical_after_admitted_sequences() {
     let context = Context::new(&Config::new());
-    for sequence in [
-        vec!["movq (%rsi), %rax"],
-        vec!["movq (%rsi,%rcx,8), %rax", "movq 8(%rsi,%rcx,8), %rdx"],
-        vec!["leaq 8(%rsi,%rax,8), %rbx", "movq (%rbx), %rax"],
-        vec!["movq (%r8,%rcx,2), %rax"], // free-memory fallback path
-    ] {
+    // (sequence, readback control): the control is `(readback register,
+    // stored source register)` — after the sequence the readback register
+    // must equal the initial seed of the stored source register, which only
+    // holds when the frame store genuinely executed.
+    let rdx = 2usize;
+    let rbx = 3usize;
+    let r8 = 8usize;
+    let cases: Vec<(Vec<&str>, Option<(usize, usize)>)> = vec![
+        // pure input-memory / array-element reads — no stores at all
+        (vec!["movq (%rsi), %rax"], None),
+        (
+            vec!["movq (%rsi,%rcx,8), %rax", "movq 8(%rsi,%rcx,8), %rdx"],
+            None,
+        ),
+        (vec!["leaq 8(%rsi,%rax,8), %rbx", "movq (%rbx), %rax"], None),
+        (vec!["movq (%r8,%rcx,2), %rax"], None), // free-memory fallback path
+        // admitted frame stores: single slot, store-load readback
+        (
+            vec![
+                "movq %rbx, -8(%rsp)",
+                "movq -8(%rsp), %rdx",
+                "movq (%rsi), %rax",
+            ],
+            Some((rdx, rbx)),
+        ),
+        // red-zone boundary slot -128
+        (
+            vec![
+                "movq %r8, -128(%rsp)",
+                "movq -128(%rsp), %rdx",
+                "movq (%rsi,%rcx,8), %rax",
+            ],
+            Some((rdx, r8)),
+        ),
+        // distinct slots do not alias: store rbx and r8 to separate slots, read the rbx slot back
+        (
+            vec![
+                "movq %rbx, -8(%rsp)",
+                "movq %r8, -16(%rsp)",
+                "movq -8(%rsp), %rdx",
+                "movq (%rsi), %rax",
+            ],
+            Some((rdx, rbx)),
+        ),
+        // last-write-wins chain: the second store to the same slot is what
+        // reads back — proves the store ordering is genuinely modeled
+        (
+            vec![
+                "movq %r8, -8(%rsp)",
+                "movq %rbx, -8(%rsp)",
+                "movq -8(%rsp), %rdx",
+                "movq (%rsi), %rax",
+            ],
+            Some((rdx, rbx)),
+        ),
+        // store-load-store chain interleaved with input-memory reads
+        (
+            vec![
+                "movq %rbx, -8(%rsp)",
+                "movq (%rsi), %rax",
+                "movq -8(%rsp), %rdx",
+                "movq %rdx, -16(%rsp)",
+                "movq -16(%rsp), %rbx",
+            ],
+            Some((rbx, rbx)),
+        ),
+    ];
+    for (sequence, readback) in cases {
         let (probe, _store) = lift_symbolic_array_probe(&sequence, &context);
         let initial = probe
             .initial_input_memory
             .as_ref()
             .expect("probe captures the initial input memory array");
         let state = probe.final_state.expect("sequence lifts to completion");
+        if let Some((readback_register, source_register)) = readback {
+            let seeds = probe
+                .symbolic_registers
+                .as_ref()
+                .expect("probe captures the symbolic register seeds");
+            assert_proved_equal(
+                &context,
+                &state.registers[readback_register],
+                &seeds[source_register],
+                &format!(
+                    "store-load readback positive control for {sequence:?}:                      the frame store must genuinely execute for the readback to observe the stored value"
+                ),
+            );
+        }
         assert_eq!(
             initial.get_z3_ast(),
             state.input_memory.get_z3_ast(),
@@ -556,7 +732,7 @@ fn free_memory_fallback_admits_byte_correlated_concrete_behaviors() {
     let coupling_violating_first = 0xaabb_ccdd_1122_3344u64;
     let coupling_violating_second = 0x5566_7788_99aa_bbccu64;
     // In real byte memory, bits 32..64 of the first read would equal bits
-    // 0..32 of the second: 0x1122_3344 vs 0x99aa_bbcc here — a violation.
+    // 0..32 of the second: 0xaabb_ccdd vs 0x99aa_bbcc here — a violation.
     assert_ne!(
         (coupling_violating_first >> 32) as u32,
         coupling_violating_second as u32,
