@@ -854,6 +854,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel, not the report
         #[arg(long)]
         expected_build_id: String,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature
     RecheckObjectAcceptance {
@@ -882,6 +885,9 @@ pub(crate) enum NativeBundleCommand {
         /// Print scoped common Evidence JSON on success, without proof acceptance or grade promotion
         #[arg(long)]
         json: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics
     RecheckSource {
@@ -890,6 +896,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings
     Build {
@@ -900,6 +909,9 @@ pub(crate) enum NativeBundleCommand {
         /// Build the experimental single writable loan profile; does not enable object acceptance
         #[arg(long)]
         caller_memory_store_lift: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
     ObserveToolchain {
@@ -917,6 +929,9 @@ pub(crate) enum NativeBundleCommand {
         /// Check snapshot identities for the experimental single writable loan profile
         #[arg(long)]
         caller_memory_store_lift: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics
     RecheckArtifact {
