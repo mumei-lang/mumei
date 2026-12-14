@@ -27,6 +27,7 @@ use std::{
 };
 
 mod evidence;
+mod loan_acceptance;
 mod object_acceptance;
 
 enum LlvmRecheck {
@@ -1727,7 +1728,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             println!("Native bundle identity consistent with pinned build ID.\nScope: {scope}");
         }),
         NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: true } =>
-            recheck_single_writable_loan(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|()| {
+            recheck_single_writable_loan(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|_| {
             println!("Pinned single writable loan artifacts reproduced without execution.\nScope: {LOAN_REPRODUCTION_SCOPE}");
         }),
         NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: false } => {
@@ -1795,10 +1796,16 @@ pub(crate) fn run(command: NativeBundleCommand) {
             ),
         },
         NativeBundleCommand::AcceptObject {
+            bundle, source, expected_build_id, output, caller_memory_store_lift: true,
+        } => loan_acceptance::accept(
+            Path::new(&bundle), Path::new(&source), &expected_build_id, &output,
+        ),
+        NativeBundleCommand::AcceptObject {
             bundle,
             source,
             expected_build_id,
             output,
+            caller_memory_store_lift: false,
         } => match evaluate_object_acceptance(
             Path::new(&bundle),
             Path::new(&source),
@@ -1813,12 +1820,20 @@ pub(crate) fn run(command: NativeBundleCommand) {
             }
         },
         NativeBundleCommand::RecheckObjectAcceptance {
+            bundle, source, descriptor, expected_build_id, signature, json,
+            caller_memory_store_lift: true,
+        } => loan_acceptance::recheck(
+            Path::new(&bundle), Path::new(&source), Path::new(&descriptor),
+            &expected_build_id, &signature, json,
+        ),
+        NativeBundleCommand::RecheckObjectAcceptance {
             bundle,
             source,
             descriptor,
             expected_build_id,
             signature,
             json,
+            caller_memory_store_lift: false,
         } => recheck_object_acceptance(
             Path::new(&bundle),
             Path::new(&source),
@@ -3338,7 +3353,7 @@ fn recheck_single_writable_loan(
     bundle: &Path,
     source: &Path,
     expected_id: &str,
-) -> Result<(), BundleError> {
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError(
             "unsupported host for single writable loan profile",
@@ -3360,6 +3375,13 @@ fn recheck_single_writable_loan(
             "pinned single writable loan artifacts differ from reproduction",
         ));
     }
+    inspect_loaded_single_writable_loan(&source, &files)
+}
+
+fn inspect_loaded_single_writable_loan(
+    source: &str,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
     let component = |role| {
         files
             .get(&role)
@@ -3367,12 +3389,11 @@ fn recheck_single_writable_loan(
             .ok_or(BundleError("missing loan component"))
     };
     inspect_single_writable_loan(
-        &source,
+        source,
         component(BundleFile::LlvmIr)?,
         component(BundleFile::Object)?,
         component(BundleFile::Executable)?,
-    )?;
-    Ok(())
+    )
 }
 
 fn inspect_single_writable_loan(
@@ -8952,40 +8973,7 @@ fn write_object_machine_tv_acceptance(
     let scope = object_machine_tv_acceptance_scope(data.object_link_correspondence);
     if output.json {
         let descriptor = object_machine_tv_acceptance_descriptor(accepted, expected_build_id)?;
-        let mut bytes = serde_json::to_vec_pretty(&descriptor)
-            .map_err(|_| BundleError("cannot encode native object acceptance descriptor"))?;
-        bytes.push(b'\n');
-        let staged_signature = if let Some(signature_output) = &output.signature_output {
-            let (Some(key_file), Some(producer_key_id)) =
-                (&output.key_file, &output.producer_key_id)
-            else {
-                return Err(BundleError(
-                    "descriptor signing requires a key file and producer key id",
-                ));
-            };
-            let path = Path::new(signature_output);
-            let staged = stage_object_descriptor_signature(
-                &bytes,
-                path,
-                Path::new(key_file),
-                producer_key_id,
-                output.produced_at.as_deref(),
-            )?;
-            Some((staged, path))
-        } else {
-            None
-        };
-        let mut stdout = std::io::stdout().lock();
-        stdout
-            .write_all(&bytes)
-            .and_then(|()| stdout.flush())
-            .map_err(|_| BundleError("cannot write native object acceptance descriptor"))?;
-        if let Some((staged, path)) = staged_signature {
-            staged
-                .persist_noclobber(path)
-                .map_err(|_| OBJECT_DESCRIPTOR_SIGNATURE_PUBLISH_ERROR)?;
-        }
-        Ok(())
+        write_object_descriptor_json(&descriptor, output)
     } else {
         let wrapper_equivalent = evaluation.entry_wrapper_applicable
             && evaluation.outcomes.get("main") == Some(&FunctionOutcome::Equivalent);
@@ -9025,6 +9013,45 @@ fn write_object_machine_tv_acceptance(
         }
         Ok(())
     }
+}
+
+fn write_object_descriptor_json(
+    descriptor: &serde_json::Value,
+    output: &ObjectDescriptorOutputArgs,
+) -> Result<(), BundleError> {
+    let mut bytes = serde_json::to_vec_pretty(descriptor)
+        .map_err(|_| BundleError("cannot encode native object acceptance descriptor"))?;
+    bytes.push(b'\n');
+    let staged_signature = if let Some(signature_output) = &output.signature_output {
+        let (Some(key_file), Some(producer_key_id)) = (&output.key_file, &output.producer_key_id)
+        else {
+            return Err(BundleError(
+                "descriptor signing requires a key file and producer key id",
+            ));
+        };
+        let path = Path::new(signature_output);
+        let staged = stage_object_descriptor_signature(
+            &bytes,
+            path,
+            Path::new(key_file),
+            producer_key_id,
+            output.produced_at.as_deref(),
+        )?;
+        Some((staged, path))
+    } else {
+        None
+    };
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(&bytes)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| BundleError("cannot write native object acceptance descriptor"))?;
+    if let Some((staged, path)) = staged_signature {
+        staged
+            .persist_noclobber(path)
+            .map_err(|_| OBJECT_DESCRIPTOR_SIGNATURE_PUBLISH_ERROR)?;
+    }
+    Ok(())
 }
 
 fn observation_pins_comparable(link_build: &LinkBuild) -> bool {
@@ -9237,6 +9264,107 @@ fn publish(_: &Path, _: &Path) -> Result<(), BundleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn single_writable_loan_acceptance_rejects_contract_violations() {
+        let source = include_str!("../../tests/fixtures/native_single_writable_loan.mm");
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("loan.mm");
+        fs::write(&source_path, source).unwrap();
+        let bundle = dir.path().join("bundle");
+        let (id, _, _, _) = build_single_writable_loan(&source_path, &bundle).unwrap();
+        let loaded = load_single_writable_loan(&bundle, &source_path, &id).unwrap();
+        let caller = "__mumei_user_main";
+        let callee = "loan_write";
+        for (function, old, new, reason) in [
+            (
+                caller,
+                &[0x48, 0xc7, 0x44, 0x24, 0x10][..],
+                &[0x48, 0xc7, 0x44, 0x24, 0x18][..],
+                "write outside permitted frame or initialization",
+            ),
+            (
+                caller,
+                &[0x48, 0x83, 0xc4, 0x18],
+                &[0x48, 0x83, 0xc4, 0x10],
+                "caller did not restore its frame",
+            ),
+            (
+                caller,
+                &[0x48, 0x8d, 0x74, 0x24, 0x08],
+                &[0x48, 0x8d, 0x74, 0x24, 0x09],
+                "loan is not an aligned live caller allocation",
+            ),
+            (
+                caller,
+                &[0x48, 0x8d, 0x74, 0x24, 0x08],
+                &[0x48, 0x8d, 0x74, 0x24, 0x10],
+                "loan is not an aligned live caller allocation",
+            ),
+            (
+                caller,
+                &[0x48, 0x83, 0xec, 0x18],
+                &[0x48, 0x83, 0xec, 0x80],
+                "unsupported caller allocation",
+            ),
+            (
+                callee,
+                &[0x48, 0xc7, 0x06, 7, 0, 0, 0],
+                &[0x48, 0x89, 0x04, 0x24, 0x90, 0x90, 0x90],
+                "access outside aligned loan bounds",
+            ),
+            (
+                callee,
+                &[0x48, 0x85, 0xff],
+                &[0x48, 0x85, 0xd2],
+                "unknown branch flags",
+            ),
+        ] {
+            let mut files = loaded.files.clone();
+            for role in [BundleFile::Object, BundleFile::Executable] {
+                let bytes = files.get_mut(&role).unwrap();
+                let start = executable_symbol_file_offset(bytes, function, 0);
+                let elf = object::File::parse(bytes.as_slice()).unwrap();
+                let size = elf
+                    .symbols()
+                    .find(|s| s.name() == Ok(function))
+                    .unwrap()
+                    .size() as usize;
+                let offset = bytes[start..start + size]
+                    .windows(old.len())
+                    .position(|w| w == old)
+                    .unwrap();
+                bytes[start + offset..start + offset + old.len()].copy_from_slice(new);
+            }
+            // Coherent edits to both text copies get past link correspondence
+            // when testing the final inspector gate in isolation.
+            assert_eq!(
+                inspect_loaded_single_writable_loan(&loaded.source, &files)
+                    .unwrap_err()
+                    .0,
+                reason
+            );
+            let mut repinned: SingleWritableLoanRecord =
+                serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+            for role in [BundleFile::Object, BundleFile::Executable] {
+                fs::write(bundle.join(role.file_name()), &files[&role]).unwrap();
+                repinned
+                    .files
+                    .insert(role, ContentIdentity::of(&files[&role]));
+            }
+            let record = serde_json::to_vec(&repinned).unwrap();
+            fs::write(bundle.join(RECORD_FILE), &record).unwrap();
+            let rebound_id = sha256(&record);
+            assert!(load_single_writable_loan(&bundle, &source_path, &rebound_id).is_ok());
+            assert_eq!(
+                loan_acceptance::evaluate(&bundle, &source_path, &rebound_id)
+                    .unwrap_err()
+                    .0,
+                "pinned single writable loan artifacts differ from reproduction",
+            );
+        }
+    }
 
     #[test]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

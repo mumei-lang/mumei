@@ -840,6 +840,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Evaluate the experimental single writable loan under explicit static stack premises
+        #[arg(long)]
+        caller_memory_store_lift: bool,
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
@@ -860,9 +863,12 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel, not the descriptor
         #[arg(long)]
         expected_build_id: String,
+        /// Recompute a conditional single writable loan acceptance descriptor
+        #[arg(long)]
+        caller_memory_store_lift: bool,
         #[command(flatten)]
         signature: Box<SignatureArgs>,
-        /// Emit a machine-readable mumei.native-object-acceptance-recheck/v1 descriptor instead of text
+        /// Emit a machine-readable recheck report instead of text
         #[arg(long)]
         json: bool,
     },
