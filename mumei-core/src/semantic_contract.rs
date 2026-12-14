@@ -432,6 +432,18 @@ pub const PURE_I64_COMPOSITE_PROFILE_V28: &str = "mumei.pure-i64-composite/v28";
 /// in `ensures` observe that pair, while the array itself cannot be
 /// written, compared, or forwarded through scalar positions.
 pub const PURE_I64_COMPOSITE_PROFILE_V29: &str = "mumei.pure-i64-composite/v29";
+/// Opt-in bounded contract aggregates (`pure-i64-composite/v30`): admits
+/// finite `sum(binder, lo, hi, body)` in contract clauses (`requires` /
+/// `ensures`) under exact mathematical `Int` semantics with explicit
+/// `0 <= lo <= hi`, `hi - lo <= SUM_AGGREGATE_CAP`, in-bounds array reads,
+/// and signed `i64` non-overflow obligations on every active term and
+/// partial sum.
+pub const PURE_I64_COMPOSITE_PROFILE_V30: &str = "mumei.pure-i64-composite/v30";
+
+/// Maximum exclusive range `hi - lo` admitted for a bounded `sum`
+/// aggregate under `pure-i64-composite/v30` — aligned with `LOOP_BOUND`.
+/// Ranges exceeding this cap fail closed rather than silently truncating.
+pub const SUM_AGGREGATE_CAP: usize = 4;
 
 /// Maximum byte length a `Str` literal may declare under
 /// `pure-i64-composite/v13`: one cell per byte under the
@@ -553,6 +565,9 @@ pub enum RefinedAdmission {
     /// `CompositeV29` additionally admits read-only `[i64]` atom and
     /// call results (`pure-i64-composite/v29`).
     CompositeV29,
+    /// `CompositeV30` (opt-in) additionally admits bounded `sum`
+    /// aggregates in contract clauses (`pure-i64-composite/v30`).
+    CompositeV30,
 }
 
 impl RefinedAdmission {
@@ -752,6 +767,12 @@ impl RefinedAdmission {
     /// assumption.
     pub fn admits_array_results(self) -> bool {
         self >= Self::CompositeV29
+    }
+
+    /// Whether opt-in bounded `sum` aggregates in contract clauses are
+    /// admitted (`pure-i64-composite/v30`).
+    pub fn admits_bounded_aggregates(self) -> bool {
+        self >= Self::CompositeV30
     }
 }
 
@@ -956,7 +977,7 @@ pub fn extract_pure_i64_contract(
             "missing source or target identity",
         ));
     }
-    let (items, refined, structs, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =
+    let (items, refined, structs, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =
         admit_pure_i64_atoms(source, allow_wrapping_arithmetic, RefinedAdmission::Reject)?;
     // The bounded profile stays a single-atom contract — sibling atoms
     // only serve as call targets, which the widened profile alone admits.
@@ -981,6 +1002,7 @@ pub fn extract_pure_i64_contract(
         &refined,
         &structs,
         &EnumEnv::new(),
+        false,
         false,
         false,
         false,
@@ -1038,6 +1060,7 @@ pub fn extract_pure_i64_module_contracts(
         f64_arith,
         str_bound_declared,
         wide_leaves,
+        bounded_aggregates_used,
     ) = admit_pure_i64_atoms(source, true, admission)?;
     let effect_features_used = uses_effect_features(&items);
     // The translator-IR pin must see the same type environment the
@@ -1097,6 +1120,7 @@ pub fn extract_pure_i64_module_contracts(
                     f64_arith,
                     str_bound_declared,
                     wide_leaves,
+                    bounded_aggregates_used,
                     &cert_env,
                 ))
             }
@@ -1135,6 +1159,7 @@ pub fn module_source_profile(
         f64_arithmetic,
         str_bound_declared,
         wide_leaves,
+        bounded_aggregates_used,
     ) = admit_pure_i64_atoms(source, true, admission)?;
     let inferred_i64_return_used =
         !inferred_i64_return_atoms(&items, &refined, admission).is_empty();
@@ -1152,6 +1177,7 @@ pub fn module_source_profile(
         array_params_used,
         fn_params_used,
         array_results_used,
+        bounded_aggregates_used,
         &refined,
         &structs,
         &enums,
@@ -1192,6 +1218,7 @@ type AdmittedModule = (
     RefinedEnv,
     StructEnv,
     EnumEnv,
+    bool,
     bool,
     bool,
     bool,
@@ -1458,6 +1485,7 @@ fn admit_pure_i64_atoms(
     let enum_scalar_ops_used = std::cell::Cell::new(false);
     let nested_writes_used = std::cell::Cell::new(false);
     let enum_writes_used = std::cell::Cell::new(false);
+    let bounded_aggregates_used = std::cell::Cell::new(false);
     for item in &items {
         let Item::Atom(sibling) = item else {
             continue;
@@ -1510,6 +1538,7 @@ fn admit_pure_i64_atoms(
             admission.admits_nested_writes(),
             admission.admits_enum_writes(),
             admission.admits_f64_arithmetic(),
+            admission.admits_bounded_aggregates(),
             &struct_values_used,
             &field_writes_used,
             &enum_values_used,
@@ -1520,6 +1549,7 @@ fn admit_pure_i64_atoms(
             &nested_writes_used,
             &enum_writes_used,
             &f64_arithmetic_used,
+            &bounded_aggregates_used,
         )?;
     }
     let u64_leaves = uses_u64_leaves(&items, &inferred_i64_returns);
@@ -1551,6 +1581,7 @@ fn admit_pure_i64_atoms(
         f64_arithmetic_used.get(),
         str_bound_declared,
         wide_leaves,
+        bounded_aggregates_used.get(),
     ))
 }
 
@@ -2051,6 +2082,7 @@ fn fragment_profile(
     array_params_used: bool,
     fn_params_used: bool,
     array_results_used: bool,
+    bounded_aggregates_used: bool,
     refined: &RefinedEnv,
     structs: &StructEnv,
     enums: &EnumEnv,
@@ -2072,6 +2104,10 @@ fn fragment_profile(
 ) -> &'static str {
     if !allow_wrapping_arithmetic {
         PURE_I64_PROFILE
+    } else if bounded_aggregates_used {
+        // Opt-in bounded contract aggregates (`sum`) are only admitted
+        // under v30 — the strongest claim the ladder makes.
+        PURE_I64_COMPOSITE_PROFILE_V30
     } else if array_results_used {
         // A read-only `[i64]` atom or call result is only ever
         // admitted under v29 — the strongest claim the ladder makes.
@@ -2285,6 +2321,7 @@ fn atom_contract(
     f64_arithmetic: bool,
     str_bound_declared: bool,
     wide_leaves: bool,
+    bounded_aggregates_used: bool,
     cert_env: &ModuleEnv,
 ) -> Result<SemanticContract, SemanticContractError> {
     atom.span.file = source_name.to_owned();
@@ -2305,6 +2342,7 @@ fn atom_contract(
         array_param_len_nonnegative,
         fn_params_used,
         array_results_used,
+        bounded_aggregates_used,
         refined,
         structs,
         enums,
@@ -3005,6 +3043,19 @@ struct KindEnv<'a> {
     /// The atom's effective `Str` literal bound — `str_bound: N;`
     /// when declared, else `STR_BOUND`.
     str_bound: usize,
+    /// Whether bounded `sum` aggregates are admitted in contract
+    /// clauses (`pure-i64-composite/v30`).
+    admit_bounded_aggregates: bool,
+    /// True only while checking contract clauses (`requires`, `ensures`);
+    /// executable body statements keep this `false` so `sum` cannot be
+    /// called at runtime.
+    in_contract_position: bool,
+    /// True while checking the bounds or term body of an enclosing `sum`,
+    /// rejecting nested `sum` aggregates fail-closed.
+    inside_sum_body: bool,
+    /// Set when the atom uses a bounded `sum` aggregate in a contract,
+    /// so the module names the v30 profile only when it needs it.
+    bounded_aggregates_used: &'a std::cell::Cell<bool>,
 }
 
 impl<'a> KindEnv<'a> {
@@ -3398,6 +3449,8 @@ fn call_return_kinds<'ctx>(
         callback_calls: std::cell::RefCell::new(Vec::new()),
         refined: refined.clone(),
         str_bound: std::cell::Cell::new(STR_BOUND),
+        admit_bounded_aggregates: admission.admits_bounded_aggregates(),
+        in_contract_position: std::cell::Cell::new(false),
     })
 }
 
@@ -3472,6 +3525,11 @@ struct CallShapes<'ctx> {
     /// The current atom's effective `Str` literal bound — set by
     /// `encode_atom_body` before each atom's body is encoded.
     str_bound: std::cell::Cell<usize>,
+    /// Whether opt-in bounded `sum` aggregates are admitted in contract
+    /// clauses (`pure-i64-composite/v30`).
+    admit_bounded_aggregates: bool,
+    /// True only while encoding contract clauses (`requires`, `ensures`).
+    in_contract_position: std::cell::Cell<bool>,
 }
 
 impl<'ctx> CallShapes<'ctx> {
@@ -3950,6 +4008,7 @@ fn check_atom_contract(
     admit_nested_writes: bool,
     admit_enum_writes: bool,
     admit_f64_arithmetic: bool,
+    admit_bounded_aggregates: bool,
     struct_values_used: &std::cell::Cell<bool>,
     field_writes_used: &std::cell::Cell<bool>,
     enum_values_used: &std::cell::Cell<bool>,
@@ -3960,6 +4019,7 @@ fn check_atom_contract(
     nested_writes_used: &std::cell::Cell<bool>,
     enum_writes_used: &std::cell::Cell<bool>,
     f64_arithmetic_used: &std::cell::Cell<bool>,
+    bounded_aggregates_used: &std::cell::Cell<bool>,
 ) -> Result<(), SemanticContractError> {
     // Struct parameters stay out of the scalar scope — so they are
     // neither scalar operands nor rebindable — and live in the
@@ -4070,6 +4130,10 @@ fn check_atom_contract(
         admit_f64_arithmetic,
         f64_arithmetic_used,
         str_bound: atom.str_bound.unwrap_or(STR_BOUND),
+        admit_bounded_aggregates,
+        in_contract_position: false,
+        inside_sum_body: false,
+        bounded_aggregates_used,
     };
     for param in &atom.params {
         let Some(signature) = env.callback_params.get(&param.name) else {
@@ -4126,6 +4190,8 @@ fn check_atom_contract(
         parse_body_expr_checked(&atom.body_expr).map_err(|_| SemanticContractError::Parse)?;
     let mut body_env = env.clone();
     body_env.allow_perform_statements = true;
+    let mut env = env;
+    env.in_contract_position = true;
     expect_kind(
         expression_kind(
             &requires,
@@ -6175,6 +6241,10 @@ fn resolve_alias(
                     admit_f64_arithmetic: admission.admits_f64_arithmetic(),
                     f64_arithmetic_used,
                     str_bound: STR_BOUND,
+                    admit_bounded_aggregates: false,
+                    in_contract_position: false,
+                    inside_sum_body: false,
+                    bounded_aggregates_used: &std::cell::Cell::new(false),
                 },
             )?,
             ScalarKind::Bool,
@@ -8232,6 +8302,14 @@ fn expression_kind(
             Ok(elem)
         }
         Expr::Call(name, args)
+            if name == "sum"
+                && env.admit_bounded_aggregates
+                && env.in_contract_position
+                && !env.callees.contains_key("sum") =>
+        {
+            check_sum_aggregate(args, scope, result_in_scope, env)
+        }
+        Expr::Call(name, args)
             if name == "len"
                 && args.len() == 1
                 && env.admit_array_params
@@ -8311,6 +8389,187 @@ fn expression_kind(
         }
         _ => Err(SemanticContractError::Unsupported(
             "expression or unbound name",
+        )),
+    }
+}
+
+fn unwrap_pure_sum_branch_expr(stmt: &Stmt) -> Option<&Expr> {
+    match stmt {
+        Stmt::Expr(expr, _) => Some(expr),
+        Stmt::Block(stmts, _) if stmts.len() == 1 => unwrap_pure_sum_branch_expr(&stmts[0]),
+        _ => None,
+    }
+}
+
+fn check_sum_aggregate(
+    args: &[Expr],
+    scope: &BTreeMap<String, ScalarKind>,
+    result_in_scope: bool,
+    env: &KindEnv<'_>,
+) -> Result<ScalarKind, SemanticContractError> {
+    if env.inside_sum_body {
+        return Err(SemanticContractError::Unsupported(
+            "nested sum aggregate outside profile",
+        ));
+    }
+    if args.len() != 4 {
+        return Err(SemanticContractError::Unsupported(
+            "sum aggregate requires 4 arguments",
+        ));
+    }
+    let Expr::Variable(binder) = &args[0] else {
+        return Err(SemanticContractError::Unsupported(
+            "sum binder must be a variable",
+        ));
+    };
+    if matches!(binder.as_str(), "true" | "false" | "result") {
+        return Err(SemanticContractError::Unsupported(
+            "sum binder cannot be a reserved name",
+        ));
+    }
+    let mut bound_env = env.clone();
+    bound_env.inside_sum_body = true;
+    expect_kind(
+        check_sum_term_expr(&args[1], scope, result_in_scope, &bound_env)?,
+        ScalarKind::I64,
+    )?;
+    expect_kind(
+        check_sum_term_expr(&args[2], scope, result_in_scope, &bound_env)?,
+        ScalarKind::I64,
+    )?;
+    let mut inner_scope = scope.clone();
+    inner_scope.insert(binder.clone(), ScalarKind::I64);
+    let mut inner_env = bound_env;
+    inner_env.array_params.remove(binder);
+    inner_env.composites.remove(binder);
+    inner_env.callback_params.remove(binder);
+    let body_kind = check_sum_term_expr(&args[3], &inner_scope, result_in_scope, &inner_env)?;
+    expect_kind(body_kind, ScalarKind::I64)?;
+    env.bounded_aggregates_used.set(true);
+    Ok(ScalarKind::I64)
+}
+
+fn check_sum_term_expr(
+    expr: &Expr,
+    scope: &BTreeMap<String, ScalarKind>,
+    result_in_scope: bool,
+    env: &KindEnv<'_>,
+) -> Result<ScalarKind, SemanticContractError> {
+    match expr {
+        Expr::Number(_) => Ok(ScalarKind::Num),
+        Expr::Paren(inner) => check_sum_term_expr(inner, scope, result_in_scope, env),
+        Expr::Block(stmt) => {
+            let inner = unwrap_pure_sum_branch_expr(stmt).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate term"),
+            )?;
+            check_sum_term_expr(inner, scope, result_in_scope, env)
+        }
+        Expr::Variable(name) => match name.as_str() {
+            "true" | "false" => Ok(ScalarKind::Bool),
+            "result" if result_in_scope => match env.result_kind {
+                ScalarKind::I64 => Ok(ScalarKind::I64),
+                ScalarKind::Bool => Ok(ScalarKind::Bool),
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported result kind in sum aggregate term",
+                )),
+            },
+            _ => match scope.get(name).copied() {
+                Some(ScalarKind::I64 | ScalarKind::Num) => Ok(ScalarKind::I64),
+                Some(ScalarKind::Bool) => Ok(ScalarKind::Bool),
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported variable in sum aggregate term",
+                )),
+            },
+        },
+        Expr::ArrayAccess(name, index) => {
+            let is_i64_array = (env.admit_array_params
+                && env.array_params.contains(name)
+                && !scope.contains_key(name))
+                || matches!(scope.get(name), Some(ScalarKind::ArrayI64));
+            if !is_i64_array {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported array in sum aggregate term",
+                ));
+            }
+            let idx_kind = check_sum_term_expr(index, scope, result_in_scope, env)?;
+            expect_kind(idx_kind, ScalarKind::I64)?;
+            Ok(ScalarKind::I64)
+        }
+        Expr::Call(name, args) if name == "len" && args.len() == 1 => {
+            let Expr::Variable(arr) = &args[0] else {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported len target in sum aggregate term",
+                ));
+            };
+            let is_i64_array = (env.admit_array_params
+                && env.array_params.contains(arr)
+                && !scope.contains_key(arr))
+                || matches!(scope.get(arr), Some(ScalarKind::ArrayI64));
+            if !is_i64_array {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported len target in sum aggregate term",
+                ));
+            }
+            Ok(ScalarKind::I64)
+        }
+        Expr::BinaryOp(a, op, b) => {
+            let ak = check_sum_term_expr(a, scope, result_in_scope, env)?;
+            let bk = check_sum_term_expr(b, scope, result_in_scope, env)?;
+            match op {
+                Op::Add | Op::Sub | Op::Mul => {
+                    expect_kind(ak, ScalarKind::I64)?;
+                    expect_kind(bk, ScalarKind::I64)?;
+                    Ok(ScalarKind::I64)
+                }
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    expect_kind(ak, ScalarKind::I64)?;
+                    expect_kind(bk, ScalarKind::I64)?;
+                    Ok(ScalarKind::Bool)
+                }
+                Op::Eq | Op::Neq => {
+                    if ak == ScalarKind::Bool && bk == ScalarKind::Bool {
+                        Ok(ScalarKind::Bool)
+                    } else {
+                        expect_kind(ak, ScalarKind::I64)?;
+                        expect_kind(bk, ScalarKind::I64)?;
+                        Ok(ScalarKind::Bool)
+                    }
+                }
+                Op::And | Op::Or | Op::Implies => {
+                    expect_kind(ak, ScalarKind::Bool)?;
+                    expect_kind(bk, ScalarKind::Bool)?;
+                    Ok(ScalarKind::Bool)
+                }
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported operator in sum aggregate term",
+                )),
+            }
+        }
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let ck = check_sum_term_expr(cond, scope, result_in_scope, env)?;
+            expect_kind(ck, ScalarKind::Bool)?;
+            let then_expr = unwrap_pure_sum_branch_expr(then_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let else_expr = unwrap_pure_sum_branch_expr(else_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let tk = check_sum_term_expr(then_expr, scope, result_in_scope, env)?;
+            let ek = check_sum_term_expr(else_expr, scope, result_in_scope, env)?;
+            if tk == ScalarKind::Bool && ek == ScalarKind::Bool {
+                Ok(ScalarKind::Bool)
+            } else {
+                expect_kind(tk, ScalarKind::I64)?;
+                expect_kind(ek, ScalarKind::I64)?;
+                Ok(ScalarKind::I64)
+            }
+        }
+        _ => Err(SemanticContractError::Unsupported(
+            "unsupported sum aggregate term",
         )),
     }
 }
@@ -9604,6 +9863,7 @@ fn bounded_pure_i64_module(
         f64_arithmetic_used,
         _,
         wide_leaves,
+        _,
     ) = admit_pure_i64_atoms(source, allow_wrapping_arithmetic, admission)?;
     let has_composite_or_enum_features = struct_values_used
         || field_writes_used
@@ -9797,6 +10057,11 @@ fn encode_atom_body<'ctx>(
             }
             aggregate_value(&leaves)
         }
+        SourceValue::ExactInt(_) => {
+            return Err(SemanticContractError::Unsupported(
+                "exact-integer aggregate outside contract position",
+            ))
+        }
     };
     let perform_definedness = call_returns.perform_definedness.borrow().clone();
     // A body that flattens narrower than the atom's declared `i128`/`u128`
@@ -9917,7 +10182,9 @@ fn encode_atom_body<'ctx>(
         let mut requires_writes = HashMap::new();
         let mut requires_loop_exits = Vec::new();
         let mut requires_call_sites = Vec::new();
-        let encoded = source_expr(
+        let prev_contract_pos = call_returns.in_contract_position.replace(true);
+        let prev_perform_len = call_returns.perform_definedness.borrow().len();
+        let encoded_res = source_expr(
             &expression,
             context,
             &env,
@@ -9930,13 +10197,22 @@ fn encode_atom_body<'ctx>(
             &mut requires_call_sites,
             call_returns,
             enums,
-        )?;
+        );
+        call_returns.in_contract_position.set(prev_contract_pos);
+        let requires_aggregate_definedness: Vec<Bool> = call_returns
+            .perform_definedness
+            .borrow_mut()
+            .drain(prev_perform_len..)
+            .collect();
+        let encoded = encoded_res?;
         match encoded {
             SourceValue::Boolean(clause) => {
-                // Division/shift definedness inside the requires clause
-                // itself binds the domain the clause is meaningful on;
-                // treat those obligations as further domain constraints.
+                // Division/shift and bounded-aggregate definedness inside
+                // the requires clause itself bind the domain the clause is
+                // meaningful on; treat those obligations as further domain
+                // constraints.
                 let mut clauses = requires_definedness;
+                clauses.extend(requires_aggregate_definedness);
                 clauses.push(clause);
                 clauses
             }
@@ -11153,7 +11429,8 @@ fn module_atom_obligations<'ctx>(
     call_returns
         .str_bound
         .set(atom.str_bound.unwrap_or(STR_BOUND));
-    let requires = source_expr(
+    let prev_contract_pos = call_returns.in_contract_position.replace(true);
+    let requires_res = source_expr(
         &requires,
         context,
         &env,
@@ -11166,8 +11443,9 @@ fn module_atom_obligations<'ctx>(
         &mut requires_call_sites,
         call_returns,
         &EnumEnv::new(),
-    )?
-    .boolean()?;
+    );
+    call_returns.in_contract_position.set(prev_contract_pos);
+    let requires = requires_res?.boolean()?;
     let requires_callback_calls = std::mem::take(&mut *call_returns.callback_calls.borrow_mut());
     let requires_definedness = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
     let requires_loop_exits = Bool::and(context, &requires_exits.iter().collect::<Vec<_>>());
@@ -11186,7 +11464,8 @@ fn module_atom_obligations<'ctx>(
         parse_expression_checked(&atom.ensures).map_err(|_| SemanticContractError::Parse)?;
     let mut ensures_exits = Vec::new();
     let mut ensures_call_sites = Vec::new();
-    let ensures = source_expr(
+    let prev_contract_pos = call_returns.in_contract_position.replace(true);
+    let ensures_res = source_expr(
         &ensures,
         context,
         &env,
@@ -11199,8 +11478,9 @@ fn module_atom_obligations<'ctx>(
         &mut ensures_call_sites,
         call_returns,
         &EnumEnv::new(),
-    )?
-    .boolean()?;
+    );
+    call_returns.in_contract_position.set(prev_contract_pos);
+    let ensures = ensures_res?.boolean()?;
     let ensures_callback_calls = std::mem::take(&mut *call_returns.callback_calls.borrow_mut());
     loop_exit_terms.extend(ensures_exits.iter().cloned());
     let ensures_definedness = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
@@ -11692,6 +11972,17 @@ fn atom_obligation<'ctx>(
 #[derive(Clone)]
 enum SourceValue<'ctx> {
     Integer(BV<'ctx>),
+    /// Exact mathematical integer produced by a bounded `sum` aggregate
+    /// in contract position (`pure-i64-composite/v30`), represented as a
+    /// signed 128-bit bitvector (`BV128`). Every leaf is sign-extended
+    /// from `BV64` (`[i64::MIN, i64::MAX]`), and every intermediate
+    /// `+`/`-`/`*` and partial sum carries an explicit `fits_signed_i64`
+    /// obligation (`[-2^63, 2^63 - 1]`). Because any `+`/`-`/`*` of two
+    /// signed `i64` values lies strictly inside `[-2^126, 2^126]`,
+    /// `BV128` cannot wrap on any admitted operation — it is exact
+    /// mathematical integer arithmetic without `bv2int`/`int2bv` theory
+    /// crossing.
+    ExactInt(BV<'ctx>),
     /// An `i128` leaf (`pure-i64-composite/v21`): one `BV128` built
     /// `hi.concat(lo)` from the leaf's two 64-bit ABI slots — signed
     /// arithmetic and comparisons read the full width and every
@@ -11870,6 +12161,7 @@ fn substitute_source_value<'ctx>(
             parameter: *parameter,
             alloc: *alloc,
         },
+        SourceValue::ExactInt(v) => SourceValue::ExactInt(v.substitute(substitutions)),
     }
 }
 
@@ -12272,6 +12564,15 @@ fn merge_source_values<'ctx>(
         (N(a), N(b)) => Ok(N(cond.ite(&a, &b))),
         (U(a), U(b) | N(b)) | (N(a), U(b)) => Ok(U(cond.ite(&a, &b))),
         (I(a) | N(a), I(b) | N(b)) => Ok(I(cond.ite(&a, &b))),
+        (SourceValue::ExactInt(a), SourceValue::ExactInt(b)) => {
+            Ok(SourceValue::ExactInt(cond.ite(&a, &b)))
+        }
+        (SourceValue::ExactInt(a), I(b) | N(b)) => {
+            Ok(SourceValue::ExactInt(cond.ite(&a, &b.sign_ext(64))))
+        }
+        (I(a) | N(a), SourceValue::ExactInt(b)) => {
+            Ok(SourceValue::ExactInt(cond.ite(&a.sign_ext(64), &b)))
+        }
         (B(a), B(b)) => Ok(B(cond.ite(&a, &b))),
         // Pass-through `f64`: the bit pattern merges like any leaf.
         (F(a), F(b)) => Ok(F(cond.ite(&a, &b))),
@@ -13162,6 +13463,9 @@ fn lower_scalar<'ctx>(value: SourceValue<'ctx>, ctx: &'ctx Context) -> BodyResul
         SourceValue::Callback { .. } => Err(SemanticContractError::Unsupported(
             "function parameter used outside a call",
         )),
+        SourceValue::ExactInt(_) => Err(SemanticContractError::Unsupported(
+            "exact-integer aggregate in a scalar position",
+        )),
     }
 }
 
@@ -13847,6 +14151,56 @@ fn source_expr<'ctx>(
             // the wide carrier — its nonnegative `u64` value is the
             // same bits in both widths (`pure-i64-composite/v21`).
             let (a, b) = widen_literal_operands(a, b);
+            if matches!(a, SourceValue::ExactInt(_)) || matches!(b, SourceValue::ExactInt(_)) {
+                let to_exact_128 = |v: SourceValue<'ctx>| -> BodyResult<BV<'ctx>> {
+                    match v {
+                        SourceValue::ExactInt(i) => Ok(i),
+                        I(bv) | N(bv) => Ok(bv.sign_ext(64)),
+                        _ => Err(SemanticContractError::Unsupported(
+                            "mixed exact-integer aggregate operand",
+                        )),
+                    }
+                };
+                let lhs = to_exact_128(a)?;
+                let rhs = to_exact_128(b)?;
+                return Ok(match op {
+                    Op::Eq => B(lhs._eq(&rhs)),
+                    Op::Neq => B(lhs._eq(&rhs).not()),
+                    Op::Lt => B(lhs.bvslt(&rhs)),
+                    Op::Le => B(lhs.bvsle(&rhs)),
+                    Op::Gt => B(lhs.bvsgt(&rhs)),
+                    Op::Ge => B(lhs.bvsge(&rhs)),
+                    Op::Add => {
+                        let res = lhs.bvadd(&rhs);
+                        call_returns
+                            .perform_definedness
+                            .borrow_mut()
+                            .push(guard.implies(&fits_signed_i64(ctx, &res)));
+                        SourceValue::ExactInt(res)
+                    }
+                    Op::Sub => {
+                        let res = lhs.bvsub(&rhs);
+                        call_returns
+                            .perform_definedness
+                            .borrow_mut()
+                            .push(guard.implies(&fits_signed_i64(ctx, &res)));
+                        SourceValue::ExactInt(res)
+                    }
+                    Op::Mul => {
+                        let res = lhs.bvmul(&rhs);
+                        call_returns
+                            .perform_definedness
+                            .borrow_mut()
+                            .push(guard.implies(&fits_signed_i64(ctx, &res)));
+                        SourceValue::ExactInt(res)
+                    }
+                    _ => {
+                        return Err(SemanticContractError::Unsupported(
+                            "unsupported exact-integer aggregate operator",
+                        ))
+                    }
+                });
+            }
             match (a, op, b) {
                 (I(a) | N(a), Op::Eq, I(b) | N(b))
                 | (U(a), Op::Eq, U(b) | N(b))
@@ -14621,6 +14975,13 @@ fn source_expr<'ctx>(
             }
         }
         Expr::Call(name, args) => {
+            if name == "sum"
+                && call_returns.admit_bounded_aggregates
+                && call_returns.in_contract_position.get()
+                && !call_returns.returns.contains_key("sum")
+            {
+                return encode_bounded_sum_int(args, ctx, env, guard, depth + 1, call_returns);
+            }
             // `len(a)` is the stored element count — no memory op on
             // the IR side (the let's SSA value carries it). Only a
             // binding (or inline literal) actually producing an array
@@ -15112,6 +15473,601 @@ fn source_expr<'ctx>(
             ))
         }
     })
+}
+
+fn fits_signed_i64<'ctx>(ctx: &'ctx Context, val: &BV<'ctx>) -> Bool<'ctx> {
+    let min = BV::from_i64(ctx, i64::MIN, 64).sign_ext(64);
+    let max = BV::from_i64(ctx, i64::MAX, 64).sign_ext(64);
+    Bool::and(ctx, &[&val.bvsge(&min), &val.bvsle(&max)])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_bounded_sum_int<'ctx>(
+    args: &[Expr],
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    guard: &Bool<'ctx>,
+    depth: usize,
+    call_returns: &CallShapes<'ctx>,
+) -> BodyResult<SourceValue<'ctx>> {
+    if depth > MAX_DEPTH {
+        return Err(SemanticContractError::Unsupported("source nesting depth"));
+    }
+    if args.len() != 4 {
+        return Err(SemanticContractError::Unsupported(
+            "sum aggregate requires 4 arguments",
+        ));
+    }
+    let Expr::Variable(binder) = &args[0] else {
+        return Err(SemanticContractError::Unsupported(
+            "sum binder must be a variable",
+        ));
+    };
+    let zero_128 = BV::from_i64(ctx, 0, 64).sign_ext(64);
+    let zero_64 = BV::from_i64(ctx, 0, 64);
+    let mut sum_obligations = Vec::new();
+    let lo_128 = encode_sum_term_int(
+        &args[1],
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        env,
+        guard,
+        &mut sum_obligations,
+        call_returns,
+        depth + 1,
+    )?;
+    let hi_128 = encode_sum_term_int(
+        &args[2],
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        env,
+        guard,
+        &mut sum_obligations,
+        call_returns,
+        depth + 1,
+    )?;
+    let lo_bv = lo_128.extract(63, 0);
+    let cap_128 = BV::from_u64(ctx, SUM_AGGREGATE_CAP as u64, 128);
+    let range_128 = hi_128.bvsub(&lo_128);
+    let bounds_ok = Bool::and(
+        ctx,
+        &[
+            &lo_128.bvsge(&zero_128),
+            &lo_128.bvsle(&hi_128),
+            &range_128.bvsle(&cap_128),
+        ],
+    );
+    sum_obligations.push(guard.implies(&bounds_ok));
+    let mut acc = zero_128.clone();
+    for j in 0..SUM_AGGREGATE_CAP {
+        let idx_128 = lo_128.bvadd(&BV::from_u64(ctx, j as u64, 128));
+        let idx_bv = lo_bv.bvadd(&BV::from_u64(ctx, j as u64, 64));
+        let active = Bool::and(ctx, &[guard, &bounds_ok, &idx_128.bvslt(&hi_128)]);
+        let term_128 = encode_sum_term_int(
+            &args[3],
+            binder,
+            &idx_128,
+            &idx_bv,
+            ctx,
+            env,
+            &active,
+            &mut sum_obligations,
+            call_returns,
+            depth + 1,
+        )?;
+        let next_acc = acc.bvadd(&term_128);
+        sum_obligations.push(active.implies(&fits_signed_i64(ctx, &next_acc)));
+        acc = active.ite(&next_acc, &acc);
+    }
+    call_returns
+        .perform_definedness
+        .borrow_mut()
+        .extend(sum_obligations);
+    Ok(SourceValue::ExactInt(acc))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_sum_term_int<'ctx>(
+    expr: &Expr,
+    binder: &str,
+    binder_128: &BV<'ctx>,
+    binder_bv: &BV<'ctx>,
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    active: &Bool<'ctx>,
+    obligations: &mut Vec<Bool<'ctx>>,
+    call_returns: &CallShapes<'ctx>,
+    depth: usize,
+) -> BodyResult<BV<'ctx>> {
+    if depth > MAX_DEPTH {
+        return Err(SemanticContractError::Unsupported("source nesting depth"));
+    }
+    match expr {
+        Expr::Number(n) => Ok(BV::from_i64(ctx, *n, 64).sign_ext(64)),
+        Expr::Paren(inner) => encode_sum_term_int(
+            inner,
+            binder,
+            binder_128,
+            binder_bv,
+            ctx,
+            env,
+            active,
+            obligations,
+            call_returns,
+            depth + 1,
+        ),
+        Expr::Block(stmt) => {
+            let inner = unwrap_pure_sum_branch_expr(stmt).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate term"),
+            )?;
+            encode_sum_term_int(
+                inner,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )
+        }
+        Expr::Variable(name) => {
+            if name == binder {
+                return Ok(binder_128.clone());
+            }
+            match env.get(name.as_str()) {
+                Some(SourceValue::Integer(bv) | SourceValue::Number(bv)) => Ok(bv.sign_ext(64)),
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported variable in sum aggregate term",
+                )),
+            }
+        }
+        Expr::Call(name, args) if name == "len" && args.len() == 1 => {
+            let Expr::Variable(arr) = &args[0] else {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported len target in sum aggregate term",
+                ));
+            };
+            if arr == binder {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported len target in sum aggregate term",
+                ));
+            }
+            let len_bv = call_returns
+                .readonly_slices
+                .as_ref()
+                .and_then(|slices| slices.views.get(arr))
+                .map(|view| view.len.clone())
+                .or_else(|| {
+                    env.get(arr.as_str()).and_then(|value| {
+                        if let SourceValue::Array {
+                            len,
+                            elem: ScalarKind::I64,
+                            ..
+                        } = value
+                        {
+                            Some(len.clone())
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .ok_or(SemanticContractError::Unsupported(
+                    "unsupported len target in sum aggregate term",
+                ))?;
+            Ok(len_bv.sign_ext(64))
+        }
+        Expr::ArrayAccess(name, index) => {
+            if name == binder {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported array in sum aggregate term",
+                ));
+            }
+            let idx_128 = encode_sum_term_int(
+                index,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let idx_bv = match index.as_ref() {
+                Expr::Variable(v) if v == binder => binder_bv.clone(),
+                _ => idx_128.extract(63, 0),
+            };
+            let zero_128 = BV::from_i64(ctx, 0, 64).sign_ext(64);
+            if let Some((model, view)) = call_returns
+                .readonly_slices
+                .as_ref()
+                .and_then(|model| model.views.get(name).map(|view| (model, view)))
+            {
+                let len_128 = view.len.sign_ext(64);
+                let in_bounds =
+                    Bool::and(ctx, &[&idx_128.bvsge(&zero_128), &idx_128.bvslt(&len_128)]);
+                obligations.push(active.implies(&in_bounds));
+                let cell = model.read(view, &idx_bv)?;
+                return Ok(cell.sign_ext(64));
+            }
+            let Some(SourceValue::Array {
+                store,
+                len,
+                elem: ScalarKind::I64,
+                alloc,
+                ..
+            }) = env.get(name.as_str())
+            else {
+                return Err(SemanticContractError::Unsupported(
+                    "unsupported array in sum aggregate term",
+                ));
+            };
+            let len_128 = len.sign_ext(64);
+            let in_bounds = Bool::and(ctx, &[&idx_128.bvsge(&zero_128), &idx_128.bvslt(&len_128)]);
+            obligations.push(active.implies(&in_bounds));
+            let cell = canonical_store(call_returns, *alloc, store)
+                .select(&idx_bv)
+                .as_bv()
+                .ok_or(SemanticContractError::Encoding)?;
+            Ok(cell.sign_ext(64))
+        }
+        Expr::BinaryOp(a, op, b) => {
+            let lhs = encode_sum_term_int(
+                a,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let rhs = encode_sum_term_int(
+                b,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let result = match op {
+                Op::Add => lhs.bvadd(&rhs),
+                Op::Sub => lhs.bvsub(&rhs),
+                Op::Mul => lhs.bvmul(&rhs),
+                _ => {
+                    return Err(SemanticContractError::Unsupported(
+                        "unsupported operator in sum aggregate term",
+                    ))
+                }
+            };
+            obligations.push(active.implies(&fits_signed_i64(ctx, &result)));
+            Ok(result)
+        }
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond_bool = encode_sum_term_bool(
+                cond,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let then_expr = unwrap_pure_sum_branch_expr(then_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let else_expr = unwrap_pure_sum_branch_expr(else_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let then_active = Bool::and(ctx, &[active, &cond_bool]);
+            let else_active = Bool::and(ctx, &[active, &cond_bool.not()]);
+            let then_val = encode_sum_term_int(
+                then_expr,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                &then_active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let else_val = encode_sum_term_int(
+                else_expr,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                &else_active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            Ok(cond_bool.ite(&then_val, &else_val))
+        }
+        _ => Err(SemanticContractError::Unsupported(
+            "unsupported sum aggregate term",
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_sum_term_bool<'ctx>(
+    expr: &Expr,
+    binder: &str,
+    binder_128: &BV<'ctx>,
+    binder_bv: &BV<'ctx>,
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    active: &Bool<'ctx>,
+    obligations: &mut Vec<Bool<'ctx>>,
+    call_returns: &CallShapes<'ctx>,
+    depth: usize,
+) -> BodyResult<Bool<'ctx>> {
+    if depth > MAX_DEPTH {
+        return Err(SemanticContractError::Unsupported("source nesting depth"));
+    }
+    match expr {
+        Expr::Paren(inner) => encode_sum_term_bool(
+            inner,
+            binder,
+            binder_128,
+            binder_bv,
+            ctx,
+            env,
+            active,
+            obligations,
+            call_returns,
+            depth + 1,
+        ),
+        Expr::Block(stmt) => {
+            let inner = unwrap_pure_sum_branch_expr(stmt).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate term"),
+            )?;
+            encode_sum_term_bool(
+                inner,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )
+        }
+        Expr::Variable(name) => match name.as_str() {
+            "true" => Ok(Bool::from_bool(ctx, true)),
+            "false" => Ok(Bool::from_bool(ctx, false)),
+            _ if name != binder => match env.get(name.as_str()) {
+                Some(SourceValue::Boolean(b)) => Ok(b.clone()),
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported boolean variable in sum aggregate term",
+                )),
+            },
+            _ => Err(SemanticContractError::Unsupported(
+                "unsupported boolean variable in sum aggregate term",
+            )),
+        },
+        Expr::BinaryOp(a, op, b) => match op {
+            Op::And | Op::Or | Op::Implies => {
+                let lhs = encode_sum_term_bool(
+                    a,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                let rhs_active = match op {
+                    Op::And | Op::Implies => Bool::and(ctx, &[active, &lhs]),
+                    Op::Or => Bool::and(ctx, &[active, &lhs.not()]),
+                    _ => active.clone(),
+                };
+                let rhs = encode_sum_term_bool(
+                    b,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    &rhs_active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                Ok(match op {
+                    Op::And => Bool::and(ctx, &[&lhs, &rhs]),
+                    Op::Or => Bool::or(ctx, &[&lhs, &rhs]),
+                    Op::Implies => lhs.implies(&rhs),
+                    _ => unreachable!(),
+                })
+            }
+            Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                let lhs = encode_sum_term_int(
+                    a,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                let rhs = encode_sum_term_int(
+                    b,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                Ok(match op {
+                    Op::Lt => lhs.bvslt(&rhs),
+                    Op::Le => lhs.bvsle(&rhs),
+                    Op::Gt => lhs.bvsgt(&rhs),
+                    Op::Ge => lhs.bvsge(&rhs),
+                    _ => unreachable!(),
+                })
+            }
+            Op::Eq | Op::Neq => {
+                let mut int_obligations = Vec::new();
+                if let (Ok(lhs), Ok(rhs)) = (
+                    encode_sum_term_int(
+                        a,
+                        binder,
+                        binder_128,
+                        binder_bv,
+                        ctx,
+                        env,
+                        active,
+                        &mut int_obligations,
+                        call_returns,
+                        depth + 1,
+                    ),
+                    encode_sum_term_int(
+                        b,
+                        binder,
+                        binder_128,
+                        binder_bv,
+                        ctx,
+                        env,
+                        active,
+                        &mut int_obligations,
+                        call_returns,
+                        depth + 1,
+                    ),
+                ) {
+                    obligations.extend(int_obligations);
+                    return Ok(if matches!(op, Op::Eq) {
+                        lhs._eq(&rhs)
+                    } else {
+                        lhs._eq(&rhs).not()
+                    });
+                }
+                let lhs = encode_sum_term_bool(
+                    a,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                let rhs = encode_sum_term_bool(
+                    b,
+                    binder,
+                    binder_128,
+                    binder_bv,
+                    ctx,
+                    env,
+                    active,
+                    obligations,
+                    call_returns,
+                    depth + 1,
+                )?;
+                Ok(if matches!(op, Op::Eq) {
+                    lhs._eq(&rhs)
+                } else {
+                    lhs._eq(&rhs).not()
+                })
+            }
+            _ => Err(SemanticContractError::Unsupported(
+                "unsupported boolean operator in sum aggregate term",
+            )),
+        },
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond_bool = encode_sum_term_bool(
+                cond,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let then_expr = unwrap_pure_sum_branch_expr(then_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let else_expr = unwrap_pure_sum_branch_expr(else_branch).ok_or(
+                SemanticContractError::Unsupported("unsupported sum aggregate branch"),
+            )?;
+            let then_active = Bool::and(ctx, &[active, &cond_bool]);
+            let else_active = Bool::and(ctx, &[active, &cond_bool.not()]);
+            let then_val = encode_sum_term_bool(
+                then_expr,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                &then_active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            let else_val = encode_sum_term_bool(
+                else_expr,
+                binder,
+                binder_128,
+                binder_bv,
+                ctx,
+                env,
+                &else_active,
+                obligations,
+                call_returns,
+                depth + 1,
+            )?;
+            Ok(cond_bool.ite(&then_val, &else_val))
+        }
+        _ => Err(SemanticContractError::Unsupported(
+            "unsupported boolean expression in sum aggregate term",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -20698,6 +21654,434 @@ atom mk(x: i64) -> E requires: true; ensures: true; body: { E::A(x) };",
         assert_eq!(
             serde_json::to_vec(&v27).unwrap(),
             serde_json::to_vec(&v28).unwrap()
+        );
+    }
+
+    fn solve_module_outcomes(
+        source: &str,
+        admission: RefinedAdmission,
+    ) -> Result<Vec<(String, Vec<z3::SatResult>, z3::SatResult)>, SemanticContractError> {
+        let cfg = z3::Config::new();
+        let ctx = z3::Context::new(&cfg);
+        let module_obligations = encode_pure_i64_module_obligations(source, &ctx, admission)?;
+        let mut results = Vec::new();
+        for atom in module_obligations {
+            let mut outcomes = Vec::new();
+            for obligation in &atom.obligations {
+                let solver = z3::Solver::new(&ctx);
+                solver.assert(obligation);
+                outcomes.push(solver.check());
+            }
+            let hyp_solver = z3::Solver::new(&ctx);
+            hyp_solver.assert(&atom.postcondition_hypotheses);
+            let hyp_sat = hyp_solver.check();
+            results.push((atom.atom, outcomes, hyp_sat));
+        }
+        Ok(results)
+    }
+
+    #[test]
+    fn composite_v30_opt_in_keeps_default_v29_rejection_and_unchanged_profiles() {
+        let sum_src = "\
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4;
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                sum_src,
+                "overtime.mm",
+                None,
+                RefinedAdmission::CompositeV29
+            ),
+            Err(SemanticContractError::Unsupported(
+                "call target outside module"
+            ))
+        ));
+        let v30 = extract_pure_i64_module_contracts(
+            sum_src,
+            "overtime.mm",
+            None,
+            RefinedAdmission::CompositeV30,
+        )
+        .expect("opt-in CompositeV30 must admit bounded sum contract");
+        assert_eq!(v30[0].profile, PURE_I64_COMPOSITE_PROFILE_V30);
+
+        let no_sum = "atom id(x: i64) -> i64 requires: true; ensures: result == x; body: x;";
+        let c29 = extract_pure_i64_module_contracts(
+            no_sum,
+            "id.mm",
+            None,
+            RefinedAdmission::CompositeV29,
+        )
+        .unwrap();
+        let c30 = extract_pure_i64_module_contracts(
+            no_sum,
+            "id.mm",
+            None,
+            RefinedAdmission::CompositeV30,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_vec(&c29).unwrap(),
+            serde_json::to_vec(&c30).unwrap()
+        );
+    }
+
+    #[test]
+    fn composite_v30_proves_bounded_py02_d05_fixed_and_refutes_buggy_i_eq_1() {
+        let bounded_requires = "len(daily) == n && n >= 1 && n <= 4 \
+            && threshold >= 0 && threshold <= 1000 \
+            && daily[0] >= 0 && daily[0] <= 1000 \
+            && (n < 2 || (daily[1] >= 0 && daily[1] <= 1000)) \
+            && (n < 3 || (daily[2] >= 0 && daily[2] <= 1000)) \
+            && (n < 4 || (daily[3] >= 0 && daily[3] <= 1000))";
+        let fixed = format!(
+            "\
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: {bounded_requires};
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold {{ daily[k] - threshold }} else {{ 0 }});
+    body: {{
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0
+        decreases: n - i
+        {{
+            extra = extra + (if daily[i] > threshold {{ daily[i] - threshold }} else {{ 0 }});
+            i = i + 1;
+        }};
+        extra
+    }}
+"
+        );
+        let fixed_res = solve_module_outcomes(&fixed, RefinedAdmission::CompositeV30).unwrap();
+        assert_eq!(fixed_res.len(), 1);
+        assert_eq!(
+            fixed_res[0].2,
+            z3::SatResult::Sat,
+            "hypotheses must be non-vacuous"
+        );
+        assert!(
+            fixed_res[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "bounded fixed PY02-D05 obligations must all be UNSAT, got {:?}",
+            fixed_res[0].1
+        );
+
+        let buggy = format!(
+            "\
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: {bounded_requires};
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold {{ daily[k] - threshold }} else {{ 0 }});
+    body: {{
+        let extra = 0;
+        let i = 1;
+        while i < n
+        invariant: i >= 1 && i <= n && extra >= 0
+        decreases: n - i
+        {{
+            extra = extra + (if daily[i] > threshold {{ daily[i] - threshold }} else {{ 0 }});
+            i = i + 1;
+        }};
+        extra
+    }}
+"
+        );
+        let buggy_res = solve_module_outcomes(&buggy, RefinedAdmission::CompositeV30).unwrap();
+        assert_eq!(
+            buggy_res[0].1[0],
+            z3::SatResult::Sat,
+            "buggy i=1 mutation must be refuted against the original sum postcondition"
+        );
+    }
+
+    #[test]
+    fn composite_v30_fails_closed_on_signed_overflow_and_cap_overrun() {
+        // Unbounded elements allow signed i64 overflow in `daily[k] - threshold`
+        // (e.g. daily[0] = i64::MAX, threshold = -1) and in partial sums.
+        let overflow_term = "\
+atom overtime_overflow(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n == 1;
+    ensures: result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        if daily[0] > threshold { daily[0] - threshold } else { 0 }
+    }
+";
+        let res = solve_module_outcomes(overflow_term, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res[0].1.contains(&z3::SatResult::Sat),
+            "unproved signed i64 subtraction overflow in sum term must fail closed: {:?}",
+            res[0].1
+        );
+
+        // Partial-sum overflow: each term fits in i64 (threshold == 0, daily[k] >= 0),
+        // but daily[0] + daily[1] overflows signed i64.
+        let overflow_acc = "\
+atom sum_acc_overflow(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n == 2 && daily[0] >= 0 && daily[1] >= 0;
+    ensures: result == sum(k, 0, n, daily[k]);
+    body: { daily[0] + daily[1] }
+";
+        let res_acc = solve_module_outcomes(overflow_acc, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_acc[0].1.contains(&z3::SatResult::Sat),
+            "unproved signed i64 partial-sum overflow must fail closed: {:?}",
+            res_acc[0].1
+        );
+
+        // Cap overrun: hi - lo == 5 > SUM_AGGREGATE_CAP (4) must fail closed, never truncate.
+        let cap_overrun = "\
+atom over_cap(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n == 5;
+    ensures: result == sum(k, 0, n, 0);
+    body: { 0 }
+";
+        let res_cap = solve_module_outcomes(cap_overrun, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_cap[0].1.contains(&z3::SatResult::Sat),
+            "range exceeding SUM_AGGREGATE_CAP must fail closed: {:?}",
+            res_cap[0].1
+        );
+
+        // Negative lower bound or inverted bounds must fail closed.
+        let bad_bounds = "\
+atom neg_lo(daily: [i64]) -> i64
+    requires: len(daily) == 2;
+    ensures: result == sum(k, -1, 1, 0);
+    body: { 0 }
+";
+        let res_neg = solve_module_outcomes(bad_bounds, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_neg[0].1.contains(&z3::SatResult::Sat),
+            "negative lower bound must fail closed: {:?}",
+            res_neg[0].1
+        );
+
+        let inverted_bounds = "\
+atom inv_bounds(daily: [i64]) -> i64
+    requires: len(daily) == 2;
+    ensures: result == sum(k, 2, 1, 0);
+    body: { 0 }
+";
+        let res_inv =
+            solve_module_outcomes(inverted_bounds, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_inv[0].1.contains(&z3::SatResult::Sat),
+            "inverted lo > hi must fail closed: {:?}",
+            res_inv[0].1
+        );
+    }
+
+    #[test]
+    fn composite_v30_empty_range_exclusive_upper_bound_and_shadowing() {
+        // Empty range `sum(k, 2, 2, daily[k]) == 0` must NOT evaluate inactive index 2
+        // even when `len(daily) == 0`.
+        let empty = "\
+atom empty_sum(daily: [i64]) -> i64
+    requires: len(daily) == 0;
+    ensures: result == sum(k, 2, 2, daily[k]);
+    body: { 0 }
+";
+        let res_empty = solve_module_outcomes(empty, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_empty[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "empty sum must equal 0 without evaluating inactive indices: {:?}",
+            res_empty[0].1
+        );
+
+        // Exclusive upper bound `sum(k, 0, 2, daily[k])` reads indices 0 and 1, never 2,
+        // and binder `k` lexically shadows outer parameter `k`.
+        let shadow = "\
+atom shadow_sum(daily: [i64], k: i64) -> i64
+    requires: len(daily) == 2 && k == 99 && daily[0] >= 0 && daily[0] <= 100 && daily[1] >= 0 && daily[1] <= 100;
+    ensures: result == sum(k, 0, 2, daily[k]) && k == 99;
+    body: { daily[0] + daily[1] }
+";
+        let res_shadow = solve_module_outcomes(shadow, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_shadow[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "exclusive upper bound and binder shadowing must verify: {:?}",
+            res_shadow[0].1
+        );
+    }
+
+    #[test]
+    fn composite_v30_rejects_unsupported_sum_shapes_and_vacuity_weakening() {
+        // Nested sum rejected.
+        let nested = "\
+atom f(a: [i64]) -> i64
+    requires: len(a) == 2;
+    ensures: result == sum(i, 0, 2, sum(j, 0, 2, a[j]));
+    body: { 0 }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(nested, "m.mm", None, RefinedAdmission::CompositeV30),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // `sum` in executable body rejected.
+        let in_body = "\
+atom f(a: [i64]) -> i64
+    requires: len(a) == 2;
+    ensures: result == 0;
+    body: { sum(i, 0, 2, a[i]) }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                in_body,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // Reserved binder `result` rejected.
+        let bad_binder = "\
+atom f(a: [i64]) -> i64
+    requires: len(a) == 2;
+    ensures: result == sum(result, 0, 2, 0);
+    body: { 0 }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                bad_binder,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // Unsupported term shape (division) rejected.
+        let unsupported_term = "\
+atom f(a: [i64]) -> i64
+    requires: len(a) == 2;
+    ensures: result == sum(k, 0, 2, a[k] / 2);
+    body: { 0 }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                unsupported_term,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // `ensures: false` with satisfiable `requires` must be refuted (SAT).
+        let false_ensures = "\
+atom f(a: [i64]) -> i64
+    requires: len(a) == 2 && a[0] == 1 && a[1] == 2;
+    ensures: sum(k, 0, 2, a[k]) == 3 && false;
+    body: { 3 }
+";
+        let res_false =
+            solve_module_outcomes(false_ensures, RefinedAdmission::CompositeV30).unwrap();
+        assert_eq!(res_false[0].2, z3::SatResult::Sat);
+        assert_eq!(
+            res_false[0].1[0],
+            z3::SatResult::Sat,
+            "ensures: false must never verify"
+        );
+
+        // Vacuous `requires: false` must be detected via UNSAT hypotheses.
+        let vacuous = "\
+atom f(a: [i64]) -> i64
+    requires: false;
+    ensures: result == sum(k, 0, 2, a[k]);
+    body: { 0 }
+";
+        let res_vac = solve_module_outcomes(vacuous, RefinedAdmission::CompositeV30).unwrap();
+        assert_eq!(
+            res_vac[0].2,
+            z3::SatResult::Unsat,
+            "vacuous requires: false must produce UNSAT hypotheses so vacuity checks reject it"
+        );
+
+        // Overflowing bound expression (n + 1 where n == i64::MAX) must fail closed
+        // instead of wrapping in 64-bit BV and passing as an empty/small range.
+        let bound_overflow = "\
+atom f(n: i64) -> i64
+    requires: n == 9223372036854775807;
+    ensures: result == sum(k, 0, n + 1, 1);
+    body: { 0 }
+";
+        let res_bo = solve_module_outcomes(bound_overflow, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_bo[0].1.contains(&z3::SatResult::Sat),
+            "signed overflow in sum bound expression must fail closed: {:?}",
+            res_bo[0].1
+        );
+
+        // Undefined division/shift in sum bound expression must be rejected fail-closed.
+        let bound_div = "\
+atom f(x: i64) -> i64
+    requires: x == 0;
+    ensures: result == sum(k, 0, 1 / x, 0);
+    body: { 0 }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                bound_div,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // A user-declared module atom named `sum` must resolve as a normal callee,
+        // never hijacked as a bounded sum aggregate.
+        let user_sum_atom = "\
+atom sum(a: i64, b: i64, c: i64, d: i64) -> i64
+    requires: true;
+    ensures: result == 42;
+    body: { 42 }
+
+atom caller(k: i64) -> i64
+    requires: true;
+    ensures: result == sum(k, 0, 2, 1);
+    body: { 2 }
+";
+        let res_user_sum =
+            solve_module_outcomes(user_sum_atom, RefinedAdmission::CompositeV30).unwrap();
+        let caller = res_user_sum
+            .iter()
+            .find(|(name, _, _)| name == "caller")
+            .unwrap();
+        assert_eq!(
+            caller.1[0],
+            z3::SatResult::Sat,
+            "declared `sum` atom returning 42 must refute `result == 2` instead of being treated as a bounded sum"
+        );
+
+        // Boolean `result` is allowed in conditional sum bounds/terms.
+        let bool_result_bound = "\
+atom f(flag: bool) -> bool
+    requires: true;
+    ensures: sum(k, 0, if result { 1 } else { 0 }, 1) == (if flag { 1 } else { 0 });
+    body: { flag }
+";
+        let res_bool =
+            solve_module_outcomes(bool_result_bound, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_bool[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "bool result in conditional sum bound should verify: {:?}",
+            res_bool[0].1
         );
     }
 }
