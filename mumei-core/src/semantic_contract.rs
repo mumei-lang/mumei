@@ -8113,7 +8113,7 @@ fn expression_kind(
         Expr::Call(name, args)
             if name == "sum" && env.admit_bounded_aggregates && env.in_contract_position =>
         {
-            check_sum_aggregate(args, scope, result_in_scope, allow_wrapping_arithmetic, env)
+            check_sum_aggregate(args, scope, result_in_scope, env)
         }
         Expr::Call(name, args)
             if name == "len"
@@ -8211,7 +8211,6 @@ fn check_sum_aggregate(
     args: &[Expr],
     scope: &BTreeMap<String, ScalarKind>,
     result_in_scope: bool,
-    allow_wrapping_arithmetic: bool,
     env: &KindEnv<'_>,
 ) -> Result<ScalarKind, SemanticContractError> {
     if env.inside_sum_body {
@@ -8237,25 +8236,11 @@ fn check_sum_aggregate(
     let mut bound_env = env.clone();
     bound_env.inside_sum_body = true;
     expect_kind(
-        expression_kind(
-            &args[1],
-            scope,
-            result_in_scope,
-            allow_wrapping_arithmetic,
-            &BTreeSet::new(),
-            &bound_env,
-        )?,
+        check_sum_term_expr(&args[1], scope, result_in_scope, &bound_env)?,
         ScalarKind::I64,
     )?;
     expect_kind(
-        expression_kind(
-            &args[2],
-            scope,
-            result_in_scope,
-            allow_wrapping_arithmetic,
-            &BTreeSet::new(),
-            &bound_env,
-        )?,
+        check_sum_term_expr(&args[2], scope, result_in_scope, &bound_env)?,
         ScalarKind::I64,
     )?;
     let mut inner_scope = scope.clone();
@@ -14802,19 +14787,7 @@ fn source_expr<'ctx>(
                 && call_returns.admit_bounded_aggregates
                 && call_returns.in_contract_position.get()
             {
-                return encode_bounded_sum_int(
-                    args,
-                    ctx,
-                    env,
-                    guard,
-                    definedness,
-                    depth + 1,
-                    written,
-                    loop_exits,
-                    call_sites,
-                    call_returns,
-                    enums,
-                );
+                return encode_bounded_sum_int(args, ctx, env, guard, depth + 1, call_returns);
             }
             // `len(a)` is the stored element count — no memory op on
             // the IR side (the let's SSA value carries it). Only a
@@ -15321,13 +15294,8 @@ fn encode_bounded_sum_int<'ctx>(
     ctx: &'ctx Context,
     env: &HashMap<String, SourceValue<'ctx>>,
     guard: &Bool<'ctx>,
-    definedness: &mut Vec<Bool<'ctx>>,
     depth: usize,
-    written: &mut HashMap<String, SourceValue<'ctx>>,
-    loop_exits: &mut Vec<Bool<'ctx>>,
-    call_sites: &mut Vec<CallSite<'ctx>>,
     call_returns: &CallShapes<'ctx>,
-    enums: &EnumEnv,
 ) -> BodyResult<SourceValue<'ctx>> {
     if depth > MAX_DEPTH {
         return Err(SemanticContractError::Unsupported("source nesting depth"));
@@ -15342,41 +15310,34 @@ fn encode_bounded_sum_int<'ctx>(
             "sum binder must be a variable",
         ));
     };
-    let prev_contract = call_returns.in_contract_position.replace(false);
-    let lo_res = source_expr(
-        &args[1],
-        ctx,
-        env,
-        guard,
-        definedness,
-        depth + 1,
-        &BTreeSet::new(),
-        written,
-        loop_exits,
-        call_sites,
-        call_returns,
-        enums,
-    );
-    let hi_res = source_expr(
-        &args[2],
-        ctx,
-        env,
-        guard,
-        definedness,
-        depth + 1,
-        &BTreeSet::new(),
-        written,
-        loop_exits,
-        call_sites,
-        call_returns,
-        enums,
-    );
-    call_returns.in_contract_position.set(prev_contract);
-    let lo_bv = lo_res?.integer()?;
-    let hi_bv = hi_res?.integer()?;
-    let lo_128 = lo_bv.sign_ext(64);
-    let hi_128 = hi_bv.sign_ext(64);
     let zero_128 = BV::from_i64(ctx, 0, 64).sign_ext(64);
+    let zero_64 = BV::from_i64(ctx, 0, 64);
+    let mut sum_obligations = Vec::new();
+    let lo_128 = encode_sum_term_int(
+        &args[1],
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        env,
+        guard,
+        &mut sum_obligations,
+        call_returns,
+        depth + 1,
+    )?;
+    let hi_128 = encode_sum_term_int(
+        &args[2],
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        env,
+        guard,
+        &mut sum_obligations,
+        call_returns,
+        depth + 1,
+    )?;
+    let lo_bv = lo_128.extract(63, 0);
     let cap_128 = BV::from_u64(ctx, SUM_AGGREGATE_CAP as u64, 128);
     let range_128 = hi_128.bvsub(&lo_128);
     let bounds_ok = Bool::and(
@@ -15387,7 +15348,7 @@ fn encode_bounded_sum_int<'ctx>(
             &range_128.bvsle(&cap_128),
         ],
     );
-    let mut sum_obligations = vec![guard.implies(&bounds_ok)];
+    sum_obligations.push(guard.implies(&bounds_ok));
     let mut acc = zero_128.clone();
     for j in 0..SUM_AGGREGATE_CAP {
         let idx_128 = lo_128.bvadd(&BV::from_u64(ctx, j as u64, 128));
@@ -21857,6 +21818,38 @@ atom f(a: [i64]) -> i64
             z3::SatResult::Unsat,
             "vacuous requires: false must produce UNSAT hypotheses so vacuity checks reject it"
         );
+
+        // Overflowing bound expression (n + 1 where n == i64::MAX) must fail closed
+        // instead of wrapping in 64-bit BV and passing as an empty/small range.
+        let bound_overflow = "\
+atom f(n: i64) -> i64
+    requires: n == 9223372036854775807;
+    ensures: result == sum(k, 0, n + 1, 1);
+    body: { 0 }
+";
+        let res_bo = solve_module_outcomes(bound_overflow, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_bo[0].1.contains(&z3::SatResult::Sat),
+            "signed overflow in sum bound expression must fail closed: {:?}",
+            res_bo[0].1
+        );
+
+        // Undefined division/shift in sum bound expression must be rejected fail-closed.
+        let bound_div = "\
+atom f(x: i64) -> i64
+    requires: x == 0;
+    ensures: result == sum(k, 0, 1 / x, 0);
+    body: { 0 }
+";
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                bound_div,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
     }
 }
 
