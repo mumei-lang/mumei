@@ -2166,8 +2166,33 @@ including signals, modifying the slice's state. It does not prove the CRT,
 loader, libc, kernel, arbitrary callers or ABIs, or whole-program behavior
 outside this call slice.
 
-This inspection is evidence only. Default readers including `accept-object` and
-`recheck-object-acceptance` reject the experimental manifest schema.
+Artifact recheck alone does not accept the object. Use the same explicit flag
+at both acceptance and replay:
+
+```sh
+mumei native-bundle accept-object loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  --expected-build-id <trusted-id> --caller-memory-store-lift --json > loan-acceptance.json
+mumei native-bundle recheck-object-acceptance loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  loan-acceptance.json --expected-build-id <trusted-id> --caller-memory-store-lift --json
+```
+
+Acceptance fails closed unless the pinned bundle reproduces and the independent
+inspector succeeds on the digest-checked bytes. It enforces frame validity,
+allocation separation, bounds, alignment, non-wrap and out-of-range byte
+preservation **relative to the assumed stack envelope**, not for a measured
+process. The separate `mumei.native-single-writable-loan-acceptance/v1`
+descriptor lists static checks under `verified` and the runtime premises
+above in a closed, ordered `assumed` list. The fingerprint binds both lists,
+the trusted build ID, the contract evidence, and the profile and acceptance
+policy IDs. Replay derives the result again from the pinned bundle and rejects
+any change to the descriptor, including a removed, added, or reordered premise.
+
+Without the flag, the ordinary acceptance and replay routes still reject the
+experimental schemas. The opt-in replay rejects ordinary descriptors. This is
+conditional static acceptance, not runtime evidence, a proof certificate, grade
+promotion, or human approval. The separate acceptance policy
+`single-writable-loan-static-acceptance/v1` does not change default verifier
+policy 68 or its proof/cache identities.
 
 ### Pinned toolchain artifact recheck
 

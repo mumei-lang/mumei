@@ -9336,6 +9336,153 @@ fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
 }
 
 #[test]
+fn single_writable_loan_opt_in_acceptance_rederives_the_closed_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    let descriptor = root.path().join("acceptance.json");
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    assert_success(&build_loan(&source, &bundle));
+    let manifest = bundle.join(RECORD_FILE);
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let id = native_bundle::sha256(&manifest_bytes);
+    let accept = |build_id| {
+        consume(
+            "accept-object --caller-memory-store-lift --json",
+            &source,
+            &bundle,
+            build_id,
+        )
+    };
+    let replay = || {
+        cli(&[
+            "native-bundle",
+            "recheck-object-acceptance",
+            "--caller-memory-store-lift",
+            "--json",
+            bundle.to_str().unwrap(),
+            source.to_str().unwrap(),
+            descriptor.to_str().unwrap(),
+            "--expected-build-id",
+            &id,
+        ])
+    };
+    let result = accept(&id);
+    assert_success(&result);
+    fs::write(&descriptor, &result.stdout).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(saved["accepted"], true);
+    assert_eq!(saved["profile"], "caller-memory-store-lift/v1");
+    assert_eq!(
+        saved["policy_id"],
+        "single-writable-loan-static-acceptance/v1"
+    );
+    assert_eq!(saved["assumed"].as_array().unwrap().len(), 4);
+    assert_eq!(saved["contract_evidence"]["byte_length"], 16);
+    let result = replay();
+    assert_success(&result);
+    let replayed: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(replayed["consistent"], true);
+    assert_eq!(replayed["fresh_acceptance"], saved);
+
+    assert_rejected(
+        &accept_object(&source, &bundle, &id, true),
+        "unsupported schema, scope or settings",
+    );
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &descriptor),
+        "malformed native object acceptance descriptor",
+    );
+    let ordinary = root.path().join("ordinary");
+    fs::create_dir(&ordinary).unwrap();
+    let (ordinary_source, ordinary_bundle, ordinary_id) = build_source(&ordinary, MODULE);
+    let ordinary_accepted = accept_object(&ordinary_source, &ordinary_bundle, &ordinary_id, true);
+    assert_success(&ordinary_accepted);
+    fs::write(&descriptor, &ordinary_accepted.stdout).unwrap();
+    assert_rejected(
+        &replay(),
+        "unsupported single writable loan acceptance schema, profile or policy",
+    );
+    assert_rejected(
+        &consume(
+            "accept-object --caller-memory-store-lift --json",
+            &ordinary_source,
+            &ordinary_bundle,
+            &ordinary_id,
+        ),
+        "invalid loan record",
+    );
+
+    for (field, value, reason) in [
+        (
+            "policy_id",
+            serde_json::json!("another-policy/v1"),
+            "unsupported single writable loan acceptance schema, profile or policy",
+        ),
+        ("accepted", serde_json::json!(false), "descriptor differs"),
+        (
+            "contract_evidence",
+            serde_json::json!({}),
+            "descriptor differs",
+        ),
+        (
+            "evidence_fingerprint",
+            serde_json::json!("0".repeat(64)),
+            "fingerprint differs",
+        ),
+    ] {
+        let mut altered = saved.clone();
+        altered[field] = value;
+        fs::write(&descriptor, serde_json::to_vec(&altered).unwrap()).unwrap();
+        assert_rejected(&replay(), reason);
+    }
+    let original = saved["assumed"].as_array().unwrap();
+    let mut missing = original.clone();
+    missing.pop();
+    let mut added = original.clone();
+    added.push(serde_json::json!("another premise"));
+    let mut reordered = original.clone();
+    reordered.swap(0, 1);
+    for assumptions in [missing, added, reordered] {
+        let mut altered = saved.clone();
+        altered["assumed"] = serde_json::json!(assumptions);
+        altered
+            .as_object_mut()
+            .unwrap()
+            .remove("evidence_fingerprint");
+        altered["evidence_fingerprint"] = serde_json::json!(native_bundle::sha256(
+            &serde_json::to_vec(&altered).unwrap()
+        ));
+        fs::write(&descriptor, serde_json::to_vec(&altered).unwrap()).unwrap();
+        assert_rejected(
+            &replay(),
+            "runtime premises differ from the required ordered list",
+        );
+    }
+
+    fs::write(&descriptor, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let ir_path = bundle.join(BundleFile::LlvmIr.file_name());
+    let ir = fs::read_to_string(&ir_path).unwrap();
+    let changed = ir.replace("alloca [2 x i64], align 8", "alloca [2 x i64], align 4");
+    assert_ne!(changed, ir);
+    fs::write(ir_path, changed.as_bytes()).unwrap();
+    assert_rejected(&accept(&id), "missing or replaced bundle component");
+    assert_rejected(&replay(), "missing or replaced bundle component");
+    let mut record: native_bundle::SingleWritableLoanRecord =
+        serde_json::from_slice(&manifest_bytes).unwrap();
+    record.files.insert(
+        BundleFile::LlvmIr,
+        native_bundle::ContentIdentity::of(changed.as_bytes()),
+    );
+    let rebound = serde_json::to_vec(&record).unwrap();
+    fs::write(manifest, &rebound).unwrap();
+    assert_rejected(
+        &accept(&native_bundle::sha256(&rebound)),
+        "pinned single writable loan artifacts differ from reproduction",
+    );
+}
+
+#[test]
 fn single_writable_loan_reproduction_does_not_compare_fresh_certificate_provenance() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("loan.mm");
