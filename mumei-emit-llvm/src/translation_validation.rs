@@ -3999,26 +3999,38 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
                     return self.block(LLVMGetSuccessor(inst, 0), block, values, guard, returns);
                 }
                 let cond = self.condition(&self.value(LLVMGetCondition(inst), &values)?)?;
-                // Prune edges whose path condition is provably unsatisfiable
-                // (trivially via `.simplify()` for `CANCEL_POLL_INTRINSIC != 0`,
-                // and via Z3 under `self.loops` for redundant loop/bounds guards)
-                // so infeasible dead edges do not inflate `self.states` past
-                // `MAX_STATES`. `Sat` and `Unknown` always stay explored.
-                let then_guard = Bool::and(self.ctx, &[&guard, &cond]).simplify();
-                let else_guard = Bool::and(self.ctx, &[&guard, &cond.not()]).simplify();
-                let is_feasible = |edge_guard: &Bool<'ctx>| -> bool {
-                    if edge_guard.as_bool() == Some(false) {
-                        return false;
-                    }
-                    if edge_guard.as_bool() == Some(true) || !self.loops {
-                        return true;
-                    }
-                    let solver = Solver::new(self.ctx);
-                    solver.assert(edge_guard);
-                    solver.check() != SatResult::Unsat
+                // In bounded-loop mode, prune edges whose path condition is
+                // provably unsatisfiable (trivially via `.simplify()` for
+                // `CANCEL_POLL_INTRINSIC != 0`, and via Z3 for redundant
+                // loop/bounds guards) so infeasible dead edges do not inflate
+                // `self.states` past `MAX_STATES`. `Sat` and `Unknown` always
+                // stay explored. Non-loop functions keep the existing
+                // syntactic walk and path-expansion budget unchanged.
+                let (then_guard, else_guard, then_feasible, else_feasible) = if self.loops {
+                    let then_guard = Bool::and(self.ctx, &[&guard, &cond]).simplify();
+                    let else_guard = Bool::and(self.ctx, &[&guard, &cond.not()]).simplify();
+                    let is_feasible = |edge_guard: &Bool<'ctx>| -> bool {
+                        if edge_guard.as_bool() == Some(false) {
+                            return false;
+                        }
+                        if edge_guard.as_bool() == Some(true) {
+                            return true;
+                        }
+                        let solver = Solver::new(self.ctx);
+                        solver.assert(edge_guard);
+                        solver.check() != SatResult::Unsat
+                    };
+                    let then_feasible = is_feasible(&then_guard);
+                    let else_feasible = is_feasible(&else_guard);
+                    (then_guard, else_guard, then_feasible, else_feasible)
+                } else {
+                    (
+                        Bool::and(self.ctx, &[&guard, &cond]),
+                        Bool::and(self.ctx, &[&guard, &cond.not()]),
+                        true,
+                        true,
+                    )
                 };
-                let then_feasible = is_feasible(&then_guard);
-                let else_feasible = is_feasible(&else_guard);
                 if then_feasible && else_feasible {
                     // Aggregate slots live in `self.aggregates`, not the
                     // per-path `values`: the second successor must see them
