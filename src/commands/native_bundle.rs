@@ -43,6 +43,19 @@ enum LlvmRecheck {
     Inconclusive,
 }
 
+fn parse_bounded_aggregates_env(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+fn bounded_aggregates_enabled(cli_flag: bool) -> bool {
+    cli_flag
+        || parse_bounded_aggregates_env(
+            std::env::var("MUMEI_ENABLE_BOUNDED_AGGREGATES")
+                .ok()
+                .as_deref(),
+        )
+}
+
 const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 /// The per-source byte bound the bounded recheck profile declares:
 /// consumer commands re-read `--source` (and each pinned multifile
@@ -1686,9 +1699,22 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         },
-        NativeBundleCommand::RecheckLlvm { bundle, source, expected_build_id, json } => {
-            match recheck_llvm(Path::new(&bundle), Path::new(&source), &expected_build_id)
-                .and_then(|result| write_llvm_recheck(result, json, &mut std::io::stdout().lock())) {
+        NativeBundleCommand::RecheckLlvm {
+            bundle,
+            source,
+            expected_build_id,
+            json,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_llvm_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                bounded_aggregates,
+            )
+            .and_then(|result| write_llvm_recheck(result, json, &mut std::io::stdout().lock()))
+            {
                 Ok(Outcome::EquivalentWithinProfile) => Ok(()),
                 Ok(Outcome::Different) => Err(BundleError("native LLVM body differs from source")),
                 Ok(Outcome::UndefinedBehavior) => Err(BundleError(
@@ -1700,9 +1726,20 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 }
                 Err(error) => Err(error),
             }
-        },
-        NativeBundleCommand::RecheckSource { bundle, source, expected_build_id } => {
-            match recheck(Path::new(&bundle), Path::new(&source), &expected_build_id) {
+        }
+        NativeBundleCommand::RecheckSource {
+            bundle,
+            source,
+            expected_build_id,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                bounded_aggregates,
+            ) {
                 Ok((SourceRecheck::RecheckedWithinProfile, profile)) => {
                     println!("Pinned snapshot identities consistent; source postcondition freshly rechecked within profile.\nProfile: {profile}\nScope: {RECHECK_SCOPE}\nLLVM/object/linker/runtime/executable semantics: not checked.");
                     Ok(())
@@ -1714,19 +1751,67 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 }
                 Err(error) => Err(error),
             }
-        },
+        }
         NativeBundleCommand::Verify { manifest, json } => {
             verify_bundle(Path::new(&manifest), json)
         }
-        NativeBundleCommand::Build { input, output, caller_memory_store_lift } =>
-            (if caller_memory_store_lift { build_single_writable_loan } else { build })(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
-            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
-        }),
+        NativeBundleCommand::Build {
+            input,
+            output,
+            caller_memory_store_lift,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            if caller_memory_store_lift && bounded_aggregates {
+                Err(BundleError(
+                    "--caller-memory-store-lift cannot be combined with --enable-bounded-aggregates",
+                ))
+            } else {
+                let built = if caller_memory_store_lift {
+                    build_single_writable_loan(Path::new(&input), Path::new(&output))
+                } else {
+                    build_with_options(Path::new(&input), Path::new(&output), bounded_aggregates)
+                };
+                built.map(|(id, scope, build_time, raw_link_argv_sha256)| {
+                    println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
+                })
+            }
+        }
         NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
-        NativeBundleCommand::Check { bundle, source, expected_build_id, caller_memory_store_lift } =>
-            (if caller_memory_store_lift { check_single_writable_loan } else { check })(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
-            println!("Native bundle identity consistent with pinned build ID.\nScope: {scope}");
-        }),
+        NativeBundleCommand::Check {
+            bundle,
+            source,
+            expected_build_id,
+            caller_memory_store_lift,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            if caller_memory_store_lift && bounded_aggregates {
+                Err(BundleError(
+                    "--caller-memory-store-lift cannot be combined with --enable-bounded-aggregates",
+                ))
+            } else {
+                let checked = if caller_memory_store_lift {
+                    check_single_writable_loan(
+                        Path::new(&bundle),
+                        Path::new(&source),
+                        &expected_build_id,
+                    )
+                } else {
+                    check_with_options(
+                        Path::new(&bundle),
+                        Path::new(&source),
+                        &expected_build_id,
+                        bounded_aggregates,
+                    )
+                };
+                checked.map(|scope| {
+                    println!(
+                        "Native bundle identity consistent with pinned build ID.\nScope: {scope}"
+                    );
+                })
+            }
+        }
         NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: true } =>
             recheck_single_writable_loan(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|_| {
             println!("Pinned single writable loan artifacts reproduced without execution.\nScope: {LOAN_REPRODUCTION_SCOPE}");
@@ -2913,9 +2998,18 @@ fn link_recorded_bundle_object(
     }
 }
 
+#[cfg(test)]
 fn build(
     input: &Path,
     output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
+    build_with_options(input, output, false)
+}
+
+fn build_with_options(
+    input: &Path,
+    output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, &'static str, String, String), BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError("unsupported host for first native profile"));
@@ -2931,7 +3025,7 @@ fn build(
         .iter()
         .any(|item| matches!(item, parser::Item::Import(_)))
     {
-        return build_multifile(&source, input, output)
+        return build_multifile(&source, input, output, bounded_aggregates)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash));
     }
     let atoms = items
@@ -2955,8 +3049,9 @@ fn build(
                     if atom.params.iter().any(|param| param.type_name.as_deref() == Some("[i64]"))
             )
         })
+        || (bounded_aggregates && prepare_source(&source).is_err())
     {
-        build_module(&source, input, output)
+        build_module(&source, input, output, bounded_aggregates)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
     } else {
         build_single(&source, input, output)
@@ -3518,10 +3613,11 @@ fn inspect_single_writable_loan(
 /// its gate derived: `[v1, .., v30]` for the wrapping, refined and
 /// composite v1–v29 fragments. Each recheck re-derives under exactly
 /// that version's admission, never a wider one.
-fn record_profile(source_profile: &str, versions: [&'static str; 30]) -> &'static str {
-    let [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30] =
+fn record_profile(source_profile: &str, versions: [&'static str; 31]) -> &'static str {
+    let [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31] =
         versions;
     match source_profile {
+        semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30 => v31,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V29 => v30,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V26 => v29,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V25 => v28,
@@ -3573,6 +3669,7 @@ fn leaf_widths_for_record(
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V25
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V26
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V29
+            | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30
     ) {
         semantic_contract::module_leaf_widths(source, admission)
             .map_err(|_| BundleError("source outside bounded module profile"))
@@ -3605,11 +3702,17 @@ fn build_module(
     source: &str,
     input: &Path,
     output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, String, String), BundleError> {
-    // The producer always runs the widest (composite) admission; the
-    // record's `profile` names a wider version only when the source
-    // actually declares what needs it, so a plain module keeps pinning v1.
-    let admission = RefinedAdmission::CompositeV29;
+    // The producer runs the widest default (CompositeV29) admission unless
+    // opt-in bounded aggregates (CompositeV30) are requested; the record's
+    // `profile` names a wider version only when the source actually declares
+    // what needs it, so a plain module keeps pinning v1.
+    let admission = if bounded_aggregates {
+        RefinedAdmission::CompositeV30
+    } else {
+        RefinedAdmission::CompositeV29
+    };
     let (binding, atoms, types, structs, enums) = prepare_module_source(source, admission)?;
     ensure_module_loop_exit_domains(source, admission)?;
     let parent = output
@@ -3673,6 +3776,7 @@ fn build_module(
                 MODULE_PROFILE_V28,
                 MODULE_PROFILE_V29,
                 MODULE_PROFILE_V30,
+                MODULE_PROFILE_V31,
             ],
         )
         .into(),
@@ -3692,7 +3796,7 @@ fn build_module(
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
     let id = sha256(&bytes);
-    check_module_identity(&bytes, &id, source, &files)?;
+    check_module_identity_with_options(&bytes, &id, source, &files, bounded_aggregates)?;
     if source_text(input)? != source {
         return Err(BundleError("source changed during build"));
     }
@@ -3716,6 +3820,7 @@ fn build_multifile(
     source: &str,
     input: &Path,
     output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, String, String), BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
@@ -3796,7 +3901,11 @@ fn build_multifile(
             queue.push_back(member);
         }
     }
-    let admission = RefinedAdmission::CompositeV29;
+    let admission = if bounded_aggregates {
+        RefinedAdmission::CompositeV30
+    } else {
+        RefinedAdmission::CompositeV29
+    };
     let prepared = prepare_multifile_source(&root, &members, admission)?;
     ensure_module_loop_exit_domains(&prepared.merged, admission)?;
     let (binding, graph, atoms, types, structs, enums) = (
@@ -3877,6 +3986,7 @@ fn build_multifile(
                 MULTIFILE_PROFILE_V28,
                 MULTIFILE_PROFILE_V29,
                 MULTIFILE_PROFILE_V30,
+                MULTIFILE_PROFILE_V31,
             ],
         )
         .into(),
@@ -3904,7 +4014,14 @@ fn build_multifile(
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
     let id = sha256(&bytes);
-    check_multifile_identity(&bytes, &id, &root, &members, &files)?;
+    check_multifile_identity_with_options(
+        &bytes,
+        &id,
+        &root,
+        &members,
+        &files,
+        bounded_aggregates,
+    )?;
     if bounded_source_text(input)? != *source {
         return Err(BundleError("source changed during build"));
     }
@@ -3922,22 +4039,35 @@ fn build_multifile(
     Ok((id, build_time, raw_link_argv_sha256))
 }
 
-fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str, BundleError> {
+fn check_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<&'static str, BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     match record_family(&record)? {
         RecordFamily::Multifile => {
-            load_pinned_multifile_record(&record, expected_id)?;
+            load_pinned_multifile_record_with_options(&record, expected_id, bounded_aggregates)?;
             let (members, root) = multifile_inputs(bundle, source)?;
-            check_multifile_identity(&record, expected_id, &root, &members, &components(bundle)?)?;
+            check_multifile_identity_with_options(
+                &record,
+                expected_id,
+                &root,
+                &members,
+                &components(bundle)?,
+                bounded_aggregates,
+            )?;
             Ok(MODULE_SCOPE)
         }
         RecordFamily::Module => {
-            load_pinned_module_record(&record, expected_id)?;
-            check_module_identity(
+            load_pinned_module_record_with_options(&record, expected_id, bounded_aggregates)?;
+            check_module_identity_with_options(
                 &record,
                 expected_id,
                 &source_text(source)?,
                 &components(bundle)?,
+                bounded_aggregates,
             )?;
             Ok(MODULE_SCOPE)
         }
@@ -3954,30 +4084,42 @@ fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str
     }
 }
 
+#[cfg(test)]
 fn recheck(
     bundle: &Path,
     source: &Path,
     expected_id: &str,
 ) -> Result<(SourceRecheck, &'static str), BundleError> {
+    recheck_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<(SourceRecheck, &'static str), BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     match record_family(&record)? {
         RecordFamily::Multifile => {
             let (members, root) = multifile_inputs(bundle, source)?;
-            return recheck_multifile_source(
+            return recheck_multifile_source_with_options(
                 &record,
                 expected_id,
                 &root,
                 &members,
                 &components(bundle)?,
+                bounded_aggregates,
             )
             .map(|result| (result, MULTIFILE_RECHECK_PROFILE));
         }
         RecordFamily::Module => {
-            return recheck_module_source(
+            return recheck_module_source_with_options(
                 &record,
                 expected_id,
                 &bounded_source_text(source)?,
                 &components(bundle)?,
+                bounded_aggregates,
             )
             .map(|result| (result, MODULE_RECHECK_PROFILE));
         }
@@ -3994,7 +4136,17 @@ fn recheck_llvm(
     source: &Path,
     expected_id: &str,
 ) -> Result<LlvmRecheck, BundleError> {
-    recheck_llvm_loaded(bundle, source, expected_id).map(|(result, _, _)| result)
+    recheck_llvm_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_llvm_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<LlvmRecheck, BundleError> {
+    recheck_snapshot_with_options(bundle, source, expected_id, bounded_aggregates)
+        .and_then(|SnapshotRecheck { llvm, .. }| llvm)
 }
 
 /// `recheck-llvm` plus the pinned bundle snapshot its checks already
@@ -4021,8 +4173,18 @@ fn recheck_snapshot(
     source: &Path,
     expected_id: &str,
 ) -> Result<SnapshotRecheck, BundleError> {
-    read_snapshot_inputs(bundle, source, expected_id)
-        .and_then(|inputs| recheck_snapshot_inputs(inputs, expected_id))
+    recheck_snapshot_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_snapshot_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotRecheck, BundleError> {
+    read_snapshot_inputs_with_options(bundle, source, expected_id, bounded_aggregates).and_then(
+        |inputs| recheck_snapshot_inputs_with_options(inputs, expected_id, bounded_aggregates),
+    )
 }
 
 fn read_snapshot_inputs(
@@ -4030,12 +4192,21 @@ fn read_snapshot_inputs(
     source: &Path,
     expected_id: &str,
 ) -> Result<SnapshotInputs, BundleError> {
+    read_snapshot_inputs_with_options(bundle, source, expected_id, false)
+}
+
+fn read_snapshot_inputs_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotInputs, BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
     let family = record_family(&record)?;
     let source = match family {
         RecordFamily::Multifile => {
-            load_pinned_multifile_record(&record, expected_id)?;
+            load_pinned_multifile_record_with_options(&record, expected_id, bounded_aggregates)?;
             let (members, root) = multifile_inputs(bundle, source)?;
             SnapshotSource::Multifile { members, root }
         }
@@ -4055,6 +4226,14 @@ fn recheck_snapshot_inputs(
     inputs: SnapshotInputs,
     expected_id: &str,
 ) -> Result<SnapshotRecheck, BundleError> {
+    recheck_snapshot_inputs_with_options(inputs, expected_id, false)
+}
+
+fn recheck_snapshot_inputs_with_options(
+    inputs: SnapshotInputs,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotRecheck, BundleError> {
     let SnapshotInputs {
         record: record_bytes,
         files,
@@ -4063,7 +4242,11 @@ fn recheck_snapshot_inputs(
     } = inputs;
     match (family, source) {
         (RecordFamily::Multifile, SnapshotSource::Multifile { members, root }) => {
-            let record = load_pinned_multifile_record(&record_bytes, expected_id)?;
+            let record = load_pinned_multifile_record_with_options(
+                &record_bytes,
+                expected_id,
+                bounded_aggregates,
+            )?;
             let mut loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -4071,36 +4254,33 @@ fn recheck_snapshot_inputs(
                 source_text: None,
                 record_profile: Some(record.profile.clone()),
             };
-            let source_result = recheck_multifile_source(
+            let source_result = recheck_multifile_source_with_options(
                 &record_bytes,
                 expected_id,
                 &root,
                 &members,
                 &loaded.files,
+                bounded_aggregates,
             )?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
                 SourceRecheck::RecheckedWithinProfile => (|| {
-                    let merged = merge_import_closure(
-                        &root,
-                        &members,
-                        multifile_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| BundleError("import closure merge failed"))?
-                    .0;
+                    let admission = multifile_refined_admission_with_options(
+                        &record.profile,
+                        bounded_aggregates,
+                    )?;
+                    let merged = merge_import_closure(&root, &members, admission)
+                        .map_err(|_| BundleError("import closure merge failed"))?
+                        .0;
                     loaded.source_text = Some(merged.clone());
                     let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
                         .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-                    let report = tv::validate_native_module(
-                        &merged,
-                        llvm_ir,
-                        Options::default(),
-                        multifile_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| {
-                        BundleError("native LLVM snapshot outside bounded module profile")
-                    })?;
+                    let report =
+                        tv::validate_native_module(&merged, llvm_ir, Options::default(), admission)
+                            .map_err(|_| {
+                                BundleError("native LLVM snapshot outside bounded module profile")
+                            })?;
                     if loaded.object_build.target_triple != report.target
                         || loaded.object_build.data_layout != report.data_layout
                     {
@@ -4131,7 +4311,11 @@ fn recheck_snapshot_inputs(
             })
         }
         (RecordFamily::Module, SnapshotSource::Text(source)) => {
-            let record = load_pinned_module_record(&record_bytes, expected_id)?;
+            let record = load_pinned_module_record_with_options(
+                &record_bytes,
+                expected_id,
+                bounded_aggregates,
+            )?;
             let loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -4139,23 +4323,26 @@ fn recheck_snapshot_inputs(
                 source_text: Some(source.clone()),
                 record_profile: Some(record.profile.clone()),
             };
-            let source_result =
-                recheck_module_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let source_result = recheck_module_source_with_options(
+                &record_bytes,
+                expected_id,
+                &source,
+                &loaded.files,
+                bounded_aggregates,
+            )?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
                 SourceRecheck::RecheckedWithinProfile => (|| {
                     let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
                         .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-                    let report = tv::validate_native_module(
-                        &source,
-                        llvm_ir,
-                        Options::default(),
-                        module_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| {
-                        BundleError("native LLVM snapshot outside bounded module profile")
-                    })?;
+                    let admission =
+                        module_refined_admission_with_options(&record.profile, bounded_aggregates)?;
+                    let report =
+                        tv::validate_native_module(&source, llvm_ir, Options::default(), admission)
+                            .map_err(|_| {
+                                BundleError("native LLVM snapshot outside bounded module profile")
+                            })?;
                     if loaded.object_build.target_triple != report.target
                         || loaded.object_build.data_layout != report.data_layout
                     {
@@ -12988,5 +13175,178 @@ entry:
             checked["object_link_correspondence"],
             "checked_object_link_correspondence"
         );
+    }
+
+    const PY02_D05_FIXED_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    const PY02_D05_BUGGY_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 1;
+        while i < n
+        invariant: i >= 1 && i <= n && extra >= 0 && extra == sum(k, 1, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    const PY02_D05_VACUOUS_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: false;
+    body: { 0 }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    #[test]
+    fn bounded_aggregates_opt_in_builds_and_rechecks_without_changing_default_admission() {
+        let handle = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                bounded_aggregates_opt_in_builds_and_rechecks_impl();
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    fn bounded_aggregates_opt_in_builds_and_rechecks_impl() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixed_src = dir.path().join("fixed.mm");
+        fs::write(&fixed_src, PY02_D05_FIXED_MODULE).unwrap();
+
+        // Default admission (CompositeV29) must still reject bounded sum aggregates.
+        let default_out = dir.path().join("default-bundle");
+        assert!(
+            build(&fixed_src, &default_out).is_err(),
+            "default native-bundle build must reject bounded sum aggregates"
+        );
+
+        // Opt-in admission (CompositeV30) builds a v31 module bundle.
+        let opt_in_out = dir.path().join("opt-in-bundle");
+        let (build_id, scope, _, _) = build_with_options(&fixed_src, &opt_in_out, true)
+            .expect("opt-in bounded-aggregates build should succeed for fixed PY02-D05 module");
+        assert_eq!(scope, MODULE_SCOPE);
+        let record_bytes = fs::read(opt_in_out.join(RECORD_FILE)).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&record_bytes).unwrap();
+        assert_eq!(record["profile"], MODULE_PROFILE_V31);
+
+        // Without opt-in, check / recheck-source / recheck-llvm must fail closed on v31.
+        assert!(
+            check_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default check must reject v31 bounded-aggregates bundle"
+        );
+        assert!(
+            recheck_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default recheck-source must reject v31 bounded-aggregates bundle"
+        );
+        assert!(
+            recheck_llvm_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default recheck-llvm must reject v31 bounded-aggregates bundle"
+        );
+
+        // With opt-in, check / recheck-source / recheck-llvm succeed on the fixed module.
+        assert_eq!(
+            check_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap(),
+            MODULE_SCOPE
+        );
+        let (src_recheck, recheck_profile) =
+            recheck_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap();
+        assert_eq!(src_recheck, SourceRecheck::RecheckedWithinProfile);
+        assert_eq!(recheck_profile, MODULE_RECHECK_PROFILE);
+        let llvm_recheck =
+            recheck_llvm_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap();
+        assert!(
+            matches!(llvm_recheck, LlvmRecheck::ModuleRechecked(_, _)),
+            "expected opt-in recheck-llvm to prove ModuleRechecked on fixed PY02-D05"
+        );
+
+        // Buggy PY02-D05 (i = 1) must be rejected even with opt-in enabled.
+        let buggy_src = dir.path().join("buggy.mm");
+        fs::write(&buggy_src, PY02_D05_BUGGY_MODULE).unwrap();
+        let buggy_out = dir.path().join("buggy-bundle");
+        assert!(
+            build_with_options(&buggy_src, &buggy_out, true).is_err(),
+            "opt-in build must reject buggy PY02-D05 (i = 1)"
+        );
+
+        // Vacuous postcondition (`ensures: false`) must be rejected even with opt-in enabled.
+        let vacuous_src = dir.path().join("vacuous.mm");
+        fs::write(&vacuous_src, PY02_D05_VACUOUS_MODULE).unwrap();
+        let vacuous_out = dir.path().join("vacuous-bundle");
+        assert!(
+            build_with_options(&vacuous_src, &vacuous_out, true).is_err(),
+            "opt-in build must reject vacuous ensures: false module"
+        );
+    }
+
+    #[test]
+    fn bounded_aggregates_env_parser_is_strict() {
+        assert!(parse_bounded_aggregates_env(Some("1")));
+        assert!(parse_bounded_aggregates_env(Some("true")));
+        assert!(parse_bounded_aggregates_env(Some("TRUE")));
+        assert!(parse_bounded_aggregates_env(Some("True")));
+        for rejected in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some(" 1"),
+            Some("1 "),
+            Some("yes"),
+        ] {
+            assert!(
+                !parse_bounded_aggregates_env(rejected),
+                "unexpected opt-in for {rejected:?}"
+            );
+        }
     }
 }
