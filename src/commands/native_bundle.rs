@@ -3194,7 +3194,7 @@ fn emit_module_artifacts(
 }
 
 const LOAN_REPRODUCTION_SCOPE: &str =
-    "source_reverified_and_artifacts_reproduced/no_translation_machine_or_runtime_semantic_proof";
+    "source_reverified_artifacts_reproduced_and_single_loan_inspected/no_process_runtime_or_acceptance_claim";
 
 fn prepare_single_writable_loan(
     source: &str,
@@ -3280,11 +3280,17 @@ fn build_single_writable_loan(
     Ok((id, MODULE_SCOPE, build_time, raw_link_hash))
 }
 
+struct LoadedSingleWritableLoan {
+    record: SingleWritableLoanRecord,
+    source: String,
+    files: BTreeMap<BundleFile, Vec<u8>>,
+}
+
 fn load_single_writable_loan(
     bundle: &Path,
     source: &Path,
     expected_id: &str,
-) -> Result<(SingleWritableLoanRecord, String), BundleError> {
+) -> Result<LoadedSingleWritableLoan, BundleError> {
     let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     if !is_digest(expected_id) || sha256(&bytes) != expected_id {
         return Err(BundleError("build identity mismatch"));
@@ -3304,14 +3310,19 @@ fn load_single_writable_loan(
     {
         return Err(BundleError("loan source or contract identity mismatch"));
     }
-    let files: BTreeMap<_, _> = components(bundle)?
-        .into_iter()
-        .map(|(role, bytes)| (role, ContentIdentity::of(&bytes)))
-        .collect();
-    if record.files != files {
+    let files = components(bundle)?;
+    if files
+        .iter()
+        .any(|(role, bytes)| record.files.get(role) != Some(&ContentIdentity::of(bytes)))
+        || record.files.len() != files.len()
+    {
         return Err(BundleError("missing or replaced bundle component"));
     }
-    Ok((record, source))
+    Ok(LoadedSingleWritableLoan {
+        record,
+        source,
+        files,
+    })
 }
 
 fn check_single_writable_loan(
@@ -3333,7 +3344,11 @@ fn recheck_single_writable_loan(
             "unsupported host for single writable loan profile",
         ));
     }
-    let (mut pinned, source) = load_single_writable_loan(bundle, source, expected_id)?;
+    let LoadedSingleWritableLoan {
+        record: mut pinned,
+        source,
+        files,
+    } = load_single_writable_loan(bundle, source, expected_id)?;
     let stage = tempfile::tempdir().map_err(|_| BundleError("cannot stage artifact recheck"))?;
     let (mut fresh, _, _) = emit_single_writable_loan(&source, stage.path())?;
     // The loader already checked the saved certificate's digest. Like
@@ -3345,7 +3360,137 @@ fn recheck_single_writable_loan(
             "pinned single writable loan artifacts differ from reproduction",
         ));
     }
+    let component = |role| {
+        files
+            .get(&role)
+            .map(Vec::as_slice)
+            .ok_or(BundleError("missing loan component"))
+    };
+    inspect_single_writable_loan(
+        &source,
+        component(BundleFile::LlvmIr)?,
+        component(BundleFile::Object)?,
+        component(BundleFile::Executable)?,
+    )?;
     Ok(())
+}
+
+fn inspect_single_writable_loan(
+    source: &str,
+    ir: &[u8],
+    object: &[u8],
+    executable: &[u8],
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
+    use machine_tv::single_writable_loan::{self, Expectation, Function};
+    let (loan, atoms) = prepare_single_writable_loan(source)?;
+    let callee = atoms
+        .iter()
+        .find(|atom| atom.name == loan.callee)
+        .ok_or(BundleError("missing loan callee"))?;
+    let Ok(parser::Stmt::Block(body, _)) = parser::parse_body_expr_checked(&callee.body_expr)
+    else {
+        return Err(BundleError("missing loan body"));
+    };
+    let mut post = loan.initial_elements.clone();
+    for &(index, value) in &loan.stores {
+        *post
+            .get_mut(index)
+            .ok_or(BundleError("loan source store out of bounds"))? = value;
+    }
+    let result = match body.last() {
+        Some(parser::Stmt::Expr(parser::Expr::Number(value), _)) => *value,
+        Some(parser::Stmt::Expr(parser::Expr::ArrayAccess(_, index), _)) => {
+            let parser::Expr::Number(index) = index.as_ref() else {
+                return Err(BundleError("loan source result must use a constant index"));
+            };
+            *post
+                .get(
+                    usize::try_from(*index)
+                        .map_err(|_| BundleError("loan source result out of bounds"))?,
+                )
+                .ok_or(BundleError("loan source result out of bounds"))?
+        }
+        _ => return Err(BundleError("missing loan source result")),
+    };
+    let expected = Expectation {
+        initial: &loan.initial_elements,
+        stores: &loan.stores,
+        result,
+    };
+    single_writable_loan::check_ir(ir, &loan.callee, &expected).map_err(BundleError)?;
+
+    let object_surface =
+        object_symbol_surface(object).map_err(|_| BundleError("invalid loan object"))?;
+    let names = ["main", "__mumei_user_main", loan.callee.as_str()];
+    if !object_surface.call_edges_checkable
+        || !object_surface.undefined.is_empty()
+        || !object_surface
+            .defined
+            .iter()
+            .map(String::as_str)
+            .eq(BTreeSet::from(names))
+        || names.iter().enumerate().any(|(i, name)| {
+            object_surface.call_targets.get(*name).is_none_or(|edges| {
+                if let Some(next) = names.get(i + 1) {
+                    edges.len() != 1 || edges.values().any(|edge| edge.name != *next)
+                } else {
+                    !edges.is_empty()
+                }
+            })
+        })
+    {
+        return Err(BundleError("loan object calls are not uniquely internal"));
+    }
+    let Some((true, 2, linked)) = object_link_corresponds(object, executable)
+        .map_err(|_| BundleError("invalid loan object or executable"))?
+    else {
+        return Err(BundleError(
+            "loan object does not correspond to linked executable",
+        ));
+    };
+    let elf = object::File::parse(executable).map_err(|_| BundleError("invalid loan ELF"))?;
+    let function = |name| -> Result<Function<'_>, BundleError> {
+        let f = linked
+            .functions
+            .iter()
+            .find(|f| f.object_symbol == name)
+            .ok_or(BundleError("missing loan linked function"))?;
+        let address = f
+            .executable_address
+            .ok_or(BundleError("missing loan linked address"))?;
+        let symbol = elf
+            .symbols()
+            .find(|s| {
+                s.is_global()
+                    && s.address() == address
+                    && s.is_definition()
+                    && s.kind() == SymbolKind::Text
+                    && s.name() == Ok(name)
+            })
+            .ok_or(BundleError("missing loan ELF symbol"))?;
+        let section = elf
+            .section_by_index(
+                symbol
+                    .section_index()
+                    .ok_or(BundleError("missing loan ELF section"))?,
+            )
+            .map_err(|_| BundleError("invalid loan ELF section"))?;
+        if section.name() != Ok(".text") {
+            return Err(BundleError("loan target is not in linked .text"));
+        }
+        let bytes = section
+            .data_range(address, f.object_size)
+            .map_err(|_| BundleError("invalid loan ELF function bytes"))?
+            .ok_or(BundleError("missing loan ELF function bytes"))?;
+        Ok(Function { address, bytes })
+    };
+    single_writable_loan::inspect(
+        function(names[0])?,
+        function(names[1])?,
+        function(names[2])?,
+        expected,
+    )
+    .map_err(BundleError)
 }
 
 /// The record profile a module-family bundle pins for the source profile
@@ -9092,6 +9237,118 @@ fn publish(_: &Path, _: &Path) -> Result<(), BundleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn single_writable_loan_inspects_loaded_artifacts_and_rejects_inner_mutations() {
+        let source = include_str!("../../tests/fixtures/native_single_writable_loan.mm");
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("loan.mm");
+        fs::write(&source_path, source).unwrap();
+        let bundle = dir.path().join("bundle");
+        let (id, _, _, _) = build_single_writable_loan(&source_path, &bundle).unwrap();
+        let LoadedSingleWritableLoan { source, files, .. } =
+            load_single_writable_loan(&bundle, &source_path, &id).unwrap();
+        let ir = &files[&BundleFile::LlvmIr];
+        let obj = &files[&BundleFile::Object];
+        let exe = &files[&BundleFile::Executable];
+        let report = inspect_single_writable_loan(&source, ir, obj, exe).unwrap();
+        assert_eq!(
+            (report.bytes, report.alignment, report.writes.len()),
+            (16, 8, 1)
+        );
+
+        let ir_text = std::str::from_utf8(ir).unwrap();
+        for (old, new, error) in [
+            (
+                "alloca [2 x i64], align 8",
+                "alloca [2 x i64], align 4",
+                "unsupported loan IR alloca",
+            ),
+            (
+                "icmp slt i64 0, %a_len",
+                "icmp slt i64 2, %a_len",
+                "loan IR return or write count mismatch",
+            ),
+            (
+                "store i64 7",
+                "store i64 8",
+                "ordered loan IR store mismatch",
+            ),
+        ] {
+            assert!(ir_text.contains(old));
+            assert_eq!(
+                inspect_single_writable_loan(
+                    &source,
+                    ir_text.replacen(old, new, 1).as_bytes(),
+                    obj,
+                    exe
+                )
+                .unwrap_err()
+                .0,
+                error
+            );
+        }
+        let offset = object_call_relocation_offset(obj, "__mumei_user_main", "loan_write");
+        let call = executable_symbol_file_offset(exe, "__mumei_user_main", offset);
+        let mut changed = exe.clone();
+        changed[call] ^= 1;
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &changed)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+
+        let file = object::File::parse(exe.as_slice()).unwrap();
+        let plt = file.section_by_name(".plt").unwrap().address();
+        let caller = file
+            .symbols()
+            .find(|s| s.name() == Ok("__mumei_user_main"))
+            .unwrap()
+            .address();
+        let disp = i32::try_from(plt as i64 - (caller + offset + 4) as i64).unwrap();
+        changed[call..call + 4].copy_from_slice(&disp.to_le_bytes());
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &changed)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+
+        let symbol_entry = |image: &[u8], name| {
+            let file = object::File::parse(image).unwrap();
+            let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+            let (table, _) = file
+                .section_by_name(".symtab")
+                .unwrap()
+                .file_range()
+                .unwrap();
+            // ELF64 symbol entries have a four-byte name offset and
+            // the section index at bytes 6..8.
+            table as usize + 24 * symbol.index().0
+        };
+        let mut ambiguous = exe.clone();
+        let loan_entry = symbol_entry(exe, "loan_write");
+        let wrapper_entry = symbol_entry(exe, "main");
+        ambiguous[wrapper_entry..wrapper_entry + 4]
+            .copy_from_slice(&exe[loan_entry..loan_entry + 4]);
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &ambiguous)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+        let mut external = obj.clone();
+        let loan_entry = symbol_entry(obj, "loan_write");
+        external[loan_entry + 6..loan_entry + 8].fill(0);
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, &external, exe)
+                .unwrap_err()
+                .0,
+            "loan object calls are not uniquely internal"
+        );
+    }
 
     #[test]
     fn native_toolchain_observation_records_effective_identity() {
