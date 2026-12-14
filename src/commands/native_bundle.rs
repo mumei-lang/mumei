@@ -3062,7 +3062,12 @@ fn build_with_options(
                     if atom.params.iter().any(|param| param.type_name.as_deref() == Some("[i64]"))
             )
         })
-        || (bounded_aggregates && prepare_source(&source).is_err())
+        || (bounded_aggregates
+            && prepare_module_source(&source, RefinedAdmission::CompositeV30).is_ok_and(
+                |(binding, _, _, _, _)| {
+                    binding.source_profile == semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30
+                },
+            ))
     {
         build_module(&source, input, output, bounded_aggregates)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
@@ -13419,6 +13424,28 @@ atom main() -> i64
             build_with_options(&over_cap_src, &over_cap_out, true).is_err(),
             "opt-in build must reject over-cap 5-term sum instead of emitting an un-recheckable v31 bundle"
         );
+
+        // Single-atom source without bounded aggregates must NOT change dispatch when opt-in is enabled.
+        let single_src = dir.path().join("single-plain.mm");
+        fs::write(
+            &single_src,
+            "atom main(x: i64) -> i64\nrequires: x >= 0 && x <= 10;\nensures: result == x + 1;\nbody: { x + 1 }\n",
+        )
+        .unwrap();
+        let single_default = dir.path().join("single-default-bundle");
+        let single_opt_in = dir.path().join("single-opt-in-bundle");
+        let default_res = build_with_options(&single_src, &single_default, false);
+        let opt_in_res = build_with_options(&single_src, &single_opt_in, true);
+        assert_eq!(
+            default_res.is_ok(),
+            opt_in_res.is_ok(),
+            "bounded-aggregates opt-in must not alter single-atom dispatch for non-aggregate sources"
+        );
+        if let (Ok((_, default_scope, _, _)), Ok((_, opt_in_scope, _, _))) =
+            (default_res, opt_in_res)
+        {
+            assert_eq!(default_scope, opt_in_scope);
+        }
     }
 
     #[test]
