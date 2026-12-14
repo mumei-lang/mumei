@@ -1,0 +1,195 @@
+{
+  "artifacts": {
+    "machine-tv-controls.log.gz": {
+      "bytes": 7849,
+      "sha256": "811b6bcc9a9fadda677a221e6fe54566eab592ba40df68d4a2085224831b9bc8"
+    },
+    "machine_tv_bench.json": {
+      "bytes": 142328,
+      "sha256": "7697504bedebaae59d6b48acafd50223b12daa157de4505d451c7c319e018a75"
+    },
+    "retained-observations.json.gz": {
+      "bytes": 139668,
+      "sha256": "25337907261bb173aaeec5c5717a5e0d33d72f36a865a765542933c32cb474a3"
+    },
+    "toolchain.json": {
+      "bytes": 615,
+      "sha256": "f2f8decd0115ab56c2a7f45dded4727aa005f5940678f6e598de6f0625c8825d"
+    }
+  },
+  "expected": {
+    "default": {
+      "buggy": {
+        "source_outside_profile": 2,
+        "source_refuted": 69
+      },
+      "fixed": {
+        "accepted": 58,
+        "inconclusive": 1,
+        "source_outside_profile": 2,
+        "source_recheck_refuted": 10
+      }
+    },
+    "false_acceptance": {
+      "buggy": 0,
+      "fixed": 0
+    },
+    "not_performed_case_counts": {
+      "advisory": {
+        "abi_runtime_semantics": 58,
+        "input_memory_base_alignment_validation": 1,
+        "input_memory_frame_separation_validation": 1,
+        "machine_code_acyclic_branch_function_tv": 47,
+        "machine_code_bounded_loop_function_tv": 58,
+        "machine_code_callee_saved_preservation_assumed_for_external_callees": 58,
+        "machine_code_conditional_call_function_tv": 54,
+        "machine_code_direct_call_site_tv": 54,
+        "machine_code_forward_branch_function_tv": 22,
+        "optimizer_semantics": 58,
+        "os_exit_status_observation": 58,
+        "os_stderr_observation": 58,
+        "os_stdout_observation": 58,
+        "raw_link_argument_vector_reproduction": 58,
+        "runtime_observation_semantics": 58
+      },
+      "required": {
+        "abi_runtime_semantics": 58,
+        "input_memory_base_alignment_validation": 1,
+        "input_memory_frame_separation_validation": 1,
+        "machine_code_acyclic_branch_function_tv": 47,
+        "machine_code_bounded_loop_function_tv": 58,
+        "machine_code_callee_saved_preservation_assumed_for_external_callees": 58,
+        "machine_code_conditional_call_function_tv": 54,
+        "machine_code_direct_call_site_tv": 54,
+        "machine_code_forward_branch_function_tv": 22,
+        "optimizer_semantics": 58,
+        "os_exit_status_observation": 58,
+        "os_stderr_observation": 58,
+        "os_stdout_observation": 58,
+        "raw_link_argument_vector_reproduction": 58,
+        "runtime_observation_semantics": 58
+      }
+    },
+    "objects": {
+      "fixed": 69
+    },
+    "opt_in": {
+      "advisory": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      },
+      "required": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      }
+    },
+    "passing_controls": {
+      "boundary_mismatch_rejection": "tampered_boundary_states_are_rejected_as_mismatches_in_every_enabled_mode",
+      "composed": "array_parameter_leaq_composed_load_matches_independent_reference_semantics",
+      "copy": "sib_pointer_copy_base_reads_the_same_array_element",
+      "direct": "array_parameter_sib_displacement_composition_matches_independent_reference_semantics",
+      "fallback": "array_parameter_leaq_non_eight_scales_read_disconnected_input_memory",
+      "real_byte_decode": "real_byte_decode_replay_matches_independent_scale_one_semantics",
+      "store_rejection": "caller_array_reads_agree_but_real_byte_stores_remain_outside_profile",
+      "unencodable_rejection": "sib_rsp_index_and_unencodable_scale_are_fail_closed"
+    },
+    "read_only_sib": {
+      "advisory": {
+        "PY02-D04": {
+          "parse_row": 1
+        }
+      },
+      "required": {
+        "PY02-D04": {
+          "parse_row": 1
+        }
+      }
+    }
+  },
+  "measurement": {
+    "demo_commit": "68dcb08be1ee356140aa29cfc9f5ab4f21979762",
+    "mumei_binary_sha256": "0198a635d6125ca83d4e2976c2902c90d6fb0782151448f8376ac671fc33be0f",
+    "mumei_commit": "956c8672fb16c589299de5dda72c56c9b7afeb79"
+  },
+  "schema_version": "mumei.machine-tv-stage3-head-measurement/v1"
+}
