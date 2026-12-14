@@ -1,0 +1,37 @@
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:12:12
+   |
+11 | repository = "https://github.com/mumei-lang/mumei"
+   |              -------------------------------------
+12 | homepage = "https://github.com/mumei-lang/mumei"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mumei` (manifest) generated 1 warning
+   Compiling mumei-core v0.7.4 (/home/ubuntu/repos/mumei/mumei-core)
+   Compiling mumei-emit-llvm v0.7.4 (/home/ubuntu/repos/mumei/mumei-emit-llvm)
+warning: variant `Zero` is never constructed
+   --> mumei-emit-llvm/src/machine_tv_cpu_differential.rs:200:5
+    |
+197 | enum Flags {
+    |      ----- variant in this enum
+...
+200 |     Zero,
+    |     ^^^^
+    |
+    = note: `Flags` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `mumei-emit-llvm` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.87s
+     Running unittests src/lib.rs (target/debug/build/mumei-emit-llvm/8f3bac293ad942e4/out/mumei_emit_llvm-8f3bac293ad942e4)
+
+running 4 tests
+test machine_tv::bounded_loop_sum_oracle::py02_d05_sum_postcondition_stays_outside_native_source_admission ... ok
+test machine_tv::bounded_loop_sum_oracle::py02_d05_compiled_ports_match_bounded_body_and_check_original_sum ... ok
+test machine_tv::independent_semantics::tests::store_lifting_stays_prohibited_and_py02_d05_shaped_loops_stay_non_accepted ... ok
+test machine_tv::bounded_loop_sum_oracle::py02_d05_symbolic_all_path_llvm_ir_and_machine_comparison ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 465 filtered out; finished in 21.28s
+

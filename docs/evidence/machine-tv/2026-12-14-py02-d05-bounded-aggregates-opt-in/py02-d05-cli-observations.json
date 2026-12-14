@@ -1,0 +1,358 @@
+{
+  "measured_commit": "fce17fd876cd340e18a1c74f1034ed471e42457e",
+  "measured_binary_sha256": "51b0e4f4d528718d85510ca0566572182d437c3e8198ae39949d854d6cb7ca85",
+  "mumei_demo_commit": "9814634fe962fa85d48e51cdf9b3698f9633a765",
+  "pinned_inputs": {
+    "demo_fixed_mm_sha256": "d83fd5793643ee30dd29d0e3b2d126dd8d1b490d434c2c959e1071efb8203ab0",
+    "demo_buggy_mm_sha256": "2f19fcb1879485e8db1128bd19b44561220a2c5d314952331116e6bcf0e0450f",
+    "fixed_module_mm_sha256": "acb29bdc69d6e0b066a6b86993524efc1a2e094b1ed584fc4da46ed82a765e1f",
+    "buggy_module_mm_sha256": "80e83f6dafcdb0c5e1e8953ee4ac1290ade016055000699c0f5d6502291645f7",
+    "vacuous_module_mm_sha256": "0d3c4e2f2f59b985eb67b65b1061a5939c4d37aa332d6522a2429e28abb28797",
+    "over_cap_module_mm_sha256": "f69dd5a1bacbad864a12d66989eef838ae47d2cb4fcdc118aa97baf4bc45c57c"
+  },
+  "opt_in_bundle": {
+    "profile": "mumei.native-pure-i64-module-linux-x86_64/v31",
+    "source_profile": "mumei.pure-i64-composite/v30",
+    "build_id": "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43",
+    "evidence_json_sha256": "40be7c9a98a35bc930144ea7a7720d3c9773df6c1eb5524642ac6d5c8d777cac"
+  },
+  "commands": [
+    {
+      "label": "unmodified_demo_fixed_opt_in_build",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "/home/ubuntu/repos/mumei-demo/proofs/python/py-02-report-cli/PY02-D05/fixed.mm",
+        "-o",
+        "<TMPDIR>/b-demo-fixed",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "f72824a58dc7d6e5c3e46cf3f1afeb69ee6262d7c63cb0fcf686ee76c7df13d9",
+      "stdout": "",
+      "stderr": "native bundle rejected: profile requires exactly one main atom\n"
+    },
+    {
+      "label": "default_build_fixed_module",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/fixed_module.mm",
+        "-o",
+        "<TMPDIR>/b-default"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "32e94156a1718fc82a51be48d0177d374bf1813f0f2a3e595bd9be5d8385f0f3",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported or invalid module source\n"
+    },
+    {
+      "label": "opt_in_flag_build_fixed_module",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/fixed_module.mm",
+        "-o",
+        "<TMPDIR>/b-flag",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 0,
+      "stdout_sha256": "f82b55d9d9b993c28b2ae208cb8110e7d8fc10ae97116b341c689c367fc9ebd4",
+      "stderr_sha256": "7eabf561bdbac0348466a80eac0f673559141c1303c1fb00cec5abbf337891a3",
+      "stdout": "Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: 7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43\nScope: identity_consistency_only/no_authenticity_or_artifact_semantic_proof\nBuild time (not in Build ID): 2026-12-14T04:10:30Z\nRaw link argv sha256 (not in Build ID): b0742b47ae8f8b34b60449525370c85e8c878281ebc3b700b447f4d88c1d5e2f\n",
+      "stderr": "  [metrics] atom 'overtime_minutes' verification phases:\n    Phase 0-units: unit consistency: 0.003ms\n    Phase 0-nominal: nominal struct types: 0.053ms\n    Phase 0a: spec validation: 17.889ms\n    Phase 1a: resource hierarchy: 0.001ms\n    Phase 1f: effect containment: 0.028ms\n    Phase 1f-1: replayability: 0.013ms\n    Phase 1b: BMC resource safety: 0.002ms\n    Phase 1c: async recursion depth: 0.000ms\n    Phase 1d: atom invariant: 0.000ms\n    Phase 1e: call graph cycles: 0.094ms\n    Phase 1g: effect params: 0.000ms\n    Phase 1h-2: structured concurrency ownership: 0.018ms\n    Phase 1h: MIR move analysis: 0.764ms\n    Phase 1i: vacuity checking: 0.000ms\n    Phase 1j: temporal effects: 0.002ms\n    Phase 4: body evaluation: 6.665ms\n    Phase 5: ensures verification: 1.178ms\n    Phase 6: final Z3 check: 0.341ms\n    Phase 7: cover witnesses: 0.000ms\n    total_constraints: 39, z3_check: 0.340ms\n    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc\n  [metrics] atom 'main' verification phases:\n    Phase 0-units: unit consistency: 0.001ms\n    Phase 0-nominal: nominal struct types: 0.007ms\n    Phase 0a: spec validation: 3.352ms\n    Phase 1a: resource hierarchy: 0.000ms\n    Phase 1f: effect containment: 0.012ms\n    Phase 1f-1: replayability: 0.009ms\n    Phase 1b: BMC resource safety: 0.001ms\n    Phase 1c: async recursion depth: 0.000ms\n    Phase 1d: atom invariant: 0.000ms\n    Phase 1e: call graph cycles: 0.016ms\n    Phase 1g: effect params: 0.000ms\n    Phase 1h-2: structured concurrency ownership: 0.003ms\n    Phase 1h: MIR move analysis: 0.132ms\n    Phase 1i: vacuity checking: 0.000ms\n    Phase 1j: temporal effects: 0.002ms\n    Phase 4: body evaluation: 0.006ms\n    Phase 5: ensures verification: 0.189ms\n    Phase 6: final Z3 check: 0.037ms\n    Phase 7: cover witnesses: 0.000ms\n    total_constraints: 4, z3_check: 0.037ms\n    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc\n"
+    },
+    {
+      "label": "opt_in_env_build_fixed_module",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/fixed_module.mm",
+        "-o",
+        "<TMPDIR>/b-env"
+      ],
+      "env_overrides": {
+        "MUMEI_ENABLE_BOUNDED_AGGREGATES": "1"
+      },
+      "exit_code": 0,
+      "stdout_sha256": "b38345112bfe883d478fd5692819254ee62fee1d14b74069452d99960e2c54b2",
+      "stderr_sha256": "ce30b1ada0174be7ed3ec3fc0f9b57acc8d6b0117b08a997b3ae6ef8c18e9645",
+      "stdout": "Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: 4817875ae74b85ae4336542c60417e75473cbcaa9b826e56f7b42bed3ab6ce31\nScope: identity_consistency_only/no_authenticity_or_artifact_semantic_proof\nBuild time (not in Build ID): 2026-12-14T04:10:39Z\nRaw link argv sha256 (not in Build ID): ccde5f9c13d32a3a77dd529d055c7e88fc37f8f762f890e765eb75c7033ad84f\n",
+      "stderr": "  [metrics] atom 'overtime_minutes' verification phases:\n    Phase 0-units: unit consistency: 0.003ms\n    Phase 0-nominal: nominal struct types: 0.051ms\n    Phase 0a: spec validation: 24.340ms\n    Phase 1a: resource hierarchy: 0.001ms\n    Phase 1f: effect containment: 0.020ms\n    Phase 1f-1: replayability: 0.011ms\n    Phase 1b: BMC resource safety: 0.002ms\n    Phase 1c: async recursion depth: 0.000ms\n    Phase 1d: atom invariant: 0.000ms\n    Phase 1e: call graph cycles: 0.103ms\n    Phase 1g: effect params: 0.000ms\n    Phase 1h-2: structured concurrency ownership: 0.016ms\n    Phase 1h: MIR move analysis: 0.822ms\n    Phase 1i: vacuity checking: 0.000ms\n    Phase 1j: temporal effects: 0.002ms\n    Phase 4: body evaluation: 5.137ms\n    Phase 5: ensures verification: 1.264ms\n    Phase 6: final Z3 check: 0.352ms\n    Phase 7: cover witnesses: 0.000ms\n    total_constraints: 39, z3_check: 0.352ms\n    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc\n  [metrics] atom 'main' verification phases:\n    Phase 0-units: unit consistency: 0.001ms\n    Phase 0-nominal: nominal struct types: 0.006ms\n    Phase 0a: spec validation: 3.435ms\n    Phase 1a: resource hierarchy: 0.000ms\n    Phase 1f: effect containment: 0.010ms\n    Phase 1f-1: replayability: 0.007ms\n    Phase 1b: BMC resource safety: 0.001ms\n    Phase 1c: async recursion depth: 0.000ms\n    Phase 1d: atom invariant: 0.000ms\n    Phase 1e: call graph cycles: 0.017ms\n    Phase 1g: effect params: 0.000ms\n    Phase 1h-2: structured concurrency ownership: 0.002ms\n    Phase 1h: MIR move analysis: 0.125ms\n    Phase 1i: vacuity checking: 0.000ms\n    Phase 1j: temporal effects: 0.002ms\n    Phase 4: body evaluation: 0.007ms\n    Phase 5: ensures verification: 0.186ms\n    Phase 6: final Z3 check: 0.042ms\n    Phase 7: cover witnesses: 0.000ms\n    total_constraints: 4, z3_check: 0.042ms\n    task_id: None, timeout_ms: 10000, solver_config_fingerprint: 4eb8092c0cb08dd4c8d6494173a480c7fae3ce88feef61311d32f80092aad8dc\n"
+    },
+    {
+      "label": "opt_in_flag_check",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "check",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 0,
+      "stdout_sha256": "f21151d37236e662d9f1cc9110591032815077c90f625ce392d74424874441e3",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "Native bundle identity consistent with pinned build ID.\nScope: identity_consistency_only/no_authenticity_or_artifact_semantic_proof\n",
+      "stderr": ""
+    },
+    {
+      "label": "opt_in_flag_recheck_source",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-source",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 0,
+      "stdout_sha256": "45ab66f01319cba1e90c0757d02ac25fd12ea08fa491f248fddf5761713d9f65",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "Pinned snapshot identities consistent; source postcondition freshly rechecked within profile.\nProfile: mumei.native-module-source-recheck/v1\nScope: source_postcondition_and_identity_only/no_translation_authenticity_or_binary_semantic_proof\nLLVM/object/linker/runtime/executable semantics: not checked.\n",
+      "stderr": ""
+    },
+    {
+      "label": "opt_in_flag_recheck_llvm_json",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-llvm",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43",
+        "--json",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 0,
+      "stdout_sha256": "40be7c9a98a35bc930144ea7a7720d3c9773df6c1eb5524642ac6d5c8d777cac",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "{\n  \"schema_version\": \"mumei.native-module-consumer-evidence/v1\",\n  \"build_id\": \"7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43\",\n  \"scope\": \"source_postcondition_identity_and_llvm_snapshot_only/no_authenticity_or_binary_semantic_proof\",\n  \"acceptance\": \"not_evaluated\",\n  \"evidence\": [\n    {\n      \"schema_version\": \"mumei.verification-evidence/v1\",\n      \"subject\": {\n        \"id\": \"program\",\n        \"kind\": \"native_artifact\",\n        \"sha256\": \"124448d5ecf59644ebdc5dccb83e25d8e6b02d07e5fbd82dff3ced49de31fc98\"\n      },\n      \"specification\": {\n        \"id\": \"native-bundle.json\",\n        \"sha256\": \"7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43\"\n      },\n      \"obligation_id\": \"native_bundle_identity_consistency\",\n      \"semantics\": {\n        \"profile\": \"mumei.native-pure-i64-module-linux-x86_64/v31\",\n        \"integer_model\": \"not_applicable\",\n        \"target_triple\": \"x86_64-pc-linux-gnu\"\n      },\n      \"method\": \"identity_check\",\n      \"execution\": \"completed\",\n      \"result\": \"established\",\n      \"scope\": {\n        \"kind\": \"identity\",\n        \"bounds\": []\n      },\n      \"correspondence\": {\n        \"relation\": \"unchecked\",\n        \"status\": \"unverified\",\n        \"notes\": [\n          \"pinned_source_certificate_and_bundle_member_identities_only_not_semantic_correspondence\"\n        ]\n      },\n      \"assumptions\": [\n        \"expected_build_id_supplied_through_a_separately_trusted_channel\",\n        \"sha256_collision_resistance\",\n        \"restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted\",\n        \"successful_unbounded_queries_are_only_within_the_named_restricted_profiles\"\n      ],\n      \"exclusions\": [\n        \"producer_and_report_authenticity\",\n        \"parser_encoder_and_solver_correctness\",\n        \"llvm_to_object_and_optimizer_correctness\",\n        \"linker_runtime_system_libraries_and_abi\",\n        \"os_exit_status_and_final_executable_semantics\",\n        \"dependency_closure_and_hermetic_toolchain\",\n        \"proof_acceptance_seal_grades_and_lean_kernel_checks\"\n      ],\n      \"provenance\": {\n        \"adapter\": {\n          \"id\": \"mumei.native-consumer\",\n          \"version\": \"0.7.4\",\n          \"protocol_version\": \"mumei.native-module-consumer-evidence/v1\"\n        },\n        \"tool\": {\n          \"name\": \"mumei\",\n          \"version\": \"0.7.4\"\n        },\n        \"configuration_fingerprint\": \"25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f\"\n      },\n      \"artifact_paths\": [\n        \"native-bundle.json\",\n        \"program.ll\",\n        \"program.o\",\n        \"proof-cert.json\",\n        \"program\"\n      ]\n    },\n    {\n      \"schema_version\": \"mumei.verification-evidence/v1\",\n      \"subject\": {\n        \"id\": \"native-source.mm#main\",\n        \"kind\": \"mumei_source\",\n        \"sha256\": \"acb29bdc69d6e0b066a6b86993524efc1a2e094b1ed584fc4da46ed82a765e1f\"\n      },\n      \"specification\": {\n        \"id\": \"main.contract\",\n        \"sha256\": \"0647a625a556e4b77cc58406f9a9091694ca56f7f2e38d2fc9ec0eb7058f10d3\"\n      },\n      \"obligation_id\": \"main_source_postcondition\",\n      \"semantics\": {\n        \"profile\": \"mumei.native-module-source-recheck/v1\",\n        \"integer_model\": \"wrapping_i64\",\n        \"target_triple\": null\n      },\n      \"method\": \"deductive_proof\",\n      \"execution\": \"completed\",\n      \"result\": \"established\",\n      \"scope\": {\n        \"kind\": \"unbounded\",\n        \"bounds\": []\n      },\n      \"correspondence\": {\n        \"relation\": \"exact_model\",\n        \"status\": \"assumed\",\n        \"notes\": [\n          \"restricted_c03_source_encoding_and_parser_normalization_are_trusted_not_independently_proved\"\n        ]\n      },\n      \"assumptions\": [\n        \"expected_build_id_supplied_through_a_separately_trusted_channel\",\n        \"sha256_collision_resistance\",\n        \"restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted\",\n        \"successful_unbounded_queries_are_only_within_the_named_restricted_profiles\"\n      ],\n      \"exclusions\": [\n        \"producer_and_report_authenticity\",\n        \"parser_encoder_and_solver_correctness\",\n        \"llvm_to_object_and_optimizer_correctness\",\n        \"linker_runtime_system_libraries_and_abi\",\n        \"os_exit_status_and_final_executable_semantics\",\n        \"dependency_closure_and_hermetic_toolchain\",\n        \"proof_acceptance_seal_grades_and_lean_kernel_checks\"\n      ],\n      \"provenance\": {\n        \"adapter\": {\n          \"id\": \"mumei.native-consumer\",\n          \"version\": \"0.7.4\",\n          \"protocol_version\": \"mumei.native-module-consumer-evidence/v1\"\n        },\n        \"tool\": {\n          \"name\": \"Z3\",\n          \"version\": \"4.14.1.0\"\n        },\n        \"configuration_fingerprint\": \"25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f\"\n      },\n      \"artifact_paths\": []\n    },\n    {\n      \"schema_version\": \"mumei.verification-evidence/v1\",\n      \"subject\": {\n        \"id\": \"program.ll\",\n        \"kind\": \"lowered_ir\",\n        \"sha256\": \"83101f110297716d963cafe3cae44337746b1de1453b7d5813e1055c79507d37\"\n      },\n      \"specification\": {\n        \"id\": \"native-source.mm#main.body\",\n        \"sha256\": \"acb29bdc69d6e0b066a6b86993524efc1a2e094b1ed584fc4da46ed82a765e1f\"\n      },\n      \"obligation_id\": \"main_source_to_llvm_user_body\",\n      \"semantics\": {\n        \"profile\": \"mumei.llvm17-native-module-snapshot-bounded-loops/v1\",\n        \"integer_model\": \"wrapping_i64\",\n        \"target_triple\": \"x86_64-pc-linux-gnu\"\n      },\n      \"method\": \"deductive_proof\",\n      \"execution\": \"completed\",\n      \"result\": \"established\",\n      \"scope\": {\n        \"kind\": \"unbounded\",\n        \"bounds\": []\n      },\n      \"correspondence\": {\n        \"relation\": \"exact_model\",\n        \"status\": \"validated\",\n        \"notes\": [\n          \"full_i64_user_body_compared_to_source_within_the_restricted_profile\",\n          \"wrapper_call_trunc_ret_shape_only_returns_low_32_bits_not_an_os_exit_status_proof\"\n        ]\n      },\n      \"assumptions\": [\n        \"expected_build_id_supplied_through_a_separately_trusted_channel\",\n        \"sha256_collision_resistance\",\n        \"restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted\",\n        \"successful_unbounded_queries_are_only_within_the_named_restricted_profiles\"\n      ],\n      \"exclusions\": [\n        \"producer_and_report_authenticity\",\n        \"parser_encoder_and_solver_correctness\",\n        \"llvm_to_object_and_optimizer_correctness\",\n        \"linker_runtime_system_libraries_and_abi\",\n        \"os_exit_status_and_final_executable_semantics\",\n        \"dependency_closure_and_hermetic_toolchain\",\n        \"proof_acceptance_seal_grades_and_lean_kernel_checks\"\n      ],\n      \"provenance\": {\n        \"adapter\": {\n          \"id\": \"mumei.native-consumer\",\n          \"version\": \"0.7.4\",\n          \"protocol_version\": \"mumei.native-module-consumer-evidence/v1\"\n        },\n        \"tool\": {\n          \"name\": \"Z3\",\n          \"version\": \"4.14.1.0\"\n        },\n        \"configuration_fingerprint\": \"25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f\"\n      },\n      \"artifact_paths\": [\n        \"program.ll\"\n      ]\n    },\n    {\n      \"schema_version\": \"mumei.verification-evidence/v1\",\n      \"subject\": {\n        \"id\": \"native-source.mm#overtime_minutes\",\n        \"kind\": \"mumei_source\",\n        \"sha256\": \"acb29bdc69d6e0b066a6b86993524efc1a2e094b1ed584fc4da46ed82a765e1f\"\n      },\n      \"specification\": {\n        \"id\": \"overtime_minutes.contract\",\n        \"sha256\": \"855163f122f1f4fb7c3cec05baea907810d33e200d6e4a5ef084411471d45c75\"\n      },\n      \"obligation_id\": \"overtime_minutes_source_postcondition\",\n      \"semantics\": {\n        \"profile\": \"mumei.native-module-source-recheck/v1\",\n        \"integer_model\": \"wrapping_i64\",\n        \"target_triple\": null\n      },\n      \"method\": \"deductive_proof\",\n      \"execution\": \"completed\",\n      \"result\": \"established\",\n      \"scope\": {\n        \"kind\": \"bounded\",\n        \"bounds\": [\n          \"while_loop_guard_evaluations <= 4\"\n        ]\n      },\n      \"correspondence\": {\n        \"relation\": \"exact_model\",\n        \"status\": \"assumed\",\n        \"notes\": [\n          \"restricted_c03_source_encoding_and_parser_normalization_are_trusted_not_independently_proved\"\n        ]\n      },\n      \"assumptions\": [\n        \"expected_build_id_supplied_through_a_separately_trusted_channel\",\n        \"sha256_collision_resistance\",\n        \"restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted\",\n        \"successful_unbounded_queries_are_only_within_the_named_restricted_profiles\"\n      ],\n      \"exclusions\": [\n        \"producer_and_report_authenticity\",\n        \"parser_encoder_and_solver_correctness\",\n        \"llvm_to_object_and_optimizer_correctness\",\n        \"linker_runtime_system_libraries_and_abi\",\n        \"os_exit_status_and_final_executable_semantics\",\n        \"dependency_closure_and_hermetic_toolchain\",\n        \"proof_acceptance_seal_grades_and_lean_kernel_checks\"\n      ],\n      \"provenance\": {\n        \"adapter\": {\n          \"id\": \"mumei.native-consumer\",\n          \"version\": \"0.7.4\",\n          \"protocol_version\": \"mumei.native-module-consumer-evidence/v1\"\n        },\n        \"tool\": {\n          \"name\": \"Z3\",\n          \"version\": \"4.14.1.0\"\n        },\n        \"configuration_fingerprint\": \"25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f\"\n      },\n      \"artifact_paths\": []\n    },\n    {\n      \"schema_version\": \"mumei.verification-evidence/v1\",\n      \"subject\": {\n        \"id\": \"program.ll\",\n        \"kind\": \"lowered_ir\",\n        \"sha256\": \"83101f110297716d963cafe3cae44337746b1de1453b7d5813e1055c79507d37\"\n      },\n      \"specification\": {\n        \"id\": \"native-source.mm#overtime_minutes.body\",\n        \"sha256\": \"acb29bdc69d6e0b066a6b86993524efc1a2e094b1ed584fc4da46ed82a765e1f\"\n      },\n      \"obligation_id\": \"overtime_minutes_source_to_llvm_user_body\",\n      \"semantics\": {\n        \"profile\": \"mumei.llvm17-native-module-snapshot-bounded-loops/v1\",\n        \"integer_model\": \"wrapping_i64\",\n        \"target_triple\": \"x86_64-pc-linux-gnu\"\n      },\n      \"method\": \"deductive_proof\",\n      \"execution\": \"completed\",\n      \"result\": \"established\",\n      \"scope\": {\n        \"kind\": \"bounded\",\n        \"bounds\": [\n          \"while_loop_guard_evaluations <= 4\"\n        ]\n      },\n      \"correspondence\": {\n        \"relation\": \"exact_model\",\n        \"status\": \"validated\",\n        \"notes\": [\n          \"full_i64_user_body_compared_to_source_within_the_restricted_profile\",\n          \"wrapper_call_trunc_ret_shape_only_returns_low_32_bits_not_an_os_exit_status_proof\"\n        ]\n      },\n      \"assumptions\": [\n        \"expected_build_id_supplied_through_a_separately_trusted_channel\",\n        \"sha256_collision_resistance\",\n        \"restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted\",\n        \"successful_unbounded_queries_are_only_within_the_named_restricted_profiles\"\n      ],\n      \"exclusions\": [\n        \"producer_and_report_authenticity\",\n        \"parser_encoder_and_solver_correctness\",\n        \"llvm_to_object_and_optimizer_correctness\",\n        \"linker_runtime_system_libraries_and_abi\",\n        \"os_exit_status_and_final_executable_semantics\",\n        \"dependency_closure_and_hermetic_toolchain\",\n        \"proof_acceptance_seal_grades_and_lean_kernel_checks\"\n      ],\n      \"provenance\": {\n        \"adapter\": {\n          \"id\": \"mumei.native-consumer\",\n          \"version\": \"0.7.4\",\n          \"protocol_version\": \"mumei.native-module-consumer-evidence/v1\"\n        },\n        \"tool\": {\n          \"name\": \"Z3\",\n          \"version\": \"4.14.1.0\"\n        },\n        \"configuration_fingerprint\": \"25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f\"\n      },\n      \"artifact_paths\": [\n        \"program.ll\"\n      ]\n    }\n  ]\n}\n",
+      "stderr": ""
+    },
+    {
+      "label": "opt_in_flag_recheck_evidence",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-evidence",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "<TMPDIR>/evidence.json",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 0,
+      "stdout_sha256": "b014eac85dfd482c54c6763dd3bd4af9662489c6852eaa2cd527c11296f76bb2",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "Saved native Evidence consistent with fresh pinned source/LLVM rechecks.\nScope: source_postcondition_identity_and_llvm_snapshot_only/no_authenticity_or_binary_semantic_proof\nEvidence acceptance: not evaluated.\nObject/linker/runtime/OS exit-status/executable semantics: not checked.\n",
+      "stderr": ""
+    },
+    {
+      "label": "opt_in_env_recheck_evidence",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-evidence",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "<TMPDIR>/evidence.json",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {
+        "MUMEI_ENABLE_BOUNDED_AGGREGATES": "1"
+      },
+      "exit_code": 0,
+      "stdout_sha256": "b014eac85dfd482c54c6763dd3bd4af9662489c6852eaa2cd527c11296f76bb2",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "Saved native Evidence consistent with fresh pinned source/LLVM rechecks.\nScope: source_postcondition_identity_and_llvm_snapshot_only/no_authenticity_or_binary_semantic_proof\nEvidence acceptance: not evaluated.\nObject/linker/runtime/OS exit-status/executable semantics: not checked.\n",
+      "stderr": ""
+    },
+    {
+      "label": "default_check_v31_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "check",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "a1f549fc1e1f9a844fae307761022be7d154bf71209d4d17612e65b51cc7bda2",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported schema, scope or settings\n"
+    },
+    {
+      "label": "default_recheck_source_v31_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-source",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "a1f549fc1e1f9a844fae307761022be7d154bf71209d4d17612e65b51cc7bda2",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported schema, scope or settings\n"
+    },
+    {
+      "label": "default_recheck_llvm_v31_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-llvm",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "a1f549fc1e1f9a844fae307761022be7d154bf71209d4d17612e65b51cc7bda2",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported schema, scope or settings\n"
+    },
+    {
+      "label": "default_recheck_evidence_v31_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "recheck-evidence",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "<TMPDIR>/evidence.json",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "a1f549fc1e1f9a844fae307761022be7d154bf71209d4d17612e65b51cc7bda2",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported schema, scope or settings\n"
+    },
+    {
+      "label": "accept_object_v31_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "accept-object",
+        "<TMPDIR>/b-flag",
+        "<TMPDIR>/fixed_module.mm",
+        "--expected-build-id",
+        "7160ba7aef54a099db46b3bb0b1312471268e8b5fac921fbb8e6f09fa8a48c43"
+      ],
+      "env_overrides": {
+        "MUMEI_ENABLE_BOUNDED_AGGREGATES": "1"
+      },
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "a1f549fc1e1f9a844fae307761022be7d154bf71209d4d17612e65b51cc7bda2",
+      "stdout": "",
+      "stderr": "native bundle rejected: unsupported schema, scope or settings\n"
+    },
+    {
+      "label": "opt_in_build_buggy_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/buggy_module.mm",
+        "-o",
+        "<TMPDIR>/b-buggy",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "400054887c2d25f0fe18d12abe2b78b7df46ac9300270074f887c089bd6491e4",
+      "stdout": "",
+      "stderr": "native bundle rejected: source postcondition refuted\n"
+    },
+    {
+      "label": "opt_in_build_vacuous_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/vacuous_module.mm",
+        "-o",
+        "<TMPDIR>/b-vacuous",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "039fd1c11ac7b16a64e07d7b5ea29c7ba3a5f8cce42d7f3fa20c09f1e91ead49",
+      "stdout": "",
+      "stderr": "native bundle rejected: source verification failed\n"
+    },
+    {
+      "label": "opt_in_build_over_cap_rejected",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/over_cap_module.mm",
+        "-o",
+        "<TMPDIR>/b-over-cap",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "400054887c2d25f0fe18d12abe2b78b7df46ac9300270074f887c089bd6491e4",
+      "stdout": "",
+      "stderr": "native bundle rejected: source postcondition refuted\n"
+    },
+    {
+      "label": "mutual_exclusion_store_lift_and_bounded_aggregates",
+      "argv": [
+        "mumei",
+        "native-bundle",
+        "build",
+        "<TMPDIR>/fixed_module.mm",
+        "-o",
+        "<TMPDIR>/b-both",
+        "--caller-memory-store-lift",
+        "--enable-bounded-aggregates"
+      ],
+      "env_overrides": {},
+      "exit_code": 1,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "fd1a00c5d46491588a58d520aa6e7cad30abe5c8e9e8a4ed04c0c1208c835b3e",
+      "stdout": "",
+      "stderr": "native bundle rejected: --caller-memory-store-lift cannot be combined with --enable-bounded-aggregates\n"
+    }
+  ]
+}
