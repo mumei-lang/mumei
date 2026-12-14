@@ -13267,14 +13267,78 @@ fn expr_contains_sum_call(expr: &Expr) -> bool {
                 || stmt_contains_sum_call_expr(then_branch)
                 || stmt_contains_sum_call_expr(else_branch)
         }
+        Expr::Match { target, arms } => {
+            expr_contains_sum_call(target)
+                || arms
+                    .iter()
+                    .any(|arm| stmt_contains_sum_call_expr(&arm.body))
+        }
+        Expr::StructLiteral { fields, .. } => {
+            fields.iter().any(|(_, val)| expr_contains_sum_call(val))
+        }
+        Expr::ArrayLiteral(elems) => elems.iter().any(expr_contains_sum_call),
         _ => false,
     }
 }
 
 fn stmt_contains_sum_call_expr(stmt: &Stmt) -> bool {
     match stmt {
-        Stmt::Expr(expr, _) => expr_contains_sum_call(expr),
-        Stmt::Block(stmts, _) => stmts.iter().any(stmt_contains_sum_call_expr),
+        Stmt::Expr(expr, _) | Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+            expr_contains_sum_call(expr)
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            expr_contains_sum_call(index) || expr_contains_sum_call(value)
+        }
+        Stmt::Block(stmts, _)
+        | Stmt::TaskGroup {
+            children: stmts, ..
+        } => stmts.iter().any(stmt_contains_sum_call_expr),
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            expr_contains_sum_call(cond)
+                || expr_contains_sum_call(invariant)
+                || decreases.as_deref().is_some_and(expr_contains_sum_call)
+                || stmt_contains_sum_call_expr(body)
+        }
+        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => stmt_contains_sum_call_expr(body),
+        Stmt::Cancel { .. } => false,
+    }
+}
+
+fn expr_has_bounded_aggregate_while(expr: &Expr) -> bool {
+    match expr {
+        Expr::Block(stmt) => stmt_has_bounded_aggregate_while(stmt),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_has_bounded_aggregate_while(cond)
+                || stmt_has_bounded_aggregate_while(then_branch)
+                || stmt_has_bounded_aggregate_while(else_branch)
+        }
+        Expr::BinaryOp(a, _, b) => {
+            expr_has_bounded_aggregate_while(a) || expr_has_bounded_aggregate_while(b)
+        }
+        Expr::Paren(inner) => expr_has_bounded_aggregate_while(inner),
+        Expr::Call(_, args) => args.iter().any(expr_has_bounded_aggregate_while),
+        Expr::ArrayAccess(_, idx) => expr_has_bounded_aggregate_while(idx),
+        Expr::FieldAccess(target, _) => expr_has_bounded_aggregate_while(target),
+        Expr::Match { target, arms } => {
+            expr_has_bounded_aggregate_while(target)
+                || arms
+                    .iter()
+                    .any(|arm| stmt_has_bounded_aggregate_while(&arm.body))
+        }
+        Expr::StructLiteral { fields, .. } => fields
+            .iter()
+            .any(|(_, val)| expr_has_bounded_aggregate_while(val)),
+        Expr::ArrayLiteral(elems) => elems.iter().any(expr_has_bounded_aggregate_while),
         _ => false,
     }
 }
@@ -13282,21 +13346,33 @@ fn stmt_contains_sum_call_expr(stmt: &Stmt) -> bool {
 fn stmt_has_bounded_aggregate_while(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::While {
-            invariant, body, ..
-        } => expr_contains_sum_call(invariant) || stmt_has_bounded_aggregate_while(body),
-        Stmt::Block(stmts, _) => stmts.iter().any(stmt_has_bounded_aggregate_while),
-        Stmt::Expr(
-            Expr::IfThenElse {
-                then_branch,
-                else_branch,
-                ..
-            },
-            _,
-        ) => {
-            stmt_has_bounded_aggregate_while(then_branch)
-                || stmt_has_bounded_aggregate_while(else_branch)
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            expr_contains_sum_call(invariant)
+                || expr_has_bounded_aggregate_while(cond)
+                || decreases
+                    .as_deref()
+                    .is_some_and(expr_has_bounded_aggregate_while)
+                || stmt_has_bounded_aggregate_while(body)
         }
-        _ => false,
+        Stmt::Block(stmts, _)
+        | Stmt::TaskGroup {
+            children: stmts, ..
+        } => stmts.iter().any(stmt_has_bounded_aggregate_while),
+        Stmt::Expr(expr, _) | Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+            expr_has_bounded_aggregate_while(expr)
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            expr_has_bounded_aggregate_while(index) || expr_has_bounded_aggregate_while(value)
+        }
+        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => {
+            stmt_has_bounded_aggregate_while(body)
+        }
+        Stmt::Cancel { .. } => false,
     }
 }
 
