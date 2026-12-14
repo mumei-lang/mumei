@@ -13,6 +13,7 @@ use std::{
 };
 
 const GOOD: &str = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+const SINGLE_WRITABLE_LOAN: &str = include_str!("fixtures/native_single_writable_loan.mm");
 const INFERRED_I64_MODULE: &str =
     "atom inc(x: i64) requires: x >= 0 && x <= 100; ensures: result == x + 1; body: { x + 1 };\n\
      atom main() -> i64 requires: true; ensures: result == 4; body: { inc(3) };";
@@ -9234,6 +9235,169 @@ fn assert_rejected(output: &Output, reason: &str) {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(reason), "{stderr}");
+}
+
+fn build_loan(source: &Path, bundle: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+        "--caller-memory-store-lift",
+    ])
+}
+
+#[test]
+fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    let default = build_to(&source, &bundle);
+    assert_eq!(
+        String::from_utf8_lossy(&default.stderr),
+        "native bundle rejected: unsupported or invalid module source\n"
+    );
+    assert!(!bundle.exists());
+    assert_success(&build_loan(&source, &bundle));
+    let manifest = bundle.join(RECORD_FILE);
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let id = native_bundle::sha256(&manifest_bytes);
+    let record: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    assert_eq!(record["profile"], "caller-memory-store-lift/v1");
+    assert_eq!(record["loan"]["callee"], "loan_write");
+    assert_eq!(record["loan"]["owner_binding"], "owned");
+    assert_eq!(
+        record["loan"]["initial_elements"],
+        serde_json::json!([0, 9])
+    );
+    assert_eq!(record["loan"]["stores"], serde_json::json!([[0, 7]]));
+    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 68);
+    let ir = fs::read_to_string(bundle.join(BundleFile::LlvmIr.file_name())).unwrap();
+    assert!(ir.contains("call i64 @loan_write("), "{ir}");
+    assert!(ir.contains("store i64 7, ptr"), "{ir}");
+    for command in ["check", "recheck-artifact"] {
+        assert_success(&consume(
+            &format!("{command} --caller-memory-store-lift"),
+            &source,
+            &bundle,
+            &id,
+        ));
+        assert_rejected(
+            &consume(command, &source, &bundle, &id),
+            "unsupported schema, scope or settings",
+        );
+    }
+    assert_rejected(
+        &accept_object(&source, &bundle, &id, true),
+        "unsupported schema, scope or settings",
+    );
+    let ordinary = root.path().join("ordinary");
+    fs::create_dir(&ordinary).unwrap();
+    let (ordinary_source, ordinary_bundle, ordinary_id) = build_source(&ordinary, MODULE);
+    let ordinary_record = module_record(&ordinary_bundle);
+    assert!(ordinary_record.get("loan").is_none());
+    assert_eq!(ordinary_record["schema"], native_bundle::MODULE_SCHEMA);
+    let accepted = accept_object(&ordinary_source, &ordinary_bundle, &ordinary_id, true);
+    assert_success(&accepted);
+    let descriptor = root.path().join("acceptance.json");
+    fs::write(&descriptor, &accepted.stdout).unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &descriptor),
+        "unsupported schema, scope or settings",
+    );
+    let mut forged = record.clone();
+    forged["profile"] = serde_json::json!("caller-memory-store-lift/v2");
+    let bytes = serde_json::to_vec_pretty(&forged).unwrap();
+    fs::write(&manifest, &bytes).unwrap();
+    assert_rejected(
+        &consume(
+            "check --caller-memory-store-lift",
+            &source,
+            &bundle,
+            &native_bundle::sha256(&bytes),
+        ),
+        "unsupported loan schema, profile or scope",
+    );
+    forged["profile"] = record["profile"].clone();
+    forged["loan"]["stores"] = serde_json::json!([[1, 7]]);
+    let bytes = serde_json::to_vec_pretty(&forged).unwrap();
+    fs::write(&manifest, &bytes).unwrap();
+    assert_rejected(
+        &consume(
+            "check --caller-memory-store-lift",
+            &source,
+            &bundle,
+            &native_bundle::sha256(&bytes),
+        ),
+        "loan source or contract identity mismatch",
+    );
+}
+
+#[test]
+fn single_writable_loan_rejects_other_regions_escapes_and_unproven_accesses() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    for (original, replacement, reason) in [
+        (
+            "loan_write(owned)",
+            "external(owned)",
+            "unique internal callee",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(123)",
+            "only the owned local array",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(owned, owned)",
+            "only the owned local array",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = allocate();",
+            "local array literal",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = [0, 9]; let other = [0, 9];",
+            "one local array",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = [0, 9]; let alias = owned;",
+            "one local array",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(owned); loan_write(owned)",
+            "one local array",
+        ),
+        (
+            "a: [i64]",
+            "a: [i64], b: [i64]",
+            "exactly one array parameter",
+        ),
+        ("a[0] = 7;", "let saved = a; a[0] = 7;", "only store"),
+        ("a[0] = 7;", "a[2] = 7;", "outside proven bounds"),
+        ("a[0] = 7;", "a[len(a)] = 7;", "constant index"),
+        ("a[0] = 7; a[0]", "a[0] = 7; a", "may not escape"),
+        ("len(a) == 2", "len(a) == 1", "actual array length"),
+        (
+            "ensures: result == 7;",
+            "ensures: result == 8;",
+            "source verification failed",
+        ),
+    ] {
+        let candidate = SINGLE_WRITABLE_LOAN.replace(original, replacement);
+        assert_ne!(candidate, SINGLE_WRITABLE_LOAN);
+        fs::write(&source, candidate).unwrap();
+        assert_rejected(&build_loan(&source, &bundle), reason);
+        assert!(!bundle.exists());
+    }
 }
 
 #[test]

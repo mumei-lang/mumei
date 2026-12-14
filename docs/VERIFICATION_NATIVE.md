@@ -2109,6 +2109,36 @@ attestation are claimed.
 Regression gate:
 `LLVM_SYS_170_PREFIX=/usr/lib/llvm-17 cargo test --test test_native_bundle -p mumei-core`.
 
+### Experimental single writable loan bundles
+
+Pass `--caller-memory-store-lift` to `native-bundle build` on Linux/x86-64
+to select `caller-memory-store-lift/v1`. This is a source/build profile,
+not an acceptance option. Its manifest binds the source, the loan facts
+derived from that source, and the emitted certificate, IR, object, and
+executable. No executable is run by the producer.
+
+The first slice permits exactly two atoms: a zero-argument i64 `main`
+initializes a local array of 1–32 i64 literals and makes one terminal direct
+call with that array as its only argument. The callee requires the exact
+array length, makes 1–32 literal stores at statically in-bounds indices,
+and returns an i64 literal or an in-bounds read of the array. The ordinary
+source verifier checks both atoms' postconditions. No other allocations,
+calls, aliases, escapes, imports, or effects are in the slice.
+
+```sh
+mumei native-bundle build tests/fixtures/native_single_writable_loan.mm \
+  -o loan-bundle --caller-memory-store-lift
+mumei native-bundle recheck-artifact loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  --expected-build-id <trusted-id> --caller-memory-store-lift
+```
+
+The matching opt-in on `check` checks snapshot identities; on
+`recheck-artifact` it additionally reruns source verification and compares
+fresh compilation and linking output, without execution. Neither checks
+source-to-IR equivalence, machine target resolution, frame validity, or
+write confinement. Default readers including `accept-object` and
+`recheck-object-acceptance` reject the experimental manifest schema.
+
 ### Pinned toolchain artifact recheck
 
 `mumei native-bundle recheck-artifact` is the next C10 consumer stage. It runs

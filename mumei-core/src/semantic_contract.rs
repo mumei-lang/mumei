@@ -13,7 +13,7 @@ use crate::verification::{
     build_translator_ir_metadata, ModuleEnv, TranslatorIRMetadata, LEAN_BRIDGE_LEMMA_HASH,
     LEAN_TRANSLATOR_VERSION,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use z3::{
@@ -22,6 +22,197 @@ use z3::{
 };
 
 pub mod readonly_slice;
+
+pub const SINGLE_WRITABLE_LOAN_PROFILE: &str = "caller-memory-store-lift/v1";
+
+/// Source-side facts only. This does not establish the lowering, machine
+/// frame lifetime or preservation of bytes outside the loan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SingleWritableLoan {
+    pub callee: String,
+    pub owner_binding: String,
+    pub parameter: String,
+    pub initial_elements: Vec<i64>,
+    pub stores: Vec<(usize, i64)>,
+}
+
+pub fn extract_single_writable_loan(
+    source: &str,
+) -> Result<(SingleWritableLoan, Vec<Atom>), SemanticContractError> {
+    use SemanticContractError::Unsupported;
+
+    const MAX_ELEMENTS: usize = 32;
+    const MAX_STORES: usize = 32;
+    let items = parse_module_checked(source).map_err(|_| Unsupported("invalid loan module"))?;
+    let mut atoms = items
+        .into_iter()
+        .map(|item| match item {
+            Item::Atom(atom) => Ok(atom),
+            _ => Err(Unsupported(
+                "loan module permits only main and an internal callee",
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let [first, second] = atoms.as_mut_slice() else {
+        return Err(Unsupported("loan module requires exactly two atoms"));
+    };
+    let (main, callee) = match (first.name == "main", second.name == "main") {
+        (true, false) => (first, second),
+        (false, true) => (second, first),
+        _ => return Err(Unsupported("loan module requires a unique main and callee")),
+    };
+    if callee.name.starts_with("__")
+        || callee.name.starts_with("mumei_")
+        || matches!(
+            callee.name.as_str(),
+            "len" | "sqrt" | "alloc_raw" | "dealloc_raw"
+        )
+    {
+        return Err(Unsupported("loan callee name reserved by the compiler"));
+    }
+    for atom in [&*main, &*callee] {
+        validate_atom_annotations(atom, false, false)?;
+        if atom.return_type.as_deref() != Some("i64") {
+            return Err(Unsupported("loan atoms must return i64"));
+        }
+        match parse_expression_checked(&atom.ensures).as_ref() {
+            Ok(Expr::Variable(name)) if name == "true" => {}
+            Ok(Expr::BinaryOp(lhs, Op::Eq, rhs))
+                if matches!(lhs.as_ref(), Expr::Variable(name) if name == "result")
+                    && matches!(rhs.as_ref(), Expr::Number(_)) => {}
+            _ => {
+                return Err(Unsupported(
+                    "loan postcondition must be true or result == literal",
+                ))
+            }
+        }
+    }
+    if !main.params.is_empty() || main.requires.trim() != "true" {
+        return Err(Unsupported(
+            "loan main must have no parameters and requires true",
+        ));
+    }
+    let [param] = callee.params.as_slice() else {
+        return Err(Unsupported(
+            "loan callee requires exactly one array parameter",
+        ));
+    };
+    if param.type_name.as_deref() != Some("[i64]")
+        || param.is_ref
+        || param.is_ref_mut
+        || param.fn_contract_requires.is_some()
+        || param.fn_contract_ensures.is_some()
+    {
+        return Err(Unsupported(
+            "loan parameter must be an unannotated i64 array",
+        ));
+    }
+
+    let Ok(Stmt::Block(main_body, _)) = parse_body_expr_checked(&main.body_expr) else {
+        return Err(Unsupported(
+            "loan main must allocate and call in a single block",
+        ));
+    };
+    let [Stmt::Let { var, value, .. }, Stmt::Expr(call, _)] = main_body.as_slice() else {
+        return Err(Unsupported(
+            "loan main requires one local array and one terminal call",
+        ));
+    };
+    let Expr::ArrayLit(initializer) = value.as_ref() else {
+        return Err(Unsupported("loan provenance must be a local array literal"));
+    };
+    if !(1..=MAX_ELEMENTS).contains(&initializer.len()) {
+        return Err(Unsupported("loan array length outside profile"));
+    }
+    let initial_elements = initializer
+        .iter()
+        .map(|element| match element {
+            Expr::Number(value) => Ok(*value),
+            _ => Err(Unsupported("loan initializer must be an i64 literal")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match call {
+        Expr::Call(target, args) if target == &callee.name => {
+            if !matches!(args.as_slice(), [Expr::Variable(name)] if name == var) {
+                return Err(Unsupported(
+                    "loan call must pass only the owned local array",
+                ));
+            }
+        }
+        _ => {
+            return Err(Unsupported(
+                "loan call target must be the unique internal callee",
+            ))
+        }
+    }
+    if !matches!(
+        parse_expression_checked(&callee.requires).as_ref(),
+        Ok(Expr::BinaryOp(lhs, Op::Eq, rhs))
+            if matches!(lhs.as_ref(), Expr::Call(name, args)
+                if name == "len"
+                    && matches!(args.as_slice(), [Expr::Variable(name)] if name == &param.name))
+                && matches!(rhs.as_ref(), Expr::Number(n)
+                    if usize::try_from(*n) == Ok(initial_elements.len()))
+    ) {
+        return Err(Unsupported(
+            "loan callee must require the actual array length",
+        ));
+    }
+    let Ok(Stmt::Block(callee_body, _)) = parse_body_expr_checked(&callee.body_expr) else {
+        return Err(Unsupported("loan callee must have a straight-line body"));
+    };
+    let Some((Stmt::Expr(result, _), writes)) = callee_body.split_last() else {
+        return Err(Unsupported("loan callee must return a scalar expression"));
+    };
+    if !(1..=MAX_STORES).contains(&writes.len()) {
+        return Err(Unsupported("loan store count outside profile"));
+    }
+    let index_in_bounds = |index: &Expr| match index {
+        Expr::Number(n) => usize::try_from(*n)
+            .ok()
+            .filter(|n| *n < initial_elements.len())
+            .ok_or(Unsupported("loan access outside proven bounds")),
+        _ => Err(Unsupported("loan access requires a constant index")),
+    };
+    let mut stores = Vec::with_capacity(writes.len());
+    for stmt in writes {
+        let Stmt::ArrayStore {
+            array,
+            index,
+            field_path: None,
+            value,
+            ..
+        } = stmt
+        else {
+            return Err(Unsupported(
+                "loan callee may only store to its array parameter",
+            ));
+        };
+        let Expr::Number(value) = value.as_ref() else {
+            return Err(Unsupported("loan store requires a literal i64 value"));
+        };
+        if array != &param.name {
+            return Err(Unsupported("loan store target must be the array parameter"));
+        }
+        stores.push((index_in_bounds(index)?, *value));
+    }
+    match result {
+        Expr::Number(_) => {}
+        Expr::ArrayAccess(array, index) if array == &param.name => {
+            index_in_bounds(index)?;
+        }
+        _ => return Err(Unsupported("loan callee result may not escape the array")),
+    }
+    let loan = SingleWritableLoan {
+        callee: callee.name.clone(),
+        owner_binding: var.clone(),
+        parameter: param.name.clone(),
+        initial_elements,
+        stores,
+    };
+    Ok((loan, atoms))
+}
 
 pub const SEMANTIC_CONTRACT_VERSION: &str = "mumei.semantic-contract/v1";
 const LLVM_CORRESPONDENCE_STATUS: &str = "unchecked_not_translation_validated";

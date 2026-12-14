@@ -33,6 +33,7 @@ pub const RECHECK_RESOURCE_LIMIT: u32 = 100_000_000;
 /// The fragment inherits wrapping i64 add/sub/mul — a semantic widening
 /// beyond strict C03, pinned in the record's `profile`.
 pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v2";
+pub const SINGLE_WRITABLE_LOAN_SCHEMA: &str = "mumei.native-single-writable-loan-bundle/v1";
 pub const LEGACY_MODULE_SCHEMA_V1: &str = "mumei.native-module-bundle/v1";
 pub const MODULE_PROFILE: &str = "mumei.native-pure-i64-module-linux-x86_64/v1";
 /// v2 profile: the module gate additionally admits refined scalar type
@@ -774,6 +775,22 @@ pub struct ModuleNativeBundleRecord {
         deserialize_with = "required_when_present_composition"
     )]
     pub composition: Option<Composition>,
+}
+
+/// Build identity for the explicit source experiment. It is not an
+/// acceptance descriptor and is deliberately not a default record family.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SingleWritableLoanRecord {
+    pub schema: String,
+    pub profile: String,
+    pub scope: String,
+    pub system_scope: String,
+    pub source: ContentIdentity,
+    pub loan: semantic_contract::SingleWritableLoan,
+    pub object_build: ObjectBuild,
+    pub link_build: LinkBuild,
+    pub files: BTreeMap<BundleFile, ContentIdentity>,
 }
 
 /// The file-level pin half of a multifile record: which member ordered
