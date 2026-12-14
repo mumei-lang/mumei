@@ -13427,6 +13427,25 @@ fn collect_expr_assigned_scalars(
             }
             Ok(())
         }
+        Expr::Match { target, arms } => {
+            collect_expr_assigned_scalars(target, out)?;
+            for arm in arms {
+                collect_loop_assigned_scalars(&arm.body, out)?;
+            }
+            Ok(())
+        }
+        Expr::StructInit { fields, .. } => {
+            for (_, val) in fields {
+                collect_expr_assigned_scalars(val, out)?;
+            }
+            Ok(())
+        }
+        Expr::ArrayLit(elems) => {
+            for elem in elems {
+                collect_expr_assigned_scalars(elem, out)?;
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -13642,13 +13661,16 @@ fn discharge_loop_invariant_obligations<'ctx>(
         call_returns,
         enums,
     );
-    *call_returns.alloc_stores.borrow_mut() = saved_stores;
     let step_body_perform = std::mem::replace(
         &mut *call_returns.perform_definedness.borrow_mut(),
         saved_perform,
     );
-    body_res?;
+    if let Err(err) = body_res {
+        *call_returns.alloc_stores.borrow_mut() = saved_stores;
+        return Err(err);
+    }
     if !step_call_sites.is_empty() {
+        *call_returns.alloc_stores.borrow_mut() = saved_stores;
         return Err(SemanticContractError::Unsupported(
             "loop invariant discharge does not admit calls inside loop body",
         ));
@@ -13662,7 +13684,7 @@ fn discharge_loop_invariant_obligations<'ctx>(
     }
 
     // 2c. Preservation: post-step state satisfies invariant and all its definedness obligations.
-    let (inv_post, inv_post_obls) = eval_loop_invariant(
+    let inv_post_res = eval_loop_invariant(
         invariant,
         ctx,
         &post_step_env,
@@ -13670,13 +13692,20 @@ fn discharge_loop_invariant_obligations<'ctx>(
         depth,
         call_returns,
         enums,
-    )?;
+    );
+    let (inv_post, inv_post_obls) = match inv_post_res {
+        Ok(val) => val,
+        Err(err) => {
+            *call_returns.alloc_stores.borrow_mut() = saved_stores;
+            return Err(err);
+        }
+    };
     obls.push(step_hyp.implies(&inv_post));
     obls.extend(inv_post_obls);
 
     // 2d. Variant strictly decreases and stays nonnegative after one step.
     let mut var_post_obls = Vec::new();
-    let var_post = encode_sum_term_int(
+    let var_post_res = encode_sum_term_int(
         variant,
         "",
         &zero_128,
@@ -13687,7 +13716,9 @@ fn discharge_loop_invariant_obligations<'ctx>(
         &mut var_post_obls,
         call_returns,
         depth + 1,
-    )?;
+    );
+    *call_returns.alloc_stores.borrow_mut() = saved_stores;
+    let var_post = var_post_res?;
     obls.extend(var_post_obls);
     obls.push(step_hyp.implies(&var_post.bvslt(&var_step)));
     obls.push(step_hyp.implies(&var_post.bvsge(&zero_128)));
