@@ -6782,6 +6782,11 @@ fn block_prefix_kinds<'a>(
                     && !inner_env.callees.contains_key("sum")
                     && expr_contains_sum_call(invariant)
                 {
+                    if inner_env.in_contract_position {
+                        return Err(SemanticContractError::Unsupported(
+                            "bounded-aggregate while loop not admitted inside contract clause",
+                        ));
+                    }
                     let variant = decreases
                         .as_ref()
                         .ok_or(SemanticContractError::Unsupported(
@@ -13648,6 +13653,11 @@ fn source_while<'ctx>(
         && !call_returns.returns.contains_key("sum")
         && expr_contains_sum_call(invariant)
     {
+        if call_returns.in_contract_position.get() {
+            return Err(SemanticContractError::Unsupported(
+                "bounded-aggregate while loop not admitted inside contract clause",
+            ));
+        }
         let variant = decreases.ok_or(SemanticContractError::Unsupported(
             "bounded-aggregate while loop requires decreases variant",
         ))?;
