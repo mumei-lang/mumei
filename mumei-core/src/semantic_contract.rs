@@ -12003,8 +12003,13 @@ fn module_atom_obligations<'ctx>(
                 enums,
             );
             call_returns.use_invariant_exit_state.set(false);
-            *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
-            let exit_val = exit_val_res?;
+            let exit_val = match exit_val_res {
+                Ok(val) => val,
+                Err(err) => {
+                    *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+                    return Err(err);
+                }
+            };
             let exit_assumptions =
                 std::mem::take(&mut *call_returns.invariant_exit_assumptions.borrow_mut());
             let _exit_body_def =
@@ -12016,8 +12021,13 @@ fn module_atom_obligations<'ctx>(
             for (name, value) in &inv_exit_writes {
                 exit_ensures_env.insert(name.clone(), value.clone());
             }
-            let ensures_expr = parse_expression_checked(&atom.ensures)
-                .map_err(|_| SemanticContractError::Parse)?;
+            let ensures_expr = match parse_expression_checked(&atom.ensures) {
+                Ok(expr) => expr,
+                Err(_) => {
+                    *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+                    return Err(SemanticContractError::Parse);
+                }
+            };
             let prev_contract_pos = call_returns.in_contract_position.replace(true);
             let exit_ensures_res = source_expr(
                 &ensures_expr,
@@ -12034,6 +12044,12 @@ fn module_atom_obligations<'ctx>(
                 &EnumEnv::new(),
             );
             call_returns.in_contract_position.set(prev_contract_pos);
+            *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+            if !inv_exit_calls.is_empty() {
+                return Err(SemanticContractError::Unsupported(
+                    "bounded-aggregate while loop cannot be combined with module calls in the same atom",
+                ));
+            }
             let exit_ensures = exit_ensures_res?.boolean()?;
             let exit_ensures_def =
                 std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
