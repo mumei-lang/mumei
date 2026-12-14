@@ -13273,17 +13273,18 @@ fn expr_contains_sum_call(expr: &Expr) -> bool {
                     .iter()
                     .any(|arm| stmt_contains_sum_call_expr(&arm.body))
         }
-        Expr::StructLiteral { fields, .. } => {
+        Expr::StructInit { fields, .. } => {
             fields.iter().any(|(_, val)| expr_contains_sum_call(val))
         }
-        Expr::ArrayLiteral(elems) => elems.iter().any(expr_contains_sum_call),
+        Expr::ArrayLit(elems) => elems.iter().any(expr_contains_sum_call),
         _ => false,
     }
 }
 
 fn stmt_contains_sum_call_expr(stmt: &Stmt) -> bool {
     match stmt {
-        Stmt::Expr(expr, _) | Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+        Stmt::Expr(expr, _) => expr_contains_sum_call(expr),
+        Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
             expr_contains_sum_call(expr)
         }
         Stmt::ArrayStore { index, value, .. } => {
@@ -13335,10 +13336,10 @@ fn expr_has_bounded_aggregate_while(expr: &Expr) -> bool {
                     .iter()
                     .any(|arm| stmt_has_bounded_aggregate_while(&arm.body))
         }
-        Expr::StructLiteral { fields, .. } => fields
+        Expr::StructInit { fields, .. } => fields
             .iter()
             .any(|(_, val)| expr_has_bounded_aggregate_while(val)),
-        Expr::ArrayLiteral(elems) => elems.iter().any(expr_has_bounded_aggregate_while),
+        Expr::ArrayLit(elems) => elems.iter().any(expr_has_bounded_aggregate_while),
         _ => false,
     }
 }
@@ -13363,7 +13364,8 @@ fn stmt_has_bounded_aggregate_while(stmt: &Stmt) -> bool {
         | Stmt::TaskGroup {
             children: stmts, ..
         } => stmts.iter().any(stmt_has_bounded_aggregate_while),
-        Stmt::Expr(expr, _) | Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+        Stmt::Expr(expr, _) => expr_has_bounded_aggregate_while(expr),
+        Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
             expr_has_bounded_aggregate_while(expr)
         }
         Stmt::ArrayStore { index, value, .. } => {
@@ -13732,6 +13734,11 @@ fn source_while<'ctx>(
         if call_returns.in_contract_position.get() {
             return Err(SemanticContractError::Unsupported(
                 "bounded-aggregate while loop not admitted inside contract clause",
+            ));
+        }
+        if !loop_exits.is_empty() {
+            return Err(SemanticContractError::Unsupported(
+                "bounded-aggregate while loop cannot follow a bounded-unroll while loop",
             ));
         }
         let variant = decreases.ok_or(SemanticContractError::Unsupported(
@@ -22924,6 +22931,64 @@ atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
             "unbounded n without n <= 4 must fail closed on cap overrun: {:?}",
             res_unbounded[0].1
         );
+
+        // 6. Bounded-aggregate while loop wrapped in a `let` initializer block must
+        //    still enforce exit => postcondition (weak invariant must fail closed).
+        let weak_in_let = "\
+atom f(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 100 { 0 } else { 1 }) == 0;
+    ensures: result == sum(k, 0, n, daily[k]);
+    body: {
+        let out = {
+            let acc = 0;
+            let i = 0;
+            while i < n
+            invariant: i >= 0 && i <= n && sum(k, 0, 0, 0) == 0
+            decreases: n - i
+            {
+                acc = acc + daily[i];
+                i = i + 1;
+            };
+            acc
+        };
+        out
+    }
+";
+        let res_weak_let =
+            solve_module_outcomes(weak_in_let, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_weak_let[0].1.contains(&z3::SatResult::Sat),
+            "weakened invariant inside let-block must still fail exit => postcondition: {:?}",
+            res_weak_let[0].1
+        );
+
+        // 7. Preceding unproved bounded-unroll loop before a bounded-aggregate loop
+        //    must fail closed instead of checking initiation on a truncated unroll state.
+        let preceding_loop = "\
+atom f(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 100 { 0 } else { 1 }) == 0;
+    ensures: result == sum(k, 0, n, daily[k]);
+    body: {
+        let j = 0;
+        while j < n invariant: j >= 0 {
+            j = j + 1;
+        };
+        let acc = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && acc == sum(k, 0, i, daily[k])
+        decreases: n - i
+        {
+            acc = acc + daily[i];
+            i = i + 1;
+        };
+        acc
+    }
+";
+        assert!(matches!(
+            solve_module_outcomes(preceding_loop, RefinedAdmission::CompositeV30),
+            Err(SemanticContractError::Unsupported(_))
+        ));
     }
 }
 
