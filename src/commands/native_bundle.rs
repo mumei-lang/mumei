@@ -1682,8 +1682,21 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         }
-        NativeBundleCommand::RecheckEvidence { bundle, source, evidence, expected_build_id } => {
-            match recheck_evidence(Path::new(&bundle), Path::new(&source), Path::new(&evidence), &expected_build_id) {
+        NativeBundleCommand::RecheckEvidence {
+            bundle,
+            source,
+            evidence,
+            expected_build_id,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_evidence_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                Path::new(&evidence),
+                &expected_build_id,
+                bounded_aggregates,
+            ) {
                 Ok(Outcome::EquivalentWithinProfile) => {
                     println!("Saved native Evidence consistent with fresh pinned source/LLVM rechecks.\nScope: {LLVM_RECHECK_SCOPE}\nEvidence acceptance: not evaluated.\nObject/linker/runtime/OS exit-status/executable semantics: not checked.");
                     Ok(())
@@ -4151,6 +4164,7 @@ fn recheck_with_options(
         .map(|result| (result, RECHECK_PROFILE))
 }
 
+#[cfg(test)]
 fn recheck_llvm(
     bundle: &Path,
     source: &Path,
@@ -4439,17 +4453,19 @@ fn recheck_snapshot_inputs_with_options(
     }
 }
 
-fn recheck_evidence(
+fn recheck_evidence_with_options(
     bundle: &Path,
     source: &Path,
     evidence_path: &Path,
     expected_id: &str,
+    bounded_aggregates: bool,
 ) -> Result<Outcome, BundleError> {
-    recheck_evidence_bytes(
+    recheck_evidence_bytes_with_options(
         bundle,
         source,
         &read_regular(evidence_path, MAX_EVIDENCE_BYTES)?,
         expected_id,
+        bounded_aggregates,
     )
 }
 
@@ -4462,11 +4478,24 @@ fn recheck_evidence_bytes(
     evidence_bytes: &[u8],
     expected_id: &str,
 ) -> Result<Outcome, BundleError> {
+    recheck_evidence_bytes_with_options(bundle, source, evidence_bytes, expected_id, false)
+}
+
+fn recheck_evidence_bytes_with_options(
+    bundle: &Path,
+    source: &Path,
+    evidence_bytes: &[u8],
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<Outcome, BundleError> {
     if !is_digest(expected_id) {
         return Err(BundleError("invalid expected build ID"));
     }
     let saved = evidence::decode(evidence_bytes)?;
-    compare_evidence(&recheck_llvm(bundle, source, expected_id)?, &saved)
+    compare_evidence(
+        &recheck_llvm_with_options(bundle, source, expected_id, bounded_aggregates)?,
+        &saved,
+    )
 }
 
 /// The evidence comparison over an LLVM result a caller already computed
@@ -13327,6 +13356,26 @@ atom main() -> i64
         assert!(
             matches!(llvm_recheck, LlvmRecheck::ModuleRechecked(_, _)),
             "expected opt-in recheck-llvm to prove ModuleRechecked on fixed PY02-D05"
+        );
+        let mut evidence_json = Vec::new();
+        assert_eq!(
+            write_llvm_recheck(llvm_recheck, true, &mut evidence_json).unwrap(),
+            Outcome::EquivalentWithinProfile
+        );
+        assert!(
+            recheck_evidence_bytes(&opt_in_out, &fixed_src, &evidence_json, &build_id).is_err(),
+            "default recheck-evidence must reject v31 evidence without opt-in"
+        );
+        assert_eq!(
+            recheck_evidence_bytes_with_options(
+                &opt_in_out,
+                &fixed_src,
+                &evidence_json,
+                &build_id,
+                true,
+            )
+            .unwrap(),
+            Outcome::EquivalentWithinProfile
         );
 
         // Buggy PY02-D05 (i = 1) must be rejected even with opt-in enabled.

@@ -854,6 +854,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel, not the report
         #[arg(long)]
         expected_build_id: String,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature
     RecheckObjectAcceptance {
