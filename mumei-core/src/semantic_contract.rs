@@ -8111,7 +8111,10 @@ fn expression_kind(
             Ok(elem)
         }
         Expr::Call(name, args)
-            if name == "sum" && env.admit_bounded_aggregates && env.in_contract_position =>
+            if name == "sum"
+                && env.admit_bounded_aggregates
+                && env.in_contract_position
+                && !env.callees.contains_key("sum") =>
         {
             check_sum_aggregate(args, scope, result_in_scope, env)
         }
@@ -14786,6 +14789,7 @@ fn source_expr<'ctx>(
             if name == "sum"
                 && call_returns.admit_bounded_aggregates
                 && call_returns.in_contract_position.get()
+                && !call_returns.returns.contains_key("sum")
             {
                 return encode_bounded_sum_int(args, ctx, env, guard, depth + 1, call_returns);
             }
@@ -21850,6 +21854,31 @@ atom f(x: i64) -> i64
             ),
             Err(SemanticContractError::Unsupported(_))
         ));
+
+        // A user-declared module atom named `sum` must resolve as a normal callee,
+        // never hijacked as a bounded sum aggregate.
+        let user_sum_atom = "\
+atom sum(a: i64, b: i64, c: i64, d: i64) -> i64
+    requires: true;
+    ensures: result == 42;
+    body: { 42 }
+
+atom caller(k: i64) -> i64
+    requires: true;
+    ensures: result == sum(k, 0, 2, 1);
+    body: { 2 }
+";
+        let res_user_sum =
+            solve_module_outcomes(user_sum_atom, RefinedAdmission::CompositeV30).unwrap();
+        let caller = res_user_sum
+            .iter()
+            .find(|(name, _, _)| name == "caller")
+            .unwrap();
+        assert_eq!(
+            caller.1[0],
+            z3::SatResult::Sat,
+            "declared `sum` atom returning 42 must refute `result == 2` instead of being treated as a bounded sum"
+        );
     }
 }
 
