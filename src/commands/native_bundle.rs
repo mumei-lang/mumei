@@ -3333,9 +3333,13 @@ fn recheck_single_writable_loan(
             "unsupported host for single writable loan profile",
         ));
     }
-    let (pinned, source) = load_single_writable_loan(bundle, source, expected_id)?;
+    let (mut pinned, source) = load_single_writable_loan(bundle, source, expected_id)?;
     let stage = tempfile::tempdir().map_err(|_| BundleError("cannot stage artifact recheck"))?;
-    let (fresh, _, _) = emit_single_writable_loan(&source, stage.path())?;
+    let (mut fresh, _, _) = emit_single_writable_loan(&source, stage.path())?;
+    // The loader already checked the saved certificate's digest. Like
+    // ordinary artifact recheck, do not compare fresh proof provenance.
+    pinned.files.remove(&BundleFile::Certificate);
+    fresh.files.remove(&BundleFile::Certificate);
     if fresh != pinned {
         return Err(BundleError(
             "pinned single writable loan artifacts differ from reproduction",

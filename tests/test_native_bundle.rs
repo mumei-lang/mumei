@@ -9336,6 +9336,56 @@ fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
 }
 
 #[test]
+fn single_writable_loan_reproduction_does_not_compare_fresh_certificate_provenance() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    let source_arg = source.to_str().unwrap();
+    let bundle_arg = bundle.to_str().unwrap();
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    let command = |generation: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .env("MUMEI_GENERATION_ID", generation)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_success(&command(
+        "producer-generation",
+        &[
+            "native-bundle",
+            "build",
+            source_arg,
+            "-o",
+            bundle_arg,
+            "--caller-memory-store-lift",
+        ],
+    ));
+    let certificate = bundle.join(BundleFile::Certificate.file_name());
+    assert!(fs::read_to_string(&certificate)
+        .unwrap()
+        .contains(r#""generation_id": "producer-generation""#));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let recheck = || {
+        command(
+            "consumer-generation",
+            &[
+                "native-bundle",
+                "recheck-artifact",
+                bundle_arg,
+                source_arg,
+                "--expected-build-id",
+                &id,
+                "--caller-memory-store-lift",
+            ],
+        )
+    };
+    assert_success(&recheck());
+    fs::write(certificate, "{}").unwrap();
+    assert_rejected(&recheck(), "missing or replaced bundle component");
+}
+
+#[test]
 fn single_writable_loan_rejects_other_regions_escapes_and_unproven_accesses() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("loan.mm");
