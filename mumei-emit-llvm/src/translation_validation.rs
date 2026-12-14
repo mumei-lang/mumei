@@ -3302,6 +3302,7 @@ struct IrEncoder<'ctx, 'renames> {
     /// current path; a revisit past `LOOP_BOUND` drops the path without
     /// recording a return, mirroring the source's bounded unroll.
     loops: bool,
+    dropped_at_loop_bound: bool,
     depths: HashMap<usize, u32>,
     /// Each aggregate value's field slots in field declaration order: a
     /// formal's are the source slots its struct parameter flattens into,
@@ -3346,6 +3347,7 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
             definedness: Vec::new(),
             optimized,
             loops,
+            dropped_at_loop_bound: false,
             depths: HashMap::new(),
             aggregates: HashMap::new(),
             arrays: HashMap::new(),
@@ -3807,10 +3809,12 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
             // `unreachable`. Its recorded obligations still classify the
             // function — reachable on a defined input it is
             // UndefinedBehavior rather than a missing-return error.
-            if self.loops {
-                // Bounded-loop mode also yields no returns when every
+            if self.loops && (self.dropped_at_loop_bound || self.definedness.is_empty()) {
+                // Bounded-loop mode yields no returns when every feasible
                 // path stays inside a cycle past `LOOP_BOUND` — that is
-                // out of profile, not a malformed function.
+                // out of profile, not a malformed function. If no path was
+                // dropped at `LOOP_BOUND` and `definedness` recorded
+                // `unreachable` obligations, let the caller classify UB.
                 return Err(ValidationError(
                     "no LLVM path exits a loop within the bound",
                 ));
@@ -3845,6 +3849,7 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
         let depth = self.depths.entry(block as usize).or_insert(0);
         *depth += 1;
         if *depth as usize > mumei_core::semantic_contract::LOOP_BOUND {
+            self.dropped_at_loop_bound = true;
             *depth -= 1;
             return Ok(());
         }
