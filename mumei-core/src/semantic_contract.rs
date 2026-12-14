@@ -11977,6 +11977,7 @@ fn module_atom_obligations<'ctx>(
                 .collect();
             call_returns.invariant_exit_assumptions.borrow_mut().clear();
             call_returns.perform_definedness.borrow_mut().clear();
+            let saved_exit_stores = call_returns.alloc_stores.borrow().clone();
             call_returns.use_invariant_exit_state.set(true);
             let mut inv_exit_sink = Vec::new();
             let mut inv_exit_writes = HashMap::new();
@@ -11997,6 +11998,7 @@ fn module_atom_obligations<'ctx>(
                 enums,
             );
             call_returns.use_invariant_exit_state.set(false);
+            *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
             let exit_val = exit_val_res?;
             let exit_assumptions =
                 std::mem::take(&mut *call_returns.invariant_exit_assumptions.borrow_mut());
@@ -13416,6 +13418,7 @@ fn eval_loop_invariant<'ctx>(
     enums: &EnumEnv,
 ) -> BodyResult<(Bool<'ctx>, Vec<Bool<'ctx>>)> {
     let saved_perform = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+    let saved_stores = call_returns.alloc_stores.borrow().clone();
     let prev_contract = call_returns.in_contract_position.replace(true);
     let mut inv_def = Vec::new();
     let res = source_expr(
@@ -13433,6 +13436,7 @@ fn eval_loop_invariant<'ctx>(
         enums,
     );
     call_returns.in_contract_position.set(prev_contract);
+    *call_returns.alloc_stores.borrow_mut() = saved_stores;
     let inv_perform = std::mem::replace(
         &mut *call_returns.perform_definedness.borrow_mut(),
         saved_perform,
@@ -13524,6 +13528,7 @@ fn discharge_loop_invariant_obligations<'ctx>(
     let mut step_writes = HashMap::new();
     let mut step_call_sites = Vec::new();
     let saved_perform = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+    let saved_stores = call_returns.alloc_stores.borrow().clone();
     let body_res = source_stmt(
         body,
         ctx,
@@ -13538,6 +13543,7 @@ fn discharge_loop_invariant_obligations<'ctx>(
         call_returns,
         enums,
     );
+    *call_returns.alloc_stores.borrow_mut() = saved_stores;
     let step_body_perform = std::mem::replace(
         &mut *call_returns.perform_definedness.borrow_mut(),
         saved_perform,
