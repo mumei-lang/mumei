@@ -2133,10 +2133,40 @@ mumei native-bundle recheck-artifact loan-bundle tests/fixtures/native_single_wr
 ```
 
 The matching opt-in on `check` checks snapshot identities; on
-`recheck-artifact` it additionally reruns source verification and compares
-fresh compilation and linking output, without execution. Neither checks
-source-to-IR equivalence, machine target resolution, frame validity, or
-write confinement. Default readers including `accept-object` and
+`recheck-artifact` it additionally reruns source verification, compares
+fresh compilation and linking output, and independently inspects the
+digest-checked LLVM IR, ELF object, and linked executable, without execution.
+The inspector derives the expected initial contents, ordered stores and
+result from source, not from the manifest. It checks the defined internal
+call chain `main → __mumei_user_main → callee`, including relocations and
+linked targets. It derives the stack allocation and live loan from the
+machine instructions and checks 8-byte alignment, in-bounds accesses,
+separation from return slots and wrapper scratch, frame restoration,
+callee-saved registers, and the exact ordered write footprint. Even a
+same-value or subsequently restored out-of-range write is rejected.
+
+This is a closed-input slice: branch decisions must be determined by the
+initialized constants, not by the incoming registers, stack address, or
+flags. Each supported branch has exactly one feasible successor in that
+state; unknown decisions, missing instructions or returns, unsupported
+effects, cycles, and size limits fail closed. No solver is used by the
+inspector. Other valid source/build-profile programs may fall outside this
+narrow machine profile and fail artifact recheck.
+
+The claim assumes Linux x86-64 SysV, entry to the linked `main` with a valid
+return address and the ABI stack alignment (`rsp ≡ 8 mod 16`), and a live,
+writable stack interval from 512 bytes below entry `rsp` through its return
+slot. That interval must be contiguous, disjoint from code and unrelated
+live storage below the entry stack pointer, and mapped at canonical
+addresses without virtual-address wrap. The replay checks relative offsets
+against that envelope; it does not prove real process-stack placement.
+It also assumes the inspected text is the text executed, without loader
+interposition or modification of the slice, and no asynchronous writers,
+including signals, modifying the slice's state. It does not prove the CRT,
+loader, libc, kernel, arbitrary callers or ABIs, or whole-program behavior
+outside this call slice.
+
+This inspection is evidence only. Default readers including `accept-object` and
 `recheck-object-acceptance` reject the experimental manifest schema.
 
 ### Pinned toolchain artifact recheck
