@@ -3451,6 +3451,10 @@ fn call_return_kinds<'ctx>(
         str_bound: std::cell::Cell::new(STR_BOUND),
         admit_bounded_aggregates: admission.admits_bounded_aggregates(),
         in_contract_position: std::cell::Cell::new(false),
+        next_havoc_id: std::cell::Cell::new(0),
+        use_invariant_exit_state: std::cell::Cell::new(false),
+        invariant_exit_assumptions: std::cell::RefCell::new(Vec::new()),
+        loop_invariant_obligations: std::cell::RefCell::new(Vec::new()),
     })
 }
 
@@ -3530,6 +3534,20 @@ struct CallShapes<'ctx> {
     admit_bounded_aggregates: bool,
     /// True only while encoding contract clauses (`requires`, `ensures`).
     in_contract_position: std::cell::Cell<bool>,
+    /// Counter for fresh symbolic havoc variables in loop invariant discharge.
+    next_havoc_id: std::cell::Cell<u64>,
+    /// When true, `source_while` on bounded-aggregate loops produces the
+    /// havoc'd exit state constrained only by `invariant && !cond` so
+    /// `module_atom_obligations` proves `invariant && !cond => ensures`
+    /// independently of bounded unrolling.
+    use_invariant_exit_state: std::cell::Cell<bool>,
+    /// Assumptions `guard => (invariant && inv_obls && !cond)` recorded when
+    /// `use_invariant_exit_state` is true.
+    invariant_exit_assumptions: std::cell::RefCell<Vec<Bool<'ctx>>>,
+    /// Hoare loop-invariant obligations (initiation, preservation, body array
+    /// bounds/definedness, variant nonnegativity and strict decrease) discharged
+    /// without assuming `loop_bound_exits`.
+    loop_invariant_obligations: std::cell::RefCell<Vec<Bool<'ctx>>>,
 }
 
 impl<'ctx> CallShapes<'ctx> {
@@ -6727,7 +6745,13 @@ fn block_prefix_kinds<'a>(
             // nested at any depth stays closed — the bounded
             // unroll bounds iterations per loop instance, which
             // nesting would break.
-            Stmt::While { cond, body, .. } => {
+            Stmt::While {
+                cond,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
                 let kind = expression_kind(
                     cond,
                     &inner,
@@ -6754,6 +6778,53 @@ fn block_prefix_kinds<'a>(
                     &inner_assignable,
                     &inner_env,
                 )?;
+                if inner_env.admit_bounded_aggregates
+                    && !inner_env.callees.contains_key("sum")
+                    && expr_contains_sum_call(invariant)
+                {
+                    if inner_env.in_contract_position {
+                        return Err(SemanticContractError::Unsupported(
+                            "bounded-aggregate while loop not admitted inside contract clause",
+                        ));
+                    }
+                    let variant = decreases
+                        .as_ref()
+                        .ok_or(SemanticContractError::Unsupported(
+                            "bounded-aggregate while loop requires decreases variant",
+                        ))?;
+                    let mut inv_env = inner_env.clone();
+                    inv_env.in_contract_position = true;
+                    let inv_kind = expression_kind(
+                        invariant,
+                        &inner,
+                        false,
+                        allow_wrapping_arithmetic,
+                        &BTreeSet::new(),
+                        &inv_env,
+                    )?;
+                    if inv_kind != ScalarKind::Bool {
+                        return Err(SemanticContractError::Unsupported(
+                            "non-boolean while invariant",
+                        ));
+                    }
+                    let var_kind = check_sum_term_expr(variant, &inner, false, &inv_env)?;
+                    expect_kind(var_kind, ScalarKind::I64)?;
+                    let mut assigned = BTreeSet::new();
+                    collect_loop_assigned_scalars(body, &mut assigned)?;
+                    for name in &assigned {
+                        if inner_assignable.contains(name) {
+                            match inner.get(name).copied() {
+                                Some(ScalarKind::I64 | ScalarKind::Num | ScalarKind::Bool) => {}
+                                _ => {
+                                    return Err(SemanticContractError::Unsupported(
+                                        "loop invariant discharge requires scalar-only loop assignments",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    inner_env.bounded_aggregates_used.set(true);
+                }
             }
             _ => {
                 return Err(SemanticContractError::Unsupported(
@@ -8679,6 +8750,10 @@ pub struct PureI64Body<'ctx> {
     /// Explicit definedness obligations for effect arguments and
     /// array-parameter reads, established under the atom's assumptions.
     pub perform_definedness: Vec<Bool<'ctx>>,
+    /// Hoare loop-invariant obligations (initiation, preservation, body
+    /// definedness/array bounds, and variant nonnegativity/decrease) for
+    /// bounded-aggregate `while` loops, checked without assuming `loop_bound_exits`.
+    pub loop_invariant_obligations: Vec<Bool<'ctx>>,
     /// Domain the declared signature itself binds: an admitted `bool`
     /// parameter lowers to i64 carrying 0/1, so its entry is `input <=u 1`;
     /// an admitted subrange integer type (`i8`/`i16`/`i32`/`u8`/`u16`/`u32`)
@@ -8783,6 +8858,7 @@ impl<'ctx> PureI64Body<'ctx> {
             definedness: Vec::new(),
             requires_domain: Vec::new(),
             perform_definedness: Vec::new(),
+            loop_invariant_obligations: Vec::new(),
             callback_calls: Vec::new(),
             param_domain: Vec::new(),
             array_len_domain: Vec::new(),
@@ -9996,6 +10072,7 @@ fn encode_atom_body<'ctx>(
         .str_bound
         .set(atom.str_bound.unwrap_or(STR_BOUND));
     call_returns.perform_definedness.borrow_mut().clear();
+    call_returns.loop_invariant_obligations.borrow_mut().clear();
     let mut array_result = None;
     let value = match source_stmt(
         &body,
@@ -10064,6 +10141,7 @@ fn encode_atom_body<'ctx>(
         }
     };
     let perform_definedness = call_returns.perform_definedness.borrow().clone();
+    let loop_invariant_obligations = call_returns.loop_invariant_obligations.borrow().clone();
     // A body that flattens narrower than the atom's declared `i128`/`u128`
     // return (e.g. a match merging only 64-bit literal arms) still
     // materializes the declared width at the call boundary: the emitter
@@ -10243,6 +10321,7 @@ fn encode_atom_body<'ctx>(
         definedness,
         requires_domain,
         perform_definedness,
+        loop_invariant_obligations,
         param_domain,
         array_len_domain,
         subrange_params,
@@ -11450,6 +11529,14 @@ fn module_atom_obligations<'ctx>(
     let requires_definedness = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
     let requires_loop_exits = Bool::and(context, &requires_exits.iter().collect::<Vec<_>>());
     loop_exit_terms.extend(requires_exits.iter().cloned());
+    let param_only_env = env.clone();
+    let base_domain_terms: Vec<Bool> = body
+        .param_domain
+        .iter()
+        .chain(body.array_len_domain.iter())
+        .cloned()
+        .collect();
+    let base_domain_formula = Bool::and(context, &base_domain_terms.iter().collect::<Vec<_>>());
     env.insert(
         "result".to_string(),
         body_result_value(&atom.name, body, context, call_returns),
@@ -11871,6 +11958,120 @@ fn module_atom_obligations<'ctx>(
             context,
             &[&requires, &assumption, &defined.not()],
         ));
+    }
+    for inv_obl in &body.loop_invariant_obligations {
+        obligations.push(Bool::and(
+            context,
+            &[&requires, &base_domain_formula, &inv_obl.not()],
+        ));
+    }
+    if call_returns.admit_bounded_aggregates && !call_returns.returns.contains_key("sum") {
+        let body_stmt =
+            parse_body_expr_checked(&atom.body_expr).map_err(|_| SemanticContractError::Parse)?;
+        if stmt_has_bounded_aggregate_while(&body_stmt) {
+            let assignable: BTreeSet<String> = atom
+                .params
+                .iter()
+                .filter(|p| {
+                    matches!(
+                        p.type_name.as_deref(),
+                        Some(ty) if structs.contains_key(ty) || enums.contains_key(ty)
+                    )
+                })
+                .map(|p| p.name.clone())
+                .collect();
+            call_returns.invariant_exit_assumptions.borrow_mut().clear();
+            call_returns.perform_definedness.borrow_mut().clear();
+            let saved_exit_stores = call_returns.alloc_stores.borrow().clone();
+            call_returns.use_invariant_exit_state.set(true);
+            let mut inv_exit_sink = Vec::new();
+            let mut inv_exit_writes = HashMap::new();
+            let mut inv_exit_loops = Vec::new();
+            let mut inv_exit_calls = Vec::new();
+            let exit_val_res = source_stmt(
+                &body_stmt,
+                context,
+                &param_only_env,
+                &top,
+                &mut inv_exit_sink,
+                0,
+                &assignable,
+                &mut inv_exit_writes,
+                &mut inv_exit_loops,
+                &mut inv_exit_calls,
+                call_returns,
+                enums,
+            );
+            call_returns.use_invariant_exit_state.set(false);
+            let exit_val = match exit_val_res {
+                Ok(val) => val,
+                Err(err) => {
+                    *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+                    return Err(err);
+                }
+            };
+            let exit_assumptions =
+                std::mem::take(&mut *call_returns.invariant_exit_assumptions.borrow_mut());
+            let _exit_body_def =
+                std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+            let exit_assumptions_formula =
+                Bool::and(context, &exit_assumptions.iter().collect::<Vec<_>>());
+            let mut exit_ensures_env = param_only_env.clone();
+            exit_ensures_env.insert("result".to_string(), exit_val.clone());
+            for (name, value) in &inv_exit_writes {
+                exit_ensures_env.insert(name.clone(), value.clone());
+            }
+            let ensures_expr = match parse_expression_checked(&atom.ensures) {
+                Ok(expr) => expr,
+                Err(_) => {
+                    *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+                    return Err(SemanticContractError::Parse);
+                }
+            };
+            let prev_contract_pos = call_returns.in_contract_position.replace(true);
+            let exit_ensures_res = source_expr(
+                &ensures_expr,
+                context,
+                &exit_ensures_env,
+                &top,
+                &mut inv_exit_sink,
+                0,
+                &BTreeSet::new(),
+                &mut HashMap::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                call_returns,
+                &EnumEnv::new(),
+            );
+            call_returns.in_contract_position.set(prev_contract_pos);
+            *call_returns.alloc_stores.borrow_mut() = saved_exit_stores;
+            if !inv_exit_calls.is_empty() {
+                return Err(SemanticContractError::Unsupported(
+                    "bounded-aggregate while loop cannot be combined with module calls in the same atom",
+                ));
+            }
+            let exit_ensures = exit_ensures_res?.boolean()?;
+            let exit_ensures_def =
+                std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+            let mut exit_post = vec![exit_ensures];
+            exit_post.extend(result_conjuncts_at(
+                effective_return_type(atom, call_returns.inferred_i64_returns.contains(&atom.name)),
+                exit_val,
+                refined,
+                structs,
+                enums,
+                context,
+            )?);
+            let exit_post = Bool::and(context, &exit_post.iter().collect::<Vec<_>>());
+            let exit_hypotheses = Bool::and(
+                context,
+                &[&requires, &base_domain_formula, &exit_assumptions_formula],
+            );
+            obligations.push(Bool::and(context, &[&exit_hypotheses, &exit_post.not()]));
+            for defined in &exit_ensures_def {
+                obligations.push(Bool::and(context, &[&exit_hypotheses, &defined.not()]));
+            }
+        }
     }
     obligations.extend(domain_obligations);
     obligations.extend(callback_definedness_obligations);
@@ -12998,10 +13199,18 @@ fn source_stmt<'ctx>(
                             }
                         }
                     }
-                    Stmt::While { cond, body, .. } => {
+                    Stmt::While {
+                        cond,
+                        invariant,
+                        decreases,
+                        body,
+                        ..
+                    } => {
                         let mut local = HashMap::new();
                         source_while(
                             cond,
+                            invariant,
+                            decreases.as_deref(),
                             body,
                             ctx,
                             &inner,
@@ -13057,6 +13266,488 @@ fn source_stmt<'ctx>(
     }
 }
 
+fn expr_contains_sum_call(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call(name, args) => name == "sum" || args.iter().any(expr_contains_sum_call),
+        Expr::BinaryOp(a, _, b) => expr_contains_sum_call(a) || expr_contains_sum_call(b),
+        Expr::Paren(inner) => expr_contains_sum_call(inner),
+        Expr::Block(stmt) => stmt_contains_sum_call_expr(stmt),
+        Expr::ArrayAccess(_, idx) => expr_contains_sum_call(idx),
+        Expr::FieldAccess(target, _) => expr_contains_sum_call(target),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_contains_sum_call(cond)
+                || stmt_contains_sum_call_expr(then_branch)
+                || stmt_contains_sum_call_expr(else_branch)
+        }
+        Expr::Match { target, arms } => {
+            expr_contains_sum_call(target)
+                || arms
+                    .iter()
+                    .any(|arm| stmt_contains_sum_call_expr(&arm.body))
+        }
+        Expr::StructInit { fields, .. } => {
+            fields.iter().any(|(_, val)| expr_contains_sum_call(val))
+        }
+        Expr::ArrayLit(elems) => elems.iter().any(expr_contains_sum_call),
+        _ => false,
+    }
+}
+
+fn stmt_contains_sum_call_expr(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Expr(expr, _) => expr_contains_sum_call(expr),
+        Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+            expr_contains_sum_call(expr)
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            expr_contains_sum_call(index) || expr_contains_sum_call(value)
+        }
+        Stmt::Block(stmts, _)
+        | Stmt::TaskGroup {
+            children: stmts, ..
+        } => stmts.iter().any(stmt_contains_sum_call_expr),
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            expr_contains_sum_call(cond)
+                || expr_contains_sum_call(invariant)
+                || decreases.as_deref().is_some_and(expr_contains_sum_call)
+                || stmt_contains_sum_call_expr(body)
+        }
+        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => stmt_contains_sum_call_expr(body),
+        Stmt::Cancel { .. } => false,
+    }
+}
+
+fn expr_has_bounded_aggregate_while(expr: &Expr) -> bool {
+    match expr {
+        Expr::Block(stmt) => stmt_has_bounded_aggregate_while(stmt),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_has_bounded_aggregate_while(cond)
+                || stmt_has_bounded_aggregate_while(then_branch)
+                || stmt_has_bounded_aggregate_while(else_branch)
+        }
+        Expr::BinaryOp(a, _, b) => {
+            expr_has_bounded_aggregate_while(a) || expr_has_bounded_aggregate_while(b)
+        }
+        Expr::Paren(inner) => expr_has_bounded_aggregate_while(inner),
+        Expr::Call(_, args) => args.iter().any(expr_has_bounded_aggregate_while),
+        Expr::ArrayAccess(_, idx) => expr_has_bounded_aggregate_while(idx),
+        Expr::FieldAccess(target, _) => expr_has_bounded_aggregate_while(target),
+        Expr::Match { target, arms } => {
+            expr_has_bounded_aggregate_while(target)
+                || arms
+                    .iter()
+                    .any(|arm| stmt_has_bounded_aggregate_while(&arm.body))
+        }
+        Expr::StructInit { fields, .. } => fields
+            .iter()
+            .any(|(_, val)| expr_has_bounded_aggregate_while(val)),
+        Expr::ArrayLit(elems) => elems.iter().any(expr_has_bounded_aggregate_while),
+        _ => false,
+    }
+}
+
+fn stmt_has_bounded_aggregate_while(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            expr_contains_sum_call(invariant)
+                || expr_has_bounded_aggregate_while(cond)
+                || decreases
+                    .as_deref()
+                    .is_some_and(expr_has_bounded_aggregate_while)
+                || stmt_has_bounded_aggregate_while(body)
+        }
+        Stmt::Block(stmts, _)
+        | Stmt::TaskGroup {
+            children: stmts, ..
+        } => stmts.iter().any(stmt_has_bounded_aggregate_while),
+        Stmt::Expr(expr, _) => expr_has_bounded_aggregate_while(expr),
+        Stmt::Let { value: expr, .. } | Stmt::Assign { value: expr, .. } => {
+            expr_has_bounded_aggregate_while(expr)
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            expr_has_bounded_aggregate_while(index) || expr_has_bounded_aggregate_while(value)
+        }
+        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => {
+            stmt_has_bounded_aggregate_while(body)
+        }
+        Stmt::Cancel { .. } => false,
+    }
+}
+
+fn collect_expr_assigned_scalars(
+    expr: &Expr,
+    out: &mut BTreeSet<String>,
+) -> Result<(), SemanticContractError> {
+    match expr {
+        Expr::Block(stmt) => collect_loop_assigned_scalars(stmt, out),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_expr_assigned_scalars(cond, out)?;
+            collect_loop_assigned_scalars(then_branch, out)?;
+            collect_loop_assigned_scalars(else_branch, out)
+        }
+        Expr::BinaryOp(a, _, b) => {
+            collect_expr_assigned_scalars(a, out)?;
+            collect_expr_assigned_scalars(b, out)
+        }
+        Expr::Paren(inner) => collect_expr_assigned_scalars(inner, out),
+        Expr::ArrayAccess(_, idx) => collect_expr_assigned_scalars(idx, out),
+        Expr::FieldAccess(target, _) => collect_expr_assigned_scalars(target, out),
+        Expr::Call(name, args) => {
+            if name != "len" {
+                return Err(SemanticContractError::Unsupported(
+                    "loop invariant discharge does not admit calls inside loop body",
+                ));
+            }
+            for arg in args {
+                collect_expr_assigned_scalars(arg, out)?;
+            }
+            Ok(())
+        }
+        Expr::Match { target, arms } => {
+            collect_expr_assigned_scalars(target, out)?;
+            for arm in arms {
+                collect_loop_assigned_scalars(&arm.body, out)?;
+            }
+            Ok(())
+        }
+        Expr::StructInit { fields, .. } => {
+            for (_, val) in fields {
+                collect_expr_assigned_scalars(val, out)?;
+            }
+            Ok(())
+        }
+        Expr::ArrayLit(elems) => {
+            for elem in elems {
+                collect_expr_assigned_scalars(elem, out)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn collect_loop_assigned_scalars(
+    stmt: &Stmt,
+    out: &mut BTreeSet<String>,
+) -> Result<(), SemanticContractError> {
+    match stmt {
+        Stmt::Assign { var, value, .. } => {
+            if var.contains('.') {
+                return Err(SemanticContractError::Unsupported(
+                    "loop invariant discharge requires scalar-only loop assignments",
+                ));
+            }
+            collect_expr_assigned_scalars(value, out)?;
+            out.insert(var.clone());
+            Ok(())
+        }
+        Stmt::Let { value, .. } => collect_expr_assigned_scalars(value, out),
+        Stmt::Block(stmts, _) => {
+            for s in stmts {
+                collect_loop_assigned_scalars(s, out)?;
+            }
+            Ok(())
+        }
+        Stmt::Expr(expr, _) => collect_expr_assigned_scalars(expr, out),
+        Stmt::ArrayStore { .. }
+        | Stmt::While { .. }
+        | Stmt::Acquire { .. }
+        | Stmt::Task { .. }
+        | Stmt::TaskGroup { .. }
+        | Stmt::Cancel { .. } => Err(SemanticContractError::Unsupported(
+            "loop invariant discharge requires scalar-only loop assignments",
+        )),
+    }
+}
+
+fn havoc_loop_env<'ctx>(
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    assignable: &BTreeSet<String>,
+    assigned: &BTreeSet<String>,
+    call_returns: &CallShapes<'ctx>,
+    prefix: &str,
+) -> BodyResult<(
+    HashMap<String, SourceValue<'ctx>>,
+    HashMap<String, SourceValue<'ctx>>,
+)> {
+    let mut havoc_env = env.clone();
+    let mut havoc_vars = HashMap::new();
+    for name in assigned {
+        if !assignable.contains(name) {
+            continue;
+        }
+        let Some(existing) = env.get(name) else {
+            continue;
+        };
+        let id = call_returns.next_havoc_id.get();
+        call_returns.next_havoc_id.set(id + 1);
+        let fresh = match existing {
+            SourceValue::Integer(_) | SourceValue::Number(_) => {
+                SourceValue::Integer(BV::new_const(ctx, format!("{prefix}_{name}_{id}"), 64))
+            }
+            SourceValue::Boolean(_) => {
+                SourceValue::Boolean(Bool::new_const(ctx, format!("{prefix}_{name}_{id}")))
+            }
+            _ => {
+                return Err(SemanticContractError::Unsupported(
+                    "loop invariant discharge requires scalar-only loop assignments",
+                ));
+            }
+        };
+        havoc_env.insert(name.clone(), fresh.clone());
+        havoc_vars.insert(name.clone(), fresh);
+    }
+    Ok((havoc_env, havoc_vars))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_loop_invariant<'ctx>(
+    invariant: &Expr,
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    guard: &Bool<'ctx>,
+    depth: usize,
+    call_returns: &CallShapes<'ctx>,
+    enums: &EnumEnv,
+) -> BodyResult<(Bool<'ctx>, Vec<Bool<'ctx>>)> {
+    let saved_perform = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+    let saved_stores = call_returns.alloc_stores.borrow().clone();
+    let prev_contract = call_returns.in_contract_position.replace(true);
+    let mut inv_def = Vec::new();
+    let res = source_expr(
+        invariant,
+        ctx,
+        env,
+        guard,
+        &mut inv_def,
+        depth + 1,
+        &BTreeSet::new(),
+        &mut HashMap::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+        call_returns,
+        enums,
+    );
+    call_returns.in_contract_position.set(prev_contract);
+    *call_returns.alloc_stores.borrow_mut() = saved_stores;
+    let inv_perform = std::mem::replace(
+        &mut *call_returns.perform_definedness.borrow_mut(),
+        saved_perform,
+    );
+    inv_def.extend(inv_perform);
+    let inv_bool = res?.boolean()?;
+    Ok((inv_bool, inv_def))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discharge_loop_invariant_obligations<'ctx>(
+    cond: &Expr,
+    invariant: &Expr,
+    variant: &Expr,
+    body: &Stmt,
+    ctx: &'ctx Context,
+    env: &HashMap<String, SourceValue<'ctx>>,
+    guard: &Bool<'ctx>,
+    depth: usize,
+    assignable: &BTreeSet<String>,
+    call_returns: &CallShapes<'ctx>,
+    enums: &EnumEnv,
+) -> BodyResult<()> {
+    let zero_128 = BV::from_i64(ctx, 0, 64).sign_ext(64);
+    let zero_64 = BV::from_i64(ctx, 0, 64);
+    let mut obls = Vec::new();
+
+    // 1. Initiation: pre-loop state satisfies invariant and all its definedness obligations.
+    let (inv_init, inv_init_obls) =
+        eval_loop_invariant(invariant, ctx, env, guard, depth, call_returns, enums)?;
+    obls.push(guard.implies(&inv_init));
+    obls.extend(inv_init_obls);
+
+    // 2. Arbitrary step from havoc'd loop-assigned scalar state.
+    let mut assigned = BTreeSet::new();
+    collect_loop_assigned_scalars(body, &mut assigned)?;
+    let (step_env, _) = havoc_loop_env(ctx, env, assignable, &assigned, call_returns, "loop_step")?;
+
+    let (inv_step, inv_step_obls) =
+        eval_loop_invariant(invariant, ctx, &step_env, guard, depth, call_returns, enums)?;
+    let inv_step_obls_all = Bool::and(ctx, &inv_step_obls.iter().collect::<Vec<_>>());
+    let inv_state = Bool::and(ctx, &[guard, &inv_step, &inv_step_obls_all]);
+
+    let mut cond_def = Vec::new();
+    let saved_perform = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+    let cond_res = source_expr(
+        cond,
+        ctx,
+        &step_env,
+        &inv_state,
+        &mut cond_def,
+        depth + 1,
+        &BTreeSet::new(),
+        &mut HashMap::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+        call_returns,
+        enums,
+    );
+    let cond_perform = std::mem::replace(
+        &mut *call_returns.perform_definedness.borrow_mut(),
+        saved_perform,
+    );
+    let cond_step = cond_res?.boolean()?;
+    obls.extend(cond_def);
+    obls.extend(cond_perform);
+
+    let step_hyp = Bool::and(ctx, &[&inv_state, &cond_step]);
+
+    // 2a. Variant nonnegativity at step entry.
+    let mut var_step_obls = Vec::new();
+    let var_step = encode_sum_term_int(
+        variant,
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        &step_env,
+        &step_hyp,
+        &mut var_step_obls,
+        call_returns,
+        depth + 1,
+    )?;
+    obls.extend(var_step_obls);
+    obls.push(step_hyp.implies(&var_step.bvsge(&zero_128)));
+
+    // 2b. Execute one arbitrary step of `body`, discharging array bounds and body definedness.
+    let mut step_body_def = Vec::new();
+    let mut step_writes = HashMap::new();
+    let mut step_call_sites = Vec::new();
+    let saved_perform = std::mem::take(&mut *call_returns.perform_definedness.borrow_mut());
+    let saved_stores = call_returns.alloc_stores.borrow().clone();
+    let body_res = source_stmt(
+        body,
+        ctx,
+        &step_env,
+        &step_hyp,
+        &mut step_body_def,
+        depth + 1,
+        assignable,
+        &mut step_writes,
+        &mut Vec::new(),
+        &mut step_call_sites,
+        call_returns,
+        enums,
+    );
+    let step_body_perform = std::mem::replace(
+        &mut *call_returns.perform_definedness.borrow_mut(),
+        saved_perform,
+    );
+    if let Err(err) = body_res {
+        *call_returns.alloc_stores.borrow_mut() = saved_stores;
+        return Err(err);
+    }
+    if !step_call_sites.is_empty() {
+        *call_returns.alloc_stores.borrow_mut() = saved_stores;
+        return Err(SemanticContractError::Unsupported(
+            "loop invariant discharge does not admit calls inside loop body",
+        ));
+    }
+    obls.extend(step_body_def);
+    obls.extend(step_body_perform);
+
+    let mut post_step_env = step_env.clone();
+    for (name, val) in step_writes {
+        post_step_env.insert(name, val);
+    }
+
+    // 2c. Preservation: post-step state satisfies invariant and all its definedness obligations.
+    let inv_post_res = eval_loop_invariant(
+        invariant,
+        ctx,
+        &post_step_env,
+        &step_hyp,
+        depth,
+        call_returns,
+        enums,
+    );
+    let (inv_post, inv_post_obls) = match inv_post_res {
+        Ok(val) => val,
+        Err(err) => {
+            *call_returns.alloc_stores.borrow_mut() = saved_stores;
+            return Err(err);
+        }
+    };
+    obls.push(step_hyp.implies(&inv_post));
+    obls.extend(inv_post_obls);
+
+    // 2d. Variant strictly decreases and stays nonnegative after one step.
+    let mut var_post_obls = Vec::new();
+    let var_post_res = encode_sum_term_int(
+        variant,
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        &post_step_env,
+        &step_hyp,
+        &mut var_post_obls,
+        call_returns,
+        depth + 1,
+    );
+    *call_returns.alloc_stores.borrow_mut() = saved_stores;
+    let var_post = var_post_res?;
+    obls.extend(var_post_obls);
+    obls.push(step_hyp.implies(&var_post.bvslt(&var_step)));
+    obls.push(step_hyp.implies(&var_post.bvsge(&zero_128)));
+
+    // 3. Variant nonnegativity at loop exit (`invariant && !cond`).
+    let exit_hyp = Bool::and(ctx, &[&inv_state, &cond_step.not()]);
+    let mut var_exit_obls = Vec::new();
+    let var_exit = encode_sum_term_int(
+        variant,
+        "",
+        &zero_128,
+        &zero_64,
+        ctx,
+        &step_env,
+        &exit_hyp,
+        &mut var_exit_obls,
+        call_returns,
+        depth + 1,
+    )?;
+    obls.extend(var_exit_obls);
+    obls.push(exit_hyp.implies(&var_exit.bvsge(&zero_128)));
+
+    call_returns
+        .loop_invariant_obligations
+        .borrow_mut()
+        .extend(obls);
+    Ok(())
+}
+
 /// Bounded unroll of an admitted `while`: each of `LOOP_BOUND` steps
 /// re-evaluates the condition under the merged environment, executes the
 /// body only on paths still looping (`guard ∧ ¬exited ∧ cond` carries
@@ -13068,6 +13759,8 @@ fn source_stmt<'ctx>(
 #[allow(clippy::too_many_arguments)]
 fn source_while<'ctx>(
     cond: &Expr,
+    invariant: &Expr,
+    decreases: Option<&Expr>,
     body: &Stmt,
     ctx: &'ctx Context,
     env: &HashMap<String, SourceValue<'ctx>>,
@@ -13081,6 +13774,71 @@ fn source_while<'ctx>(
     call_returns: &CallShapes<'ctx>,
     enums: &EnumEnv,
 ) -> BodyResult<()> {
+    if call_returns.admit_bounded_aggregates
+        && !call_returns.returns.contains_key("sum")
+        && expr_contains_sum_call(invariant)
+    {
+        if call_returns.in_contract_position.get() {
+            return Err(SemanticContractError::Unsupported(
+                "bounded-aggregate while loop not admitted inside contract clause",
+            ));
+        }
+        if !loop_exits.is_empty() {
+            return Err(SemanticContractError::Unsupported(
+                "bounded-aggregate while loop cannot follow a bounded-unroll while loop",
+            ));
+        }
+        let variant = decreases.ok_or(SemanticContractError::Unsupported(
+            "bounded-aggregate while loop requires decreases variant",
+        ))?;
+        if call_returns.use_invariant_exit_state.get() {
+            let mut assigned = BTreeSet::new();
+            collect_loop_assigned_scalars(body, &mut assigned)?;
+            let (exit_env, exit_vars) =
+                havoc_loop_env(ctx, env, assignable, &assigned, call_returns, "loop_exit")?;
+            let (inv_exit, inv_exit_obls) =
+                eval_loop_invariant(invariant, ctx, &exit_env, guard, depth, call_returns, enums)?;
+            let inv_exit_obls_all = Bool::and(ctx, &inv_exit_obls.iter().collect::<Vec<_>>());
+            let mut cond_def = Vec::new();
+            let cond_exit = source_expr(
+                cond,
+                ctx,
+                &exit_env,
+                guard,
+                &mut cond_def,
+                depth + 1,
+                &BTreeSet::new(),
+                &mut HashMap::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                call_returns,
+                enums,
+            )?
+            .boolean()?;
+            let exit_conj = Bool::and(ctx, &[&inv_exit, &inv_exit_obls_all, &cond_exit.not()]);
+            call_returns
+                .invariant_exit_assumptions
+                .borrow_mut()
+                .push(guard.implies(&exit_conj));
+            for (name, val) in exit_vars {
+                written.insert(name, val);
+            }
+            return Ok(());
+        }
+        discharge_loop_invariant_obligations(
+            cond,
+            invariant,
+            variant,
+            body,
+            ctx,
+            env,
+            guard,
+            depth,
+            assignable,
+            call_returns,
+            enums,
+        )?;
+    }
     use SourceValue::{
         Boolean as B, Float64 as F, Integer as I, Number as N, UWide as UW, Unsigned as U,
         Wide as W,
@@ -22083,6 +22841,201 @@ atom f(flag: bool) -> bool
             "bool result in conditional sum bound should verify: {:?}",
             res_bool[0].1
         );
+    }
+
+    #[test]
+    fn composite_v30_loop_invariant_proves_bounded_py02_d05_and_rejects_broken_clauses() {
+        // 1. Bounded PY02-D05 fixed atom: initiation, preservation, body array bounds,
+        //    nonnegative decreasing variant, and exit => postcondition all UNSAT.
+        let fixed = "\
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= 0 && threshold <= 1000 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 1000 { 0 } else { 1 }) == 0;
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+";
+        let res_fixed = solve_module_outcomes(fixed, RefinedAdmission::CompositeV30).unwrap();
+        assert_eq!(res_fixed[0].2, z3::SatResult::Sat);
+        assert!(
+            res_fixed[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "bounded PY02-D05 Hoare obligations must all be UNSAT: {:?}",
+            res_fixed[0].1
+        );
+
+        // 2. Broken initiation (`i = 1` buggy PY02-D05 mutation) must fail closed (SAT).
+        let buggy_init = fixed.replace("let i = 0;", "let i = 1;");
+        let res_buggy = solve_module_outcomes(&buggy_init, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_buggy[0].1.contains(&z3::SatResult::Sat),
+            "buggy i = 1 mutation must fail initiation/postcondition: {:?}",
+            res_buggy[0].1
+        );
+
+        // 3. Broken preservation (wrong step update `extra = extra + 1`) must fail closed (SAT).
+        let buggy_step = fixed.replace(
+            "extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });",
+            "extra = extra + 1;",
+        );
+        let res_step = solve_module_outcomes(&buggy_step, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_step[0].1.contains(&z3::SatResult::Sat),
+            "broken preservation step must fail closed: {:?}",
+            res_step[0].1
+        );
+
+        // 4. Out-of-bounds array access in body (`daily[i + 1]`) must fail closed (SAT).
+        let oob_body = fixed.replace("daily[i]", "daily[i + 1]");
+        let res_oob = solve_module_outcomes(&oob_body, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_oob[0].1.contains(&z3::SatResult::Sat),
+            "out-of-bounds body array access must fail closed: {:?}",
+            res_oob[0].1
+        );
+    }
+
+    #[test]
+    fn composite_v30_loop_invariant_rejects_bad_variant_weak_invariant_and_unbounded_cap() {
+        let base = "\
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= 0 && threshold <= 1000 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 1000 { 0 } else { 1 }) == 0;
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+";
+
+        // 1. Missing `decreases` clause must be rejected fail-closed.
+        let no_variant = base.replace("decreases: n - i", "");
+        assert!(matches!(
+            extract_pure_i64_module_contracts(
+                &no_variant,
+                "m.mm",
+                None,
+                RefinedAdmission::CompositeV30
+            ),
+            Err(SemanticContractError::Unsupported(_))
+        ));
+
+        // 2. Non-decreasing variant (`decreases: i`) must fail closed (SAT).
+        let bad_variant = base.replace("decreases: n - i", "decreases: i");
+        let res_bad_var =
+            solve_module_outcomes(&bad_variant, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_bad_var[0].1.contains(&z3::SatResult::Sat),
+            "increasing variant must fail closed: {:?}",
+            res_bad_var[0].1
+        );
+
+        // 3. Negative-capable variant (`decreases: n - i - 10`) must fail closed (SAT).
+        let neg_variant = base.replace("decreases: n - i", "decreases: n - i - 10");
+        let res_neg_var =
+            solve_module_outcomes(&neg_variant, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_neg_var[0].1.contains(&z3::SatResult::Sat),
+            "negative variant must fail closed: {:?}",
+            res_neg_var[0].1
+        );
+
+        // 4. Weakened invariant (drops `extra == sum(...)` while keeping a dummy sum)
+        //    must fail exit-to-postcondition even though bounded unrolling matches!
+        let weak_inv = base.replace(
+            "invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })",
+            "invariant: i >= 0 && i <= n && extra >= 0 && sum(k, 0, 0, 0) == 0",
+        );
+        let res_weak = solve_module_outcomes(&weak_inv, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_weak[0].1.contains(&z3::SatResult::Sat),
+            "weakened invariant must fail exit => postcondition even for n <= 4: {:?}",
+            res_weak[0].1
+        );
+
+        // 5. Unbounded `n` (missing `n <= 4`, like unmodified PY02-D05) must fail closed
+        //    on cap overrun even though `source_while` unrolls only 4 iterations!
+        let unbounded_n = base.replace("&& n <= 4 ", "");
+        let res_unbounded =
+            solve_module_outcomes(&unbounded_n, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_unbounded[0].1.contains(&z3::SatResult::Sat),
+            "unbounded n without n <= 4 must fail closed on cap overrun: {:?}",
+            res_unbounded[0].1
+        );
+
+        // 6. Bounded-aggregate while loop wrapped in a `let` initializer block must
+        //    still enforce exit => postcondition (weak invariant must fail closed).
+        let weak_in_let = "\
+atom f(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 100 { 0 } else { 1 }) == 0;
+    ensures: result == sum(k, 0, n, daily[k]);
+    body: {
+        let out = {
+            let acc = 0;
+            let i = 0;
+            while i < n
+            invariant: i >= 0 && i <= n && sum(k, 0, 0, 0) == 0
+            decreases: n - i
+            {
+                acc = acc + daily[i];
+                i = i + 1;
+            };
+            acc
+        };
+        out
+    }
+";
+        let res_weak_let =
+            solve_module_outcomes(weak_in_let, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_weak_let[0].1.contains(&z3::SatResult::Sat),
+            "weakened invariant inside let-block must still fail exit => postcondition: {:?}",
+            res_weak_let[0].1
+        );
+
+        // 7. Preceding unproved bounded-unroll loop before a bounded-aggregate loop
+        //    must fail closed instead of checking initiation on a truncated unroll state.
+        let preceding_loop = "\
+atom f(daily: [i64], n: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && sum(k, 0, n, if daily[k] >= 0 && daily[k] <= 100 { 0 } else { 1 }) == 0;
+    ensures: result == sum(k, 0, n, daily[k]);
+    body: {
+        let j = 0;
+        while j < n invariant: j >= 0 {
+            j = j + 1;
+        };
+        let acc = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && acc == sum(k, 0, i, daily[k])
+        decreases: n - i
+        {
+            acc = acc + daily[i];
+            i = i + 1;
+        };
+        acc
+    }
+";
+        assert!(matches!(
+            solve_module_outcomes(preceding_loop, RefinedAdmission::CompositeV30),
+            Err(SemanticContractError::Unsupported(_))
+        ));
     }
 }
 
