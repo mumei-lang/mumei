@@ -8275,15 +8275,13 @@ fn check_sum_term_expr(
         }
         Expr::Variable(name) => match name.as_str() {
             "true" | "false" => Ok(ScalarKind::Bool),
-            "result" if result_in_scope => {
-                if env.result_kind == ScalarKind::I64 {
-                    Ok(ScalarKind::I64)
-                } else {
-                    Err(SemanticContractError::Unsupported(
-                        "non-i64 result in sum aggregate term",
-                    ))
-                }
-            }
+            "result" if result_in_scope => match env.result_kind {
+                ScalarKind::I64 => Ok(ScalarKind::I64),
+                ScalarKind::Bool => Ok(ScalarKind::Bool),
+                _ => Err(SemanticContractError::Unsupported(
+                    "unsupported result kind in sum aggregate term",
+                )),
+            },
             _ => match scope.get(name).copied() {
                 Some(ScalarKind::I64 | ScalarKind::Num) => Ok(ScalarKind::I64),
                 Some(ScalarKind::Bool) => Ok(ScalarKind::Bool),
@@ -21878,6 +21876,21 @@ atom caller(k: i64) -> i64
             caller.1[0],
             z3::SatResult::Sat,
             "declared `sum` atom returning 42 must refute `result == 2` instead of being treated as a bounded sum"
+        );
+
+        // Boolean `result` is allowed in conditional sum bounds/terms.
+        let bool_result_bound = "\
+atom f(flag: bool) -> bool
+    requires: true;
+    ensures: sum(k, 0, if result { 1 } else { 0 }, 1) == (if flag { 1 } else { 0 });
+    body: { flag }
+";
+        let res_bool =
+            solve_module_outcomes(bool_result_bound, RefinedAdmission::CompositeV30).unwrap();
+        assert!(
+            res_bool[0].1.iter().all(|r| *r == z3::SatResult::Unsat),
+            "bool result in conditional sum bound should verify: {:?}",
+            res_bool[0].1
         );
     }
 }
