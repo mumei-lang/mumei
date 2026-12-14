@@ -745,3 +745,106 @@ fn wrong_folds_and_widened_signed_results_have_counterexamples() {
     solver.assert(&exact._eq(&wrapped.sign_ext(1)).not());
     assert_eq!(solver.check(), SatResult::Sat, "exact signed vs wrapping");
 }
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn py02_d05_symbolic_all_path_llvm_ir_and_machine_comparison() {
+    use super::check_function_with_frame_memory;
+    use crate::translation_validation::{validate_single_atom_ir, Options, Outcome};
+
+    let options = Options {
+        timeout_ms: 10_000,
+        resource_limit: 20_000_000,
+    };
+    let ports = py02_d05_ports();
+    let mut compiled_irs = Vec::new();
+    for (digest, source) in &ports {
+        assert_eq!(sha256(source.as_bytes()), *digest);
+        // Default CompositeV29 stays fail-closed on the original sum postcondition.
+        let items = parse_module_checked(source).unwrap();
+        let [Item::Atom(atom)] = items.as_slice() else {
+            panic!("expected single pinned PY02-D05 atom");
+        };
+        let env = ModuleEnv::new();
+        let hir = lower_atom_to_hir_with_env(atom, Some(&env));
+        let ir = compile_to_module(&hir.emit_view(), &env, &[]).unwrap();
+        assert!(
+            validate_single_atom_ir(source, &ir, options, RefinedAdmission::CompositeV29).is_err(),
+            "default CompositeV29 must still reject PY02-D05 sum postcondition"
+        );
+        // Opt-in CompositeV30 symbolically compares ALL LLVM IR paths within LOOP_BOUND.
+        let ir_outcome =
+            validate_single_atom_ir(source, &ir, options, RefinedAdmission::CompositeV30)
+                .expect("CompositeV30 all-path LLVM IR comparison must not hit MAX_STATES");
+        assert_eq!(
+            ir_outcome,
+            Outcome::EquivalentWithinProfile,
+            "compiled LLVM IR must match source body across all paths within LOOP_BOUND"
+        );
+        compiled_irs.push((atom.name.clone(), ir));
+    }
+
+    // Cross-comparing fixed source against buggy LLVM IR must detect divergence.
+    let cross_outcome = validate_single_atom_ir(
+        &ports[0].1,
+        &compiled_irs[1].1,
+        options,
+        RefinedAdmission::CompositeV30,
+    )
+    .expect("cross-comparison must complete within MAX_STATES");
+    assert_eq!(
+        cross_outcome,
+        Outcome::Different,
+        "fixed PY02-D05 source vs buggy LLVM IR must report Different"
+    );
+
+    // x86_64 machine-code symbolic all-path lifting succeeds without hitting
+    // `OutsideProfile` or a path-expansion limit; direct source->object TV
+    // stays fail-closed (`Equivalent` or solver-budget `Unknown`, never
+    // silently downgraded to concrete-input checks).
+    let mut config = Config::new();
+    config.set_timeout_msec(30_000);
+    let context = Context::new(&config);
+    for (index, ((_, source), (atom_name, ir))) in ports.iter().zip(&compiled_irs).enumerate() {
+        let mut models =
+            encode_pure_i64_module(source, &context, true, RefinedAdmission::CompositeV30).unwrap();
+        let model = models.pop().unwrap();
+        let (address, bytes, targets) = super::tests::compiled_function_with_targets(ir, atom_name);
+        let instructions = disassemble(&bytes, address).unwrap();
+        let lifted = lift(
+            &instructions,
+            bytes.len() as u64,
+            &model,
+            &targets,
+            &context,
+        )
+        .expect("x86_64 machine-TV lifter must lift all PY02-D05 paths within LOOP_BOUND");
+        assert!(
+            !lifted.paths.is_empty(),
+            "PY02-D05 port {index} must lift at least one return path"
+        );
+        let (ir_returns, _) = unsafe {
+            crate::translation_validation::encode_ir_function_for_comparison(
+                ir.as_bytes(),
+                atom_name,
+                &model,
+                false,
+                &context,
+            )
+            .expect("LLVM IR comparison encoding must stay within MAX_STATES on bounded loops")
+        };
+        assert!(
+            !ir_returns.is_empty(),
+            "PY02-D05 port {index} must encode at least one LLVM IR return path"
+        );
+        let (machine_outcome, _, _) =
+            check_function_with_frame_memory(&bytes, address, &model, &targets, &context);
+        assert!(
+            matches!(
+                machine_outcome,
+                FunctionOutcome::Equivalent | FunctionOutcome::Unknown
+            ),
+            "compiled x86_64 machine TV for PY02-D05 port {index} must be Equivalent or fail-closed Unknown, got {machine_outcome:?}"
+        );
+    }
+}
