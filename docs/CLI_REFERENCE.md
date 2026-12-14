@@ -37,10 +37,10 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle recheck-object-acceptance` | 14 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
 | `mumei native-bundle recheck-llvm` | 2 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
 | `mumei native-bundle recheck-source` | 1 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
-| `mumei native-bundle build` | 1 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
+| `mumei native-bundle build` | 2 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
 | `mumei native-bundle observe-toolchain` | 1 | Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation |
-| `mumei native-bundle check` | 1 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
-| `mumei native-bundle recheck-artifact` | 1 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
+| `mumei native-bundle check` | 2 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
+| `mumei native-bundle recheck-artifact` | 2 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
 | `mumei native-bundle recheck-object` | 2 | Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim |
 | `mumei native-bundle recheck-machine-tv` | 3 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
 | `mumei native-bundle recheck-exit-status` | 1 | Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics |
@@ -780,6 +780,7 @@ Usage: mumei native-bundle build [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `-o, --output <OUTPUT>` | native-bundle | — | New bundle directory; must not exist (project config and proof cache are not loaded) |
+| `--caller-memory-store-lift` | false | — | Build the experimental single writable loan profile; does not enable object acceptance |
 
 ## `mumei native-bundle observe-toolchain`
 
@@ -803,7 +804,7 @@ Check snapshot identities against an externally supplied build ID; does not exec
 Usage:
 
 ```text
-Usage: mumei native-bundle check --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle check [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -818,6 +819,7 @@ Usage: mumei native-bundle check --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--caller-memory-store-lift` | false | — | Check snapshot identities for the experimental single writable loan profile |
 
 ## `mumei native-bundle recheck-artifact`
 
@@ -826,7 +828,7 @@ Recheck that the toolchain reproduces the pinned object and executable; does not
 Usage:
 
 ```text
-Usage: mumei native-bundle recheck-artifact --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle recheck-artifact [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -841,6 +843,7 @@ Usage: mumei native-bundle recheck-artifact --expected-build-id <EXPECTED_BUILD_
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--caller-memory-store-lift` | false | — | Rebuild the experimental single writable loan profile without executing or accepting it |
 
 ## `mumei native-bundle recheck-object`
 

@@ -891,6 +891,9 @@ pub(crate) enum NativeBundleCommand {
         /// New bundle directory; must not exist (project config and proof cache are not loaded)
         #[arg(short, long, default_value = "native-bundle")]
         output: String,
+        /// Build the experimental single writable loan profile; does not enable object acceptance
+        #[arg(long)]
+        caller_memory_store_lift: bool,
     },
     /// Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
     ObserveToolchain {
@@ -905,6 +908,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Check snapshot identities for the experimental single writable loan profile
+        #[arg(long)]
+        caller_memory_store_lift: bool,
     },
     /// Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics
     RecheckArtifact {
@@ -913,6 +919,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Rebuild the experimental single writable loan profile without executing or accepting it
+        #[arg(long)]
+        caller_memory_store_lift: bool,
     },
     /// Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim
     RecheckObject {

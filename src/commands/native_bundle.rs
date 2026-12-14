@@ -1717,14 +1717,20 @@ pub(crate) fn run(command: NativeBundleCommand) {
         NativeBundleCommand::Verify { manifest, json } => {
             verify_bundle(Path::new(&manifest), json)
         }
-        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
+        NativeBundleCommand::Build { input, output, caller_memory_store_lift } =>
+            (if caller_memory_store_lift { build_single_writable_loan } else { build })(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
             println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
         }),
         NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
-        NativeBundleCommand::Check { bundle, source, expected_build_id } => check(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
+        NativeBundleCommand::Check { bundle, source, expected_build_id, caller_memory_store_lift } =>
+            (if caller_memory_store_lift { check_single_writable_loan } else { check })(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
             println!("Native bundle identity consistent with pinned build ID.\nScope: {scope}");
         }),
-        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id } => {
+        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: true } =>
+            recheck_single_writable_loan(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|()| {
+            println!("Pinned single writable loan artifacts reproduced without execution.\nScope: {LOAN_REPRODUCTION_SCOPE}");
+        }),
+        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: false } => {
             match recheck_artifact(Path::new(&bundle), Path::new(&source), &expected_build_id)
                 .map(|recheck| recheck.result)
             {
@@ -3079,6 +3085,30 @@ fn emit_module(
     proof_work: &Path,
     admission: RefinedAdmission,
 ) -> Result<EmittedModule, BundleError> {
+    let (object_build, mut link_build, build_time) =
+        emit_module_artifacts(atoms, types, structs, enums, stage, proof_work, admission)?;
+    link_build.expected_exit_status =
+        observed_exit_status(&stage.join(BundleFile::Executable.file_name()));
+    link_build.expected_stdout_sha256 =
+        observed_stdout(&stage.join(BundleFile::Executable.file_name()));
+    link_build.expected_stderr_sha256 =
+        observed_stderr(&stage.join(BundleFile::Executable.file_name()));
+    let has_observation_pin = link_build.expected_exit_status.is_some()
+        || link_build.expected_stdout_sha256.is_some()
+        || link_build.expected_stderr_sha256.is_some();
+    link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
+    Ok((components(stage)?, object_build, link_build, build_time))
+}
+
+fn emit_module_artifacts(
+    atoms: &[parser::Atom],
+    types: &[parser::RefinedType],
+    structs: &[parser::StructDef],
+    enums: &[parser::EnumDef],
+    stage: &Path,
+    proof_work: &Path,
+    admission: RefinedAdmission,
+) -> Result<(ObjectBuild, LinkBuild, String), BundleError> {
     let mut env = verification::ModuleEnv::default();
     // Register the module's refined scalar, struct and enum
     // declarations before the atoms — signature members typed by an
@@ -3155,22 +3185,167 @@ fn emit_module(
         .map_err(|_| BundleError("native IR emission failed"))?;
     let object_build = mumei_emit_llvm::codegen::compile_llvm_ir_to_object_recorded(&ir, &object)
         .map_err(|_| BundleError("native object emission failed"))?;
-    let mut link_build = link_recorded_bundle_object(
+    let link_build = link_recorded_bundle_object(
         &object,
         stage,
         &stage.join(BundleFile::Executable.file_name()),
     )?;
-    link_build.expected_exit_status =
-        observed_exit_status(&stage.join(BundleFile::Executable.file_name()));
-    link_build.expected_stdout_sha256 =
-        observed_stdout(&stage.join(BundleFile::Executable.file_name()));
-    link_build.expected_stderr_sha256 =
-        observed_stderr(&stage.join(BundleFile::Executable.file_name()));
-    let has_observation_pin = link_build.expected_exit_status.is_some()
-        || link_build.expected_stdout_sha256.is_some()
-        || link_build.expected_stderr_sha256.is_some();
-    link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
-    Ok((components(stage)?, object_build, link_build, build_time))
+    Ok((object_build, link_build, build_time))
+}
+
+const LOAN_REPRODUCTION_SCOPE: &str =
+    "source_reverified_and_artifacts_reproduced/no_translation_machine_or_runtime_semantic_proof";
+
+fn prepare_single_writable_loan(
+    source: &str,
+) -> Result<(semantic_contract::SingleWritableLoan, Vec<parser::Atom>), BundleError> {
+    let (loan, mut atoms) =
+        semantic_contract::extract_single_writable_loan(source).map_err(|error| match error {
+            semantic_contract::SemanticContractError::Unsupported(reason) => BundleError(reason),
+            _ => BundleError("invalid loan module"),
+        })?;
+    for atom in &mut atoms {
+        atom.span.file = SOURCE_LABEL.to_owned();
+    }
+    Ok((loan, atoms))
+}
+
+fn emit_single_writable_loan(
+    source: &str,
+    stage: &Path,
+) -> Result<(SingleWritableLoanRecord, String, String), BundleError> {
+    let (loan, atoms) = prepare_single_writable_loan(source)?;
+    let proof_work = tempfile::tempdir().map_err(|_| BundleError("cannot stage proof"))?;
+    let (object_build, mut link_build, build_time) = emit_module_artifacts(
+        &atoms,
+        &[],
+        &[],
+        &[],
+        stage,
+        proof_work.path(),
+        RefinedAdmission::Reject,
+    )?;
+    let raw_link_hash = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
+    let record = SingleWritableLoanRecord {
+        schema: SINGLE_WRITABLE_LOAN_SCHEMA.to_owned(),
+        profile: semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE.to_owned(),
+        scope: MODULE_SCOPE.to_owned(),
+        system_scope: SYSTEM_SCOPE.to_owned(),
+        source: ContentIdentity::of(source.as_bytes()),
+        loan,
+        object_build,
+        link_build,
+        files: components(stage)?
+            .into_iter()
+            .map(|(role, bytes)| (role, ContentIdentity::of(&bytes)))
+            .collect(),
+    };
+    Ok((record, build_time, raw_link_hash))
+}
+
+fn build_single_writable_loan(
+    input: &Path,
+    output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err(BundleError(
+            "unsupported host for single writable loan profile",
+        ));
+    }
+    if fs::symlink_metadata(output).is_ok() {
+        return Err(BundleError("output already exists"));
+    }
+    let source = source_text(input)?;
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stage = tempfile::Builder::new()
+        .prefix(".mumei-native-")
+        .tempdir_in(parent)
+        .map_err(|_| BundleError("cannot stage bundle"))?;
+    let (record, build_time, raw_link_hash) = emit_single_writable_loan(&source, stage.path())?;
+    let bytes =
+        serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
+    let id = sha256(&bytes);
+    if source_text(input)? != source {
+        return Err(BundleError("source changed during build"));
+    }
+    write(&stage.path().join(RECORD_FILE), &bytes)?;
+    publish(stage.path(), output)?;
+    let _ = stage.keep();
+    Ok((id, MODULE_SCOPE, build_time, raw_link_hash))
+}
+
+fn load_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<(SingleWritableLoanRecord, String), BundleError> {
+    let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
+    if !is_digest(expected_id) || sha256(&bytes) != expected_id {
+        return Err(BundleError("build identity mismatch"));
+    }
+    let record: SingleWritableLoanRecord =
+        serde_json::from_slice(&bytes).map_err(|_| BundleError("invalid loan record"))?;
+    if record.schema != SINGLE_WRITABLE_LOAN_SCHEMA
+        || record.profile != semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE
+        || record.scope != MODULE_SCOPE
+        || record.system_scope != SYSTEM_SCOPE
+    {
+        return Err(BundleError("unsupported loan schema, profile or scope"));
+    }
+    let source = source_text(source)?;
+    if record.source != ContentIdentity::of(source.as_bytes())
+        || record.loan != prepare_single_writable_loan(&source)?.0
+    {
+        return Err(BundleError("loan source or contract identity mismatch"));
+    }
+    let files: BTreeMap<_, _> = components(bundle)?
+        .into_iter()
+        .map(|(role, bytes)| (role, ContentIdentity::of(&bytes)))
+        .collect();
+    if record.files != files {
+        return Err(BundleError("missing or replaced bundle component"));
+    }
+    Ok((record, source))
+}
+
+fn check_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<&'static str, BundleError> {
+    load_single_writable_loan(bundle, source, expected_id)?;
+    Ok(MODULE_SCOPE)
+}
+
+fn recheck_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<(), BundleError> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err(BundleError(
+            "unsupported host for single writable loan profile",
+        ));
+    }
+    let (mut pinned, source) = load_single_writable_loan(bundle, source, expected_id)?;
+    let stage = tempfile::tempdir().map_err(|_| BundleError("cannot stage artifact recheck"))?;
+    let (mut fresh, _, _) = emit_single_writable_loan(&source, stage.path())?;
+    // The loader already checked the saved certificate's digest. Like
+    // ordinary artifact recheck, do not compare fresh proof provenance.
+    pinned.files.remove(&BundleFile::Certificate);
+    fresh.files.remove(&BundleFile::Certificate);
+    if fresh != pinned {
+        return Err(BundleError(
+            "pinned single writable loan artifacts differ from reproduction",
+        ));
+    }
+    Ok(())
 }
 
 /// The record profile a module-family bundle pins for the source profile
