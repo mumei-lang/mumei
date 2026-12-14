@@ -3681,19 +3681,35 @@ fn leaf_widths_for_record(
 fn ensure_module_loop_exit_domains(
     source: &str,
     admission: RefinedAdmission,
+    source_profile: &str,
 ) -> Result<(), BundleError> {
     let mut config = z3::Config::new();
     config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
     config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
     let context = z3::Context::new(&config);
-    let Ok(atoms) =
-        semantic_contract::encode_pure_i64_module_obligations(source, &context, admission)
-    else {
-        return Ok(());
-    };
+    let require_v30 = source_profile == semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30;
+    let atoms =
+        match semantic_contract::encode_pure_i64_module_obligations(source, &context, admission) {
+            Ok(atoms) => atoms,
+            Err(_) if require_v30 => {
+                return Err(BundleError("source outside bounded aggregate profile"));
+            }
+            Err(_) => return Ok(()),
+        };
     let solver = z3::Solver::new(&context);
     if mumei_core::native_bundle::check_module_loop_exit_domains(&atoms, &solver)? {
         return Err(BundleError("source domain and loop exits inconclusive"));
+    }
+    if require_v30 {
+        match mumei_core::native_bundle::solve_module_obligations(&atoms, &solver)? {
+            SourceRecheck::RecheckedWithinProfile => {}
+            SourceRecheck::Refuted => {
+                return Err(BundleError("source postcondition refuted"));
+            }
+            SourceRecheck::Inconclusive => {
+                return Err(BundleError("source postcondition inconclusive"));
+            }
+        }
     }
     Ok(())
 }
@@ -3714,7 +3730,7 @@ fn build_module(
         RefinedAdmission::CompositeV29
     };
     let (binding, atoms, types, structs, enums) = prepare_module_source(source, admission)?;
-    ensure_module_loop_exit_domains(source, admission)?;
+    ensure_module_loop_exit_domains(source, admission, &binding.source_profile)?;
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -3907,7 +3923,11 @@ fn build_multifile(
         RefinedAdmission::CompositeV29
     };
     let prepared = prepare_multifile_source(&root, &members, admission)?;
-    ensure_module_loop_exit_domains(&prepared.merged, admission)?;
+    ensure_module_loop_exit_domains(
+        &prepared.merged,
+        admission,
+        &prepared.binding.source_profile,
+    )?;
     let (binding, graph, atoms, types, structs, enums) = (
         prepared.binding,
         prepared.import_graph_sha256,
@@ -13325,6 +13345,30 @@ atom main() -> i64
         assert!(
             build_with_options(&vacuous_src, &vacuous_out, true).is_err(),
             "opt-in build must reject vacuous ensures: false module"
+        );
+
+        // Over-cap bounded sum (`n <= 5` exceeds SUM_AGGREGATE_CAP = 4) must fail closed at build time.
+        let over_cap_src = dir.path().join("over-cap.mm");
+        fs::write(
+            &over_cap_src,
+            r#"
+atom over_cap_sum(items: [i64], n: i64) -> i64
+    requires: len(items) == n && n == 5 &&
+              items[0] == 1 && items[1] == 1 && items[2] == 1 && items[3] == 1 && items[4] == 1;
+    ensures: result == sum(k, 0, 5, items[k]);
+    body: { items[0] + items[1] + items[2] + items[3] + items[4] }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#,
+        )
+        .unwrap();
+        let over_cap_out = dir.path().join("over-cap-bundle");
+        assert!(
+            build_with_options(&over_cap_src, &over_cap_out, true).is_err(),
+            "opt-in build must reject over-cap 5-term sum instead of emitting an un-recheckable v31 bundle"
         );
     }
 
