@@ -27,6 +27,7 @@ use std::{
 };
 
 mod evidence;
+mod loan_acceptance;
 mod object_acceptance;
 
 enum LlvmRecheck {
@@ -40,6 +41,19 @@ enum LlvmRecheck {
     MultifileRechecked(&'static str, Box<evidence::NativeMultifileConsumerEvidence>),
     Different,
     Inconclusive,
+}
+
+fn parse_bounded_aggregates_env(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+fn bounded_aggregates_enabled(cli_flag: bool) -> bool {
+    cli_flag
+        || parse_bounded_aggregates_env(
+            std::env::var("MUMEI_ENABLE_BOUNDED_AGGREGATES")
+                .ok()
+                .as_deref(),
+        )
 }
 
 const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
@@ -78,6 +92,10 @@ const MACHINE_CODE_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
 const MACHINE_CODE_F64_REGISTER_CONVENTION_WITH_LLVM_AGGREGATES: &str =
     "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1";
+// Keep the suffix compact as well as explicit: downstream evidence adapters
+// bound the descriptor strings they copy.
+const MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX: &str =
+    "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
 const MACHINE_CODE_TV_INPUT_DOMAIN: &str =
     "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs";
 const MACHINE_CODE_TV_REFINED_INPUT_DOMAIN: &str =
@@ -162,6 +180,9 @@ fn machine_tv_register_convention_assumed_with_frame_memory(counts: &MachineTvCo
     if counts.equivalent_input_memory_count > 0 {
         convention.push_str("_input_memory_readonly_separated_base_aligned");
     }
+    if counts.equivalent_sret_memory_class_result_count > 0 {
+        convention.push_str(MACHINE_CODE_SRET_RESULT_CONVENTION_SUFFIX);
+    }
     convention
 }
 
@@ -237,11 +258,11 @@ fn machine_tv_model_uses_wide_composite_aggregate(
                 // per-class register budgets, or back through the
                 // `sret` convention past the INTEGER budget — is
                 // validated, not an assumed memory-class ABI.
-                && !(model.result_leaf_doubles.len() == leaf_count
-                    && (aggregate_result_leaf_doubles_modeled(
-                        &model.result_leaf_doubles,
-                    ) || ((4..=16).contains(&leaf_count)
-                        && integer_result_leaf_count(&model.result_leaf_doubles) > 3)))
+                && !aggregate_result_leaf_doubles_modeled_for_shape(
+                    leaf_count,
+                    &model.result_leaf_doubles,
+                    model.value.get_size(),
+                )
         })
         || model.call_sites.iter().any(|call_site| {
             call_site.argument_shapes.iter().any(|shape| {
@@ -263,23 +284,21 @@ fn machine_tv_model_uses_wide_composite_aggregate(
                     // or back through the caller's `sret` buffer past
                     // the INTEGER budget — is modeled, not an assumed
                     // memory-class ABI.
-                    && !(call_site.result_leaf_doubles.len() == leaf_count
-                        && (aggregate_result_leaf_doubles_modeled(
-                            &call_site.result_leaf_doubles,
-                        ) || ((4..=16).contains(&leaf_count)
-                            && integer_result_leaf_count(&call_site.result_leaf_doubles)
-                                > 3)))
+                    && !aggregate_result_leaf_doubles_modeled_for_shape(
+                        leaf_count,
+                        &call_site.result_leaf_doubles,
+                        call_site.result.get_size(),
+                    )
             ) || matches!(
                 call_site.result_shape,
                 semantic_contract::CallValueShape::Enum { leaf_count } if leaf_count > 2
                     // Enum call results follow the same per-class
                     // budgets and `sret` overflow as structs.
-                    && !(call_site.result_leaf_doubles.len() == leaf_count
-                        && (aggregate_result_leaf_doubles_modeled(
-                            &call_site.result_leaf_doubles,
-                        ) || ((4..=16).contains(&leaf_count)
-                            && integer_result_leaf_count(&call_site.result_leaf_doubles)
-                                > 3)))
+                    && !aggregate_result_leaf_doubles_modeled_for_shape(
+                        leaf_count,
+                        &call_site.result_leaf_doubles,
+                        call_site.result.get_size(),
+                    )
             )
         })
 }
@@ -288,10 +307,67 @@ fn integer_result_leaf_count(leaf_doubles: &[bool]) -> usize {
     leaf_doubles.iter().filter(|is_double| !**is_double).count()
 }
 
+// Mirror the bounded lifter's private sret-result admission predicate while
+// keeping this descriptor decision on semantic-contract shape information.
+fn modeled_sret_result_leaf_count(
+    leaf_count: usize,
+    result_leaf_doubles: &[bool],
+    result_bit_width: u32,
+) -> Option<usize> {
+    if !(4..=16).contains(&leaf_count)
+        || result_leaf_doubles.len() != leaf_count
+        || integer_result_leaf_count(result_leaf_doubles) <= 3
+        || result_bit_width != (64 * leaf_count) as u32
+    {
+        return None;
+    }
+    Some(leaf_count)
+}
+
+fn machine_tv_model_uses_sret_result_convention(
+    model: &semantic_contract::PureI64Body<'_>,
+) -> bool {
+    model.result_shape.is_some_and(|leaf_count| {
+        modeled_sret_result_leaf_count(
+            leaf_count,
+            &model.result_leaf_doubles,
+            model.value.get_size(),
+        )
+        .is_some()
+    }) || model.call_sites.iter().any(|call_site| {
+        let leaf_count = match call_site.result_shape {
+            semantic_contract::CallValueShape::Struct {
+                leaf_count,
+                has_enum: false,
+                ..
+            }
+            | semantic_contract::CallValueShape::Enum { leaf_count } => leaf_count,
+            _ => return false,
+        };
+        modeled_sret_result_leaf_count(
+            leaf_count,
+            &call_site.result_leaf_doubles,
+            call_site.result.get_size(),
+        )
+        .is_some()
+    })
+}
+
 fn aggregate_result_leaf_doubles_modeled(leaf_doubles: &[bool]) -> bool {
     !leaf_doubles.is_empty()
         && integer_result_leaf_count(leaf_doubles) <= 3
         && leaf_doubles.iter().filter(|is_double| **is_double).count() <= 2
+}
+
+fn aggregate_result_leaf_doubles_modeled_for_shape(
+    leaf_count: usize,
+    leaf_doubles: &[bool],
+    result_bit_width: u32,
+) -> bool {
+    leaf_doubles.len() == leaf_count
+        && result_bit_width == (64 * leaf_count) as u32
+        && (aggregate_result_leaf_doubles_modeled(leaf_doubles)
+            || modeled_sret_result_leaf_count(leaf_count, leaf_doubles, result_bit_width).is_some())
 }
 
 fn machine_tv_model_uses_wide_scalar(model: &semantic_contract::PureI64Body<'_>) -> bool {
@@ -1606,8 +1682,21 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         }
-        NativeBundleCommand::RecheckEvidence { bundle, source, evidence, expected_build_id } => {
-            match recheck_evidence(Path::new(&bundle), Path::new(&source), Path::new(&evidence), &expected_build_id) {
+        NativeBundleCommand::RecheckEvidence {
+            bundle,
+            source,
+            evidence,
+            expected_build_id,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_evidence_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                Path::new(&evidence),
+                &expected_build_id,
+                bounded_aggregates,
+            ) {
                 Ok(Outcome::EquivalentWithinProfile) => {
                     println!("Saved native Evidence consistent with fresh pinned source/LLVM rechecks.\nScope: {LLVM_RECHECK_SCOPE}\nEvidence acceptance: not evaluated.\nObject/linker/runtime/OS exit-status/executable semantics: not checked.");
                     Ok(())
@@ -1623,9 +1712,22 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 Err(error) => Err(error),
             }
         },
-        NativeBundleCommand::RecheckLlvm { bundle, source, expected_build_id, json } => {
-            match recheck_llvm(Path::new(&bundle), Path::new(&source), &expected_build_id)
-                .and_then(|result| write_llvm_recheck(result, json, &mut std::io::stdout().lock())) {
+        NativeBundleCommand::RecheckLlvm {
+            bundle,
+            source,
+            expected_build_id,
+            json,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_llvm_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                bounded_aggregates,
+            )
+            .and_then(|result| write_llvm_recheck(result, json, &mut std::io::stdout().lock()))
+            {
                 Ok(Outcome::EquivalentWithinProfile) => Ok(()),
                 Ok(Outcome::Different) => Err(BundleError("native LLVM body differs from source")),
                 Ok(Outcome::UndefinedBehavior) => Err(BundleError(
@@ -1637,9 +1739,20 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 }
                 Err(error) => Err(error),
             }
-        },
-        NativeBundleCommand::RecheckSource { bundle, source, expected_build_id } => {
-            match recheck(Path::new(&bundle), Path::new(&source), &expected_build_id) {
+        }
+        NativeBundleCommand::RecheckSource {
+            bundle,
+            source,
+            expected_build_id,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            match recheck_with_options(
+                Path::new(&bundle),
+                Path::new(&source),
+                &expected_build_id,
+                bounded_aggregates,
+            ) {
                 Ok((SourceRecheck::RecheckedWithinProfile, profile)) => {
                     println!("Pinned snapshot identities consistent; source postcondition freshly rechecked within profile.\nProfile: {profile}\nScope: {RECHECK_SCOPE}\nLLVM/object/linker/runtime/executable semantics: not checked.");
                     Ok(())
@@ -1651,18 +1764,72 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 }
                 Err(error) => Err(error),
             }
-        },
+        }
         NativeBundleCommand::Verify { manifest, json } => {
             verify_bundle(Path::new(&manifest), json)
         }
-        NativeBundleCommand::Build { input, output } => build(Path::new(&input), Path::new(&output)).map(|(id, scope, build_time, raw_link_argv_sha256)| {
-            println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
-        }),
+        NativeBundleCommand::Build {
+            input,
+            output,
+            caller_memory_store_lift,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            if caller_memory_store_lift && bounded_aggregates {
+                Err(BundleError(
+                    "--caller-memory-store-lift cannot be combined with --enable-bounded-aggregates",
+                ))
+            } else {
+                let built = if caller_memory_store_lift {
+                    build_single_writable_loan(Path::new(&input), Path::new(&output))
+                } else {
+                    build_with_options(Path::new(&input), Path::new(&output), bounded_aggregates)
+                };
+                built.map(|(id, scope, build_time, raw_link_argv_sha256)| {
+                    println!("Native bundle built with fixed profile (project config/cache not loaded).\nBuild ID: {id}\nScope: {scope}\nBuild time (not in Build ID): {build_time}\nRaw link argv sha256 (not in Build ID): {raw_link_argv_sha256}");
+                })
+            }
+        }
         NativeBundleCommand::ObserveToolchain { json } => write_native_toolchain_observation(json),
-        NativeBundleCommand::Check { bundle, source, expected_build_id } => check(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|scope| {
-            println!("Native bundle identity consistent with pinned build ID.\nScope: {scope}");
+        NativeBundleCommand::Check {
+            bundle,
+            source,
+            expected_build_id,
+            caller_memory_store_lift,
+            enable_bounded_aggregates,
+        } => {
+            let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
+            if caller_memory_store_lift && bounded_aggregates {
+                Err(BundleError(
+                    "--caller-memory-store-lift cannot be combined with --enable-bounded-aggregates",
+                ))
+            } else {
+                let checked = if caller_memory_store_lift {
+                    check_single_writable_loan(
+                        Path::new(&bundle),
+                        Path::new(&source),
+                        &expected_build_id,
+                    )
+                } else {
+                    check_with_options(
+                        Path::new(&bundle),
+                        Path::new(&source),
+                        &expected_build_id,
+                        bounded_aggregates,
+                    )
+                };
+                checked.map(|scope| {
+                    println!(
+                        "Native bundle identity consistent with pinned build ID.\nScope: {scope}"
+                    );
+                })
+            }
+        }
+        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: true } =>
+            recheck_single_writable_loan(Path::new(&bundle), Path::new(&source), &expected_build_id).map(|_| {
+            println!("Pinned single writable loan artifacts reproduced without execution.\nScope: {LOAN_REPRODUCTION_SCOPE}");
         }),
-        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id } => {
+        NativeBundleCommand::RecheckArtifact { bundle, source, expected_build_id, caller_memory_store_lift: false } => {
             match recheck_artifact(Path::new(&bundle), Path::new(&source), &expected_build_id)
                 .map(|recheck| recheck.result)
             {
@@ -1706,6 +1873,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             source,
             expected_build_id,
             json,
+            independent_semantics,
         } => match recheck_object_pipeline(
             Path::new(&bundle),
             Path::new(&source),
@@ -1718,15 +1886,24 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 eprintln!("{message}");
                 std::process::exit(3);
             }
-            Ok(ObjectRecheckPipeline::Rechecked(data)) => {
-                write_machine_tv(*data, &expected_build_id, json)
-            }
+            Ok(ObjectRecheckPipeline::Rechecked(data)) => write_machine_tv(
+                *data,
+                &expected_build_id,
+                json,
+                independent_semantics_mode(&independent_semantics),
+            ),
         },
+        NativeBundleCommand::AcceptObject {
+            bundle, source, expected_build_id, output, caller_memory_store_lift: true,
+        } => loan_acceptance::accept(
+            Path::new(&bundle), Path::new(&source), &expected_build_id, &output,
+        ),
         NativeBundleCommand::AcceptObject {
             bundle,
             source,
             expected_build_id,
             output,
+            caller_memory_store_lift: false,
         } => match evaluate_object_acceptance(
             Path::new(&bundle),
             Path::new(&source),
@@ -1741,12 +1918,20 @@ pub(crate) fn run(command: NativeBundleCommand) {
             }
         },
         NativeBundleCommand::RecheckObjectAcceptance {
+            bundle, source, descriptor, expected_build_id, signature, json,
+            caller_memory_store_lift: true,
+        } => loan_acceptance::recheck(
+            Path::new(&bundle), Path::new(&source), Path::new(&descriptor),
+            &expected_build_id, &signature, json,
+        ),
+        NativeBundleCommand::RecheckObjectAcceptance {
             bundle,
             source,
             descriptor,
             expected_build_id,
             signature,
             json,
+            caller_memory_store_lift: false,
         } => recheck_object_acceptance(
             Path::new(&bundle),
             Path::new(&source),
@@ -2826,9 +3011,18 @@ fn link_recorded_bundle_object(
     }
 }
 
+#[cfg(test)]
 fn build(
     input: &Path,
     output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
+    build_with_options(input, output, false)
+}
+
+fn build_with_options(
+    input: &Path,
+    output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, &'static str, String, String), BundleError> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(BundleError("unsupported host for first native profile"));
@@ -2844,7 +3038,7 @@ fn build(
         .iter()
         .any(|item| matches!(item, parser::Item::Import(_)))
     {
-        return build_multifile(&source, input, output)
+        return build_multifile(&source, input, output, bounded_aggregates)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash));
     }
     let atoms = items
@@ -2868,8 +3062,14 @@ fn build(
                     if atom.params.iter().any(|param| param.type_name.as_deref() == Some("[i64]"))
             )
         })
+        || (bounded_aggregates
+            && prepare_module_source(&source, RefinedAdmission::CompositeV30).is_ok_and(
+                |(binding, _, _, _, _)| {
+                    binding.source_profile == semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30
+                },
+            ))
     {
-        build_module(&source, input, output)
+        build_module(&source, input, output, bounded_aggregates)
             .map(|(id, build_time, raw_hash)| (id, MODULE_SCOPE, build_time, raw_hash))
     } else {
         build_single(&source, input, output)
@@ -3013,6 +3213,30 @@ fn emit_module(
     proof_work: &Path,
     admission: RefinedAdmission,
 ) -> Result<EmittedModule, BundleError> {
+    let (object_build, mut link_build, build_time) =
+        emit_module_artifacts(atoms, types, structs, enums, stage, proof_work, admission)?;
+    link_build.expected_exit_status =
+        observed_exit_status(&stage.join(BundleFile::Executable.file_name()));
+    link_build.expected_stdout_sha256 =
+        observed_stdout(&stage.join(BundleFile::Executable.file_name()));
+    link_build.expected_stderr_sha256 =
+        observed_stderr(&stage.join(BundleFile::Executable.file_name()));
+    let has_observation_pin = link_build.expected_exit_status.is_some()
+        || link_build.expected_stdout_sha256.is_some()
+        || link_build.expected_stderr_sha256.is_some();
+    link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
+    Ok((components(stage)?, object_build, link_build, build_time))
+}
+
+fn emit_module_artifacts(
+    atoms: &[parser::Atom],
+    types: &[parser::RefinedType],
+    structs: &[parser::StructDef],
+    enums: &[parser::EnumDef],
+    stage: &Path,
+    proof_work: &Path,
+    admission: RefinedAdmission,
+) -> Result<(ObjectBuild, LinkBuild, String), BundleError> {
     let mut env = verification::ModuleEnv::default();
     // Register the module's refined scalar, struct and enum
     // declarations before the atoms — signature members typed by an
@@ -3089,32 +3313,329 @@ fn emit_module(
         .map_err(|_| BundleError("native IR emission failed"))?;
     let object_build = mumei_emit_llvm::codegen::compile_llvm_ir_to_object_recorded(&ir, &object)
         .map_err(|_| BundleError("native object emission failed"))?;
-    let mut link_build = link_recorded_bundle_object(
+    let link_build = link_recorded_bundle_object(
         &object,
         stage,
         &stage.join(BundleFile::Executable.file_name()),
     )?;
-    link_build.expected_exit_status =
-        observed_exit_status(&stage.join(BundleFile::Executable.file_name()));
-    link_build.expected_stdout_sha256 =
-        observed_stdout(&stage.join(BundleFile::Executable.file_name()));
-    link_build.expected_stderr_sha256 =
-        observed_stderr(&stage.join(BundleFile::Executable.file_name()));
-    let has_observation_pin = link_build.expected_exit_status.is_some()
-        || link_build.expected_stdout_sha256.is_some()
-        || link_build.expected_stderr_sha256.is_some();
-    link_build.observation_envelope = has_observation_pin.then(pinned_observation_envelope);
-    Ok((components(stage)?, object_build, link_build, build_time))
+    Ok((object_build, link_build, build_time))
+}
+
+const LOAN_REPRODUCTION_SCOPE: &str =
+    "source_reverified_artifacts_reproduced_and_single_loan_inspected/no_process_runtime_or_acceptance_claim";
+
+fn prepare_single_writable_loan(
+    source: &str,
+) -> Result<(semantic_contract::SingleWritableLoan, Vec<parser::Atom>), BundleError> {
+    let (loan, mut atoms) =
+        semantic_contract::extract_single_writable_loan(source).map_err(|error| match error {
+            semantic_contract::SemanticContractError::Unsupported(reason) => BundleError(reason),
+            _ => BundleError("invalid loan module"),
+        })?;
+    for atom in &mut atoms {
+        atom.span.file = SOURCE_LABEL.to_owned();
+    }
+    Ok((loan, atoms))
+}
+
+fn emit_single_writable_loan(
+    source: &str,
+    stage: &Path,
+) -> Result<(SingleWritableLoanRecord, String, String), BundleError> {
+    let (loan, atoms) = prepare_single_writable_loan(source)?;
+    let proof_work = tempfile::tempdir().map_err(|_| BundleError("cannot stage proof"))?;
+    let (object_build, mut link_build, build_time) = emit_module_artifacts(
+        &atoms,
+        &[],
+        &[],
+        &[],
+        stage,
+        proof_work.path(),
+        RefinedAdmission::Reject,
+    )?;
+    let raw_link_hash = link_build
+        .arguments_sha256
+        .take()
+        .ok_or(BundleError("raw linker argument hash unavailable"))?;
+    let record = SingleWritableLoanRecord {
+        schema: SINGLE_WRITABLE_LOAN_SCHEMA.to_owned(),
+        profile: semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE.to_owned(),
+        scope: MODULE_SCOPE.to_owned(),
+        system_scope: SYSTEM_SCOPE.to_owned(),
+        source: ContentIdentity::of(source.as_bytes()),
+        loan,
+        object_build,
+        link_build,
+        files: components(stage)?
+            .into_iter()
+            .map(|(role, bytes)| (role, ContentIdentity::of(&bytes)))
+            .collect(),
+    };
+    Ok((record, build_time, raw_link_hash))
+}
+
+fn build_single_writable_loan(
+    input: &Path,
+    output: &Path,
+) -> Result<(String, &'static str, String, String), BundleError> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err(BundleError(
+            "unsupported host for single writable loan profile",
+        ));
+    }
+    if fs::symlink_metadata(output).is_ok() {
+        return Err(BundleError("output already exists"));
+    }
+    let source = source_text(input)?;
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stage = tempfile::Builder::new()
+        .prefix(".mumei-native-")
+        .tempdir_in(parent)
+        .map_err(|_| BundleError("cannot stage bundle"))?;
+    let (record, build_time, raw_link_hash) = emit_single_writable_loan(&source, stage.path())?;
+    let bytes =
+        serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
+    let id = sha256(&bytes);
+    if source_text(input)? != source {
+        return Err(BundleError("source changed during build"));
+    }
+    write(&stage.path().join(RECORD_FILE), &bytes)?;
+    publish(stage.path(), output)?;
+    let _ = stage.keep();
+    Ok((id, MODULE_SCOPE, build_time, raw_link_hash))
+}
+
+struct LoadedSingleWritableLoan {
+    record: SingleWritableLoanRecord,
+    source: String,
+    files: BTreeMap<BundleFile, Vec<u8>>,
+}
+
+fn load_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<LoadedSingleWritableLoan, BundleError> {
+    let bytes = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
+    if !is_digest(expected_id) || sha256(&bytes) != expected_id {
+        return Err(BundleError("build identity mismatch"));
+    }
+    let record: SingleWritableLoanRecord =
+        serde_json::from_slice(&bytes).map_err(|_| BundleError("invalid loan record"))?;
+    if record.schema != SINGLE_WRITABLE_LOAN_SCHEMA
+        || record.profile != semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE
+        || record.scope != MODULE_SCOPE
+        || record.system_scope != SYSTEM_SCOPE
+    {
+        return Err(BundleError("unsupported loan schema, profile or scope"));
+    }
+    let source = source_text(source)?;
+    if record.source != ContentIdentity::of(source.as_bytes())
+        || record.loan != prepare_single_writable_loan(&source)?.0
+    {
+        return Err(BundleError("loan source or contract identity mismatch"));
+    }
+    let files = components(bundle)?;
+    if files
+        .iter()
+        .any(|(role, bytes)| record.files.get(role) != Some(&ContentIdentity::of(bytes)))
+        || record.files.len() != files.len()
+    {
+        return Err(BundleError("missing or replaced bundle component"));
+    }
+    Ok(LoadedSingleWritableLoan {
+        record,
+        source,
+        files,
+    })
+}
+
+fn check_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<&'static str, BundleError> {
+    load_single_writable_loan(bundle, source, expected_id)?;
+    Ok(MODULE_SCOPE)
+}
+
+fn recheck_single_writable_loan(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err(BundleError(
+            "unsupported host for single writable loan profile",
+        ));
+    }
+    let LoadedSingleWritableLoan {
+        record: mut pinned,
+        source,
+        files,
+    } = load_single_writable_loan(bundle, source, expected_id)?;
+    let stage = tempfile::tempdir().map_err(|_| BundleError("cannot stage artifact recheck"))?;
+    let (mut fresh, _, _) = emit_single_writable_loan(&source, stage.path())?;
+    // The loader already checked the saved certificate's digest. Like
+    // ordinary artifact recheck, do not compare fresh proof provenance.
+    pinned.files.remove(&BundleFile::Certificate);
+    fresh.files.remove(&BundleFile::Certificate);
+    if fresh != pinned {
+        return Err(BundleError(
+            "pinned single writable loan artifacts differ from reproduction",
+        ));
+    }
+    inspect_loaded_single_writable_loan(&source, &files)
+}
+
+fn inspect_loaded_single_writable_loan(
+    source: &str,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
+    let component = |role| {
+        files
+            .get(&role)
+            .map(Vec::as_slice)
+            .ok_or(BundleError("missing loan component"))
+    };
+    inspect_single_writable_loan(
+        source,
+        component(BundleFile::LlvmIr)?,
+        component(BundleFile::Object)?,
+        component(BundleFile::Executable)?,
+    )
+}
+
+fn inspect_single_writable_loan(
+    source: &str,
+    ir: &[u8],
+    object: &[u8],
+    executable: &[u8],
+) -> Result<machine_tv::single_writable_loan::LoanInspection, BundleError> {
+    use machine_tv::single_writable_loan::{self, Expectation, Function};
+    let (loan, atoms) = prepare_single_writable_loan(source)?;
+    let callee = atoms
+        .iter()
+        .find(|atom| atom.name == loan.callee)
+        .ok_or(BundleError("missing loan callee"))?;
+    let Ok(parser::Stmt::Block(body, _)) = parser::parse_body_expr_checked(&callee.body_expr)
+    else {
+        return Err(BundleError("missing loan body"));
+    };
+    let mut post = loan.initial_elements.clone();
+    for &(index, value) in &loan.stores {
+        *post
+            .get_mut(index)
+            .ok_or(BundleError("loan source store out of bounds"))? = value;
+    }
+    let result = match body.last() {
+        Some(parser::Stmt::Expr(parser::Expr::Number(value), _)) => *value,
+        Some(parser::Stmt::Expr(parser::Expr::ArrayAccess(_, index), _)) => {
+            let parser::Expr::Number(index) = index.as_ref() else {
+                return Err(BundleError("loan source result must use a constant index"));
+            };
+            *post
+                .get(
+                    usize::try_from(*index)
+                        .map_err(|_| BundleError("loan source result out of bounds"))?,
+                )
+                .ok_or(BundleError("loan source result out of bounds"))?
+        }
+        _ => return Err(BundleError("missing loan source result")),
+    };
+    let expected = Expectation {
+        initial: &loan.initial_elements,
+        stores: &loan.stores,
+        result,
+    };
+    single_writable_loan::check_ir(ir, &loan.callee, &expected).map_err(BundleError)?;
+
+    let object_surface =
+        object_symbol_surface(object).map_err(|_| BundleError("invalid loan object"))?;
+    let names = ["main", "__mumei_user_main", loan.callee.as_str()];
+    if !object_surface.call_edges_checkable
+        || !object_surface.undefined.is_empty()
+        || !object_surface
+            .defined
+            .iter()
+            .map(String::as_str)
+            .eq(BTreeSet::from(names))
+        || names.iter().enumerate().any(|(i, name)| {
+            object_surface.call_targets.get(*name).is_none_or(|edges| {
+                if let Some(next) = names.get(i + 1) {
+                    edges.len() != 1 || edges.values().any(|edge| edge.name != *next)
+                } else {
+                    !edges.is_empty()
+                }
+            })
+        })
+    {
+        return Err(BundleError("loan object calls are not uniquely internal"));
+    }
+    let Some((true, 2, linked)) = object_link_corresponds(object, executable)
+        .map_err(|_| BundleError("invalid loan object or executable"))?
+    else {
+        return Err(BundleError(
+            "loan object does not correspond to linked executable",
+        ));
+    };
+    let elf = object::File::parse(executable).map_err(|_| BundleError("invalid loan ELF"))?;
+    let function = |name| -> Result<Function<'_>, BundleError> {
+        let f = linked
+            .functions
+            .iter()
+            .find(|f| f.object_symbol == name)
+            .ok_or(BundleError("missing loan linked function"))?;
+        let address = f
+            .executable_address
+            .ok_or(BundleError("missing loan linked address"))?;
+        let symbol = elf
+            .symbols()
+            .find(|s| {
+                s.is_global()
+                    && s.address() == address
+                    && s.is_definition()
+                    && s.kind() == SymbolKind::Text
+                    && s.name() == Ok(name)
+            })
+            .ok_or(BundleError("missing loan ELF symbol"))?;
+        let section = elf
+            .section_by_index(
+                symbol
+                    .section_index()
+                    .ok_or(BundleError("missing loan ELF section"))?,
+            )
+            .map_err(|_| BundleError("invalid loan ELF section"))?;
+        if section.name() != Ok(".text") {
+            return Err(BundleError("loan target is not in linked .text"));
+        }
+        let bytes = section
+            .data_range(address, f.object_size)
+            .map_err(|_| BundleError("invalid loan ELF function bytes"))?
+            .ok_or(BundleError("missing loan ELF function bytes"))?;
+        Ok(Function { address, bytes })
+    };
+    single_writable_loan::inspect(
+        function(names[0])?,
+        function(names[1])?,
+        function(names[2])?,
+        expected,
+    )
+    .map_err(BundleError)
 }
 
 /// The record profile a module-family bundle pins for the source profile
 /// its gate derived: `[v1, .., v30]` for the wrapping, refined and
 /// composite v1–v29 fragments. Each recheck re-derives under exactly
 /// that version's admission, never a wider one.
-fn record_profile(source_profile: &str, versions: [&'static str; 30]) -> &'static str {
-    let [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30] =
+fn record_profile(source_profile: &str, versions: [&'static str; 31]) -> &'static str {
+    let [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31] =
         versions;
     match source_profile {
+        semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30 => v31,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V29 => v30,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V26 => v29,
         semantic_contract::PURE_I64_COMPOSITE_PROFILE_V25 => v28,
@@ -3166,6 +3687,7 @@ fn leaf_widths_for_record(
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V25
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V26
             | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V29
+            | semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30
     ) {
         semantic_contract::module_leaf_widths(source, admission)
             .map_err(|_| BundleError("source outside bounded module profile"))
@@ -3177,19 +3699,35 @@ fn leaf_widths_for_record(
 fn ensure_module_loop_exit_domains(
     source: &str,
     admission: RefinedAdmission,
+    source_profile: &str,
 ) -> Result<(), BundleError> {
     let mut config = z3::Config::new();
     config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
     config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
     let context = z3::Context::new(&config);
-    let Ok(atoms) =
-        semantic_contract::encode_pure_i64_module_obligations(source, &context, admission)
-    else {
-        return Ok(());
-    };
+    let require_v30 = source_profile == semantic_contract::PURE_I64_COMPOSITE_PROFILE_V30;
+    let atoms =
+        match semantic_contract::encode_pure_i64_module_obligations(source, &context, admission) {
+            Ok(atoms) => atoms,
+            Err(_) if require_v30 => {
+                return Err(BundleError("source outside bounded aggregate profile"));
+            }
+            Err(_) => return Ok(()),
+        };
     let solver = z3::Solver::new(&context);
     if mumei_core::native_bundle::check_module_loop_exit_domains(&atoms, &solver)? {
         return Err(BundleError("source domain and loop exits inconclusive"));
+    }
+    if require_v30 {
+        match mumei_core::native_bundle::solve_module_obligations(&atoms, &solver)? {
+            SourceRecheck::RecheckedWithinProfile => {}
+            SourceRecheck::Refuted => {
+                return Err(BundleError("source postcondition refuted"));
+            }
+            SourceRecheck::Inconclusive => {
+                return Err(BundleError("source postcondition inconclusive"));
+            }
+        }
     }
     Ok(())
 }
@@ -3198,13 +3736,19 @@ fn build_module(
     source: &str,
     input: &Path,
     output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, String, String), BundleError> {
-    // The producer always runs the widest (composite) admission; the
-    // record's `profile` names a wider version only when the source
-    // actually declares what needs it, so a plain module keeps pinning v1.
-    let admission = RefinedAdmission::CompositeV29;
+    // The producer runs the widest default (CompositeV29) admission unless
+    // opt-in bounded aggregates (CompositeV30) are requested; the record's
+    // `profile` names a wider version only when the source actually declares
+    // what needs it, so a plain module keeps pinning v1.
+    let admission = if bounded_aggregates {
+        RefinedAdmission::CompositeV30
+    } else {
+        RefinedAdmission::CompositeV29
+    };
     let (binding, atoms, types, structs, enums) = prepare_module_source(source, admission)?;
-    ensure_module_loop_exit_domains(source, admission)?;
+    ensure_module_loop_exit_domains(source, admission, &binding.source_profile)?;
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -3266,6 +3810,7 @@ fn build_module(
                 MODULE_PROFILE_V28,
                 MODULE_PROFILE_V29,
                 MODULE_PROFILE_V30,
+                MODULE_PROFILE_V31,
             ],
         )
         .into(),
@@ -3285,7 +3830,7 @@ fn build_module(
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
     let id = sha256(&bytes);
-    check_module_identity(&bytes, &id, source, &files)?;
+    check_module_identity_with_options(&bytes, &id, source, &files, bounded_aggregates)?;
     if source_text(input)? != source {
         return Err(BundleError("source changed during build"));
     }
@@ -3309,6 +3854,7 @@ fn build_multifile(
     source: &str,
     input: &Path,
     output: &Path,
+    bounded_aggregates: bool,
 ) -> Result<(String, String, String), BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
@@ -3389,9 +3935,17 @@ fn build_multifile(
             queue.push_back(member);
         }
     }
-    let admission = RefinedAdmission::CompositeV29;
+    let admission = if bounded_aggregates {
+        RefinedAdmission::CompositeV30
+    } else {
+        RefinedAdmission::CompositeV29
+    };
     let prepared = prepare_multifile_source(&root, &members, admission)?;
-    ensure_module_loop_exit_domains(&prepared.merged, admission)?;
+    ensure_module_loop_exit_domains(
+        &prepared.merged,
+        admission,
+        &prepared.binding.source_profile,
+    )?;
     let (binding, graph, atoms, types, structs, enums) = (
         prepared.binding,
         prepared.import_graph_sha256,
@@ -3470,6 +4024,7 @@ fn build_multifile(
                 MULTIFILE_PROFILE_V28,
                 MULTIFILE_PROFILE_V29,
                 MULTIFILE_PROFILE_V30,
+                MULTIFILE_PROFILE_V31,
             ],
         )
         .into(),
@@ -3497,7 +4052,14 @@ fn build_multifile(
     let bytes =
         serde_json::to_vec_pretty(&record).map_err(|_| BundleError("record encoding failed"))?;
     let id = sha256(&bytes);
-    check_multifile_identity(&bytes, &id, &root, &members, &files)?;
+    check_multifile_identity_with_options(
+        &bytes,
+        &id,
+        &root,
+        &members,
+        &files,
+        bounded_aggregates,
+    )?;
     if bounded_source_text(input)? != *source {
         return Err(BundleError("source changed during build"));
     }
@@ -3515,22 +4077,35 @@ fn build_multifile(
     Ok((id, build_time, raw_link_argv_sha256))
 }
 
-fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str, BundleError> {
+fn check_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<&'static str, BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     match record_family(&record)? {
         RecordFamily::Multifile => {
-            load_pinned_multifile_record(&record, expected_id)?;
+            load_pinned_multifile_record_with_options(&record, expected_id, bounded_aggregates)?;
             let (members, root) = multifile_inputs(bundle, source)?;
-            check_multifile_identity(&record, expected_id, &root, &members, &components(bundle)?)?;
+            check_multifile_identity_with_options(
+                &record,
+                expected_id,
+                &root,
+                &members,
+                &components(bundle)?,
+                bounded_aggregates,
+            )?;
             Ok(MODULE_SCOPE)
         }
         RecordFamily::Module => {
-            load_pinned_module_record(&record, expected_id)?;
-            check_module_identity(
+            load_pinned_module_record_with_options(&record, expected_id, bounded_aggregates)?;
+            check_module_identity_with_options(
                 &record,
                 expected_id,
                 &source_text(source)?,
                 &components(bundle)?,
+                bounded_aggregates,
             )?;
             Ok(MODULE_SCOPE)
         }
@@ -3547,30 +4122,42 @@ fn check(bundle: &Path, source: &Path, expected_id: &str) -> Result<&'static str
     }
 }
 
+#[cfg(test)]
 fn recheck(
     bundle: &Path,
     source: &Path,
     expected_id: &str,
 ) -> Result<(SourceRecheck, &'static str), BundleError> {
+    recheck_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<(SourceRecheck, &'static str), BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     match record_family(&record)? {
         RecordFamily::Multifile => {
             let (members, root) = multifile_inputs(bundle, source)?;
-            return recheck_multifile_source(
+            return recheck_multifile_source_with_options(
                 &record,
                 expected_id,
                 &root,
                 &members,
                 &components(bundle)?,
+                bounded_aggregates,
             )
             .map(|result| (result, MULTIFILE_RECHECK_PROFILE));
         }
         RecordFamily::Module => {
-            return recheck_module_source(
+            return recheck_module_source_with_options(
                 &record,
                 expected_id,
                 &bounded_source_text(source)?,
                 &components(bundle)?,
+                bounded_aggregates,
             )
             .map(|result| (result, MODULE_RECHECK_PROFILE));
         }
@@ -3582,12 +4169,23 @@ fn recheck(
         .map(|result| (result, RECHECK_PROFILE))
 }
 
+#[cfg(test)]
 fn recheck_llvm(
     bundle: &Path,
     source: &Path,
     expected_id: &str,
 ) -> Result<LlvmRecheck, BundleError> {
-    recheck_llvm_loaded(bundle, source, expected_id).map(|(result, _, _)| result)
+    recheck_llvm_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_llvm_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<LlvmRecheck, BundleError> {
+    recheck_snapshot_with_options(bundle, source, expected_id, bounded_aggregates)
+        .and_then(|SnapshotRecheck { llvm, .. }| llvm)
 }
 
 /// `recheck-llvm` plus the pinned bundle snapshot its checks already
@@ -3614,8 +4212,18 @@ fn recheck_snapshot(
     source: &Path,
     expected_id: &str,
 ) -> Result<SnapshotRecheck, BundleError> {
-    read_snapshot_inputs(bundle, source, expected_id)
-        .and_then(|inputs| recheck_snapshot_inputs(inputs, expected_id))
+    recheck_snapshot_with_options(bundle, source, expected_id, false)
+}
+
+fn recheck_snapshot_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotRecheck, BundleError> {
+    read_snapshot_inputs_with_options(bundle, source, expected_id, bounded_aggregates).and_then(
+        |inputs| recheck_snapshot_inputs_with_options(inputs, expected_id, bounded_aggregates),
+    )
 }
 
 fn read_snapshot_inputs(
@@ -3623,12 +4231,21 @@ fn read_snapshot_inputs(
     source: &Path,
     expected_id: &str,
 ) -> Result<SnapshotInputs, BundleError> {
+    read_snapshot_inputs_with_options(bundle, source, expected_id, false)
+}
+
+fn read_snapshot_inputs_with_options(
+    bundle: &Path,
+    source: &Path,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotInputs, BundleError> {
     let record = read_regular(&bundle.join(RECORD_FILE), 1024 * 1024)?;
     let files = components(bundle)?;
     let family = record_family(&record)?;
     let source = match family {
         RecordFamily::Multifile => {
-            load_pinned_multifile_record(&record, expected_id)?;
+            load_pinned_multifile_record_with_options(&record, expected_id, bounded_aggregates)?;
             let (members, root) = multifile_inputs(bundle, source)?;
             SnapshotSource::Multifile { members, root }
         }
@@ -3648,6 +4265,14 @@ fn recheck_snapshot_inputs(
     inputs: SnapshotInputs,
     expected_id: &str,
 ) -> Result<SnapshotRecheck, BundleError> {
+    recheck_snapshot_inputs_with_options(inputs, expected_id, false)
+}
+
+fn recheck_snapshot_inputs_with_options(
+    inputs: SnapshotInputs,
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<SnapshotRecheck, BundleError> {
     let SnapshotInputs {
         record: record_bytes,
         files,
@@ -3656,7 +4281,11 @@ fn recheck_snapshot_inputs(
     } = inputs;
     match (family, source) {
         (RecordFamily::Multifile, SnapshotSource::Multifile { members, root }) => {
-            let record = load_pinned_multifile_record(&record_bytes, expected_id)?;
+            let record = load_pinned_multifile_record_with_options(
+                &record_bytes,
+                expected_id,
+                bounded_aggregates,
+            )?;
             let mut loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -3664,36 +4293,33 @@ fn recheck_snapshot_inputs(
                 source_text: None,
                 record_profile: Some(record.profile.clone()),
             };
-            let source_result = recheck_multifile_source(
+            let source_result = recheck_multifile_source_with_options(
                 &record_bytes,
                 expected_id,
                 &root,
                 &members,
                 &loaded.files,
+                bounded_aggregates,
             )?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
                 SourceRecheck::RecheckedWithinProfile => (|| {
-                    let merged = merge_import_closure(
-                        &root,
-                        &members,
-                        multifile_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| BundleError("import closure merge failed"))?
-                    .0;
+                    let admission = multifile_refined_admission_with_options(
+                        &record.profile,
+                        bounded_aggregates,
+                    )?;
+                    let merged = merge_import_closure(&root, &members, admission)
+                        .map_err(|_| BundleError("import closure merge failed"))?
+                        .0;
                     loaded.source_text = Some(merged.clone());
                     let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
                         .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-                    let report = tv::validate_native_module(
-                        &merged,
-                        llvm_ir,
-                        Options::default(),
-                        multifile_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| {
-                        BundleError("native LLVM snapshot outside bounded module profile")
-                    })?;
+                    let report =
+                        tv::validate_native_module(&merged, llvm_ir, Options::default(), admission)
+                            .map_err(|_| {
+                                BundleError("native LLVM snapshot outside bounded module profile")
+                            })?;
                     if loaded.object_build.target_triple != report.target
                         || loaded.object_build.data_layout != report.data_layout
                     {
@@ -3724,7 +4350,11 @@ fn recheck_snapshot_inputs(
             })
         }
         (RecordFamily::Module, SnapshotSource::Text(source)) => {
-            let record = load_pinned_module_record(&record_bytes, expected_id)?;
+            let record = load_pinned_module_record_with_options(
+                &record_bytes,
+                expected_id,
+                bounded_aggregates,
+            )?;
             let loaded = LoadedBundle {
                 object_build: record.object_build.clone(),
                 link_build: record.link_build.clone(),
@@ -3732,23 +4362,26 @@ fn recheck_snapshot_inputs(
                 source_text: Some(source.clone()),
                 record_profile: Some(record.profile.clone()),
             };
-            let source_result =
-                recheck_module_source(&record_bytes, expected_id, &source, &loaded.files)?;
+            let source_result = recheck_module_source_with_options(
+                &record_bytes,
+                expected_id,
+                &source,
+                &loaded.files,
+                bounded_aggregates,
+            )?;
             let llvm = match source_result {
                 SourceRecheck::Refuted => Err(BundleError("source postcondition refuted")),
                 SourceRecheck::Inconclusive => Ok(LlvmRecheck::Inconclusive),
                 SourceRecheck::RecheckedWithinProfile => (|| {
                     let llvm_ir = std::str::from_utf8(&loaded.files[&BundleFile::LlvmIr])
                         .map_err(|_| BundleError("native LLVM snapshot is not UTF-8"))?;
-                    let report = tv::validate_native_module(
-                        &source,
-                        llvm_ir,
-                        Options::default(),
-                        module_refined_admission(&record.profile)?,
-                    )
-                    .map_err(|_| {
-                        BundleError("native LLVM snapshot outside bounded module profile")
-                    })?;
+                    let admission =
+                        module_refined_admission_with_options(&record.profile, bounded_aggregates)?;
+                    let report =
+                        tv::validate_native_module(&source, llvm_ir, Options::default(), admission)
+                            .map_err(|_| {
+                                BundleError("native LLVM snapshot outside bounded module profile")
+                            })?;
                     if loaded.object_build.target_triple != report.target
                         || loaded.object_build.data_layout != report.data_layout
                     {
@@ -3825,17 +4458,19 @@ fn recheck_snapshot_inputs(
     }
 }
 
-fn recheck_evidence(
+fn recheck_evidence_with_options(
     bundle: &Path,
     source: &Path,
     evidence_path: &Path,
     expected_id: &str,
+    bounded_aggregates: bool,
 ) -> Result<Outcome, BundleError> {
-    recheck_evidence_bytes(
+    recheck_evidence_bytes_with_options(
         bundle,
         source,
         &read_regular(evidence_path, MAX_EVIDENCE_BYTES)?,
         expected_id,
+        bounded_aggregates,
     )
 }
 
@@ -3848,11 +4483,24 @@ fn recheck_evidence_bytes(
     evidence_bytes: &[u8],
     expected_id: &str,
 ) -> Result<Outcome, BundleError> {
+    recheck_evidence_bytes_with_options(bundle, source, evidence_bytes, expected_id, false)
+}
+
+fn recheck_evidence_bytes_with_options(
+    bundle: &Path,
+    source: &Path,
+    evidence_bytes: &[u8],
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<Outcome, BundleError> {
     if !is_digest(expected_id) {
         return Err(BundleError("invalid expected build ID"));
     }
     let saved = evidence::decode(evidence_bytes)?;
-    compare_evidence(&recheck_llvm(bundle, source, expected_id)?, &saved)
+    compare_evidence(
+        &recheck_llvm_with_options(bundle, source, expected_id, bounded_aggregates)?,
+        &saved,
+    )
 }
 
 /// The evidence comparison over an LLVM result a caller already computed
@@ -5242,6 +5890,7 @@ struct MachineTvCounts {
     equivalent_wide_composite_aggregate_count: usize,
     equivalent_wide_composite_aggregate_convention_count: usize,
     equivalent_wide_scalar_count: usize,
+    equivalent_sret_memory_class_result_count: usize,
     equivalent_red_zone_frame_memory_count: usize,
     equivalent_allocated_frame_memory_count: usize,
     equivalent_input_memory_count: usize,
@@ -5256,6 +5905,8 @@ struct MachineTvEvaluation {
     input_domain: String,
     scope: &'static str,
     entry_wrapper_applicable: bool,
+    independent_semantics: BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+    production_admissions: BTreeMap<String, Vec<machine_tv::SretStoreAdmission>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5432,7 +6083,10 @@ fn source_machine_tv_within_profile_line(
     )
 }
 
-fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, &'static str> {
+fn evaluate_machine_tv(
+    data: &ObjectRecheckData,
+    independent_semantics_mode: machine_tv::IndependentSemanticsMode,
+) -> Result<MachineTvEvaluation, &'static str> {
     let source_text = data
         .source_text
         .as_deref()
@@ -5475,6 +6129,8 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         });
     let mut functions = BTreeMap::new();
     let mut outcomes = BTreeMap::new();
+    let mut independent_semantics = BTreeMap::new();
+    let mut production_admissions = BTreeMap::new();
     let mut equivalent_count = 0usize;
     let mut equivalent_callee_saved_count = 0usize;
     let mut equivalent_callee_saved_preserved_count = 0usize;
@@ -5492,6 +6148,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
     let mut equivalent_wide_composite_aggregate_count = 0usize;
     let mut equivalent_wide_composite_aggregate_convention_count = 0usize;
     let mut equivalent_wide_scalar_count = 0usize;
+    let mut equivalent_sret_memory_class_result_count = 0usize;
     let mut equivalent_red_zone_frame_memory_count = 0usize;
     let mut equivalent_allocated_frame_memory_count = 0usize;
     let mut equivalent_input_memory_count = 0usize;
@@ -5534,6 +6191,9 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         let has_wide_scalar = source_models
             .get(function_name)
             .is_some_and(machine_tv_model_uses_wide_scalar);
+        let has_sret_memory_class_result = source_models
+            .get(function_name)
+            .is_some_and(machine_tv_model_uses_sret_result_convention);
         let has_source_loop = source_models
             .get(function_name)
             .is_some_and(|model| model.loop_bound_exits.is_some());
@@ -5563,6 +6223,28 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                         &context,
                     );
                     callee_saved_preservation = preservation;
+                    let independent_model = machine_tv::independent_entry_wrapper_model(&context);
+                    let boundary_model =
+                        machine_tv::independent_boundary_model(|boundary_context| {
+                            Some(machine_tv::independent_entry_wrapper_model(
+                                boundary_context,
+                            ))
+                        });
+                    let boundary = machine_tv::IndependentBoundaryInput {
+                        call_targets: &call_targets,
+                        model: &boundary_model,
+                    };
+                    let (outcome, report) = machine_tv::apply_independent_semantics(
+                        independent_semantics_mode,
+                        outcome,
+                        &bytes,
+                        address,
+                        Some(&independent_model),
+                        Some(&boundary),
+                    );
+                    if let Some(report) = report {
+                        independent_semantics.insert(function_name.clone(), report);
+                    }
                     outcome
                 } else {
                     FunctionOutcome::OutsideProfile("unsupported_instruction")
@@ -5625,9 +6307,9 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                 } else {
                     None
                 };
-                let (outcome, preservation, frame_memory_use_result) = match ir_encoding {
+                let detailed = match ir_encoding {
                     Some((ir_returns, ir_definedness)) => {
-                        machine_tv::check_function_with_frame_memory_against_ir(
+                        machine_tv::check_function_with_frame_memory_against_ir_detailed(
                             &bytes,
                             address,
                             model,
@@ -5637,7 +6319,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                             &context,
                         )
                     }
-                    None => machine_tv::check_function_with_frame_memory(
+                    None => machine_tv::check_function_with_frame_memory_detailed(
                         &bytes,
                         address,
                         model,
@@ -5645,8 +6327,44 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                         &context,
                     ),
                 };
-                callee_saved_preservation = preservation;
-                frame_memory_use = frame_memory_use_result;
+                let outcome = detailed.outcome;
+                callee_saved_preservation = detailed.preservation;
+                frame_memory_use = detailed.frame_memory;
+                production_admissions.insert(
+                    function_name.clone(),
+                    detailed.sret_store_admissions.clone(),
+                );
+                // The boundary checks re-encode the source model in their
+                // own Z3 context so this context's resource budget, and
+                // with it every default verdict, is untouched.
+                let boundary_model = machine_tv::independent_boundary_model(|boundary_context| {
+                    semantic_contract::encode_pure_i64_module(
+                        source_text,
+                        boundary_context,
+                        true,
+                        data.admission,
+                    )
+                    .ok()?
+                    .into_iter()
+                    .find(|candidate| {
+                        tv::native_function_name(&candidate.function_name) == function_name
+                    })
+                });
+                let boundary = machine_tv::IndependentBoundaryInput {
+                    call_targets: &call_targets,
+                    model: &boundary_model,
+                };
+                let (outcome, report) = machine_tv::apply_independent_semantics(
+                    independent_semantics_mode,
+                    outcome,
+                    &bytes,
+                    address,
+                    Some(model),
+                    Some(&boundary),
+                );
+                if let Some(report) = report {
+                    independent_semantics.insert(function_name.clone(), report);
+                }
                 outcome
             } else {
                 FunctionOutcome::OutsideProfile("unsupported_instruction")
@@ -5692,6 +6410,9 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
                     }
                     if has_wide_scalar {
                         equivalent_wide_scalar_count += 1;
+                    }
+                    if has_sret_memory_class_result {
+                        equivalent_sret_memory_class_result_count += 1;
                     }
                     if frame_memory_use.red_zone {
                         equivalent_red_zone_frame_memory_count += 1;
@@ -5769,6 +6490,7 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         equivalent_wide_composite_aggregate_count,
         equivalent_wide_composite_aggregate_convention_count,
         equivalent_wide_scalar_count,
+        equivalent_sret_memory_class_result_count,
         equivalent_red_zone_frame_memory_count,
         equivalent_allocated_frame_memory_count,
         equivalent_input_memory_count,
@@ -5822,6 +6544,241 @@ fn evaluate_machine_tv(data: &ObjectRecheckData) -> Result<MachineTvEvaluation, 
         input_domain,
         scope,
         entry_wrapper_applicable,
+        independent_semantics,
+        production_admissions,
+    })
+}
+
+fn independent_semantics_mode(value: &str) -> machine_tv::IndependentSemanticsMode {
+    match value {
+        "advisory" => machine_tv::IndependentSemanticsMode::Advisory,
+        "required" => machine_tv::IndependentSemanticsMode::Required,
+        _ => machine_tv::IndependentSemanticsMode::Disabled,
+    }
+}
+
+fn is_independent_semantics_rejection(reason: &str) -> bool {
+    matches!(
+        reason,
+        machine_tv::INDEPENDENT_SEMANTICS_MISMATCH | machine_tv::INDEPENDENT_SEMANTICS_UNCHECKED
+    )
+}
+
+fn independent_semantics_totals(
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> (usize, usize, usize) {
+    reports
+        .values()
+        .fold((0, 0, 0), |(checked, unchecked, mismatches), report| {
+            (
+                checked + report.checked.len(),
+                unchecked + report.unchecked.len(),
+                mismatches + report.mismatches.len(),
+            )
+        })
+}
+
+/// Aggregate status over every double-checked function, using the same
+/// vocabulary as `IndependentSemanticsReport::status`.
+fn independent_semantics_status(
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> &'static str {
+    let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
+    if mismatches > 0 {
+        "mismatch_rejected"
+    } else if checked == 0 {
+        "not_performed"
+    } else if unchecked == 0 && reports.values().all(|report| !report.checked.is_empty()) {
+        "checked_all"
+    } else {
+        "checked_partial"
+    }
+}
+
+fn independent_semantics_instruction(mnemonic: &str, operands: &str) -> String {
+    if operands.is_empty() {
+        mnemonic.to_owned()
+    } else {
+        format!("{mnemonic} {operands}")
+    }
+}
+
+fn independent_semantics_diagnostics(
+    function_name: &str,
+    report: &machine_tv::IndependentSemanticsReport,
+    mode: machine_tv::IndependentSemanticsMode,
+) -> Vec<String> {
+    let mut lines = vec![format!(
+        "independent-semantics double-check rejected {function_name}: {}",
+        report.status()
+    )];
+    for mismatch in &report.mismatches {
+        lines.push(format!(
+            "  mismatch at +{:#x} `{}` ({}): {}",
+            mismatch.offset,
+            independent_semantics_instruction(&mismatch.mnemonic, &mismatch.operands),
+            mismatch.family.as_str(),
+            mismatch.observables.join(", "),
+        ));
+    }
+    if mode == machine_tv::IndependentSemanticsMode::Required {
+        for unchecked in &report.unchecked {
+            lines.push(format!(
+                "  unchecked at +{:#x} `{}`: {}",
+                unchecked.offset,
+                independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
+                unchecked.reason,
+            ));
+        }
+        if report.checked.is_empty() && report.unchecked.is_empty() {
+            lines.push("  no instruction was double-checked".to_owned());
+        }
+    }
+    lines
+}
+
+fn production_admission_json(
+    admissions: &BTreeMap<String, Vec<machine_tv::SretStoreAdmission>>,
+) -> serde_json::Value {
+    let stores = admissions
+        .iter()
+        .flat_map(|(function_name, admissions)| {
+            admissions.iter().map(move |admission| {
+                serde_json::json!({
+                    "function": function_name,
+                    "instruction_offset": admission.instruction_offset,
+                    "instruction": admission.instruction,
+                    "displacement": admission.displacement,
+                    "recognition": admission.recognition.as_str(),
+                    "rewrite_operations": admission
+                        .rewrite_operations
+                        .iter()
+                        .map(|operation| operation.as_str())
+                        .collect::<Vec<_>>(),
+                    "path_occurrences": admission.path_occurrences,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let direct_count = stores
+        .iter()
+        .filter(|store| store["recognition"].as_str() == Some("direct_exact_ast"))
+        .count();
+    let canonicalized_count = stores
+        .iter()
+        .filter(|store| {
+            store["recognition"].as_str() == Some("f0a0_canonicalized_exact_right_zero")
+        })
+        .count();
+    let bvadd_count = stores
+        .iter()
+        .flat_map(|store| {
+            store["rewrite_operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|operation| operation.as_str() == Some("bvadd"))
+        })
+        .count();
+    let bvsub_count = stores
+        .iter()
+        .flat_map(|store| {
+            store["rewrite_operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|operation| operation.as_str() == Some("bvsub"))
+        })
+        .count();
+    let path_occurrence_count = stores
+        .iter()
+        .map(|store| store["path_occurrences"].as_u64().unwrap_or_default())
+        .sum::<u64>();
+    let distinct_static_store_site_count = stores
+        .iter()
+        .map(|store| {
+            serde_json::json!([
+                store["function"],
+                store["instruction_offset"],
+                store["instruction"],
+                store["displacement"],
+            ])
+            .to_string()
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
+    serde_json::json!({
+        "schema_version": "mumei.machine-tv-production-admission/v1",
+        "scope": "f0_scalar_qword_callee_sret_result_store_admission",
+        "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+        "count_semantics": {
+            "stores": "grouped_admission_rows_not_unique_static_store_sites",
+            "rewrite_operations": "row_attributions_not_path_occurrences",
+        },
+        "fallback_provenance": {
+            "memory_source_arithmetic": "not_canonicalized",
+            "memory_loads": "opaque_to_canonicalized_fallback",
+            "direct_exact_ast": "unchanged_by_fallback_provenance",
+        },
+        "stores": stores,
+        "counts": {
+            "store_count": direct_count + canonicalized_count,
+            "distinct_static_store_site_count": distinct_static_store_site_count,
+            "direct_exact_ast_store_count": direct_count,
+            "f0a0_canonicalized_exact_right_zero_store_count": canonicalized_count,
+            "zero_right_rewrite_count": bvadd_count + bvsub_count,
+            "bvadd_zero_right_rewrite_count": bvadd_count,
+            "bvsub_zero_right_rewrite_count": bvsub_count,
+            "path_occurrence_count": path_occurrence_count,
+        },
+    })
+}
+
+fn independent_semantics_json(
+    mode: machine_tv::IndependentSemanticsMode,
+    reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
+) -> serde_json::Value {
+    let (checked, unchecked, mismatches) = independent_semantics_totals(reports);
+    let unchecked_reasons = reports
+        .values()
+        .flat_map(|report| report.unchecked.iter().map(|unchecked| unchecked.reason))
+        .collect::<BTreeSet<_>>();
+    let functions = reports
+        .iter()
+        .map(|(function_name, report)| {
+            let mut checked_forms = BTreeMap::<&str, usize>::new();
+            for instruction in &report.checked {
+                *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
+            }
+            let value = serde_json::json!({
+                "status": report.status(),
+                "checked_instruction_count": report.checked.len(),
+                "unchecked_instruction_count": report.unchecked.len(),
+                "mismatch_count": report.mismatches.len(),
+                "checked_forms": checked_forms,
+                "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
+                    "offset": unchecked.offset,
+                    "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
+                    "reason": unchecked.reason,
+                })).collect::<Vec<_>>(),
+                "mismatches": report.mismatches.iter().map(|mismatch| serde_json::json!({
+                    "offset": mismatch.offset,
+                    "instruction": independent_semantics_instruction(&mismatch.mnemonic, &mismatch.operands),
+                    "family": mismatch.family.as_str(),
+                    "observables": mismatch.observables,
+                })).collect::<Vec<_>>(),
+            });
+            (function_name.clone(), value)
+        })
+        .collect::<serde_json::Map<_, _>>();
+    serde_json::json!({
+        "mode": mode.as_str(),
+        "status": independent_semantics_status(reports),
+        "checked_instruction_count": checked,
+        "unchecked_instruction_count": unchecked,
+        "unchecked_reasons": unchecked_reasons,
+        "mismatch_count": mismatches,
+        "functions": functions,
     })
 }
 
@@ -5829,8 +6786,9 @@ fn write_machine_tv(
     data: ObjectRecheckData,
     expected_build_id: &str,
     json: bool,
+    independent_semantics_mode: machine_tv::IndependentSemanticsMode,
 ) -> Result<(), BundleError> {
-    let evaluation = match evaluate_machine_tv(&data) {
+    let evaluation = match evaluate_machine_tv(&data, independent_semantics_mode) {
         Ok(evaluation) => evaluation,
         Err(message) => {
             eprintln!("{message}");
@@ -5854,14 +6812,46 @@ fn write_machine_tv(
                 drop(data);
                 std::process::exit(3);
             }
-            FunctionOutcome::OutsideProfile(_)
-                if function_name == "main" && evaluation.entry_wrapper_applicable =>
+            FunctionOutcome::OutsideProfile(reason)
+                if function_name == "main"
+                    && evaluation.entry_wrapper_applicable
+                    && !is_independent_semantics_rejection(reason) =>
             {
                 eprintln!("Machine-code TV inconclusive; entry wrapper is outside the profile.");
                 drop(data);
                 std::process::exit(3);
             }
             _ => (),
+        }
+    }
+    let independent_semantics_status =
+        independent_semantics_status(&evaluation.independent_semantics);
+    if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+        let rejected = evaluation
+            .independent_semantics
+            .iter()
+            .filter_map(|(function_name, report)| {
+                report
+                    .rejection(independent_semantics_mode)
+                    .map(|_| (function_name, report))
+            })
+            .collect::<Vec<_>>();
+        if !rejected.is_empty() {
+            for (function_name, report) in rejected {
+                for line in independent_semantics_diagnostics(
+                    function_name,
+                    report,
+                    independent_semantics_mode,
+                ) {
+                    eprintln!("{line}");
+                }
+            }
+            eprintln!(
+                "Machine-code TV inconclusive; the {} independent-semantics double-check failed closed.",
+                independent_semantics_mode.as_str()
+            );
+            drop(data);
+            std::process::exit(3);
         }
     }
     let result = if json {
@@ -5890,17 +6880,25 @@ fn write_machine_tv(
             checks_not_performed.push("input_memory_frame_separation_validation");
             checks_not_performed.push("input_memory_base_alignment_validation");
         }
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            if independent_semantics_status == "checked_all" {
+                checks_performed.push("machine_tv_independent_semantics");
+            } else {
+                checks_not_performed.push("machine_tv_independent_semantics");
+            }
+        }
         let record = data.object_translation.clone().unwrap_or_else(|| {
             object_translation_parse(&data.object_bytes, &data.executable_bytes)
         });
         let correspondence = object_translation_correspondence_json(&data, &record);
-        let descriptor = serde_json::json!({
+        let mut descriptor = serde_json::json!({
             "schema_version": "mumei.machine-code-tv/v1",
             "scope": evaluation.scope,
             "build_id": expected_build_id,
             "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
             "input_domain": evaluation.input_domain,
             "functions": evaluation.functions,
+            "production_admission": production_admission_json(&evaluation.production_admissions),
             "object_translation": object_translation_json(
                 &data,
                 if machine_tv_acceptance_decision(
@@ -5923,6 +6921,12 @@ fn write_machine_tv(
             "checks_performed": checks_performed,
             "checks_not_performed": checks_not_performed,
         });
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            descriptor["independent_semantics"] = independent_semantics_json(
+                independent_semantics_mode,
+                &evaluation.independent_semantics,
+            );
+        }
         serde_json::to_vec_pretty(&descriptor)
             .map_err(|_| BundleError("cannot encode machine-code TV descriptor"))
             .and_then(|mut bytes| {
@@ -5957,6 +6961,14 @@ fn write_machine_tv(
         );
         for line in object_translation_correspondence_text(&data) {
             println!("{line}");
+        }
+        if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+            let (checked, unchecked, mismatches) =
+                independent_semantics_totals(&evaluation.independent_semantics);
+            println!(
+                "Independent-semantics double-check ({}): {independent_semantics_status}; {checked} instructions checked, {unchecked} unchecked, {mismatches} mismatches.",
+                independent_semantics_mode.as_str(),
+            );
         }
         Ok(())
     };
@@ -7733,10 +8745,11 @@ fn evaluate_object_acceptance(
         }
         ObjectRecheckPipeline::Rechecked(data) => *data,
     };
-    let evaluation = match evaluate_machine_tv(&data) {
-        Ok(evaluation) => evaluation,
-        Err(message) => return Ok(ObjectAcceptance::Inconclusive(message.to_owned())),
-    };
+    let evaluation =
+        match evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Disabled) {
+            Ok(evaluation) => evaluation,
+            Err(message) => return Ok(ObjectAcceptance::Inconclusive(message.to_owned())),
+        };
     match machine_tv_acceptance_decision(&evaluation.outcomes, evaluation.entry_wrapper_applicable)
     {
         ObjectMachineTvAcceptanceDecision::Accepted => {}
@@ -8201,40 +9214,7 @@ fn write_object_machine_tv_acceptance(
     let scope = object_machine_tv_acceptance_scope(data.object_link_correspondence);
     if output.json {
         let descriptor = object_machine_tv_acceptance_descriptor(accepted, expected_build_id)?;
-        let mut bytes = serde_json::to_vec_pretty(&descriptor)
-            .map_err(|_| BundleError("cannot encode native object acceptance descriptor"))?;
-        bytes.push(b'\n');
-        let staged_signature = if let Some(signature_output) = &output.signature_output {
-            let (Some(key_file), Some(producer_key_id)) =
-                (&output.key_file, &output.producer_key_id)
-            else {
-                return Err(BundleError(
-                    "descriptor signing requires a key file and producer key id",
-                ));
-            };
-            let path = Path::new(signature_output);
-            let staged = stage_object_descriptor_signature(
-                &bytes,
-                path,
-                Path::new(key_file),
-                producer_key_id,
-                output.produced_at.as_deref(),
-            )?;
-            Some((staged, path))
-        } else {
-            None
-        };
-        let mut stdout = std::io::stdout().lock();
-        stdout
-            .write_all(&bytes)
-            .and_then(|()| stdout.flush())
-            .map_err(|_| BundleError("cannot write native object acceptance descriptor"))?;
-        if let Some((staged, path)) = staged_signature {
-            staged
-                .persist_noclobber(path)
-                .map_err(|_| OBJECT_DESCRIPTOR_SIGNATURE_PUBLISH_ERROR)?;
-        }
-        Ok(())
+        write_object_descriptor_json(&descriptor, output)
     } else {
         let wrapper_equivalent = evaluation.entry_wrapper_applicable
             && evaluation.outcomes.get("main") == Some(&FunctionOutcome::Equivalent);
@@ -8274,6 +9254,45 @@ fn write_object_machine_tv_acceptance(
         }
         Ok(())
     }
+}
+
+fn write_object_descriptor_json(
+    descriptor: &serde_json::Value,
+    output: &ObjectDescriptorOutputArgs,
+) -> Result<(), BundleError> {
+    let mut bytes = serde_json::to_vec_pretty(descriptor)
+        .map_err(|_| BundleError("cannot encode native object acceptance descriptor"))?;
+    bytes.push(b'\n');
+    let staged_signature = if let Some(signature_output) = &output.signature_output {
+        let (Some(key_file), Some(producer_key_id)) = (&output.key_file, &output.producer_key_id)
+        else {
+            return Err(BundleError(
+                "descriptor signing requires a key file and producer key id",
+            ));
+        };
+        let path = Path::new(signature_output);
+        let staged = stage_object_descriptor_signature(
+            &bytes,
+            path,
+            Path::new(key_file),
+            producer_key_id,
+            output.produced_at.as_deref(),
+        )?;
+        Some((staged, path))
+    } else {
+        None
+    };
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(&bytes)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| BundleError("cannot write native object acceptance descriptor"))?;
+    if let Some((staged, path)) = staged_signature {
+        staged
+            .persist_noclobber(path)
+            .map_err(|_| OBJECT_DESCRIPTOR_SIGNATURE_PUBLISH_ERROR)?;
+    }
+    Ok(())
 }
 
 fn observation_pins_comparable(link_build: &LinkBuild) -> bool {
@@ -8486,6 +9505,219 @@ fn publish(_: &Path, _: &Path) -> Result<(), BundleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn single_writable_loan_acceptance_rejects_contract_violations() {
+        let source = include_str!("../../tests/fixtures/native_single_writable_loan.mm");
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("loan.mm");
+        fs::write(&source_path, source).unwrap();
+        let bundle = dir.path().join("bundle");
+        let (id, _, _, _) = build_single_writable_loan(&source_path, &bundle).unwrap();
+        let loaded = load_single_writable_loan(&bundle, &source_path, &id).unwrap();
+        let caller = "__mumei_user_main";
+        let callee = "loan_write";
+        for (function, old, new, reason) in [
+            (
+                caller,
+                &[0x48, 0xc7, 0x44, 0x24, 0x10][..],
+                &[0x48, 0xc7, 0x44, 0x24, 0x18][..],
+                "write outside permitted frame or initialization",
+            ),
+            (
+                caller,
+                &[0x48, 0x83, 0xc4, 0x18],
+                &[0x48, 0x83, 0xc4, 0x10],
+                "caller did not restore its frame",
+            ),
+            (
+                caller,
+                &[0x48, 0x8d, 0x74, 0x24, 0x08],
+                &[0x48, 0x8d, 0x74, 0x24, 0x09],
+                "loan is not an aligned live caller allocation",
+            ),
+            (
+                caller,
+                &[0x48, 0x8d, 0x74, 0x24, 0x08],
+                &[0x48, 0x8d, 0x74, 0x24, 0x10],
+                "loan is not an aligned live caller allocation",
+            ),
+            (
+                caller,
+                &[0x48, 0x83, 0xec, 0x18],
+                &[0x48, 0x83, 0xec, 0x80],
+                "unsupported caller allocation",
+            ),
+            (
+                callee,
+                &[0x48, 0xc7, 0x06, 7, 0, 0, 0],
+                &[0x48, 0x89, 0x04, 0x24, 0x90, 0x90, 0x90],
+                "access outside aligned loan bounds",
+            ),
+            (
+                callee,
+                &[0x48, 0x85, 0xff],
+                &[0x48, 0x85, 0xd2],
+                "unknown branch flags",
+            ),
+        ] {
+            let mut files = loaded.files.clone();
+            for role in [BundleFile::Object, BundleFile::Executable] {
+                let bytes = files.get_mut(&role).unwrap();
+                let start = executable_symbol_file_offset(bytes, function, 0);
+                let elf = object::File::parse(bytes.as_slice()).unwrap();
+                let size = elf
+                    .symbols()
+                    .find(|s| s.name() == Ok(function))
+                    .unwrap()
+                    .size() as usize;
+                let offset = bytes[start..start + size]
+                    .windows(old.len())
+                    .position(|w| w == old)
+                    .unwrap();
+                bytes[start + offset..start + offset + old.len()].copy_from_slice(new);
+            }
+            // Coherent edits to both text copies get past link correspondence
+            // when testing the final inspector gate in isolation.
+            assert_eq!(
+                inspect_loaded_single_writable_loan(&loaded.source, &files)
+                    .unwrap_err()
+                    .0,
+                reason
+            );
+            let mut repinned: SingleWritableLoanRecord =
+                serde_json::from_slice(&fs::read(bundle.join(RECORD_FILE)).unwrap()).unwrap();
+            for role in [BundleFile::Object, BundleFile::Executable] {
+                fs::write(bundle.join(role.file_name()), &files[&role]).unwrap();
+                repinned
+                    .files
+                    .insert(role, ContentIdentity::of(&files[&role]));
+            }
+            let record = serde_json::to_vec(&repinned).unwrap();
+            fs::write(bundle.join(RECORD_FILE), &record).unwrap();
+            let rebound_id = sha256(&record);
+            assert!(load_single_writable_loan(&bundle, &source_path, &rebound_id).is_ok());
+            assert_eq!(
+                loan_acceptance::evaluate(&bundle, &source_path, &rebound_id)
+                    .unwrap_err()
+                    .0,
+                "pinned single writable loan artifacts differ from reproduction",
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn single_writable_loan_inspects_loaded_artifacts_and_rejects_inner_mutations() {
+        let source = include_str!("../../tests/fixtures/native_single_writable_loan.mm");
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("loan.mm");
+        fs::write(&source_path, source).unwrap();
+        let bundle = dir.path().join("bundle");
+        let (id, _, _, _) = build_single_writable_loan(&source_path, &bundle).unwrap();
+        let LoadedSingleWritableLoan { source, files, .. } =
+            load_single_writable_loan(&bundle, &source_path, &id).unwrap();
+        let ir = &files[&BundleFile::LlvmIr];
+        let obj = &files[&BundleFile::Object];
+        let exe = &files[&BundleFile::Executable];
+        let report = inspect_single_writable_loan(&source, ir, obj, exe).unwrap();
+        assert_eq!(
+            (report.bytes, report.alignment, report.writes.len()),
+            (16, 8, 1)
+        );
+
+        let ir_text = std::str::from_utf8(ir).unwrap();
+        for (old, new, error) in [
+            (
+                "alloca [2 x i64], align 8",
+                "alloca [2 x i64], align 4",
+                "unsupported loan IR alloca",
+            ),
+            (
+                "icmp slt i64 0, %a_len",
+                "icmp slt i64 2, %a_len",
+                "loan IR return or write count mismatch",
+            ),
+            (
+                "store i64 7",
+                "store i64 8",
+                "ordered loan IR store mismatch",
+            ),
+        ] {
+            assert!(ir_text.contains(old));
+            assert_eq!(
+                inspect_single_writable_loan(
+                    &source,
+                    ir_text.replacen(old, new, 1).as_bytes(),
+                    obj,
+                    exe
+                )
+                .unwrap_err()
+                .0,
+                error
+            );
+        }
+        let offset = object_call_relocation_offset(obj, "__mumei_user_main", "loan_write");
+        let call = executable_symbol_file_offset(exe, "__mumei_user_main", offset);
+        let mut changed = exe.clone();
+        changed[call] ^= 1;
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &changed)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+
+        let file = object::File::parse(exe.as_slice()).unwrap();
+        let plt = file.section_by_name(".plt").unwrap().address();
+        let caller = file
+            .symbols()
+            .find(|s| s.name() == Ok("__mumei_user_main"))
+            .unwrap()
+            .address();
+        let disp = i32::try_from(plt as i64 - (caller + offset + 4) as i64).unwrap();
+        changed[call..call + 4].copy_from_slice(&disp.to_le_bytes());
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &changed)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+
+        let symbol_entry = |image: &[u8], name| {
+            let file = object::File::parse(image).unwrap();
+            let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+            let (table, _) = file
+                .section_by_name(".symtab")
+                .unwrap()
+                .file_range()
+                .unwrap();
+            // ELF64 symbol entries have a four-byte name offset and
+            // the section index at bytes 6..8.
+            table as usize + 24 * symbol.index().0
+        };
+        let mut ambiguous = exe.clone();
+        let loan_entry = symbol_entry(exe, "loan_write");
+        let wrapper_entry = symbol_entry(exe, "main");
+        ambiguous[wrapper_entry..wrapper_entry + 4]
+            .copy_from_slice(&exe[loan_entry..loan_entry + 4]);
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, obj, &ambiguous)
+                .unwrap_err()
+                .0,
+            "loan object does not correspond to linked executable"
+        );
+        let mut external = obj.clone();
+        let loan_entry = symbol_entry(obj, "loan_write");
+        external[loan_entry + 6..loan_entry + 8].fill(0);
+        assert_eq!(
+            inspect_single_writable_loan(&source, ir, &external, exe)
+                .unwrap_err()
+                .0,
+            "loan object calls are not uniquely internal"
+        );
+    }
 
     #[test]
     fn native_toolchain_observation_records_effective_identity() {
@@ -8862,7 +10094,8 @@ entry:
         };
 
         // IR edges agree with the machine code.
-        let evaluation = evaluate_machine_tv(&make_data(matching_ir.as_bytes().to_vec())).unwrap();
+        let evaluation =
+            evaluate_machine_tv_default(&make_data(matching_ir.as_bytes().to_vec())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Equivalent)
@@ -8870,17 +10103,166 @@ entry:
         // A parseable IR that disagrees with the object: only the
         // IR-edge comparison can produce `Different` here, since the
         // source model and the machine code agree.
-        let evaluation = evaluate_machine_tv(&make_data(divergent_ir.into_bytes())).unwrap();
+        let evaluation =
+            evaluate_machine_tv_default(&make_data(divergent_ir.into_bytes())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Different)
         );
         // Without IR the source-model fallback still proves
         // equivalence (the claim is machine↔source either way).
-        let evaluation = evaluate_machine_tv(&make_data(Vec::new())).unwrap();
+        let evaluation = evaluate_machine_tv_default(&make_data(Vec::new())).unwrap();
         assert_eq!(
             evaluation.outcomes.get("add"),
             Some(&FunctionOutcome::Equivalent)
+        );
+    }
+
+    fn evaluate_machine_tv_default(
+        data: &ObjectRecheckData,
+    ) -> Result<MachineTvEvaluation, &'static str> {
+        evaluate_machine_tv(data, machine_tv::IndependentSemanticsMode::Disabled)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn evaluate_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
+        let source = "atom add(x: i64, y: i64) -> i64 requires: true; ensures: result == x + y; body: { x + y }; atom diff(x: i64, y: i64) -> i64 requires: true; ensures: result == x - y; body: { x - y }; atom quot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y }; atom uquot(x: i64, y: i64) -> i64 requires: x >= 0 && x <= 1000 && y >= 1 && y <= 100; ensures: true; body: { x / y };";
+        let ir = r#"target triple = "x86_64-unknown-linux-gnu"
+define i64 @add(i64 %x, i64 %y) {
+entry:
+  %r = add i64 %x, %y
+  ret i64 %r
+}
+define i64 @diff(i64 %x, i64 %y) {
+entry:
+  %r = sub i64 %x, %y
+  ret i64 %r
+}
+define i64 @quot(i64 %x, i64 %y) {
+entry:
+  %r = sdiv i64 %x, %y
+  ret i64 %r
+}
+define i64 @uquot(i64 %x, i64 %y) {
+entry:
+  %r = udiv i64 %x, %y
+  ret i64 %r
+}
+"#;
+        let stage = tempfile::tempdir().unwrap();
+        let ir_path = stage.path().join("in.ll");
+        let object_path = stage.path().join("in.o");
+        fs::write(&ir_path, ir).unwrap();
+        mumei_emit_llvm::codegen::compile_llvm_ir_to_object_recorded(&ir_path, &object_path)
+            .unwrap();
+        let object_bytes = fs::read(&object_path).unwrap();
+        let object_surface = object_symbol_surface(&object_bytes).unwrap();
+        let data = ObjectRecheckData {
+            stage: tempfile::tempdir().unwrap(),
+            family: RecordFamily::Single,
+            canonical_argv_hash: None,
+            admission: RefinedAdmission::Reject,
+            ir_surface: tv::IrFunctionSurface {
+                defined: BTreeSet::new(),
+                declared: BTreeSet::new(),
+                calls: BTreeMap::new(),
+                libc_calls: BTreeMap::new(),
+                call_edges_checkable: false,
+            },
+            object_surface,
+            object_link_correspondence: true,
+            llvm_bytes: ir.as_bytes().to_vec(),
+            object_bytes,
+            executable_bytes: Vec::new(),
+            object_translation: None,
+            resolved_call_sites: 0,
+            source_text: Some(source.to_owned()),
+        };
+        let default = evaluate_machine_tv_default(&data).unwrap();
+        assert!(default.independent_semantics.is_empty());
+        assert_eq!(
+            default.outcomes.get("add"),
+            Some(&FunctionOutcome::Equivalent)
+        );
+        for function in ["diff", "quot"] {
+            assert_eq!(
+                default.outcomes.get(function),
+                Some(&FunctionOutcome::Equivalent),
+                "{function}"
+            );
+        }
+
+        // Advisory: same verdicts and function records; `idivq` in `quot`
+        // and unsigned wide `divq` in `uquot` are checked against the
+        // architectural division boundary. `leaq` in `add` is checked as a
+        // SIB address.
+        let advisory =
+            evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Advisory).unwrap();
+        assert_eq!(advisory.outcomes, default.outcomes);
+        assert_eq!(advisory.functions, default.functions);
+        let add = &advisory.independent_semantics["add"];
+        assert_eq!(add.status(), "checked_all");
+        assert!(add.checked.iter().any(|checked| checked.mnemonic == "leaq"
+            && checked.family == machine_tv::IndependentSemanticsFamily::SibAddress));
+        let quot = &advisory.independent_semantics["quot"];
+        assert_eq!(quot.status(), "checked_all");
+        assert!(quot
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "idivq"));
+        let uquot = &advisory.independent_semantics["uquot"];
+        assert_eq!(uquot.status(), "checked_all");
+        assert!(uquot
+            .checked
+            .iter()
+            .any(|checked| checked.mnemonic == "divq"));
+        assert_eq!(
+            advisory.independent_semantics["diff"].status(),
+            "checked_all"
+        );
+        assert_eq!(
+            independent_semantics_status(&advisory.independent_semantics),
+            "checked_all"
+        );
+        let descriptor = independent_semantics_json(
+            machine_tv::IndependentSemanticsMode::Advisory,
+            &advisory.independent_semantics,
+        );
+        assert_eq!(descriptor["mode"], "opt_in_advisory");
+        assert_eq!(descriptor["mismatch_count"], 0);
+        assert_eq!(descriptor["unchecked_reasons"], serde_json::json!([]));
+        assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
+
+        // Required: signed and unsigned division, `add` and `diff` all stay
+        // proved once the unsigned wide division boundary is covered.
+        let required =
+            evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Required).unwrap();
+        for function in ["add", "diff", "quot", "uquot"] {
+            assert_eq!(
+                required.outcomes.get(function),
+                Some(&FunctionOutcome::Equivalent),
+                "{function}"
+            );
+        }
+        assert_eq!(
+            independent_semantics_status(&required.independent_semantics),
+            "checked_all"
+        );
+        assert_eq!(
+            machine_tv_acceptance_decision(&required.outcomes, required.entry_wrapper_applicable),
+            ObjectMachineTvAcceptanceDecision::Accepted
+        );
+        let diagnostics = independent_semantics_diagnostics(
+            "uquot",
+            &required.independent_semantics["uquot"],
+            machine_tv::IndependentSemanticsMode::Required,
+        );
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|line| line.contains("unchecked at") && line.contains("divq")),
+            "{diagnostics:?}"
         );
     }
 
@@ -8997,9 +10379,11 @@ entry:
         let fingerprint = |[build, source, llvm, object, argv, scope]: [&str; 6]| {
             object_evidence_fingerprint(build, source, llvm, object, argv, scope).unwrap()
         };
-        let expected = sha256(
-            br#"{"build_id":"build","canonical_argv_hash":"argv","emit_scope":"scope","llvm_sha256":"llvm","object_sha256":"object","source_sha256":"source"}"#,
-        );
+        let canonical = br#"{"build_id":"build","canonical_argv_hash":"argv","emit_scope":"scope","llvm_sha256":"llvm","object_sha256":"object","source_sha256":"source"}"#;
+        assert!(!std::str::from_utf8(canonical)
+            .unwrap()
+            .contains("register_convention"));
+        let expected = sha256(canonical);
         let original = fingerprint(pins);
         assert_eq!(original, expected);
         assert_eq!(fingerprint(pins), original);
@@ -9470,12 +10854,14 @@ entry:
         model.call_sites[0].arg_leaf_doubles = vec![false];
         model.call_sites[0].argument_shapes =
             vec![semantic_contract::CallValueShape::Scalar { leaf_count: 1 }];
+        model.call_sites[0].result = z3::ast::BV::from_u64(&context, 0, 320);
         model.call_sites[0].result_leaf_doubles = vec![false; 5];
         model.call_sites[0].result_shape = semantic_contract::CallValueShape::Struct {
             leaf_count: 5,
             has_enum: false,
             has_f64: false,
         };
+        assert!(machine_tv_model_uses_sret_result_convention(&model));
         assert!(!machine_tv_model_uses_wide_composite_aggregate(&model));
         assert!(machine_tv_model_uses_wide_composite_aggregate_convention(
             &model
@@ -9487,6 +10873,23 @@ entry:
         assert_eq!(
             machine_tv_composite_aggregate_checks(1, 0).1,
             Vec::<&'static str>::new()
+        );
+
+        // A register-budget-shaped result with the wrong bit width is
+        // not one of the lifter's modeled register-resident aggregate
+        // results, so the memory-class ABI boundary must remain visible.
+        model.call_sites[0].result = z3::ast::BV::from_u64(&context, 0, 128);
+        model.call_sites[0].result_leaf_doubles = vec![false; 3];
+        model.call_sites[0].result_shape = semantic_contract::CallValueShape::Struct {
+            leaf_count: 3,
+            has_enum: false,
+            has_f64: false,
+        };
+        assert!(!machine_tv_model_uses_sret_result_convention(&model));
+        assert!(machine_tv_model_uses_wide_composite_aggregate(&model));
+        assert_eq!(
+            machine_tv_composite_aggregate_checks(1, 1).1,
+            vec!["machine_code_tv_sysv_memory_class_aggregate_abi"]
         );
     }
 
@@ -11724,6 +13127,49 @@ entry:
     }
 
     #[test]
+    fn production_admission_counts_distinguish_rows_from_static_sites() {
+        let row = |recognition, rewrites| machine_tv::SretStoreAdmission {
+            instruction_offset: 16,
+            instruction: "movq %rsi, (%rax)".to_owned(),
+            displacement: 0,
+            recognition,
+            rewrite_operations: rewrites,
+            path_occurrences: 1,
+        };
+        let mut admissions = BTreeMap::new();
+        admissions.insert(
+            "make".to_owned(),
+            vec![
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::DirectExactAst,
+                    Vec::new(),
+                ),
+                row(
+                    machine_tv::SretStoreAdmissionRecognition::F0A0CanonicalizedExactRightZero,
+                    vec![machine_tv::F0A0ZeroRewriteOperation::Bvadd],
+                ),
+            ],
+        );
+        let json = production_admission_json(&admissions);
+        assert_eq!(
+            json["count_semantics"],
+            serde_json::json!({
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            })
+        );
+        assert_eq!(json["counts"]["store_count"], 2);
+        assert_eq!(json["counts"]["distinct_static_store_site_count"], 1);
+        assert_eq!(json["counts"]["direct_exact_ast_store_count"], 1);
+        assert_eq!(
+            json["counts"]["f0a0_canonicalized_exact_right_zero_store_count"],
+            1
+        );
+        assert_eq!(json["counts"]["zero_right_rewrite_count"], 1);
+        assert_eq!(json["counts"]["path_occurrence_count"], 2);
+    }
+
+    #[test]
     fn source_machine_tv_names_link_edge_status_separately() {
         // The gate covers source↔machine equivalence only — its `checked`
         // status must never be read as covering the link edge. With the
@@ -11752,6 +13198,7 @@ entry:
                 equivalent_wide_composite_aggregate_count: 0,
                 equivalent_wide_composite_aggregate_convention_count: 0,
                 equivalent_wide_scalar_count: 0,
+                equivalent_sret_memory_class_result_count: 0,
                 equivalent_red_zone_frame_memory_count: 0,
                 equivalent_allocated_frame_memory_count: 0,
                 equivalent_input_memory_count: 0,
@@ -11761,6 +13208,8 @@ entry:
             input_domain: String::new(),
             scope: "test",
             entry_wrapper_applicable: false,
+            independent_semantics: BTreeMap::new(),
+            production_admissions: BTreeMap::new(),
         };
         let unchecked = source_machine_tv_within_profile_json(
             &evaluation,
@@ -11780,5 +13229,244 @@ entry:
             checked["object_link_correspondence"],
             "checked_object_link_correspondence"
         );
+    }
+
+    const PY02_D05_FIXED_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    const PY02_D05_BUGGY_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 1;
+        while i < n
+        invariant: i >= 1 && i <= n && extra >= 0 && extra == sum(k, 1, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    const PY02_D05_VACUOUS_MODULE: &str = r#"
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4 && threshold >= -1000 && threshold <= 1000 &&
+              (n <= 0 || (daily[0] >= -1000 && daily[0] <= 1000)) &&
+              (n <= 1 || (daily[1] >= -1000 && daily[1] <= 1000)) &&
+              (n <= 2 || (daily[2] >= -1000 && daily[2] <= 1000)) &&
+              (n <= 3 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: false;
+    body: { 0 }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#;
+
+    #[test]
+    fn bounded_aggregates_opt_in_builds_and_rechecks_without_changing_default_admission() {
+        let handle = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                bounded_aggregates_opt_in_builds_and_rechecks_impl();
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    fn bounded_aggregates_opt_in_builds_and_rechecks_impl() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixed_src = dir.path().join("fixed.mm");
+        fs::write(&fixed_src, PY02_D05_FIXED_MODULE).unwrap();
+
+        // Default admission (CompositeV29) must still reject bounded sum aggregates.
+        let default_out = dir.path().join("default-bundle");
+        assert!(
+            build(&fixed_src, &default_out).is_err(),
+            "default native-bundle build must reject bounded sum aggregates"
+        );
+
+        // Opt-in admission (CompositeV30) builds a v31 module bundle.
+        let opt_in_out = dir.path().join("opt-in-bundle");
+        let (build_id, scope, _, _) = build_with_options(&fixed_src, &opt_in_out, true)
+            .expect("opt-in bounded-aggregates build should succeed for fixed PY02-D05 module");
+        assert_eq!(scope, MODULE_SCOPE);
+        let record_bytes = fs::read(opt_in_out.join(RECORD_FILE)).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&record_bytes).unwrap();
+        assert_eq!(record["profile"], MODULE_PROFILE_V31);
+
+        // Without opt-in, check / recheck-source / recheck-llvm must fail closed on v31.
+        assert!(
+            check_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default check must reject v31 bounded-aggregates bundle"
+        );
+        assert!(
+            recheck_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default recheck-source must reject v31 bounded-aggregates bundle"
+        );
+        assert!(
+            recheck_llvm_with_options(&opt_in_out, &fixed_src, &build_id, false).is_err(),
+            "default recheck-llvm must reject v31 bounded-aggregates bundle"
+        );
+
+        // With opt-in, check / recheck-source / recheck-llvm succeed on the fixed module.
+        assert_eq!(
+            check_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap(),
+            MODULE_SCOPE
+        );
+        let (src_recheck, recheck_profile) =
+            recheck_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap();
+        assert_eq!(src_recheck, SourceRecheck::RecheckedWithinProfile);
+        assert_eq!(recheck_profile, MODULE_RECHECK_PROFILE);
+        let llvm_recheck =
+            recheck_llvm_with_options(&opt_in_out, &fixed_src, &build_id, true).unwrap();
+        assert!(
+            matches!(llvm_recheck, LlvmRecheck::ModuleRechecked(_, _)),
+            "expected opt-in recheck-llvm to prove ModuleRechecked on fixed PY02-D05"
+        );
+        let mut evidence_json = Vec::new();
+        assert_eq!(
+            write_llvm_recheck(llvm_recheck, true, &mut evidence_json).unwrap(),
+            Outcome::EquivalentWithinProfile
+        );
+        assert!(
+            recheck_evidence_bytes(&opt_in_out, &fixed_src, &evidence_json, &build_id).is_err(),
+            "default recheck-evidence must reject v31 evidence without opt-in"
+        );
+        assert_eq!(
+            recheck_evidence_bytes_with_options(
+                &opt_in_out,
+                &fixed_src,
+                &evidence_json,
+                &build_id,
+                true,
+            )
+            .unwrap(),
+            Outcome::EquivalentWithinProfile
+        );
+
+        // Buggy PY02-D05 (i = 1) must be rejected even with opt-in enabled.
+        let buggy_src = dir.path().join("buggy.mm");
+        fs::write(&buggy_src, PY02_D05_BUGGY_MODULE).unwrap();
+        let buggy_out = dir.path().join("buggy-bundle");
+        assert!(
+            build_with_options(&buggy_src, &buggy_out, true).is_err(),
+            "opt-in build must reject buggy PY02-D05 (i = 1)"
+        );
+
+        // Vacuous postcondition (`ensures: false`) must be rejected even with opt-in enabled.
+        let vacuous_src = dir.path().join("vacuous.mm");
+        fs::write(&vacuous_src, PY02_D05_VACUOUS_MODULE).unwrap();
+        let vacuous_out = dir.path().join("vacuous-bundle");
+        assert!(
+            build_with_options(&vacuous_src, &vacuous_out, true).is_err(),
+            "opt-in build must reject vacuous ensures: false module"
+        );
+
+        // Over-cap bounded sum (`n <= 5` exceeds SUM_AGGREGATE_CAP = 4) must fail closed at build time.
+        let over_cap_src = dir.path().join("over-cap.mm");
+        fs::write(
+            &over_cap_src,
+            r#"
+atom over_cap_sum(items: [i64], n: i64) -> i64
+    requires: len(items) == n && n == 5 &&
+              items[0] == 1 && items[1] == 1 && items[2] == 1 && items[3] == 1 && items[4] == 1;
+    ensures: result == sum(k, 0, 5, items[k]);
+    body: { items[0] + items[1] + items[2] + items[3] + items[4] }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: { 0 }
+"#,
+        )
+        .unwrap();
+        let over_cap_out = dir.path().join("over-cap-bundle");
+        assert!(
+            build_with_options(&over_cap_src, &over_cap_out, true).is_err(),
+            "opt-in build must reject over-cap 5-term sum instead of emitting an un-recheckable v31 bundle"
+        );
+
+        // Single-atom source without bounded aggregates must NOT change dispatch when opt-in is enabled.
+        let single_src = dir.path().join("single-plain.mm");
+        fs::write(
+            &single_src,
+            "atom main(x: i64) -> i64\nrequires: x >= 0 && x <= 10;\nensures: result == x + 1;\nbody: { x + 1 }\n",
+        )
+        .unwrap();
+        let single_default = dir.path().join("single-default-bundle");
+        let single_opt_in = dir.path().join("single-opt-in-bundle");
+        let default_res = build_with_options(&single_src, &single_default, false);
+        let opt_in_res = build_with_options(&single_src, &single_opt_in, true);
+        assert_eq!(
+            default_res.is_ok(),
+            opt_in_res.is_ok(),
+            "bounded-aggregates opt-in must not alter single-atom dispatch for non-aggregate sources"
+        );
+        if let (Ok((_, default_scope, _, _)), Ok((_, opt_in_scope, _, _))) =
+            (default_res, opt_in_res)
+        {
+            assert_eq!(default_scope, opt_in_scope);
+        }
+    }
+
+    #[test]
+    fn bounded_aggregates_env_parser_is_strict() {
+        assert!(parse_bounded_aggregates_env(Some("1")));
+        assert!(parse_bounded_aggregates_env(Some("true")));
+        assert!(parse_bounded_aggregates_env(Some("TRUE")));
+        assert!(parse_bounded_aggregates_env(Some("True")));
+        for rejected in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some(" 1"),
+            Some("1 "),
+            Some("yes"),
+        ] {
+            assert!(
+                !parse_bounded_aggregates_env(rejected),
+                "unexpected opt-in for {rejected:?}"
+            );
+        }
     }
 }

@@ -32,17 +32,17 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle` | 0 | Build/check a restricted native identity bundle (not artifact semantic proof) |
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
-| `mumei native-bundle accept-object` | 6 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
-| `mumei native-bundle recheck-evidence` | 1 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
-| `mumei native-bundle recheck-object-acceptance` | 14 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
-| `mumei native-bundle recheck-llvm` | 2 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
-| `mumei native-bundle recheck-source` | 1 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
-| `mumei native-bundle build` | 1 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
+| `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
+| `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
+| `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
+| `mumei native-bundle recheck-llvm` | 3 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
+| `mumei native-bundle recheck-source` | 2 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
+| `mumei native-bundle build` | 3 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
 | `mumei native-bundle observe-toolchain` | 1 | Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation |
-| `mumei native-bundle check` | 1 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
-| `mumei native-bundle recheck-artifact` | 1 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
+| `mumei native-bundle check` | 3 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
+| `mumei native-bundle recheck-artifact` | 2 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
 | `mumei native-bundle recheck-object` | 2 | Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim |
-| `mumei native-bundle recheck-machine-tv` | 2 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
+| `mumei native-bundle recheck-machine-tv` | 3 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
 | `mumei native-bundle recheck-exit-status` | 1 | Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics |
 | `mumei native-bundle accept-exit-status` | 2 | Accept the pinned artifact after the exit-status recheck; emits an anonymous acceptance descriptor, not reusable Evidence |
 | `mumei native-bundle recheck-stdout` | 1 | Execute the reproduced executable and compare its captured stdout digest with the record pin; no runtime/ABI semantics |
@@ -645,6 +645,7 @@ Usage: mumei native-bundle accept-object [OPTIONS] --expected-build-id <EXPECTED
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--caller-memory-store-lift` | false | — | Evaluate the experimental single writable loan under explicit static stack premises |
 | `--json` | false | — | Emit a static acceptance descriptor, not reusable Evidence or a certificate |
 | `--key-file <KEY_FILE>` | — | — | Regular file containing the hex-encoded ed25519 signing key, never printed |
 | `--producer-key-id <PRODUCER_KEY_ID>` | — | — | Declared producer key label, not signed or authenticated |
@@ -658,7 +659,7 @@ Replay a saved native consumer Evidence report against fresh pinned source/LLVM 
 Usage:
 
 ```text
-Usage: mumei native-bundle recheck-evidence --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE> <EVIDENCE>
+Usage: mumei native-bundle recheck-evidence [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE> <EVIDENCE>
 ```
 
 ### Positional arguments
@@ -674,6 +675,7 @@ Usage: mumei native-bundle recheck-evidence --expected-build-id <EXPECTED_BUILD_
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel, not the report |
+| `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle recheck-object-acceptance`
 
@@ -698,6 +700,7 @@ Usage: mumei native-bundle recheck-object-acceptance [OPTIONS] --expected-build-
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel, not the descriptor |
+| `--caller-memory-store-lift` | false | — | Recompute a conditional single writable loan acceptance descriptor |
 | `--signature <SIGNATURE>` | — | — | Regular mumei.producer-signature/v1 envelope file (at most 65,536 bytes) |
 | `--producer-key <PRODUCER_KEY>` | — | — | 64-char lowercase-hex ed25519 producer public key |
 | `--expected-producer-key <EXPECTED_PRODUCER_KEY>` | — | — | Pin the unsigned producer key id to the supplied key; required for registry/revocation checks |
@@ -710,7 +713,7 @@ Usage: mumei native-bundle recheck-object-acceptance [OPTIONS] --expected-build-
 | `--revocation-signature <REVOCATION_SIGNATURE>` | — | — | Regular mumei.producer-signature/v1 revocation-list signature file |
 | `--revocation-key <REVOCATION_KEY>` | — | — | 64-char lowercase-hex ed25519 revocation root public key |
 | `--min-revocation-version <MIN_REVOCATION_VERSION>` | — | — | Minimum acceptable v2 version; checks not_after and requires a root-signed list and reference time |
-| `--json` | false | — | Emit a machine-readable mumei.native-object-acceptance-recheck/v1 descriptor instead of text |
+| `--json` | false | — | Emit a machine-readable recheck report instead of text |
 
 ## `mumei native-bundle recheck-llvm`
 
@@ -735,6 +738,7 @@ Usage: mumei native-bundle recheck-llvm [OPTIONS] --expected-build-id <EXPECTED_
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--json` | false | — | Print scoped common Evidence JSON on success, without proof acceptance or grade promotion |
+| `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle recheck-source`
 
@@ -743,7 +747,7 @@ Check pinned snapshots and freshly recheck the C03 source postcondition, not LLV
 Usage:
 
 ```text
-Usage: mumei native-bundle recheck-source --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle recheck-source [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -758,6 +762,7 @@ Usage: mumei native-bundle recheck-source --expected-build-id <EXPECTED_BUILD_ID
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle build`
 
@@ -780,6 +785,8 @@ Usage: mumei native-bundle build [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `-o, --output <OUTPUT>` | native-bundle | — | New bundle directory; must not exist (project config and proof cache are not loaded) |
+| `--caller-memory-store-lift` | false | — | Build the experimental single writable loan profile; does not enable object acceptance |
+| `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle observe-toolchain`
 
@@ -803,7 +810,7 @@ Check snapshot identities against an externally supplied build ID; does not exec
 Usage:
 
 ```text
-Usage: mumei native-bundle check --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle check [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -818,6 +825,8 @@ Usage: mumei native-bundle check --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--caller-memory-store-lift` | false | — | Check snapshot identities for the experimental single writable loan profile |
+| `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle recheck-artifact`
 
@@ -826,7 +835,7 @@ Recheck that the toolchain reproduces the pinned object and executable; does not
 Usage:
 
 ```text
-Usage: mumei native-bundle recheck-artifact --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+Usage: mumei native-bundle recheck-artifact [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
 ```
 
 ### Positional arguments
@@ -841,6 +850,7 @@ Usage: mumei native-bundle recheck-artifact --expected-build-id <EXPECTED_BUILD_
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--caller-memory-store-lift` | false | — | Rebuild the experimental single writable loan profile without executing or accepting it |
 
 ## `mumei native-bundle recheck-object`
 
@@ -889,6 +899,7 @@ Usage: mumei native-bundle recheck-machine-tv [OPTIONS] --expected-build-id <EXP
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--json` | false | — | Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3 |
+| `--independent-semantics <INDEPENDENT_SEMANTICS>` | disabled | disabled, advisory, required | Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts |
 
 ## `mumei native-bundle recheck-exit-status`
 

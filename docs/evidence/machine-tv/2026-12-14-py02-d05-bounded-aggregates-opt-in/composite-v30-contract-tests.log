@@ -1,0 +1,36 @@
+warning: `package.homepage` is redundant with `package.repository`
+  --> Cargo.toml:12:12
+   |
+11 | repository = "https://github.com/mumei-lang/mumei"
+   |              -------------------------------------
+12 | homepage = "https://github.com/mumei-lang/mumei"
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `mumei` (manifest) generated 1 warning
+   Compiling mumei-core v0.7.4 (/home/ubuntu/repos/mumei/mumei-core)
+warning: duplicated attribute
+    --> mumei-core/src/resolver/cache.rs:3499:5
+     |
+3499 |     #[test]
+     |     ^^^^^^^
+     |
+     = note: `#[warn(duplicate_macro_attributes)]` on by default
+
+warning: `mumei-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.58s
+     Running unittests src/lib.rs (target/debug/build/mumei-core/a698e6dc0a1a7b86/out/mumei_core-a698e6dc0a1a7b86)
+
+running 7 tests
+test semantic_contract::tests::composite_v30_empty_range_exclusive_upper_bound_and_shadowing ... ok
+test semantic_contract::tests::composite_v30_fails_closed_on_signed_overflow_and_cap_overrun ... ok
+test semantic_contract::tests::composite_v30_loop_invariant_proves_bounded_py02_d05_and_rejects_broken_clauses ... ok
+test semantic_contract::tests::composite_v30_opt_in_keeps_default_v29_rejection_and_unchanged_profiles ... ok
+test semantic_contract::tests::composite_v30_proves_bounded_py02_d05_fixed_and_refutes_buggy_i_eq_1 ... ok
+test semantic_contract::tests::composite_v30_rejects_unsupported_sum_shapes_and_vacuity_weakening ... ok
+test semantic_contract::tests::composite_v30_loop_invariant_rejects_bad_variant_weak_invariant_and_unbounded_cap has been running for over 60 seconds
+test semantic_contract::tests::composite_v30_loop_invariant_rejects_bad_variant_weak_invariant_and_unbounded_cap ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1262 filtered out; finished in 61.44s
+

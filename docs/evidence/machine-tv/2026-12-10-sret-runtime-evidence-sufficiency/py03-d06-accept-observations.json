@@ -1,0 +1,40 @@
+{
+  "acceptance": "evaluated",
+  "accepted": true,
+  "checks_not_performed": [
+    "producer_authenticity",
+    "historical_execution",
+    "raw_link_argument_vector_reproduction",
+    "optimizer_semantics",
+    "abi_runtime_semantics",
+    "grade_promotion",
+    "lean_kernel_checks"
+  ],
+  "checks_performed": [
+    "bundle_identity_binding",
+    "fresh_same_profile_source_recheck",
+    "llvm_snapshot_translation_recheck",
+    "toolchain_object_executable_reproduction",
+    "canonical_link_argument_vector_reproduction",
+    "os_exit_status_observation",
+    "os_stdout_observation",
+    "os_stderr_observation",
+    "runtime_observation_semantics"
+  ],
+  "host": {
+    "arch": "x86_64",
+    "family": "unix",
+    "os": "linux"
+  },
+  "invocation": {
+    "argv": [],
+    "channel_cap_bytes": 65536,
+    "environment": "empty",
+    "stdin": "closed",
+    "timeout_ms": 30000,
+    "working_directory": "executable_directory"
+  },
+  "pin_envelope": "recorded",
+  "schema_version": "mumei.native-evidence-acceptance/v1",
+  "scope": "native_bundle_source_llvm_toolchain_reproduction_and_runtime_observation_semantics"
+}

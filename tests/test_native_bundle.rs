@@ -13,6 +13,7 @@ use std::{
 };
 
 const GOOD: &str = "atom main() -> i64 requires: true; ensures: result == 7; body: { 7 };";
+const SINGLE_WRITABLE_LOAN: &str = include_str!("fixtures/native_single_writable_loan.mm");
 const INFERRED_I64_MODULE: &str =
     "atom inc(x: i64) requires: x >= 0 && x <= 100; ensures: result == x + 1; body: { x + 1 };\n\
      atom main() -> i64 requires: true; ensures: result == 4; body: { inc(3) };";
@@ -993,6 +994,34 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
         "signed_i64_inputs_with_signature_bounded_param_domains_where_division_and_shift_defined_restricted_to_requires_admitted_inputs"
     );
     assert_eq!(
+        descriptor["production_admission"],
+        serde_json::json!({
+            "schema_version": "mumei.machine-tv-production-admission/v1",
+            "scope": "f0_scalar_qword_callee_sret_result_store_admission",
+            "canonicalization_fragment": "semantic_exact_right_zero_qword_add_sub",
+            "count_semantics": {
+                "stores": "grouped_admission_rows_not_unique_static_store_sites",
+                "rewrite_operations": "row_attributions_not_path_occurrences",
+            },
+            "fallback_provenance": {
+                "memory_source_arithmetic": "not_canonicalized",
+                "memory_loads": "opaque_to_canonicalized_fallback",
+                "direct_exact_ast": "unchanged_by_fallback_provenance",
+            },
+            "stores": [],
+            "counts": {
+                "store_count": 0,
+                "distinct_static_store_site_count": 0,
+                "direct_exact_ast_store_count": 0,
+                "f0a0_canonicalized_exact_right_zero_store_count": 0,
+                "zero_right_rewrite_count": 0,
+                "bvadd_zero_right_rewrite_count": 0,
+                "bvsub_zero_right_rewrite_count": 0,
+                "path_occurrence_count": 0,
+            },
+        })
+    );
+    assert_eq!(
         descriptor["functions"],
         serde_json::json!({
             "__mumei_user_main": {
@@ -1638,6 +1667,224 @@ fn recheck_machine_tv_checks_setcc_and_shift_probe() {
             "callee_saved_preservation": "preserved"
         })
     );
+}
+
+#[test]
+fn recheck_machine_tv_independent_semantics_is_opt_in_and_fails_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), SETCC_SHIFTS);
+    let default_output = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&default_output);
+    let default: serde_json::Value = serde_json::from_slice(&default_output.stdout).unwrap();
+    assert!(default.get("independent_semantics").is_none());
+    let explicit_disabled = consume(
+        "recheck-machine-tv --json --independent-semantics disabled",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&explicit_disabled);
+    assert_eq!(explicit_disabled.stdout, default_output.stdout);
+
+    // Advisory keeps every verdict and only adds the evidence block.
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    assert_eq!(advisory["functions"], default["functions"]);
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mode"], "opt_in_advisory");
+    assert_eq!(evidence["mismatch_count"], 0);
+    // The independent synthetic entry-wrapper contract covers the C `main`
+    // trampoline as well as the user entry's call into `half` and its return.
+    for function in ["lt", "half", "__mumei_user_main", "main"] {
+        assert_eq!(
+            evidence["functions"][function]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    assert_eq!(
+        evidence["functions"]["__mumei_user_main"]["checked_forms"]["call_boundary"],
+        1
+    );
+    assert_eq!(
+        evidence["functions"]["main"]["checked_forms"]["call_boundary"],
+        1
+    );
+    assert_eq!(evidence["status"], "checked_all");
+    assert_eq!(evidence["unchecked_reasons"], serde_json::json!([]));
+    assert!(advisory["checks_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("machine_tv_independent_semantics")));
+    assert!(!advisory["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("machine_tv_independent_semantics")));
+
+    // Required succeeds once the entry wrapper is covered. Unsigned wide
+    // division fail-closed coverage stays in the unit-level native-bundle
+    // tests; the CLI store boundary is exercised just below.
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    let required_evidence = &required_json["independent_semantics"];
+    assert_eq!(required_evidence["mode"], "required_fail_closed");
+    assert_eq!(required_evidence["status"], "checked_all");
+    assert_eq!(required_evidence["unchecked_instruction_count"], 0);
+
+    // The pre-registered exact-cover qword lane is now checked rather than
+    // rejected. Keep this as a CLI-level regression for the pinned lane shape.
+    let sret_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        sret_root.path(),
+        "struct Q { a: i64, b: i64, c: i64, d: i64 }\n\
+         atom make4(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { Q { a: a, b: b, c: c, d: d } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    assert_eq!(
+        required_json["independent_semantics"]["functions"]["make4"]["checked_forms"]
+            ["sret_byte_content"],
+        4
+    );
+
+    // F0 is leaf-function only. A memory-class result function containing a
+    // call must fail closed even when every result store is an exact aligned
+    // qword; accepting it here would silently widen the pinned lane.
+    let call_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        call_root.path(),
+        "atom choose(x: i64) -> i64 requires: true; ensures: result == x; body: { x };\n\
+         struct Q { a: i64, b: i64, c: i64, d: i64 }\n\
+         atom make4(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { let x = choose(a); Q { a: x, b: b, c: c, d: d } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_eq!(required.status.code(), Some(3));
+    assert!(required.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&required.stderr);
+    assert!(
+        stderr.contains("independent-semantics double-check rejected make4")
+            && stderr.contains("sret_call_outside_f0")
+            && stderr.contains("required_fail_closed"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn recheck_machine_tv_independent_semantics_checks_call_chain_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), CALL_CHAIN);
+    let default_output = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&default_output);
+    let default: serde_json::Value = serde_json::from_slice(&default_output.stdout).unwrap();
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    assert_eq!(advisory["functions"], default["functions"]);
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+    for function in ["chain_leaf", "chain_two", "chain_three", "chain_four"] {
+        assert_eq!(
+            evidence["functions"][function]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    for function in ["chain_two", "chain_three", "chain_four"] {
+        assert!(
+            evidence["functions"][function]["checked_forms"]["call_boundary"]
+                .as_u64()
+                .is_some_and(|count| count >= 1),
+            "{evidence:#}"
+        );
+    }
+    let required = consume(
+        "recheck-machine-tv --json --independent-semantics required",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&required);
+    let required_json: serde_json::Value = serde_json::from_slice(&required.stdout).unwrap();
+    assert_eq!(
+        required_json["independent_semantics"]["status"], "checked_all",
+        "{required_json:#}"
+    );
+
+    // Calls on branch paths: each lifted visit is paired with its own
+    // after-state.
+    let branching_root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(branching_root.path(), BRANCHING_CALLS);
+    let advisory_output = consume(
+        "recheck-machine-tv --json --independent-semantics advisory",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&advisory_output);
+    let advisory: serde_json::Value = serde_json::from_slice(&advisory_output.stdout).unwrap();
+    let evidence = &advisory["independent_semantics"];
+    assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+    // Outgoing stack arguments: the caller's cleanup `popq` of a word the
+    // callee may overwrite is checked as an unknown value.
+    for (fixture, caller) in [
+        (STACK_ARGS, "calls_seven"),
+        (STACK_ARGS_PUSH, "calls_eight"),
+    ] {
+        let stack_root = tempfile::tempdir().unwrap();
+        let (source, bundle, id) = build_source(stack_root.path(), fixture);
+        let output = consume(
+            "recheck-machine-tv --json --independent-semantics advisory",
+            &source,
+            &bundle,
+            &id,
+        );
+        assert_success(&output);
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let evidence = &value["independent_semantics"];
+        assert_eq!(evidence["mismatch_count"], 0, "{evidence:#}");
+        assert_eq!(
+            evidence["functions"][caller]["status"], "checked_all",
+            "{evidence:#}"
+        );
+    }
+    for function in ["cc", "cc_both", "cc_result"] {
+        let record = &evidence["functions"][function];
+        assert_eq!(record["status"], "checked_all", "{function}: {record:#}");
+        assert!(
+            record["checked_forms"]["call_boundary"]
+                .as_u64()
+                .is_some_and(|count| count >= 1),
+            "{function}: {record:#}"
+        );
+    }
 }
 
 #[test]
@@ -4613,6 +4860,18 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     // (`sret`) in the object code but still compares `equivalent`
     // against the aggregate `ret` in the produced IR.
     assert!(detail.contains("make4: equivalent"), "{detail}");
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.ends_with(
+            "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
     assert!(detail.contains("uselet: unsupported_signature"), "{detail}");
     assert!(
         detail.contains("__mumei_user_main: unsupported_signature"),
@@ -4626,6 +4885,168 @@ fn module_bundle_with_struct_results_builds_as_v6_and_rechecks() {
     assert!(!check(&source, &bundle, &native_bundle::sha256(&bytes))
         .status
         .success());
+}
+
+#[test]
+fn recheck_machine_tv_accept_object_five_leaf_integer_struct_sret_call_result() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct R { a: i64, b: i64, c: i64, d: i64, e: i64 }\n\
+         atom make5(a: i64, b: i64, c: i64, d: i64, e: i64) -> R requires: true; ensures: true; body: { R { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom read5() -> i64 requires: true; ensures: true; body: { make5(1, 2, 3, 4, 5).e };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    for function in ["make5", "read5", "main"] {
+        assert_eq!(
+            machine_tv["functions"][function]["outcome"],
+            "equivalent_within_profile"
+        );
+    }
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+
+    let accepted = accept_object(&source, &bundle, &id, true);
+    assert_success(&accepted);
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(accepted["accepted"], true);
+    assert_eq!(
+        accepted["schema_version"],
+        "mumei.native-evidence-acceptance/v2"
+    );
+    assert_eq!(
+        accepted["register_convention_assumed"],
+        machine_tv["register_convention_assumed"]
+    );
+}
+
+#[test]
+fn recheck_machine_tv_mixed_class_wide_aggregate_stays_register_resident() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct M { a: i64, b: f64, c: i64, d: f64, e: i64 }\n\
+         atom make_m(a: i64, b: f64, c: i64, d: f64, e: i64) -> M requires: true; ensures: true; body: { M { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_m"]["outcome"],
+        "equivalent_within_profile"
+    );
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_machine_tv_mixed_class_integer_overflow_result_uses_sret_suffix() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct M { a: i64, b: f64, c: i64, d: i64, e: i64 }\n\
+         atom make_m(a: i64, b: f64, c: i64, d: i64, e: i64) -> M requires: true; ensures: true; body: { M { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_m"]["outcome"],
+        "equivalent_within_profile"
+    );
+    assert_eq!(
+        machine_tv["register_convention_assumed"],
+        "sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_f64_args_xmm0_7_result_rax_or_xmm0_llvm_first_class_aggregates_split_into_registers_result_rax_rdx_rcx_xmm0_xmm1_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_machine_tv_enum_sret_result_names_hidden_pointer() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct P { a: i64, b: i64, c: i64, d: i64 }\n\
+         enum E { A(p: P), B }\n\
+         atom make_e(a: i64, b: i64, c: i64, d: i64) -> E requires: true; ensures: true; body: { E::A(P { a: a, b: b, c: c, d: d }) };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+
+    let machine_tv = recheck_machine_tv(&source, &bundle, &id, true);
+    assert_success(&machine_tv);
+    let machine_tv: serde_json::Value = serde_json::from_slice(&machine_tv.stdout).unwrap();
+    assert_eq!(
+        machine_tv["functions"]["make_e"]["outcome"],
+        "equivalent_within_profile"
+    );
+    let convention = machine_tv["register_convention_assumed"].as_str().unwrap();
+    assert!(
+        convention.ends_with(
+            "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax"
+        ),
+        "{convention}"
+    );
+    assert!(!machine_tv["checks_not_performed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check == "machine_code_tv_sysv_memory_class_aggregate_abi"));
+}
+
+#[test]
+fn recheck_object_acceptance_rejects_legacy_sret_register_convention_wording() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "struct R { a: i64, b: i64, c: i64, d: i64, e: i64 }\n\
+         atom make5(a: i64, b: i64, c: i64, d: i64, e: i64) -> R requires: true; ensures: true; body: { R { a: a, b: b, c: c, d: d, e: e } };\n\
+         atom read5() -> i64 requires: true; ensures: true; body: { make5(1, 2, 3, 4, 5).e };\n\
+         atom main() -> i64 requires: true; ensures: result == 0; body: { 0 };",
+    );
+    let saved = save_object_acceptance(root.path(), &source, &bundle, &id);
+    let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    let suffix = "_memory_class_sret_hidden_pointer_rdi_integer_args_shifted_one_register_right_result_pointer_rax";
+    let convention = legacy["register_convention_assumed"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(convention.ends_with(suffix), "{convention}");
+    legacy["register_convention_assumed"] = convention
+        .strip_suffix(suffix)
+        .expect("checked above")
+        .into();
+    fs::write(&saved, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &saved),
+        "differs from the fresh object acceptance",
+    );
 }
 
 #[test]
@@ -8814,6 +9235,366 @@ fn assert_rejected(output: &Output, reason: &str) {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(reason), "{stderr}");
+}
+
+fn build_loan(source: &Path, bundle: &Path) -> Output {
+    cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+        "--caller-memory-store-lift",
+    ])
+}
+
+#[test]
+fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    let default = build_to(&source, &bundle);
+    assert_eq!(
+        String::from_utf8_lossy(&default.stderr),
+        "native bundle rejected: unsupported or invalid module source\n"
+    );
+    assert!(!bundle.exists());
+    assert_success(&build_loan(&source, &bundle));
+    let manifest = bundle.join(RECORD_FILE);
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let id = native_bundle::sha256(&manifest_bytes);
+    let record: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    assert_eq!(record["profile"], "caller-memory-store-lift/v1");
+    assert_eq!(record["loan"]["callee"], "loan_write");
+    assert_eq!(record["loan"]["owner_binding"], "owned");
+    assert_eq!(
+        record["loan"]["initial_elements"],
+        serde_json::json!([0, 9])
+    );
+    assert_eq!(record["loan"]["stores"], serde_json::json!([[0, 7]]));
+    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 68);
+    let ir = fs::read_to_string(bundle.join(BundleFile::LlvmIr.file_name())).unwrap();
+    assert!(ir.contains("call i64 @loan_write("), "{ir}");
+    assert!(ir.contains("store i64 7, ptr"), "{ir}");
+    for command in ["check", "recheck-artifact"] {
+        assert_success(&consume(
+            &format!("{command} --caller-memory-store-lift"),
+            &source,
+            &bundle,
+            &id,
+        ));
+        assert_rejected(
+            &consume(command, &source, &bundle, &id),
+            "unsupported schema, scope or settings",
+        );
+    }
+    assert_rejected(
+        &accept_object(&source, &bundle, &id, true),
+        "unsupported schema, scope or settings",
+    );
+    let ordinary = root.path().join("ordinary");
+    fs::create_dir(&ordinary).unwrap();
+    let (ordinary_source, ordinary_bundle, ordinary_id) = build_source(&ordinary, MODULE);
+    let ordinary_record = module_record(&ordinary_bundle);
+    assert!(ordinary_record.get("loan").is_none());
+    assert_eq!(ordinary_record["schema"], native_bundle::MODULE_SCHEMA);
+    let accepted = accept_object(&ordinary_source, &ordinary_bundle, &ordinary_id, true);
+    assert_success(&accepted);
+    let descriptor = root.path().join("acceptance.json");
+    fs::write(&descriptor, &accepted.stdout).unwrap();
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &descriptor),
+        "unsupported schema, scope or settings",
+    );
+    let mut forged = record.clone();
+    forged["profile"] = serde_json::json!("caller-memory-store-lift/v2");
+    let bytes = serde_json::to_vec_pretty(&forged).unwrap();
+    fs::write(&manifest, &bytes).unwrap();
+    assert_rejected(
+        &consume(
+            "check --caller-memory-store-lift",
+            &source,
+            &bundle,
+            &native_bundle::sha256(&bytes),
+        ),
+        "unsupported loan schema, profile or scope",
+    );
+    forged["profile"] = record["profile"].clone();
+    forged["loan"]["stores"] = serde_json::json!([[1, 7]]);
+    let bytes = serde_json::to_vec_pretty(&forged).unwrap();
+    fs::write(&manifest, &bytes).unwrap();
+    assert_rejected(
+        &consume(
+            "check --caller-memory-store-lift",
+            &source,
+            &bundle,
+            &native_bundle::sha256(&bytes),
+        ),
+        "loan source or contract identity mismatch",
+    );
+}
+
+#[test]
+fn single_writable_loan_opt_in_acceptance_rederives_the_closed_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    let descriptor = root.path().join("acceptance.json");
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    assert_success(&build_loan(&source, &bundle));
+    let manifest = bundle.join(RECORD_FILE);
+    let manifest_bytes = fs::read(&manifest).unwrap();
+    let id = native_bundle::sha256(&manifest_bytes);
+    let accept = |build_id| {
+        consume(
+            "accept-object --caller-memory-store-lift --json",
+            &source,
+            &bundle,
+            build_id,
+        )
+    };
+    let replay = || {
+        cli(&[
+            "native-bundle",
+            "recheck-object-acceptance",
+            "--caller-memory-store-lift",
+            "--json",
+            bundle.to_str().unwrap(),
+            source.to_str().unwrap(),
+            descriptor.to_str().unwrap(),
+            "--expected-build-id",
+            &id,
+        ])
+    };
+    let result = accept(&id);
+    assert_success(&result);
+    fs::write(&descriptor, &result.stdout).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(saved["accepted"], true);
+    assert_eq!(saved["profile"], "caller-memory-store-lift/v1");
+    assert_eq!(
+        saved["policy_id"],
+        "single-writable-loan-static-acceptance/v1"
+    );
+    assert_eq!(saved["assumed"].as_array().unwrap().len(), 4);
+    assert_eq!(saved["contract_evidence"]["byte_length"], 16);
+    let result = replay();
+    assert_success(&result);
+    let replayed: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(replayed["consistent"], true);
+    assert_eq!(replayed["fresh_acceptance"], saved);
+
+    assert_rejected(
+        &accept_object(&source, &bundle, &id, true),
+        "unsupported schema, scope or settings",
+    );
+    assert_rejected(
+        &recheck_object_acceptance(&source, &bundle, &id, &descriptor),
+        "malformed native object acceptance descriptor",
+    );
+    let ordinary = root.path().join("ordinary");
+    fs::create_dir(&ordinary).unwrap();
+    let (ordinary_source, ordinary_bundle, ordinary_id) = build_source(&ordinary, MODULE);
+    let ordinary_accepted = accept_object(&ordinary_source, &ordinary_bundle, &ordinary_id, true);
+    assert_success(&ordinary_accepted);
+    fs::write(&descriptor, &ordinary_accepted.stdout).unwrap();
+    assert_rejected(
+        &replay(),
+        "unsupported single writable loan acceptance schema, profile or policy",
+    );
+    assert_rejected(
+        &consume(
+            "accept-object --caller-memory-store-lift --json",
+            &ordinary_source,
+            &ordinary_bundle,
+            &ordinary_id,
+        ),
+        "invalid loan record",
+    );
+
+    for (field, value, reason) in [
+        (
+            "policy_id",
+            serde_json::json!("another-policy/v1"),
+            "unsupported single writable loan acceptance schema, profile or policy",
+        ),
+        ("accepted", serde_json::json!(false), "descriptor differs"),
+        (
+            "contract_evidence",
+            serde_json::json!({}),
+            "descriptor differs",
+        ),
+        (
+            "evidence_fingerprint",
+            serde_json::json!("0".repeat(64)),
+            "fingerprint differs",
+        ),
+    ] {
+        let mut altered = saved.clone();
+        altered[field] = value;
+        fs::write(&descriptor, serde_json::to_vec(&altered).unwrap()).unwrap();
+        assert_rejected(&replay(), reason);
+    }
+    let original = saved["assumed"].as_array().unwrap();
+    let mut missing = original.clone();
+    missing.pop();
+    let mut added = original.clone();
+    added.push(serde_json::json!("another premise"));
+    let mut reordered = original.clone();
+    reordered.swap(0, 1);
+    for assumptions in [missing, added, reordered] {
+        let mut altered = saved.clone();
+        altered["assumed"] = serde_json::json!(assumptions);
+        altered
+            .as_object_mut()
+            .unwrap()
+            .remove("evidence_fingerprint");
+        altered["evidence_fingerprint"] = serde_json::json!(native_bundle::sha256(
+            &serde_json::to_vec(&altered).unwrap()
+        ));
+        fs::write(&descriptor, serde_json::to_vec(&altered).unwrap()).unwrap();
+        assert_rejected(
+            &replay(),
+            "runtime premises differ from the required ordered list",
+        );
+    }
+
+    fs::write(&descriptor, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let ir_path = bundle.join(BundleFile::LlvmIr.file_name());
+    let ir = fs::read_to_string(&ir_path).unwrap();
+    let changed = ir.replace("alloca [2 x i64], align 8", "alloca [2 x i64], align 4");
+    assert_ne!(changed, ir);
+    fs::write(ir_path, changed.as_bytes()).unwrap();
+    assert_rejected(&accept(&id), "missing or replaced bundle component");
+    assert_rejected(&replay(), "missing or replaced bundle component");
+    let mut record: native_bundle::SingleWritableLoanRecord =
+        serde_json::from_slice(&manifest_bytes).unwrap();
+    record.files.insert(
+        BundleFile::LlvmIr,
+        native_bundle::ContentIdentity::of(changed.as_bytes()),
+    );
+    let rebound = serde_json::to_vec(&record).unwrap();
+    fs::write(manifest, &rebound).unwrap();
+    assert_rejected(
+        &accept(&native_bundle::sha256(&rebound)),
+        "pinned single writable loan artifacts differ from reproduction",
+    );
+}
+
+#[test]
+fn single_writable_loan_reproduction_does_not_compare_fresh_certificate_provenance() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    let source_arg = source.to_str().unwrap();
+    let bundle_arg = bundle.to_str().unwrap();
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    let command = |generation: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .env("MUMEI_GENERATION_ID", generation)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_success(&command(
+        "producer-generation",
+        &[
+            "native-bundle",
+            "build",
+            source_arg,
+            "-o",
+            bundle_arg,
+            "--caller-memory-store-lift",
+        ],
+    ));
+    let certificate = bundle.join(BundleFile::Certificate.file_name());
+    assert!(fs::read_to_string(&certificate)
+        .unwrap()
+        .contains(r#""generation_id": "producer-generation""#));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let recheck = || {
+        command(
+            "consumer-generation",
+            &[
+                "native-bundle",
+                "recheck-artifact",
+                bundle_arg,
+                source_arg,
+                "--expected-build-id",
+                &id,
+                "--caller-memory-store-lift",
+            ],
+        )
+    };
+    assert_success(&recheck());
+    fs::write(certificate, "{}").unwrap();
+    assert_rejected(&recheck(), "missing or replaced bundle component");
+}
+
+#[test]
+fn single_writable_loan_rejects_other_regions_escapes_and_unproven_accesses() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("loan.mm");
+    let bundle = root.path().join("loan");
+    for (original, replacement, reason) in [
+        (
+            "loan_write(owned)",
+            "external(owned)",
+            "unique internal callee",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(123)",
+            "only the owned local array",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(owned, owned)",
+            "only the owned local array",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = allocate();",
+            "local array literal",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = [0, 9]; let other = [0, 9];",
+            "one local array",
+        ),
+        (
+            "let owned = [0, 9];",
+            "let owned = [0, 9]; let alias = owned;",
+            "one local array",
+        ),
+        (
+            "loan_write(owned)",
+            "loan_write(owned); loan_write(owned)",
+            "one local array",
+        ),
+        (
+            "a: [i64]",
+            "a: [i64], b: [i64]",
+            "exactly one array parameter",
+        ),
+        ("a[0] = 7;", "let saved = a; a[0] = 7;", "only store"),
+        ("a[0] = 7;", "a[2] = 7;", "outside proven bounds"),
+        ("a[0] = 7;", "a[len(a)] = 7;", "constant index"),
+        ("a[0] = 7; a[0]", "a[0] = 7; a", "may not escape"),
+        ("len(a) == 2", "len(a) == 1", "actual array length"),
+        (
+            "ensures: result == 7;",
+            "ensures: result == 8;",
+            "source verification failed",
+        ),
+    ] {
+        let candidate = SINGLE_WRITABLE_LOAN.replace(original, replacement);
+        assert_ne!(candidate, SINGLE_WRITABLE_LOAN);
+        fs::write(&source, candidate).unwrap();
+        assert_rejected(&build_loan(&source, &bundle), reason);
+        assert!(!bundle.exists());
+    }
 }
 
 #[test]

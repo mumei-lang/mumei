@@ -1,0 +1,8 @@
+0000000000000000 <.data>:
+   0:	48 89 f8             	mov    %rdi,%rax
+   3:	48 83 c7 00          	add    $0x0,%rdi
+   7:	48 89 37             	mov    %rsi,(%rdi)
+   a:	48 89 57 08          	mov    %rdx,0x8(%rdi)
+   e:	48 89 4f 10          	mov    %rcx,0x10(%rdi)
+  12:	4c 89 47 18          	mov    %r8,0x18(%rdi)
+  16:	c3                   	ret
