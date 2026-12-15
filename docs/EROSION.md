@@ -79,6 +79,28 @@ composite effect. Effect parameters must still match. When no hierarchy can be
 resolved, effect names require an exact match. Adding a negative (forbidden)
 effect is narrowing; dropping a baseline negative effect is erosion.
 
+## Inconclusive reasons
+
+Every new `inconclusive` finding includes a stable `reason_code` and a
+human-readable `next_check`. Text output shows the code in brackets and the
+guidance after `next:`. The code is for automation; use the detail and guidance
+when deciding what to inspect.
+
+| `reason_code` | When emitted |
+|---|---|
+| `quantifier_diff` | The extracted quantified clauses differ. |
+| `clause_mode_changed` | Clause modes differ, other than the caller-ensures case below. |
+| `caller_ensures_changed` | A mode edit changes the guarantees visible to callers even though the ensures text is unchanged. |
+| `callback_contract_changed` | A callback's requires or ensures contract changed. |
+| `effect_state_changed` | An `effect_pre` or `effect_post` contract changed. |
+| `parameter_contract_lowering` | A parameter type refinement or struct invariant could not be encoded. |
+| `unsupported_clause` | An implication clause was skipped or could not be encoded. |
+| `solver_unknown` | Z3 returned unknown, including when the solver timed out. |
+
+`refined` still means forward refinement succeeded but the reverse check was
+inconclusive. Its detail explains the reverse check; it does not include the
+two structured fields and is not an erosion status.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -135,7 +157,8 @@ above apply to `atoms[].status`, `atoms[].findings[].status`, and the keys of
 ```
 
 `atoms` follow baseline source order. Each atom's top-level `status`,
-`detail`, and optional `counterexample` mirror its first eroded finding, or
+`detail`, and optional `counterexample`, `reason_code`, and `next_check`
+mirror its first eroded finding, or
 the refinement finding when no check found erosion. Each finding includes
 `counterexample` only when available; atoms likewise omit unavailable
 `matched_candidate`. `added` is sorted. `totals.eroded` counts atoms, not

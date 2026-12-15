@@ -48,6 +48,35 @@ fn run_json(dir: &Path) -> (Output, Value) {
     run_json_with_flags(dir, &[])
 }
 
+fn assert_inconclusive_guidance(dir: &Path, atom: &Value, code: &str) {
+    assert_eq!(atom["status"], "inconclusive");
+    assert_eq!(atom["reason_code"], code);
+    let next_check = atom["next_check"].as_str().expect("next_check");
+    assert!(!next_check.is_empty());
+    let findings = atom["findings"].as_array().expect("findings");
+    assert_eq!(findings[0]["reason_code"], code);
+    assert_eq!(findings[0]["next_check"], next_check);
+    for finding in findings
+        .iter()
+        .filter(|finding| finding["status"] == "inconclusive")
+    {
+        assert_eq!(finding["reason_code"], code);
+        assert_eq!(finding["next_check"], next_check);
+    }
+
+    let text = run(
+        dir,
+        &["erosion", "candidate.mm", "--baseline", "baseline.mm"],
+    );
+    assert_eq!(text.status.code(), Some(1));
+    let stdout = String::from_utf8(text.stdout).expect("text output");
+    assert!(
+        stdout.contains(&format!("inconclusive [{code}]")),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&format!("next: {next_check}")), "{stdout}");
+}
+
 fn run_json_with_flags(dir: &Path, flags: &[&str]) -> (Output, Value) {
     let mut args = vec![
         "erosion",
@@ -493,6 +522,12 @@ fn effect_contract_changes_are_inconclusive_and_unchanged_contracts_shortcut() {
     let (unchanged_output, unchanged_report) = run_json(dir.path());
     assert_eq!(unchanged_output.status.code(), Some(0));
     assert_eq!(unchanged_report["atoms"][0]["status"], "preserved");
+    for field in ["reason_code", "next_check"] {
+        assert!(unchanged_report["atoms"][0].get(field).is_none());
+        assert!(unchanged_report["atoms"][0]["findings"][0]
+            .get(field)
+            .is_none());
+    }
     assert_eq!(
         unchanged_report["atoms"][0]["detail"],
         "contract text unchanged"
@@ -513,6 +548,11 @@ fn effect_contract_changes_are_inconclusive_and_unchanged_contracts_shortcut() {
     let (changed_output, changed_report) = run_json(dir.path());
     assert_eq!(changed_output.status.code(), Some(1));
     assert_eq!(changed_report["atoms"][0]["status"], "inconclusive");
+    assert_inconclusive_guidance(
+        dir.path(),
+        &changed_report["atoms"][0],
+        "effect_state_changed",
+    );
     assert_eq!(
         changed_report["atoms"][0]["detail"],
         "effect contracts differ: effect_post"
@@ -539,6 +579,7 @@ fn clause_mode_changes_are_inconclusive_in_both_directions() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(report["atoms"][0]["status"], "inconclusive");
         assert_eq!(report["atoms"][0]["detail"], "clause modes differ");
+        assert_inconclusive_guidance(dir.path(), &report["atoms"][0], "clause_mode_changed");
     }
 }
 
@@ -559,6 +600,11 @@ fn callback_contract_changes_fail_and_unchanged_body_edits_pass() {
     let (changed_output, changed_report) = run_json(dir.path());
     assert_eq!(changed_output.status.code(), Some(1));
     assert_eq!(changed_report["atoms"][0]["status"], "inconclusive");
+    assert_inconclusive_guidance(
+        dir.path(),
+        &changed_report["atoms"][0],
+        "callback_contract_changed",
+    );
     assert_eq!(
         changed_report["atoms"][0]["detail"],
         "callback contract differs: fn_contract_requires"
@@ -583,6 +629,43 @@ fn callback_contract_changes_fail_and_unchanged_body_edits_pass() {
         body_only_report["atoms"][0]["detail"],
         "contract text unchanged"
     );
+}
+
+#[test]
+fn refinement_inconclusive_reasons_are_reported() {
+    let dir = TestDir::new("inconclusive-reasons");
+    for (baseline, candidate, code) in [
+        (
+            "atom f(n: i64) -> i64 requires: forall(i, 0, n, i >= 0); body: 0;",
+            "atom f(n: i64) -> i64 requires: forall(i, 0, n, i >= 0) && forall(j, 0, n, j >= 0); body: 0;",
+            "quantifier_diff",
+        ),
+        (
+            "atom f(x: i64) -> i64 ensures: result >= x; body: x;",
+            "atom f(x: i64) -> i64 ensures check: result >= x; body: x;",
+            "caller_ensures_changed",
+        ),
+        (
+            "atom f(x: i64) -> i64 requires: unknown_predicate(x); body: x;",
+            "atom f(x: i64) -> i64 body: x;",
+            "unsupported_clause",
+        ),
+        (
+            "atom f(x: i64) -> i64 requires: x + 1; body: x;",
+            "atom f(x: i64) -> i64 body: x;",
+            "unsupported_clause",
+        ),
+        (
+            "atom f(x: Bad) -> i64 requires: x >= 0; body: x;",
+            "type Bad = i64 where unknown_predicate(v); atom f(x: Bad) -> i64 body: x;",
+            "parameter_contract_lowering",
+        ),
+    ] {
+        write_pair(dir.path(), baseline, candidate);
+        let (output, report) = run_json(dir.path());
+        assert_eq!(output.status.code(), Some(1));
+        assert_inconclusive_guidance(dir.path(), &report["atoms"][0], code);
+    }
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::charter;
+use crate::charter::{self, RefinementFailure, RefinementReason};
 use crate::hir::lower_atom_to_hir_with_env;
 use crate::mir::lower_hir_to_mir_with_env;
 use crate::parser::{Atom, Effect, Item, TrustLevel};
@@ -35,6 +35,10 @@ pub struct ErosionAtomReport {
     pub status: String,
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub counterexample: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_candidate: Option<String>,
@@ -53,6 +57,10 @@ pub struct ErosionFinding {
     pub status: String,
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub counterexample: Option<BTreeMap<String, String>>,
 }
 
@@ -65,13 +73,80 @@ impl ErosionFinding {
         Self {
             status: status.into(),
             detail: detail.into(),
+            reason_code: None,
+            next_check: None,
             counterexample,
+        }
+    }
+
+    fn inconclusive(reason: InconclusiveReason, detail: impl Into<String>) -> Self {
+        let (code, guidance) = match reason {
+            InconclusiveReason::Refinement(RefinementReason::QuantifierDiff) => (
+                "quantifier_diff",
+                "Compare the quantified bounds and predicates in both contracts.",
+            ),
+            InconclusiveReason::ClauseModeChanged => (
+                "clause_mode_changed",
+                "Compare assume/check modes and review the caller and body obligations.",
+            ),
+            InconclusiveReason::CallerEnsuresChanged => (
+                "caller_ensures_changed",
+                "Check which ensures clauses callers can rely on after the mode change.",
+            ),
+            InconclusiveReason::CallbackContractChanged => (
+                "callback_contract_changed",
+                "Compare the callback's required inputs and promised results at each call.",
+            ),
+            InconclusiveReason::EffectStateChanged => (
+                "effect_state_changed",
+                "Compare the required and promised effect states at entry and return.",
+            ),
+            InconclusiveReason::Refinement(RefinementReason::ParameterContractLowering) => (
+                "parameter_contract_lowering",
+                "Check the indicated parameter type refinement or struct invariant.",
+            ),
+            InconclusiveReason::Refinement(RefinementReason::UnsupportedClause) => (
+                "unsupported_clause",
+                "Inspect the reported clause and rewrite it using supported expressions.",
+            ),
+            InconclusiveReason::Refinement(RefinementReason::SolverUnknown) => (
+                "solver_unknown",
+                "Review the solver reason and simplify the implication or prove it separately.",
+            ),
+        };
+        Self {
+            status: "inconclusive".into(),
+            detail: detail.into(),
+            reason_code: Some(code.into()),
+            next_check: Some(guidance.into()),
+            counterexample: None,
+        }
+    }
+
+    fn from_refinement_failure(failure: RefinementFailure) -> Self {
+        match failure {
+            RefinementFailure::Counterexample {
+                status,
+                detail,
+                counterexample,
+            } => Self::new(status, detail, Some(counterexample)),
+            RefinementFailure::Inconclusive(reason, detail) => {
+                Self::inconclusive(InconclusiveReason::Refinement(reason), detail)
+            }
         }
     }
 
     pub fn is_eroded(&self) -> bool {
         ERODED_STATUSES.contains(&self.status.as_str())
     }
+}
+
+enum InconclusiveReason {
+    Refinement(RefinementReason),
+    ClauseModeChanged,
+    CallerEnsuresChanged,
+    CallbackContractChanged,
+    EffectStateChanged,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -261,17 +336,15 @@ fn refinement_findings(
         )];
     }
 
-    if let Some(detail) = contract_field_difference(baseline, candidate) {
-        return vec![ErosionFinding::new("inconclusive", detail, None)];
+    if let Some((reason, detail)) = contract_field_difference(baseline, candidate) {
+        return vec![ErosionFinding::inconclusive(reason, detail)];
     }
 
     let failures = charter::check_refinement_all(baseline, candidate, module_env);
     if !failures.is_empty() {
         return failures
             .into_iter()
-            .map(|(status, detail, counterexample)| {
-                ErosionFinding::new(status, detail, counterexample)
-            })
+            .map(ErosionFinding::from_refinement_failure)
             .collect();
     }
 
@@ -282,17 +355,19 @@ fn refinement_findings(
                 "baseline and candidate contracts are equivalent",
                 None,
             ),
-            Err((status, detail, counterexample)) if status == "inconclusive" => {
-                ErosionFinding::new(
-                    "refined",
-                    format!("reverse refinement was inconclusive: {detail}"),
-                    counterexample,
-                )
-            }
-            Err((_, detail, counterexample)) => ErosionFinding::new(
+            Err(RefinementFailure::Inconclusive(_, detail)) => ErosionFinding::new(
+                "refined",
+                format!("reverse refinement was inconclusive: {detail}"),
+                None,
+            ),
+            Err(RefinementFailure::Counterexample {
+                detail,
+                counterexample,
+                ..
+            }) => ErosionFinding::new(
                 "strengthened",
                 format!("candidate contract is stronger than the baseline: {detail}"),
-                counterexample,
+                Some(counterexample),
             ),
         },
     ]
@@ -339,16 +414,13 @@ fn atom_result(
         .iter()
         .find(|finding| finding.is_eroded())
         .unwrap_or(&findings[0]);
-    let (status, detail, counterexample) = (
-        primary.status.clone(),
-        primary.detail.clone(),
-        primary.counterexample.clone(),
-    );
     ErosionAtomReport {
         name: name.to_string(),
-        status,
-        detail,
-        counterexample,
+        status: primary.status.clone(),
+        detail: primary.detail.clone(),
+        reason_code: primary.reason_code.clone(),
+        next_check: primary.next_check.clone(),
+        counterexample: primary.counterexample.clone(),
         matched_candidate,
         findings,
     }
@@ -366,8 +438,12 @@ fn refinement_text_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
         && normalized_clause_modes(baseline) == normalized_clause_modes(candidate)
         && callback_contracts_unchanged(baseline, candidate)
         && effect_contracts_unchanged(baseline, candidate)
-        && normalize_whitespace(&contract_view(baseline, ContractView::CallerEnsures))
-            == normalize_whitespace(&contract_view(candidate, ContractView::CallerEnsures))
+        && caller_ensures_unchanged(baseline, candidate)
+}
+
+fn caller_ensures_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
+    normalize_whitespace(&contract_view(baseline, ContractView::CallerEnsures))
+        == normalize_whitespace(&contract_view(candidate, ContractView::CallerEnsures))
 }
 
 fn decreases_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
@@ -463,21 +539,39 @@ fn effect_contracts_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
             == normalized_effect_states(&candidate.effect_post)
 }
 
-fn contract_field_difference(baseline: &Atom, candidate: &Atom) -> Option<&'static str> {
+fn contract_field_difference(
+    baseline: &Atom,
+    candidate: &Atom,
+) -> Option<(InconclusiveReason, &'static str)> {
     if normalized_clause_modes(baseline) != normalized_clause_modes(candidate) {
-        return Some("clause modes differ");
+        let reason = if normalize_whitespace(&baseline.ensures)
+            == normalize_whitespace(&candidate.ensures)
+            && !caller_ensures_unchanged(baseline, candidate)
+        {
+            InconclusiveReason::CallerEnsuresChanged
+        } else {
+            InconclusiveReason::ClauseModeChanged
+        };
+        return Some((reason, "clause modes differ"));
     }
     if normalized_effect_states(&baseline.effect_pre)
         != normalized_effect_states(&candidate.effect_pre)
     {
-        return Some("effect contracts differ: effect_pre");
+        return Some((
+            InconclusiveReason::EffectStateChanged,
+            "effect contracts differ: effect_pre",
+        ));
     }
     if normalized_effect_states(&baseline.effect_post)
         != normalized_effect_states(&candidate.effect_post)
     {
-        return Some("effect contracts differ: effect_post");
+        return Some((
+            InconclusiveReason::EffectStateChanged,
+            "effect contracts differ: effect_post",
+        ));
     }
     callback_contract_difference(baseline, candidate)
+        .map(|detail| (InconclusiveReason::CallbackContractChanged, detail))
 }
 
 fn callback_contracts_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
@@ -536,7 +630,10 @@ fn normalize_whitespace(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_contracts, compare_contracts_with_options, ErosionOptions};
+    use super::{
+        atom_result, compare_contracts, compare_contracts_with_options, ErosionAtomReport,
+        ErosionFinding, ErosionOptions, ErosionReport, RefinementFailure, RefinementReason,
+    };
     use crate::parser;
     use crate::verification::ModuleEnv;
 
@@ -549,8 +646,10 @@ mod tests {
         let candidate = parse(candidate);
         let mut module_env = ModuleEnv::new();
         for item in &candidate {
-            if let parser::Item::EffectDef(effect_def) = item {
-                module_env.register_effect(effect_def);
+            match item {
+                parser::Item::EffectDef(effect_def) => module_env.register_effect(effect_def),
+                parser::Item::TypeDef(type_def) => module_env.register_type(type_def),
+                _ => {}
             }
         }
         compare_contracts(
@@ -571,6 +670,85 @@ mod tests {
             .expect("atom report")
             .status
             .as_str()
+    }
+
+    fn assert_inconclusive_reason(report: &ErosionReport, code: &str) {
+        let atom = &report.atoms[0];
+        assert_eq!(atom.status, "inconclusive");
+        assert_eq!(atom.reason_code.as_deref(), Some(code));
+        let guidance = atom.next_check.as_deref().expect("next check");
+        assert!(!guidance.is_empty());
+        for finding in &atom.findings {
+            assert_eq!(finding.status, "inconclusive");
+            assert_eq!(finding.reason_code.as_deref(), Some(code));
+            assert_eq!(finding.next_check.as_deref(), Some(guidance));
+        }
+    }
+
+    #[test]
+    fn solver_unknown_failure_serializes_guidance_at_both_levels() {
+        let finding = ErosionFinding::from_refinement_failure(RefinementFailure::Inconclusive(
+            RefinementReason::SolverUnknown,
+            "Z3 could not decide the pre refinement: timeout".into(),
+        ));
+        let report = serde_json::to_value(atom_result("f", None, vec![finding])).unwrap();
+        assert_eq!(report["status"], "inconclusive");
+        assert_eq!(report["reason_code"], "solver_unknown");
+        assert_eq!(report["findings"][0]["reason_code"], "solver_unknown");
+        assert_eq!(report["next_check"], report["findings"][0]["next_check"]);
+        assert!(!report["next_check"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_inconclusive_reports_can_be_read_without_guidance() {
+        let atom: ErosionAtomReport = serde_json::from_value(serde_json::json!({
+            "name": "f",
+            "status": "inconclusive",
+            "detail": "quantified clauses differ",
+            "findings": [{"status": "inconclusive", "detail": "quantified clauses differ"}],
+        }))
+        .unwrap();
+        assert_eq!(atom.reason_code, None);
+        assert_eq!(atom.next_check, None);
+        assert_eq!(atom.findings[0].reason_code, None);
+        assert_eq!(atom.findings[0].next_check, None);
+    }
+
+    #[test]
+    fn parameter_contract_lowering_failures_have_guidance() {
+        let report = compare(
+            "atom f(x: Bad) -> i64 requires: x >= 0; body: x;",
+            "type Bad = i64 where unknown_predicate(v); atom f(x: Bad) -> i64 body: x;",
+        );
+        assert_inconclusive_reason(&report, "parameter_contract_lowering");
+    }
+
+    #[test]
+    fn skipped_and_failed_clause_lowering_have_guidance() {
+        for clause in ["unknown_predicate(x)", "x + 1"] {
+            let report = compare(
+                &format!("atom f(x: i64) -> i64 requires: {clause}; body: x;"),
+                "atom f(x: i64) -> i64 body: x;",
+            );
+            assert_inconclusive_reason(&report, "unsupported_clause");
+        }
+    }
+
+    #[test]
+    fn secondary_inconclusive_guidance_stays_on_the_findings() {
+        let report = compare(
+            "atom f(x: i64) -> i64 requires: unknown_predicate(x); body: x;",
+            "trusted atom f(x: i64) -> i64 body: x;",
+        );
+        let atom = &report.atoms[0];
+        assert_eq!(atom.status, "trust_added");
+        assert_eq!(atom.reason_code, None);
+        assert_eq!(atom.next_check, None);
+        assert_eq!(
+            atom.findings[1].reason_code.as_deref(),
+            Some("unsupported_clause")
+        );
+        assert!(atom.findings[1].next_check.is_some());
     }
 
     #[test]
@@ -911,6 +1089,7 @@ mod tests {
         );
         assert_eq!(effect_post.status, "fail");
         assert_eq!(atom_status(&effect_post, "f"), "inconclusive");
+        assert_inconclusive_reason(&effect_post, "effect_state_changed");
         assert_eq!(
             effect_post.atoms[0].detail,
             "effect contracts differ: effect_post"
@@ -922,6 +1101,7 @@ mod tests {
         );
         assert_eq!(effect_pre.status, "fail");
         assert_eq!(atom_status(&effect_pre, "f"), "inconclusive");
+        assert_inconclusive_reason(&effect_pre, "effect_state_changed");
         assert_eq!(
             effect_pre.atoms[0].detail,
             "effect contracts differ: effect_pre"
@@ -943,6 +1123,7 @@ mod tests {
             let report = compare(baseline, candidate);
             assert_eq!(report.status, "fail");
             assert_eq!(atom_status(&report, "f"), "inconclusive");
+            assert_inconclusive_reason(&report, "clause_mode_changed");
             assert_eq!(report.atoms[0].detail, "clause modes differ");
         }
     }
@@ -961,6 +1142,7 @@ mod tests {
         );
         assert_eq!(removed_callback.status, "fail");
         assert_eq!(atom_status(&removed_callback, "apply"), "inconclusive");
+        assert_inconclusive_reason(&removed_callback, "callback_contract_changed");
         assert_eq!(
             removed_callback.atoms[0].detail,
             "callback contract differs: fn_contract_requires"
@@ -1157,6 +1339,7 @@ mod tests {
         assert_eq!(report.status, "fail");
         assert_eq!(atom_status(&report, "f"), "inconclusive");
         assert_eq!(report.atoms[0].detail, "quantified clauses differ");
+        assert_inconclusive_reason(&report, "quantifier_diff");
     }
 
     #[test]
@@ -1168,6 +1351,7 @@ mod tests {
 
         assert_eq!(atom_status(&report, "f"), "inconclusive");
         assert_eq!(report.atoms[0].detail, "clause modes differ");
+        assert_inconclusive_reason(&report, "caller_ensures_changed");
     }
 
     #[test]
