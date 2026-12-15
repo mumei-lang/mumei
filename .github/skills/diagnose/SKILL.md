@@ -20,7 +20,7 @@ Result:
 # Step 2: Interpret failure details
 
 Action:
-    Classify the failure using `failure_type`, then map counterexample values to the failing `requires`, `ensures`, match arm, effect declaration, or ownership/effect rule.
+    Read `outcome_class` and `raw_reason`, then use `failure_type` and any counterexample to locate the failing `requires`, `ensures`, match arm, effect declaration, or ownership/effect rule. For mixed results, inspect `atom_feedback`.
 
 Expectation:
     Common failure types include:
@@ -37,7 +37,7 @@ python -m json.tool report.json
 # Step 3: Generate repair suggestions
 
 Action:
-    Propose minimal edits. Prefer fixing the body when the contract is correct; only relax contracts when the stated guarantee is too strong.
+    Propose minimal edits that preserve the intended guarantees. Prefer fixing the body when the contract is correct. Consult the [Diagnostic fix catalog](../../../docs/DIAGNOSTIC_FIX_CATALOG.md) for verified repairs and weakening anti-patterns by `outcome_class`.
 
 Expectation:
     Suggestions are concrete and tied to report evidence:

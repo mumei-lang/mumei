@@ -8,7 +8,7 @@ Reusable, composable verification primitives for the Mumei compiler and `.mm` la
 |-------|--------|-------------|
 | verify | implemented | Run Z3 verification for `.mm` source and parse JSON/semantic feedback |
 | build | implemented | Verify and emit LLVM IR artifacts with `mumei build --emit llvm-ir` |
-| diagnose | implemented | Interpret `failure_type`, `actions`, `semantic_feedback`, and `counter_example` |
+| diagnose | implemented | Interpret structured feedback and consult the [verified fixes by `outcome_class`](../../docs/DIAGNOSTIC_FIX_CATALOG.md) |
 | certify | implemented | Generate `.proof.json` certificates and validate them with `verify-cert` |
 | catalog | implemented | List std catalog entries, analyze gaps, and visualize dependency graphs |
 
