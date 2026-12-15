@@ -1,4 +1,5 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
     attach_controls, attach_observations, create_claimbook, fails_discrimination_gate,
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
 
 pub(crate) struct ClaimsOptions<'a> {
     pub(crate) cert_arg: Option<&'a str>,
@@ -18,6 +20,8 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) format: &'a str,
     pub(crate) out_dir: &'a str,
     pub(crate) trust_inventory: bool,
+    pub(crate) trust_baseline: Option<&'a str>,
+    pub(crate) trust_approvals: Option<&'a str>,
     pub(crate) observations: Option<&'a str>,
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
@@ -92,6 +96,8 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         format,
         out_dir,
         trust_inventory,
+        trust_baseline,
+        trust_approvals,
         observations,
         controls_enabled,
         max_mutants,
@@ -162,15 +168,32 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
-    if trust_inventory {
-        book.trust_inventory = Some(
-            collect_trust_inventory(input, &source, cert.as_ref(), &module_env).unwrap_or_else(
-                |error| {
-                    eprintln!("❌ {error}");
-                    std::process::exit(super::verify::EXIT_INPUT_ERROR);
-                },
-            ),
-        );
+    if trust_inventory || trust_baseline.is_some() {
+        let inventory = collect_trust_inventory(input, &source, cert.as_ref(), &module_env)
+            .unwrap_or_else(|error| {
+                eprintln!("❌ {error}");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            });
+        if let Some(path) = trust_baseline {
+            let read = |label, path| {
+                super::input::read_regular(Path::new(path), MAX_TRUST_GATE_INPUT_BYTES)
+                    .unwrap_or_else(|error| {
+                        eprintln!("Trust Gate: rejected (could not read {label}: {error})");
+                        std::process::exit(super::verify::EXIT_REJECTED);
+                    })
+            };
+            let baseline = read("baseline", path);
+            let approvals = trust_approvals.map(|path| read("approvals", path));
+            book.trust_gate = Some(
+                TrustGate::evaluate(&inventory, &baseline, approvals.as_deref()).unwrap_or_else(
+                    |error| {
+                        eprintln!("Trust Gate: rejected ({error})");
+                        std::process::exit(super::verify::EXIT_REJECTED);
+                    },
+                ),
+            );
+        }
+        book.trust_inventory = Some(inventory);
     }
     if let Some(observations_path) = observations {
         let harvest_json = fs::read_to_string(observations_path).unwrap_or_else(|error| {
@@ -263,7 +286,10 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         print!("\nTrust Inventory\n\n{}", inventory.render_summary());
     }
 
-    let mut rejected = false;
+    let mut rejected = book.trust_gate.as_ref().is_some_and(|gate| !gate.accepted);
+    if let Some(gate) = &book.trust_gate {
+        print!("\n{}", gate.render_summary());
+    }
     if require_complete {
         if book.claims.is_empty() {
             rejected = true;

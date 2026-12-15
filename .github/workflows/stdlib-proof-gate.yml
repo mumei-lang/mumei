@@ -11,6 +11,9 @@ on:
       - 'scripts/check_proof_bundle_drift.py'
       - 'scripts/verify_packaged_certs.py'
       - 'scripts/std_proof_baseline.json'
+      - 'scripts/check_std_trust.py'
+      - 'scripts/std_trust_baseline.json'
+      - 'scripts/std_trust_approvals.json'
       - 'docs/STDLIB_METRICS.md'
       - 'tests/test_check_proof_bundle_drift.py'
       - 'tests/test_verify_packaged_certs.py'
@@ -26,6 +29,9 @@ on:
       - 'scripts/check_proof_bundle_drift.py'
       - 'scripts/verify_packaged_certs.py'
       - 'scripts/std_proof_baseline.json'
+      - 'scripts/check_std_trust.py'
+      - 'scripts/std_trust_baseline.json'
+      - 'scripts/std_trust_approvals.json'
       - 'docs/STDLIB_METRICS.md'
       - 'tests/test_check_proof_bundle_drift.py'
       - 'tests/test_verify_packaged_certs.py'
@@ -45,6 +51,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Install system deps (LLVM 17, Z3)
@@ -82,6 +90,22 @@ jobs:
           done
       - name: Gate on certificate validity (mumei verify-cert --strict)
         run: python3 scripts/verify_packaged_certs.py . --mumei-bin ./target/release/mumei --baseline scripts/std_proof_baseline.json
+      - name: Require approvals for new std trust boundaries
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          baseline=scripts/std_trust_baseline.json
+          if [[ -n "$BASE_SHA" ]]; then
+            git cat-file -e "$BASE_SHA^{commit}"
+            if git cat-file -e "$BASE_SHA:$baseline" 2>/dev/null; then
+              base_inventory=$(mktemp)
+              trap 'rm -f "$base_inventory"' EXIT
+              git show "$BASE_SHA:$baseline" > "$base_inventory"
+              baseline=$base_inventory
+            fi
+          fi
+          python3 scripts/check_std_trust.py --mumei-bin ./target/release/mumei --baseline "$baseline"
       - name: Bundle std/ proof certificates
         run: python3 scripts/bundle_std_certs.py --certs-dir std/certs --output std-proof-bundle.json
       - name: Check committed stdlib metrics

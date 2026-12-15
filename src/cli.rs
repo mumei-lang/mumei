@@ -381,6 +381,12 @@ pub(crate) enum Command {
         /// Inventory trust boundaries by module and list their dependent atoms
         #[arg(long)]
         trust_inventory: bool,
+        /// Require approval for additions to this trust inventory baseline (implies --trust-inventory)
+        #[arg(long, value_name = "PATH")]
+        trust_baseline: Option<String>,
+        /// Approval records for added trust boundaries (requires --trust-baseline)
+        #[arg(long, value_name = "PATH", requires = "trust_baseline")]
+        trust_approvals: Option<String>,
         /// Attach observations from a mumei.test-harvest/v1 file
         #[arg(long)]
         observations: Option<String>,

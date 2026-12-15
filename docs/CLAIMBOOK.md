@@ -69,6 +69,78 @@ reuse are listed separately as `non_trust_skips`, not counted as trust
 additions. Inventory is reporting only: it does not change proof results,
 grades, or reuse decisions.
 
+### Approval gate
+
+Save a reviewed `trust-inventory.json` as your baseline, and run the gate from
+the same working directory used to create it:
+
+```sh
+mumei claims src/main.mm --trust-inventory --format json --out-dir reports
+mumei claims src/main.mm --trust-baseline audit/trust-baseline.json \
+  --trust-approvals audit/trust-approvals.json --out-dir reports
+```
+
+`--trust-baseline` implies `--trust-inventory`. The gate rejects additions that
+lack an exact matching approval (exit 1). Removed or unchanged boundaries
+pass, and changes to dependent atoms, counts, and non-trust reuse do not
+trigger the gate. Both input files must be regular, non-symlink files no
+larger than 32 MiB. An invalid supplied file rejects the gate. Omit
+`--trust-approvals` if you have no approvals.
+
+Approval files follow [`mumei.trust-approvals/v1`](../schema/trust-approvals.schema.json):
+
+```json
+{
+  "schema": "mumei.trust-approvals/v1",
+  "approvals": [{
+    "module": "src/main.mm",
+    "kind": "assumed_clause",
+    "atom": "read_counter",
+    "detail": "requires: counter >= 0",
+    "reason": "The device guarantees a nonnegative counter",
+    "approver": "Verification maintainer",
+    "revisit_trigger": "When the device contract can be verified"
+  }]
+}
+```
+
+Copy `module`, `kind`, `atom`, and `detail` exactly from the inventory entry;
+when the entry has no detail, omit it or use `null`. `reason`, `approver`, and
+`revisit_trigger` must contain non-whitespace characters. The gate checks
+that the record exists; code review must validate who approved it and why.
+The `trust_gate` object in `claimbook.json`, stdout, and `CLAIMBOOK.md` report
+additions, whether each was approved, and unchanged/removed counts. They do
+not copy approval metadata. Approvals never change claim grades or proof status.
+
+In GitHub Actions, compare against the **base branch's** reviewed baseline
+so changing the baseline in the PR cannot authorize an addition. For a
+repository with a committed baseline and a step that builds `mumei`:
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 2
+# Build mumei and generate the current proof certificate before this step.
+- name: Gate new trust boundaries
+  if: github.event_name == 'pull_request'
+  env:
+    BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  run: |
+    set -euo pipefail
+    baseline=$(mktemp)
+    trap 'rm -f "$baseline"' EXIT
+    git show "$BASE_SHA:audit/trust-baseline.json" > "$baseline"
+    ./target/release/mumei claims src/main.mm --trust-baseline "$baseline" \
+      --trust-approvals audit/trust-approvals.json --out-dir reports
+```
+
+The `stdlib-proof-gate` job runs [`check_std_trust.py`](../scripts/check_std_trust.py)
+on every `std/` module using its generated certificate. Record approved
+additions in [`std_trust_approvals.json`](../scripts/std_trust_approvals.json).
+Maintainers can regenerate the reviewed baseline with
+`python3 scripts/check_std_trust.py --mumei-bin ./target/release/mumei --snapshot`
+after generating the per-module certificates under `std/certs/`.
+
 ## Negative controls
 
 `--controls` adds per-claim negative-control results using the same mutation

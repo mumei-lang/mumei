@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mumei trust boundary approvals",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "approvals"],
+  "properties": {
+    "schema": { "const": "mumei.trust-approvals/v1" },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["module", "kind", "atom", "reason", "approver", "revisit_trigger"],
+        "properties": {
+          "module": { "$ref": "#/$defs/nonblank" },
+          "kind": { "enum": ["trusted_atom", "assume", "assumed_clause", "extern_ffi", "skip", "lean_axiom"] },
+          "atom": { "$ref": "#/$defs/nonblank" },
+          "detail": { "type": ["string", "null"] },
+          "reason": { "$ref": "#/$defs/nonblank" },
+          "approver": { "$ref": "#/$defs/nonblank" },
+          "revisit_trigger": { "$ref": "#/$defs/nonblank" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nonblank": { "type": "string", "pattern": "\\S" }
+  }
+}
