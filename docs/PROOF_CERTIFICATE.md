@@ -67,9 +67,12 @@ example:
 Supply at least one of `mumei_version`, `z3_version`,
 `verifier_policy_version`, `core_git_commit`, `core_build_profile`,
 `core_target_triple`, or `std_tree_digest`. Omitted fields are not checked.
-Each supplied field must match exactly; an unrecorded value (including policy
-version `0`) never matches. A pin file must be a regular file, at most 64 KiB,
-with no symlinks in its path. Unknown schemas and fields are rejected.
+Each supplied field must match exactly. Whitespace-only strings are invalid
+pins and are treated as unrecorded in certificates. An unrecorded value
+(including policy version `0`) never matches. Write the expected policy
+version as a whole number without a decimal point or exponent. A pin file
+must be a JSON object in a regular file no larger than 64 KiB, with no
+symlinks in its path. Unknown schemas and fields are rejected.
 Pin values are reported in mismatch diagnostics; do not put credentials in
 pin files.
 
@@ -78,7 +81,9 @@ The command lists observed values separately from the pin result. With
 `unchecked`, `matched`, `mismatch`, or `invalid`. Mismatches list each
 `field`, `expected`, and `observed` value. A mismatch or invalid file makes the
 command exit 1; a match does not override any other verification failure.
-Without a pin file, the report is observational only.
+Without a pin file, the report is observational only. If the certificate
+cannot be loaded, `observed_toolchain` is `null` and pin verification is
+`unchecked` with an error.
 
 Pin verification checks recorded-vs-expected consistency. It does not
 authenticate a publisher, compare against the running toolchain (see

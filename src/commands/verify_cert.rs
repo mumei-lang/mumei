@@ -14,6 +14,25 @@ fn display_toolchain_value(value: &Value) -> String {
     }
 }
 
+fn print_toolchain_json(
+    observed: Value,
+    status: &str,
+    mismatches: &[proof_cert::ToolchainPinMismatch],
+    error: Option<&str>,
+) {
+    println!(
+        "{}",
+        json!({
+            "observed_toolchain": observed,
+            "pin_verification": {
+                "status": status,
+                "mismatches": mismatches,
+                "error": error,
+            },
+        })
+    );
+}
+
 fn report_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>, json: bool) -> bool {
     let observed = proof_cert::ObservedToolchain::from(cert);
     let pin = path.map(|path| {
@@ -37,17 +56,7 @@ fn report_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>, js
     };
     let observed = json!(observed);
     if json {
-        println!(
-            "{}",
-            json!({
-                "observed_toolchain": observed,
-                "pin_verification": {
-                    "status": status,
-                    "mismatches": mismatches,
-                    "error": error,
-                },
-            })
-        );
+        print_toolchain_json(observed, status, &mismatches, error);
     } else {
         println!("Observed toolchain (recorded in certificate):");
         if let Value::Object(fields) = observed {
@@ -100,6 +109,15 @@ pub(crate) fn cmd_verify_cert(
 
     let cert = match proof_cert::load_certificate(Path::new(cert_path)) {
         Ok(c) => c,
+        Err(_) if json => {
+            print_toolchain_json(
+                Value::Null,
+                "unchecked",
+                &[],
+                Some("could not load proof certificate"),
+            );
+            std::process::exit(1);
+        }
         Err(e) => {
             eprintln!("❌ {}", e);
             std::process::exit(1);

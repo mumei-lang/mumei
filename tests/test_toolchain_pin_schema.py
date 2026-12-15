@@ -32,11 +32,21 @@ def test_toolchain_pin_schema_accepts_each_field_as_sole_pin(field):
 
 
 @pytest.mark.parametrize(
+    "field", ["mumei_version", "z3_version", "core_build_profile", "core_target_triple"]
+)
+def test_toolchain_pin_schema_rejects_ascii_and_unicode_whitespace_only(field):
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(HEADER | {field: " \t\n\u0085\u202f"}, SCHEMA)
+
+
+@pytest.mark.parametrize(
     "document",
     [
         {},
         HEADER,
         PINS,
+        [HEADER["schema"], *PINS.values()],
+        {"schema": {HEADER["schema"]: None}, "verifier_policy_version": 70},
         HEADER | PINS | {"schema": "mumei.toolchain-pin/v2"},
         HEADER | PINS | {"unknown": "FAKE_PRIVATE_DATA"},
         HEADER | {"mumei_version": None},

@@ -2,11 +2,7 @@ use super::ProofCertificate;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-#[derive(Deserialize)]
-enum PinSchema {
-    #[serde(rename = "mumei.toolchain-pin/v1")]
-    V1,
-}
+const PIN_SCHEMA: &str = "mumei.toolchain-pin/v1";
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
@@ -17,8 +13,7 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolchainPin {
-    #[serde(rename = "schema")]
-    _schema: PinSchema,
+    schema: String,
     #[serde(default, deserialize_with = "present")]
     mumei_version: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -70,7 +65,7 @@ impl<'a> From<&'a ProofCertificate> for ObservedToolchain<'a> {
 }
 
 fn recorded(value: &str) -> Option<&str> {
-    (!value.is_empty()).then_some(value)
+    (!value.trim().is_empty()).then_some(value)
 }
 
 fn lower_hex(value: &str) -> bool {
@@ -81,7 +76,13 @@ fn lower_hex(value: &str) -> bool {
 
 impl ToolchainPin {
     pub fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
+        if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+            return Err("toolchain pin must be a JSON object");
+        }
         let pin: Self = serde_json::from_slice(bytes).map_err(|_| "invalid toolchain pin JSON")?;
+        if pin.schema != PIN_SCHEMA {
+            return Err("unsupported toolchain pin schema");
+        }
         let strings = [
             &pin.mumei_version,
             &pin.z3_version,
@@ -93,7 +94,10 @@ impl ToolchainPin {
         if pin.verifier_policy_version.is_none() && strings.iter().all(|value| value.is_none()) {
             return Err("toolchain pin must specify at least one expected field");
         }
-        if strings.iter().any(|value| value.as_deref() == Some(""))
+        if strings
+            .into_iter()
+            .flatten()
+            .any(|value| recorded(value).is_none())
             || pin
                 .core_git_commit
                 .as_deref()
