@@ -24,36 +24,45 @@ impl Store {
     }
 }
 
-fn replay(
+fn replay(code: &[u8], rsi: u64, rax: u64, rcx: u64, memory: Bytes) -> Option<(Vec<Store>, Bytes)> {
+    replay_stores(code, 0, &[(6, rsi)], &[(0, rax), (1, rcx)], memory)
+}
+
+fn replay_stores(
     mut code: &[u8],
-    rsi: u64,
-    rax: u64,
-    rcx: u64,
+    mut offset: usize,
+    bases: &[(u8, u64)],
+    sources: &[(u8, u64)],
     mut memory: Bytes,
 ) -> Option<(Vec<Store>, Bytes)> {
-    let mut offset = 0;
     let mut trace = Vec::new();
     while code != [0xc3] {
         let (prefix, width, operands) = match code.strip_prefix(&[0x48]) {
             Some(rest) => (1, 8, rest),
             None => (0, 4, code),
         };
-        let [0x89, mode, displacement, rest @ ..] = operands else {
+        let [0x89, mode, operands @ ..] = operands else {
             return None;
         };
-        let value = match mode {
-            0x46 => rax,
-            0x4e => rcx,
+        let base = mode & 7;
+        if base == 4 || (base == 5 && mode >> 6 == 0) {
+            return None;
+        }
+        let (size, displacement, rest) = match (mode >> 6, operands) {
+            (0, rest) => (2, 0, rest),
+            (1, [displacement, rest @ ..]) => (3, i64::from(*displacement as i8), rest),
             _ => return None,
         };
-        let address = rsi.checked_add_signed(i64::from(*displacement as i8))?;
+        let (_, base) = bases.iter().find(|(reg, _)| *reg == base)?;
+        let (_, value) = sources.iter().find(|(reg, _)| *reg == (mode >> 3) & 7)?;
+        let address = base.checked_add_signed(displacement)?;
         trace.push(Store::new(offset, address, width));
         for index in 0..width {
             let byte = (value >> (8 * index)) as u8;
             memory.insert(address.wrapping_add(u64::from(index)), byte);
         }
         code = rest;
-        offset += prefix + 3;
+        offset += prefix + size;
     }
     Some((trace, memory))
 }
@@ -65,6 +74,9 @@ enum Rejection {
     ProtectedFrame,
     OutsideBuffer,
 }
+
+#[path = "machine_tv_pinned_writable_object_trace.rs"]
+mod pinned_writable_object_trace;
 
 fn compare(
     observed: &[Store],
@@ -294,6 +306,16 @@ fn unsupported_or_incomplete_streams_do_not_yield_a_trace() {
     }
     assert!(replay(&[0x89, 0x46, 0xff, 0xc3], 0, 0, 0, Bytes::new()).is_none());
     assert!(replay(&[0x89, 0x46, 0x01, 0xc3], u64::MAX, 0, 0, Bytes::new()).is_none());
+    for code in [
+        &[0x48, 0x89, 0x04, 0x24, 0xc3][..],
+        &[0x48, 0x89, 0x05, 0, 0, 0, 0, 0xc3],
+        &[0x48, 0x89, 0x80, 0, 0, 0, 0, 0xc3],
+        &[0x48, 0x89, 0xc0, 0xc3],
+        &[0x48, 0x89, 0x08, 0xc3],
+        &[0x48, 0x89, 0x02, 0xc3],
+    ] {
+        assert!(replay_stores(code, 0, &[(0, 0x2000)], &[(0, 1)], Bytes::new()).is_none());
+    }
 }
 
 #[test]

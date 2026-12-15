@@ -840,6 +840,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Evaluate the experimental single writable loan under explicit static stack premises
+        #[arg(long)]
+        caller_memory_store_lift: bool,
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
@@ -851,6 +854,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel, not the report
         #[arg(long)]
         expected_build_id: String,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature
     RecheckObjectAcceptance {
@@ -860,9 +866,12 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel, not the descriptor
         #[arg(long)]
         expected_build_id: String,
+        /// Recompute a conditional single writable loan acceptance descriptor
+        #[arg(long)]
+        caller_memory_store_lift: bool,
         #[command(flatten)]
         signature: Box<SignatureArgs>,
-        /// Emit a machine-readable mumei.native-object-acceptance-recheck/v1 descriptor instead of text
+        /// Emit a machine-readable recheck report instead of text
         #[arg(long)]
         json: bool,
     },
@@ -876,6 +885,9 @@ pub(crate) enum NativeBundleCommand {
         /// Print scoped common Evidence JSON on success, without proof acceptance or grade promotion
         #[arg(long)]
         json: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics
     RecheckSource {
@@ -884,6 +896,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings
     Build {
@@ -891,6 +906,12 @@ pub(crate) enum NativeBundleCommand {
         /// New bundle directory; must not exist (project config and proof cache are not loaded)
         #[arg(short, long, default_value = "native-bundle")]
         output: String,
+        /// Build the experimental single writable loan profile; does not enable object acceptance
+        #[arg(long)]
+        caller_memory_store_lift: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation
     ObserveToolchain {
@@ -905,6 +926,12 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Check snapshot identities for the experimental single writable loan profile
+        #[arg(long)]
+        caller_memory_store_lift: bool,
+        /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
+        #[arg(long)]
+        enable_bounded_aggregates: bool,
     },
     /// Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics
     RecheckArtifact {
@@ -913,6 +940,9 @@ pub(crate) enum NativeBundleCommand {
         /// SHA-256 of native-bundle.json obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
+        /// Rebuild the experimental single writable loan profile without executing or accepting it
+        #[arg(long)]
+        caller_memory_store_lift: bool,
     },
     /// Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim
     RecheckObject {
@@ -935,6 +965,9 @@ pub(crate) enum NativeBundleCommand {
         /// Emit a mumei.machine-code-tv/v1 descriptor when outcomes are available, not reusable Evidence or a certificate; an untested linked Z3 leaves source-machine TV unchecked and exits 3
         #[arg(long)]
         json: bool,
+        /// Opt-in double-check of covered lifted instructions against independent reference semantics: advisory exits 3 on a mismatch, required also exits 3 on any unchecked instruction; disabled keeps the default verdicts
+        #[arg(long, default_value = "disabled", value_parser = ["disabled", "advisory", "required"])]
+        independent_semantics: String,
     },
     /// Execute the reproduced executable and compare its OS exit status with the record pin; no runtime/ABI semantics
     RecheckExitStatus {

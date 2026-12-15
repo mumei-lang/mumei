@@ -83,12 +83,18 @@ impl<'de> Visitor<'de> for UniqueKeysVisitor {
     }
 }
 
-/// Decodes a saved object acceptance descriptor. Only the envelope is
-/// validated here; every other field is bound by equality with the fresh
-/// descriptor, so a field this decoder does not name cannot slip through.
+/// Reject duplicate fields throughout a saved descriptor.
+pub(super) fn decode_unique(bytes: &[u8]) -> Result<Value, BundleError> {
+    serde_json::from_slice(bytes)
+        .map(|UniqueKeys(value)| value)
+        .map_err(|_| BundleError("malformed native object acceptance descriptor"))
+}
+
+// The default envelope is validated here; all other fields are compared
+// with the fresh descriptor.
 pub(super) fn decode(bytes: &[u8]) -> Result<Value, BundleError> {
     const MALFORMED: BundleError = BundleError("malformed native object acceptance descriptor");
-    let UniqueKeys(value) = serde_json::from_slice(bytes).map_err(|_| MALFORMED)?;
+    let value = decode_unique(bytes)?;
     let schema_version = value["schema_version"].as_str();
     let provenance_valid = if schema_version == Some(SCHEMA_VERSION_V1) {
         value

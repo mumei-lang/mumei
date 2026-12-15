@@ -2109,6 +2109,91 @@ attestation are claimed.
 Regression gate:
 `LLVM_SYS_170_PREFIX=/usr/lib/llvm-17 cargo test --test test_native_bundle -p mumei-core`.
 
+### Experimental single writable loan bundles
+
+Pass `--caller-memory-store-lift` to `native-bundle build` on Linux/x86-64
+to select `caller-memory-store-lift/v1`. This is a source/build profile,
+not an acceptance option. Its manifest binds the source, the loan facts
+derived from that source, and the emitted certificate, IR, object, and
+executable. No executable is run by the producer.
+
+The first slice permits exactly two atoms: a zero-argument i64 `main`
+initializes a local array of 1–32 i64 literals and makes one terminal direct
+call with that array as its only argument. The callee requires the exact
+array length, makes 1–32 literal stores at statically in-bounds indices,
+and returns an i64 literal or an in-bounds read of the array. The ordinary
+source verifier checks both atoms' postconditions. No other allocations,
+calls, aliases, escapes, imports, or effects are in the slice.
+
+```sh
+mumei native-bundle build tests/fixtures/native_single_writable_loan.mm \
+  -o loan-bundle --caller-memory-store-lift
+mumei native-bundle recheck-artifact loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  --expected-build-id <trusted-id> --caller-memory-store-lift
+```
+
+The matching opt-in on `check` checks snapshot identities; on
+`recheck-artifact` it additionally reruns source verification, compares
+fresh compilation and linking output, and independently inspects the
+digest-checked LLVM IR, ELF object, and linked executable, without execution.
+The inspector derives the expected initial contents, ordered stores and
+result from source, not from the manifest. It checks the defined internal
+call chain `main → __mumei_user_main → callee`, including relocations and
+linked targets. It derives the stack allocation and live loan from the
+machine instructions and checks 8-byte alignment, in-bounds accesses,
+separation from return slots and wrapper scratch, frame restoration,
+callee-saved registers, and the exact ordered write footprint. Even a
+same-value or subsequently restored out-of-range write is rejected.
+
+This is a closed-input slice: branch decisions must be determined by the
+initialized constants, not by the incoming registers, stack address, or
+flags. Each supported branch has exactly one feasible successor in that
+state; unknown decisions, missing instructions or returns, unsupported
+effects, cycles, and size limits fail closed. No solver is used by the
+inspector. Other valid source/build-profile programs may fall outside this
+narrow machine profile and fail artifact recheck.
+
+The claim assumes Linux x86-64 SysV, entry to the linked `main` with a valid
+return address and the ABI stack alignment (`rsp ≡ 8 mod 16`), and a live,
+writable stack interval from 512 bytes below entry `rsp` through its return
+slot. That interval must be contiguous, disjoint from code and unrelated
+live storage below the entry stack pointer, and mapped at canonical
+addresses without virtual-address wrap. The replay checks relative offsets
+against that envelope; it does not prove real process-stack placement.
+It also assumes the inspected text is the text executed, without loader
+interposition or modification of the slice, and no asynchronous writers,
+including signals, modifying the slice's state. It does not prove the CRT,
+loader, libc, kernel, arbitrary callers or ABIs, or whole-program behavior
+outside this call slice.
+
+Artifact recheck alone does not accept the object. Use the same explicit flag
+at both acceptance and replay:
+
+```sh
+mumei native-bundle accept-object loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  --expected-build-id <trusted-id> --caller-memory-store-lift --json > loan-acceptance.json
+mumei native-bundle recheck-object-acceptance loan-bundle tests/fixtures/native_single_writable_loan.mm \
+  loan-acceptance.json --expected-build-id <trusted-id> --caller-memory-store-lift --json
+```
+
+Acceptance fails closed unless the pinned bundle reproduces and the independent
+inspector succeeds on the digest-checked bytes. It enforces frame validity,
+allocation separation, bounds, alignment, non-wrap and out-of-range byte
+preservation **relative to the assumed stack envelope**, not for a measured
+process. The separate `mumei.native-single-writable-loan-acceptance/v1`
+descriptor lists static checks under `verified` and the runtime premises
+above in a closed, ordered `assumed` list. The fingerprint binds both lists,
+the trusted build ID, the contract evidence, and the profile and acceptance
+policy IDs. Replay derives the result again from the pinned bundle and rejects
+any change to the descriptor, including a removed, added, or reordered premise.
+
+Without the flag, the ordinary acceptance and replay routes still reject the
+experimental schemas. The opt-in replay rejects ordinary descriptors. This is
+conditional static acceptance, not runtime evidence, a proof certificate, grade
+promotion, or human approval. The separate acceptance policy
+`single-writable-loan-static-acceptance/v1` does not change default verifier
+policy 68 or its proof/cache identities.
+
 ### Pinned toolchain artifact recheck
 
 `mumei native-bundle recheck-artifact` is the next C10 consumer stage. It runs
@@ -2987,6 +3072,19 @@ and `recheck_z3_version`. Success prints the scope and exits 0. Nothing is
 written to stdout on rejection. Flat two-field `{double,i64}` and `{i64,double}` return
 pairs, which C09 admits through `xmm0` and `rax`, replay the same way. A saved
 descriptor for one field order is rejected as unbound against the other.
+
+Register-convention vocabulary is part of that exact comparison. The
+2026-12-10 memory-class/`sret` vocabulary correction names the hidden result
+pointer in `rdi`, the one-register INTEGER argument shift, and the result
+pointer in `rax` when the bounded lifter models such a result. Descriptors
+saved before that correction omit the suffix and therefore fail exact replay as
+different from a fresh acceptance, even though `evidence_fingerprint` does not
+include the convention string and remains bound to the same attempt inputs.
+The acceptance schema version is unchanged because the field remains a nonempty
+string. That fail-closed invalidation is intentional: regenerate the descriptor
+rather than editing the saved bytes, and regenerate any detached producer
+signature because it binds the exact descriptor bytes. Historical evidence
+artifacts keep their historical wording and are not rewritten.
 
 The consumer can additionally pin a detached producer signature with the same
 `--signature` / `--producer-key` chain flags used by Evidence acceptance. The

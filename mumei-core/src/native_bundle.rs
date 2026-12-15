@@ -33,6 +33,7 @@ pub const RECHECK_RESOURCE_LIMIT: u32 = 100_000_000;
 /// The fragment inherits wrapping i64 add/sub/mul — a semantic widening
 /// beyond strict C03, pinned in the record's `profile`.
 pub const MODULE_SCHEMA: &str = "mumei.native-module-bundle/v2";
+pub const SINGLE_WRITABLE_LOAN_SCHEMA: &str = "mumei.native-single-writable-loan-bundle/v1";
 pub const LEGACY_MODULE_SCHEMA_V1: &str = "mumei.native-module-bundle/v1";
 pub const MODULE_PROFILE: &str = "mumei.native-pure-i64-module-linux-x86_64/v1";
 /// v2 profile: the module gate additionally admits refined scalar type
@@ -175,6 +176,7 @@ pub const MODULE_PROFILE_V29: &str = "mumei.native-pure-i64-module-linux-x86_64/
 /// v29 plus `[i64]` return values bound as uninterpreted
 /// `(len, element store)` pairs (`pure-i64-composite/v29`).
 pub const MODULE_PROFILE_V30: &str = "mumei.native-pure-i64-module-linux-x86_64/v30";
+pub const MODULE_PROFILE_V31: &str = "mumei.native-pure-i64-module-linux-x86_64/v31";
 pub const MODULE_SCOPE: &str =
     "identity_consistency_only/no_authenticity_or_artifact_semantic_proof";
 pub const MODULE_RECHECK_PROFILE: &str = "mumei.native-module-source-recheck/v1";
@@ -184,6 +186,16 @@ pub const MODULE_RECHECK_PROFILE: &str = "mumei.native-module-source-recheck/v1"
 /// `Composite` through `CompositeV26`; v30 maps to `CompositeV29`.
 /// Anything else is not this schema's record.
 pub fn module_refined_admission(profile: &str) -> Result<RefinedAdmission, BundleError> {
+    module_refined_admission_with_options(profile, false)
+}
+
+/// Like `module_refined_admission`, also admitting opt-in `MODULE_PROFILE_V31`
+/// (`RefinedAdmission::CompositeV30`, bounded sum aggregates) when
+/// `bounded_aggregates` is true.
+pub fn module_refined_admission_with_options(
+    profile: &str,
+    bounded_aggregates: bool,
+) -> Result<RefinedAdmission, BundleError> {
     match profile {
         MODULE_PROFILE => Ok(RefinedAdmission::Reject),
         MODULE_PROFILE_V2 => Ok(RefinedAdmission::V1),
@@ -215,6 +227,7 @@ pub fn module_refined_admission(profile: &str) -> Result<RefinedAdmission, Bundl
         MODULE_PROFILE_V28 => Ok(RefinedAdmission::CompositeV25),
         MODULE_PROFILE_V29 => Ok(RefinedAdmission::CompositeV26),
         MODULE_PROFILE_V30 => Ok(RefinedAdmission::CompositeV29),
+        MODULE_PROFILE_V31 if bounded_aggregates => Ok(RefinedAdmission::CompositeV30),
         _ => Err(BundleError("unsupported schema, scope or settings")),
     }
 }
@@ -312,11 +325,22 @@ pub const MULTIFILE_PROFILE_V29: &str = "mumei.native-pure-i64-multifile-linux-x
 /// Multifile v30: v29 plus `[i64]` return values bound as uninterpreted
 /// `(len, element store)` pairs (`pure-i64-composite/v29`).
 pub const MULTIFILE_PROFILE_V30: &str = "mumei.native-pure-i64-multifile-linux-x86_64/v30";
+pub const MULTIFILE_PROFILE_V31: &str = "mumei.native-pure-i64-multifile-linux-x86_64/v31";
 pub const MULTIFILE_RECHECK_PROFILE: &str = "mumei.native-multifile-source-recheck/v1";
 
 /// Decode a multifile record's pinned source admission; v29 uses
 /// `CompositeV26`, while older profile numbers retain their own gates.
 pub fn multifile_refined_admission(profile: &str) -> Result<RefinedAdmission, BundleError> {
+    multifile_refined_admission_with_options(profile, false)
+}
+
+/// Like `multifile_refined_admission`, also admitting opt-in
+/// `MULTIFILE_PROFILE_V31` (`RefinedAdmission::CompositeV30`, bounded sum
+/// aggregates) when `bounded_aggregates` is true.
+pub fn multifile_refined_admission_with_options(
+    profile: &str,
+    bounded_aggregates: bool,
+) -> Result<RefinedAdmission, BundleError> {
     match profile {
         MULTIFILE_PROFILE => Ok(RefinedAdmission::Reject),
         MULTIFILE_PROFILE_V2 => Ok(RefinedAdmission::V1),
@@ -348,6 +372,7 @@ pub fn multifile_refined_admission(profile: &str) -> Result<RefinedAdmission, Bu
         MULTIFILE_PROFILE_V28 => Ok(RefinedAdmission::CompositeV25),
         MULTIFILE_PROFILE_V29 => Ok(RefinedAdmission::CompositeV26),
         MULTIFILE_PROFILE_V30 => Ok(RefinedAdmission::CompositeV29),
+        MULTIFILE_PROFILE_V31 if bounded_aggregates => Ok(RefinedAdmission::CompositeV30),
         _ => Err(BundleError("unsupported schema, scope or settings")),
     }
 }
@@ -774,6 +799,22 @@ pub struct ModuleNativeBundleRecord {
         deserialize_with = "required_when_present_composition"
     )]
     pub composition: Option<Composition>,
+}
+
+/// Build identity for the explicit source experiment. It is not an
+/// acceptance descriptor and is deliberately not a default record family.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SingleWritableLoanRecord {
+    pub schema: String,
+    pub profile: String,
+    pub scope: String,
+    pub system_scope: String,
+    pub source: ContentIdentity,
+    pub loan: semantic_contract::SingleWritableLoan,
+    pub object_build: ObjectBuild,
+    pub link_build: LinkBuild,
+    pub files: BTreeMap<BundleFile, ContentIdentity>,
 }
 
 /// The file-level pin half of a multifile record: which member ordered
@@ -1715,45 +1756,21 @@ pub fn load_pinned_module_record(
     bytes: &[u8],
     expected_id: &str,
 ) -> Result<ModuleNativeBundleRecord, BundleError> {
+    load_pinned_module_record_with_options(bytes, expected_id, false)
+}
+
+pub fn load_pinned_module_record_with_options(
+    bytes: &[u8],
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<ModuleNativeBundleRecord, BundleError> {
     if !is_digest(expected_id) || sha256(bytes) != expected_id {
         return Err(BundleError("build identity mismatch"));
     }
     let record: ModuleNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
     if (record.schema != MODULE_SCHEMA && record.schema != LEGACY_MODULE_SCHEMA_V1)
-        || ![
-            MODULE_PROFILE,
-            MODULE_PROFILE_V2,
-            MODULE_PROFILE_V3,
-            MODULE_PROFILE_V4,
-            MODULE_PROFILE_V5,
-            MODULE_PROFILE_V6,
-            MODULE_PROFILE_V7,
-            MODULE_PROFILE_V8,
-            MODULE_PROFILE_V9,
-            MODULE_PROFILE_V10,
-            MODULE_PROFILE_V11,
-            MODULE_PROFILE_V12,
-            MODULE_PROFILE_V13,
-            MODULE_PROFILE_V14,
-            MODULE_PROFILE_V15,
-            MODULE_PROFILE_V16,
-            MODULE_PROFILE_V17,
-            MODULE_PROFILE_V18,
-            MODULE_PROFILE_V19,
-            MODULE_PROFILE_V20,
-            MODULE_PROFILE_V21,
-            MODULE_PROFILE_V22,
-            MODULE_PROFILE_V23,
-            MODULE_PROFILE_V24,
-            MODULE_PROFILE_V25,
-            MODULE_PROFILE_V26,
-            MODULE_PROFILE_V27,
-            MODULE_PROFILE_V28,
-            MODULE_PROFILE_V29,
-            MODULE_PROFILE_V30,
-        ]
-        .contains(&record.profile.as_str())
+        || module_refined_admission_with_options(&record.profile, bounded_aggregates).is_err()
         || record.scope != MODULE_SCOPE
         || record.system_scope != SYSTEM_SCOPE
         || record.settings != BuildSettings::expected_for(&record.link_build)
@@ -1801,45 +1818,21 @@ pub fn load_pinned_multifile_record(
     bytes: &[u8],
     expected_id: &str,
 ) -> Result<MultifileNativeBundleRecord, BundleError> {
+    load_pinned_multifile_record_with_options(bytes, expected_id, false)
+}
+
+pub fn load_pinned_multifile_record_with_options(
+    bytes: &[u8],
+    expected_id: &str,
+    bounded_aggregates: bool,
+) -> Result<MultifileNativeBundleRecord, BundleError> {
     if !is_digest(expected_id) || sha256(bytes) != expected_id {
         return Err(BundleError("build identity mismatch"));
     }
     let record: MultifileNativeBundleRecord =
         serde_json::from_slice(bytes).map_err(|_| BundleError("invalid record"))?;
     if (record.schema != MULTIFILE_SCHEMA && record.schema != LEGACY_MULTIFILE_SCHEMA_V1)
-        || ![
-            MULTIFILE_PROFILE,
-            MULTIFILE_PROFILE_V2,
-            MULTIFILE_PROFILE_V3,
-            MULTIFILE_PROFILE_V4,
-            MULTIFILE_PROFILE_V5,
-            MULTIFILE_PROFILE_V6,
-            MULTIFILE_PROFILE_V7,
-            MULTIFILE_PROFILE_V8,
-            MULTIFILE_PROFILE_V9,
-            MULTIFILE_PROFILE_V10,
-            MULTIFILE_PROFILE_V11,
-            MULTIFILE_PROFILE_V12,
-            MULTIFILE_PROFILE_V13,
-            MULTIFILE_PROFILE_V14,
-            MULTIFILE_PROFILE_V15,
-            MULTIFILE_PROFILE_V16,
-            MULTIFILE_PROFILE_V17,
-            MULTIFILE_PROFILE_V18,
-            MULTIFILE_PROFILE_V19,
-            MULTIFILE_PROFILE_V20,
-            MULTIFILE_PROFILE_V21,
-            MULTIFILE_PROFILE_V22,
-            MULTIFILE_PROFILE_V23,
-            MULTIFILE_PROFILE_V24,
-            MULTIFILE_PROFILE_V25,
-            MULTIFILE_PROFILE_V26,
-            MULTIFILE_PROFILE_V27,
-            MULTIFILE_PROFILE_V28,
-            MULTIFILE_PROFILE_V29,
-            MULTIFILE_PROFILE_V30,
-        ]
-        .contains(&record.profile.as_str())
+        || multifile_refined_admission_with_options(&record.profile, bounded_aggregates).is_err()
         || record.scope != MODULE_SCOPE
         || record.system_scope != SYSTEM_SCOPE
         || record.settings != BuildSettings::expected_for(&record.link_build)
@@ -1899,8 +1892,19 @@ pub fn check_module_identity(
     source: &str,
     files: &BTreeMap<BundleFile, Vec<u8>>,
 ) -> Result<(), BundleError> {
-    let record = load_pinned_module_record(record_bytes, expected_id)?;
-    let admission = module_refined_admission(&record.profile)?;
+    check_module_identity_with_options(record_bytes, expected_id, source, files, false)
+}
+
+pub fn check_module_identity_with_options(
+    record_bytes: &[u8],
+    expected_id: &str,
+    source: &str,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+    bounded_aggregates: bool,
+) -> Result<(), BundleError> {
+    let record =
+        load_pinned_module_record_with_options(record_bytes, expected_id, bounded_aggregates)?;
+    let admission = module_refined_admission_with_options(&record.profile, bounded_aggregates)?;
     let (binding, atoms, _types, _structs, _enums) = prepare_module_source(source, admission)?;
     if record.source != binding {
         return Err(BundleError("source or compiler identity mismatch"));
@@ -1935,6 +1939,8 @@ fn check_leaf_widths(
             | MULTIFILE_PROFILE_V29
             | MODULE_PROFILE_V30
             | MULTIFILE_PROFILE_V30
+            | MODULE_PROFILE_V31
+            | MULTIFILE_PROFILE_V31
     );
     // v24 pins only when a wide leaf is actually declared in an atom
     // signature, so a v24 record must show a 128 somewhere. v25 pins on
@@ -1966,7 +1972,26 @@ pub fn check_multifile_identity(
     sources: &BTreeMap<String, String>,
     files: &BTreeMap<BundleFile, Vec<u8>>,
 ) -> Result<(), BundleError> {
-    let record = load_pinned_multifile_record(record_bytes, expected_id)?;
+    check_multifile_identity_with_options(
+        record_bytes,
+        expected_id,
+        root_name,
+        sources,
+        files,
+        false,
+    )
+}
+
+pub fn check_multifile_identity_with_options(
+    record_bytes: &[u8],
+    expected_id: &str,
+    root_name: &str,
+    sources: &BTreeMap<String, String>,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+    bounded_aggregates: bool,
+) -> Result<(), BundleError> {
+    let record =
+        load_pinned_multifile_record_with_options(record_bytes, expected_id, bounded_aggregates)?;
     if record.source_files.root != root_name {
         return Err(BundleError("root source member mismatch"));
     }
@@ -1977,7 +2002,7 @@ pub fn check_multifile_identity(
     {
         return Err(BundleError("missing or replaced source member"));
     }
-    let admission = multifile_refined_admission(&record.profile)?;
+    let admission = multifile_refined_admission_with_options(&record.profile, bounded_aggregates)?;
     let prepared = prepare_multifile_source(root_name, sources, admission)?;
     if record.source != prepared.binding
         || record.source_files.import_graph_sha256 != prepared.import_graph_sha256
@@ -2086,16 +2111,33 @@ pub fn recheck_module_source(
     source: &str,
     files: &BTreeMap<BundleFile, Vec<u8>>,
 ) -> Result<SourceRecheck, BundleError> {
+    recheck_module_source_with_options(record_bytes, expected_id, source, files, false)
+}
+
+pub fn recheck_module_source_with_options(
+    record_bytes: &[u8],
+    expected_id: &str,
+    source: &str,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+    bounded_aggregates: bool,
+) -> Result<SourceRecheck, BundleError> {
     use z3::{Config, Context, Solver};
-    let record = load_pinned_module_record(record_bytes, expected_id)?;
-    let admission = module_refined_admission(&record.profile)?;
+    let record =
+        load_pinned_module_record_with_options(record_bytes, expected_id, bounded_aggregates)?;
+    let admission = module_refined_admission_with_options(&record.profile, bounded_aggregates)?;
     let mut config = Config::new();
     config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
     config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
     let context = Context::new(&config);
     let atoms = semantic_contract::encode_pure_i64_module_obligations(source, &context, admission)
         .map_err(|_| BundleError("source outside bounded module recheck profile"))?;
-    check_module_identity(record_bytes, expected_id, source, files)?;
+    check_module_identity_with_options(
+        record_bytes,
+        expected_id,
+        source,
+        files,
+        bounded_aggregates,
+    )?;
     let solver = Solver::new(&context);
     solve_module_obligations(&atoms, &solver)
 }
@@ -2111,12 +2153,31 @@ pub fn recheck_multifile_source(
     sources: &BTreeMap<String, String>,
     files: &BTreeMap<BundleFile, Vec<u8>>,
 ) -> Result<SourceRecheck, BundleError> {
+    recheck_multifile_source_with_options(
+        record_bytes,
+        expected_id,
+        root_name,
+        sources,
+        files,
+        false,
+    )
+}
+
+pub fn recheck_multifile_source_with_options(
+    record_bytes: &[u8],
+    expected_id: &str,
+    root_name: &str,
+    sources: &BTreeMap<String, String>,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+    bounded_aggregates: bool,
+) -> Result<SourceRecheck, BundleError> {
     use z3::{Config, Context, Solver};
-    let record = load_pinned_multifile_record(record_bytes, expected_id)?;
+    let record =
+        load_pinned_multifile_record_with_options(record_bytes, expected_id, bounded_aggregates)?;
     if record.source_files.root != root_name {
         return Err(BundleError("root source member mismatch"));
     }
-    let admission = multifile_refined_admission(&record.profile)?;
+    let admission = multifile_refined_admission_with_options(&record.profile, bounded_aggregates)?;
     let mut config = Config::new();
     config.set_timeout_msec(BuildSettings::default().solver_timeout_ms);
     config.set_param_value("rlimit", &RECHECK_RESOURCE_LIMIT.to_string());
@@ -2128,7 +2189,14 @@ pub fn recheck_multifile_source(
         admission,
     )
     .map_err(|_| BundleError("source outside bounded module recheck profile"))?;
-    check_multifile_identity(record_bytes, expected_id, root_name, sources, files)?;
+    check_multifile_identity_with_options(
+        record_bytes,
+        expected_id,
+        root_name,
+        sources,
+        files,
+        bounded_aggregates,
+    )?;
     let solver = Solver::new(&context);
     solve_module_obligations(&atoms, &solver)
 }

@@ -1,0 +1,120 @@
+{
+  "artifacts": {
+    "independent_semantics": {
+      "path": "f0_independent_semantics.json",
+      "sha256": "d052a02e9f5f21fdd788ccf6e60ab570dc1bd50045d70108d71e8fe7fed9860e"
+    },
+    "machine_tv_bench": {
+      "path": "machine_tv_bench.json",
+      "sha256": "e160ebd82953b042000491479b855dfb4746f492ca8977614598af2f46e1789b"
+    }
+  },
+  "expected": {
+    "benchmark": {
+      "buggy_outcomes": {
+        "source_outside_profile": 2,
+        "source_refuted": 69
+      },
+      "fixed_outcomes": {
+        "accepted": 58,
+        "inconclusive": 1,
+        "source_outside_profile": 2,
+        "source_recheck_refuted": 10
+      }
+    },
+    "independent": {
+      "accepted_cases": 58,
+      "advisory": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      },
+      "required": {
+        "cases_passing": 58,
+        "cases_total": 58,
+        "checked_instructions": 1173,
+        "family_counts": {
+          "call_boundary": 63,
+          "control_flow": 16,
+          "flags": 269,
+          "frame": 130,
+          "integer_alu": 210,
+          "read_only_sib": 1,
+          "return": 240,
+          "shift": 16,
+          "sib_address": 3,
+          "sret_byte_content": 8,
+          "width_conversion": 217
+        },
+        "function_roles": {
+          "C main wrapper": {
+            "checked": 232,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          },
+          "target/helper atoms": {
+            "checked": 825,
+            "checked_all": 67,
+            "total": 67,
+            "unchecked": 0
+          },
+          "user entry atom": {
+            "checked": 116,
+            "checked_all": 58,
+            "total": 58,
+            "unchecked": 0
+          }
+        },
+        "functions_checked_all": 183,
+        "functions_total": 183,
+        "mismatches": 0,
+        "unchecked_instructions": 0,
+        "unchecked_reason_case_counts": {},
+        "unchecked_reason_case_ids": {}
+      },
+      "schema_version": "mumei.machine-tv-f0-independent-semantics/v1"
+    }
+  },
+  "measured_implementation_commit": "a2d9162dea9b2ececed86e21dba3fd5c74fbf68e",
+  "schema_version": "mumei.machine-tv-f0-measurement-manifest/v1"
+}

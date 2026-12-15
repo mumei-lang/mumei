@@ -1281,6 +1281,56 @@ pub fn validate_native_module(
     })
 }
 
+/// Compare one standalone atom's LLVM IR against its source model at the
+/// requested `RefinedAdmission` level without requiring a `main` wrapper.
+#[cfg(test)]
+pub(crate) fn validate_single_atom_ir(
+    source: &str,
+    llvm_ir: &str,
+    options: Options,
+    admission: RefinedAdmission,
+) -> Result<Outcome> {
+    bounded(llvm_ir)?;
+    if options.timeout_ms == 0 || options.timeout_ms > 30_000 || options.resource_limit == 0 {
+        return Err(ValidationError("invalid solver budget"));
+    }
+    let mut config = Config::new();
+    config.set_timeout_msec(options.timeout_ms as u64);
+    config.set_param_value("rlimit", &options.resource_limit.to_string());
+    let context = Context::new(&config);
+    let models = encode_pure_i64_module(source, &context, true, admission)
+        .map_err(|_| ValidationError("unsupported C03 source"))?;
+    let [model] = models.as_slice() else {
+        return Err(ValidationError("expected single atom model"));
+    };
+    let llvm_context = LlvmContext::create();
+    let module = llvm_context
+        .create_module_from_ir(MemoryBuffer::create_from_memory_range_copy(
+            llvm_ir.as_bytes(),
+            "translation-validation.ll",
+        ))
+        .map_err(|_| ValidationError("invalid LLVM IR"))?;
+    module
+        .verify()
+        .map_err(|_| ValidationError("invalid LLVM module"))?;
+    let function = module
+        .get_function(&model.function_name)
+        .ok_or(ValidationError("missing source function"))?;
+    let call_renames = BTreeMap::new();
+    let (outcome, _) = unsafe {
+        compare_function(
+            &context,
+            function.as_value_ref(),
+            model,
+            &call_renames,
+            admission.admits_f64_arithmetic(),
+            false,
+            admission.admits_array_params(),
+        )?
+    };
+    Ok(outcome)
+}
+
 /// Encode one supplied function and run the three solver queries against
 /// its source model. Returns the outcome and the IR definedness entries,
 /// which callers need for the report's input-domain label.
@@ -1491,7 +1541,12 @@ pub unsafe fn encode_parsed_function_for_comparison<'ctx>(
     // shared validation path uses or every call to `main` compares
     // `Different`.
     let call_renames = native_call_renames(true);
-    let mut encoder = IrEncoder::new(context, &call_renames, false, optimized);
+    let mut encoder = IrEncoder::new(
+        context,
+        &call_renames,
+        model.loop_bound_exits.is_some(),
+        optimized,
+    );
     let returns = encoder.encode(
         raw,
         &model.inputs,
@@ -3247,6 +3302,7 @@ struct IrEncoder<'ctx, 'renames> {
     /// current path; a revisit past `LOOP_BOUND` drops the path without
     /// recording a return, mirroring the source's bounded unroll.
     loops: bool,
+    dropped_at_loop_bound: bool,
     depths: HashMap<usize, u32>,
     /// Each aggregate value's field slots in field declaration order: a
     /// formal's are the source slots its struct parameter flattens into,
@@ -3291,6 +3347,7 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
             definedness: Vec::new(),
             optimized,
             loops,
+            dropped_at_loop_bound: false,
             depths: HashMap::new(),
             aggregates: HashMap::new(),
             arrays: HashMap::new(),
@@ -3752,10 +3809,12 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
             // `unreachable`. Its recorded obligations still classify the
             // function — reachable on a defined input it is
             // UndefinedBehavior rather than a missing-return error.
-            if self.loops {
-                // Bounded-loop mode also yields no returns when every
+            if self.loops && (self.dropped_at_loop_bound || self.definedness.is_empty()) {
+                // Bounded-loop mode yields no returns when every feasible
                 // path stays inside a cycle past `LOOP_BOUND` — that is
-                // out of profile, not a malformed function.
+                // out of profile, not a malformed function. If no path was
+                // dropped at `LOOP_BOUND` and `definedness` recorded
+                // `unreachable` obligations, let the caller classify UB.
                 return Err(ValidationError(
                     "no LLVM path exits a loop within the bound",
                 ));
@@ -3790,6 +3849,7 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
         let depth = self.depths.entry(block as usize).or_insert(0);
         *depth += 1;
         if *depth as usize > mumei_core::semantic_contract::LOOP_BOUND {
+            self.dropped_at_loop_bound = true;
             *depth -= 1;
             return Ok(());
         }
@@ -3939,31 +3999,84 @@ impl<'ctx, 'renames> IrEncoder<'ctx, 'renames> {
                     return self.block(LLVMGetSuccessor(inst, 0), block, values, guard, returns);
                 }
                 let cond = self.condition(&self.value(LLVMGetCondition(inst), &values)?)?;
-                // Aggregate slots live in `self.aggregates`, not the
-                // per-path `values`: the second successor must see them
-                // as they were at this branch, not as the first
-                // successor's subtree (a later loop iteration) rebound
-                // them.
-                let aggregates = self.aggregates.clone();
-                let arrays = self.arrays.clone();
-                let ptrs = self.ptrs.clone();
-                self.block(
-                    LLVMGetSuccessor(inst, 0),
-                    block,
-                    values.clone(),
-                    Bool::and(self.ctx, &[&guard, &cond]),
-                    returns,
-                )?;
-                self.aggregates = aggregates;
-                self.arrays = arrays;
-                self.ptrs = ptrs;
-                return self.block(
-                    LLVMGetSuccessor(inst, 1),
-                    block,
-                    values,
-                    Bool::and(self.ctx, &[&guard, &cond.not()]),
-                    returns,
-                );
+                // In bounded-loop mode, prune edges whose path condition is
+                // provably unsatisfiable (trivially via `.simplify()` for
+                // `CANCEL_POLL_INTRINSIC != 0`, and via Z3 for redundant
+                // loop/bounds guards) so infeasible dead edges do not inflate
+                // `self.states` past `MAX_STATES`. `Sat` and `Unknown` always
+                // stay explored. Non-loop functions keep the existing
+                // syntactic walk and path-expansion budget unchanged.
+                let (then_guard, else_guard, then_feasible, else_feasible) = if self.loops {
+                    let then_guard = Bool::and(self.ctx, &[&guard, &cond]).simplify();
+                    let else_guard = Bool::and(self.ctx, &[&guard, &cond.not()]).simplify();
+                    let is_feasible = |edge_guard: &Bool<'ctx>| -> bool {
+                        if edge_guard.as_bool() == Some(false) {
+                            return false;
+                        }
+                        if edge_guard.as_bool() == Some(true) {
+                            return true;
+                        }
+                        let solver = Solver::new(self.ctx);
+                        solver.assert(edge_guard);
+                        solver.check() != SatResult::Unsat
+                    };
+                    let then_feasible = is_feasible(&then_guard);
+                    let else_feasible = is_feasible(&else_guard);
+                    (then_guard, else_guard, then_feasible, else_feasible)
+                } else {
+                    (
+                        Bool::and(self.ctx, &[&guard, &cond]),
+                        Bool::and(self.ctx, &[&guard, &cond.not()]),
+                        true,
+                        true,
+                    )
+                };
+                if then_feasible && else_feasible {
+                    // Aggregate slots live in `self.aggregates`, not the
+                    // per-path `values`: the second successor must see them
+                    // as they were at this branch, not as the first
+                    // successor's subtree (a later loop iteration) rebound
+                    // them.
+                    let aggregates = self.aggregates.clone();
+                    let arrays = self.arrays.clone();
+                    let ptrs = self.ptrs.clone();
+                    self.block(
+                        LLVMGetSuccessor(inst, 0),
+                        block,
+                        values.clone(),
+                        then_guard,
+                        returns,
+                    )?;
+                    self.aggregates = aggregates;
+                    self.arrays = arrays;
+                    self.ptrs = ptrs;
+                    return self.block(
+                        LLVMGetSuccessor(inst, 1),
+                        block,
+                        values,
+                        else_guard,
+                        returns,
+                    );
+                }
+                if then_feasible {
+                    return self.block(
+                        LLVMGetSuccessor(inst, 0),
+                        block,
+                        values,
+                        then_guard,
+                        returns,
+                    );
+                }
+                if else_feasible {
+                    return self.block(
+                        LLVMGetSuccessor(inst, 1),
+                        block,
+                        values,
+                        else_guard,
+                        returns,
+                    );
+                }
+                return Ok(());
             }
             if op == LLVMOpcode::LLVMAlloca {
                 // `let a = [x, ...]`'s entry-block `alloca` — a fresh

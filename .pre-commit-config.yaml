@@ -5,7 +5,9 @@ repos:
     hooks:
       - id: check-yaml
       - id: end-of-file-fixer
+        exclude: ^docs/evidence/
       - id: trailing-whitespace
+        exclude: ^docs/evidence/
   # Rust フォーマット + Lint
   - repo: local
     hooks:

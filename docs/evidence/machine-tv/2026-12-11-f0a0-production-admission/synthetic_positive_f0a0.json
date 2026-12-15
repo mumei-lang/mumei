@@ -1,0 +1,49 @@
+{
+  "expected_admissions": [
+    {
+      "displacement": 0,
+      "instruction": "movq %rsi, (%rdi)",
+      "instruction_offset": 7,
+      "path_occurrences": 1,
+      "recognition": "f0a0_canonicalized_exact_right_zero",
+      "rewrite_operations": [
+        "bvadd"
+      ]
+    },
+    {
+      "displacement": 8,
+      "instruction": "movq %rdx, 8(%rdi)",
+      "instruction_offset": 10,
+      "path_occurrences": 1,
+      "recognition": "f0a0_canonicalized_exact_right_zero",
+      "rewrite_operations": [
+        "bvadd"
+      ]
+    },
+    {
+      "displacement": 16,
+      "instruction": "movq %rcx, 16(%rdi)",
+      "instruction_offset": 14,
+      "path_occurrences": 1,
+      "recognition": "f0a0_canonicalized_exact_right_zero",
+      "rewrite_operations": [
+        "bvadd"
+      ]
+    },
+    {
+      "displacement": 24,
+      "instruction": "movq %r8, 24(%rdi)",
+      "instruction_offset": 18,
+      "path_occurrences": 1,
+      "recognition": "f0a0_canonicalized_exact_right_zero",
+      "rewrite_operations": [
+        "bvadd"
+      ]
+    }
+  ],
+  "expected_outcome": "equivalent_within_profile",
+  "fixture_id": "f0a0_add_zero_hidden_pointer_qword_sret_store",
+  "machine_code_hex": "4889f84883c7004889374889570848894f104c894718c3",
+  "schema_version": "mumei.machine-tv-f0a0-synthetic-positive/v1",
+  "source": "struct Q { a: i64, b: i64, c: i64, d: i64 }\natom make(a: i64, b: i64, c: i64, d: i64) -> Q requires: true; ensures: true; body: { Q { a: a, b: b, c: c, d: d } };"
+}

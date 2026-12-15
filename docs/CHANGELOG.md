@@ -1,3 +1,53 @@
+### v0.7.5 release
+
+- **Machine-TV independent double-check**: connected LLVM 17 instruction
+  decoding to the independent semantics checker. Opt in with
+  `recheck-machine-tv --independent-semantics advisory` or
+  `recheck-machine-tv --independent-semantics required`. The checked subset
+  now includes selected flag-producing arithmetic and branches, SIB
+  addressing, entry wrappers,
+  frame/call/return boundaries, division and carry chains, and SysV INTEGER
+  incoming stack-argument reads. The independent double-check remains disabled
+  by default. (#1715, #1716, #1719, #1725–#1728)
+- **Machine-TV array reads and cache compatibility**: the independent checker
+  now matches the lifter's copy-transparent array binding. Machine-TV also
+  recognizes aligned array element addresses composed through `leaq` when
+  their symbolic term has the supported shape. Regression witnesses cover
+  byte-address fallback and frame-store/input-memory separation. Verifier
+  policy 68 invalidates cached results under policy 67. General byte-granular
+  aliasing and caller-memory writes remain outside the admitted subset.
+  (#1738–#1740)
+- **Bounded return-buffer stores**: added independent checking for exact-cover
+  qword stores in the bounded F0 callee-side `sret` result lane and admitted a
+  narrow F0-A0 exact-right-zero add/sub canonicalization in that lane. Added
+  runtime-evidence validation, controlled-adapter measurements, and a
+  digest-pinned cohort scan for admission provenance. This does not enable
+  arbitrary caller-memory stores or admit `PY02-D05`.
+  (#1729, #1730, #1732, #1734–#1737)
+- **Native object acceptance compatibility**: corrected the descriptor's
+  register-convention wording for modeled memory-class returns. The schema
+  version and evidence fingerprint inputs did not change, but affected saved
+  descriptors fail exact replay; regenerate them and any detached signatures
+  over their bytes. (#1733)
+- **Opt-in native verification**: added an experimental profile for a
+  single writable caller-memory loan, with independent checks of the
+  compiled write footprint. Added a separate opt-in for CompositeV30
+  bounded sum aggregates, including the pinned PY02-D05 case. Neither
+  profile broadens the default path. (#1755–#1756, #1758–#1760, #1762–#1763)
+- **Release artifact authenticity**: the release workflow is configured to
+  publish `SHA256SUMS.txt` and attest build provenance for the archives and
+  the checksum manifest. Before publishing from a tag, it requires an
+  annotated SSH-signed tag verified against the maintainer allowlist on
+  `main`, a matching Cargo version, and a tagged commit on `main`. The
+  [consumer verification guide](RELEASE_VERIFICATION.md) explains how to
+  verify all three checks. (#1717, #1718, #1731)
+- **Specification Refinement design**: documented the closed loop from
+  counterexamples and other verification feedback to proposed spec changes
+  and re-verification. The design keeps provisional automation separate from
+  human approval and requires guards against weakening. (#1714)
+- **Version and installation examples**: aligned the released crates and
+  version-pinned install examples with `v0.7.5`.
+
 ### v0.7.4 release
 
 - **Machine translation validation**: added scaled-index (SIB) input-memory

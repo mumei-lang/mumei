@@ -154,7 +154,15 @@ use std::path::Path;
 /// Version 66: machine-code TV acceptance fails closed on untested Z3 versions.
 /// Version 67 invalidates cached results for the v0.7.4 verification changes
 /// since v0.7.3, including the Lean lemma hash used for certificate currency.
-pub const VERIFIER_POLICY_VERSION: u32 = 67;
+/// Version 68 extends machine-TV array element binding to `leaq`-composed
+/// scale-8 addresses: native objects that compose the array pointer through
+/// `leaq` (or copy+`leaq` chains) previously fell back to disconnected input
+/// memory and could only compare `Different`; exact term-shape binding can
+/// now prove them equivalent. The change is expansion-only — the binding is
+/// exact syntactic decomposition of `base + 8*index + displacement`, so no
+/// previously successful verdict can become invalid — but verdicts can
+/// change, so the policy version bumps per the maintainer rule.
+pub const VERIFIER_POLICY_VERSION: u32 = 68;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3475,7 +3483,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "b65cbab700d1c3955a22ff06e53a4d5cd9774db691f6919293ce0be127465de3"
+            "c0780a2f13aee7d44d867a0990b944c2bf234d71c418a532c942b42767e0a21c"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3507,7 +3515,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_67() {
+    fn effect_free_proof_hash_matches_policy_version_68() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3516,7 +3524,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "a24515bcce543afaf90d95fe6790fdd22920e1174e3520aaedd620e0ce4dde83"
+            "664420b1ab11c4c0e62e8ac36bc12420f8b360e5fb4f008faddb6a4e1a6b6168"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

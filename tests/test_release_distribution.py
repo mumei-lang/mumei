@@ -126,6 +126,14 @@ def test_release_workflow_publishes_matrix_named_archives() -> None:
     assert "path: ${{ matrix.name }}.zip" in workflow
 
 
+def test_release_workflow_uses_fail_closed_signed_tag_gate() -> None:
+    workflow = RELEASE_WORKFLOW.read_text()
+
+    assert "python3 scripts/check_release_tag.py --repo . --tag \"${TAG}\"" in workflow
+    assert "::warning::Tag" not in workflow
+    assert "BEGIN (PGP|SSH) SIGNATURE" not in workflow
+
+
 def test_release_workflow_keeps_musl_and_windows_stabilization() -> None:
     workflow = RELEASE_WORKFLOW.read_text()
 
