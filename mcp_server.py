@@ -989,7 +989,7 @@ def validate_logic(
             sf_section = _format_semantic_feedback(report_data)
             if sf_section:
                 response_parts.append(sf_section)
-            else:
+            elif result.returncode == 0:
                 # Even on success, include a semantic_feedback status for AI agents
                 response_parts.append(
                     '### Semantic Feedback\n'
@@ -999,23 +999,25 @@ def validate_logic(
             ef_section = _format_effect_feedback(report_data)
             if ef_section:
                 response_parts.append(ef_section)
-            structured_feedback = _structured_feedback_from_report(report_data)
-            response_parts.append(
-                "### Structured Feedback\n```json\n"
-                + json.dumps(structured_feedback, indent=2)
-                + "\n```"
-            )
         else:
             # No report file — still include semantic feedback status
             response_parts.append(
                 '### Semantic Feedback\n'
                 '```json\n{"status": "no_report_available"}\n```'
             )
-            if feedback_path.exists():
-                feedback_data = feedback_path.read_text(encoding="utf-8")
-                response_parts.append(
-                    f"### Structured Feedback\n```json\n{feedback_data}\n```"
-                )
+
+        if feedback_path.exists():
+            feedback_data = feedback_path.read_text(encoding="utf-8")
+            response_parts.append(
+                f"### Structured Feedback\n```json\n{feedback_data}\n```"
+            )
+        elif report_file.exists():
+            structured_feedback = _structured_feedback_from_report(report_data)
+            response_parts.append(
+                "### Structured Feedback\n```json\n"
+                + json.dumps(structured_feedback, indent=2)
+                + "\n```"
+            )
 
         # Extract Z3 counter-example info from stderr
         if result.stderr:

@@ -190,6 +190,40 @@ def test_validate_logic_includes_structured_feedback_once() -> None:
     assert '"error_type": "postcondition_violated"' in raw
 
 
+def test_validate_logic_prefers_whole_file_feedback_over_last_atom_report() -> None:
+    from mcp_server import validate_logic
+
+    feedback = {
+        "structured_feedback": [
+            {"status": "verification_failed", "outcome_class": "contradictory_spec"},
+            {"status": "verification_passed", "outcome_class": "passed"},
+        ],
+        "summary": {"verified": 1, "failed": 1},
+    }
+
+    def fake_run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        report_dir = Path(args[args.index("--report-dir") + 1])
+        (report_dir / "report.json").write_text(
+            json.dumps({"atom": "good", "status": "success", "outcome_class": "passed"}),
+            encoding="utf-8",
+        )
+        output_path = Path(args[args.index("--output") + 1])
+        output_path.write_text(json.dumps(feedback), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    with patch("mcp_server.get_allowed_effects", return_value='{"unrestricted": true}'):
+        with patch("mcp_server.subprocess.run", side_effect=fake_run):
+            response = validate_logic(
+                "atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x; "
+                "atom good() -> i64 ensures: result == 0; body: 0;"
+            )
+
+    assert response.startswith("Verification failed:")
+    assert "all_constraints_satisfied" not in response
+    assert response.count("### Structured Feedback") == 1
+    assert json.loads(response.split("### Structured Feedback\n```json\n")[1].split("\n```")[0]) == feedback
+
+
 def test_validate_logic_forwards_solver_reason_without_an_atom_report() -> None:
     from mcp_server import validate_logic
 
