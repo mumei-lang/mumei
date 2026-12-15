@@ -31,6 +31,7 @@ pub enum RecursiveSccEligibility {
     Eligible,
     /// SCC members (sorted) that do not declare a `decreases` clause.
     NeedsDecreases(Vec<String>),
+    InvalidDecreases(String),
     /// First non-decreases reason the SCC is not eligible.
     Unsupported(String),
 }
@@ -840,9 +841,6 @@ fn measure_is_valid(module_env: &ModuleEnv, atom: &Atom) -> Result<(), String> {
 
 /// First non-decreases eligibility failure for `member`, or None.
 fn member_unsupported_reason(module_env: &ModuleEnv, member: &Atom) -> Option<String> {
-    if let Err(reason) = measure_is_valid(module_env, member) {
-        return Some(reason);
-    }
     if !member.effects.is_empty() {
         return Some(format!("atom '{}' declares effects", member.name));
     }
@@ -1030,12 +1028,15 @@ pub fn recursive_scc(module_env: &ModuleEnv, atom_name: &str) -> Option<Recursiv
     // make it verifiable, and the fail-closed soundness gate for missing
     // measures must not reject recursion the congruent machinery could
     // never handle anyway.
-    let unsupported_reason = scc.iter().find_map(|m| {
+    let ineligible = scc.iter().find_map(|m| {
         let atom = module_env.get_atom(m)?;
-        member_unsupported_reason(module_env, atom)
+        if let Err(reason) = measure_is_valid(module_env, atom) {
+            return Some(RecursiveSccEligibility::InvalidDecreases(reason));
+        }
+        member_unsupported_reason(module_env, atom).map(RecursiveSccEligibility::Unsupported)
     });
-    let eligibility = if let Some(reason) = unsupported_reason {
-        RecursiveSccEligibility::Unsupported(reason)
+    let eligibility = if let Some(ineligible) = ineligible {
+        ineligible
     } else if !missing.is_empty() {
         RecursiveSccEligibility::NeedsDecreases(missing)
     } else {
@@ -1355,7 +1356,8 @@ pub fn recursive_contract_hint_diagnostic(
             "recursive_contract_needs_decreases",
             format!("SCC members missing `decreases`: {}", missing.join(", ")),
         ),
-        RecursiveSccEligibility::Unsupported(reason) => {
+        RecursiveSccEligibility::InvalidDecreases(reason)
+        | RecursiveSccEligibility::Unsupported(reason) => {
             ("recursive_contract_unsupported", reason.clone())
         }
     };

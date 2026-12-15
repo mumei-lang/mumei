@@ -99,6 +99,28 @@ def test_get_spec_guideline_returns_decidable_fragment_summary() -> None:
     assert payload["doc"] == "docs/SPEC_GUIDE.md"
 
 
+def test_encoding_error_has_repair_action_not_counterexample() -> None:
+    from mcp_server import _format_semantic_feedback, _structured_feedback_from_report
+
+    reason = "Verification Error: unresolved name(s) in ensures: absent"
+    report = {
+        "status": "failed",
+        "atom": "bad",
+        "reason": reason,
+        "failure_type": "encoding_error",
+        "semantic_feedback": {"failure_type": "encoding_error"},
+    }
+    report_json = json.dumps(report)
+    feedback = _format_semantic_feedback(report_json)
+    machine_readable = json.loads(feedback.split("### Machine Readable\n```json\n")[1].split("\n```")[0])
+    assert machine_readable["failure_type"] == "encoding_error"
+    assert machine_readable["actions"] == [{"action": "fix_encoding", "reason": reason}]
+    assert "counter_example" not in machine_readable
+    structured = _structured_feedback_from_report(report_json)
+    assert structured["error_type"] == "encoding_error"
+    assert structured["reconstruction_loss"] is None
+
+
 def test_get_structured_feedback_returns_cli_payload() -> None:
     from mcp_server import get_structured_feedback
 

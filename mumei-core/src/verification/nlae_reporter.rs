@@ -26,6 +26,7 @@ pub struct DataFlowEntry {
 
 /// Classification of verification failure types for structured reporting.
 pub const FAILURE_POSTCONDITION_VIOLATED: &str = "postcondition_violated";
+pub const FAILURE_ENCODING_ERROR: &str = "encoding_error";
 pub const FAILURE_PRECONDITION_VIOLATED: &str = "precondition_violated";
 pub const FAILURE_DIVISION_BY_ZERO: &str = "division_by_zero";
 pub const FAILURE_TRAIT_LAW_VIOLATED: &str = "trait_law_violated";
@@ -60,6 +61,9 @@ fn env_flag_enabled(name: &str) -> bool {
 
 pub fn suggestion_for_failure_type(failure_type: &str) -> &'static str {
     match failure_type {
+        FAILURE_ENCODING_ERROR => {
+            "Correct unresolved names or expressions the verifier cannot encode before retrying verification."
+        }
         FAILURE_POSTCONDITION_VIOLATED => {
             "Ensure the body's return value satisfies the ensures clause, or relax the ensures constraint \
              (本体の戻り値が ensures 句を満たすようにするか、ensures 制約を緩和してください)"

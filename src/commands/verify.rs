@@ -880,7 +880,11 @@ fn failure_classification_for_diagnostic(
     output_dir: &Path,
     atom_name: &str,
     error_text: &str,
+    is_encoding_error: bool,
 ) -> (Option<String>, Option<String>) {
+    if is_encoding_error {
+        return (Some(verification::FAILURE_ENCODING_ERROR.to_string()), None);
+    }
     let report = std::fs::read_to_string(output_dir.join("report.json"))
         .ok()
         .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
@@ -1296,6 +1300,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Err(e) => {
             let error_text = format!("{e}");
             let is_type_error = matches!(e, verification::MumeiError::TypeError { .. });
+            let is_encoding_error = e.is_encoding_error();
             let counterexample_model = counterexample_model_from_error(&e);
             let counterexample_value = if let verification::MumeiError::VerificationError {
                 counterexample: Some(counterexample),
@@ -1312,8 +1317,9 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 let e = e.with_source(&resolved, &atom.span);
                 eprintln!("{:?}", miette::Report::new(e));
             }
-            let is_unverifiable = verification::is_unverifiable_error_message(&error_text);
-            let z3_result = if is_unverifiable || is_type_error {
+            let is_unverifiable =
+                !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
+            let z3_result = if is_unverifiable || is_type_error || is_encoding_error {
                 "skipped".to_string()
             } else {
                 verification::z3_result_from_error_message(&error_text)
@@ -1397,7 +1403,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 }
             }
             let (failure_type, violation_type) = if status == "failed" {
-                failure_classification_for_diagnostic(ctx.output_dir, name, &error_text)
+                failure_classification_for_diagnostic(
+                    ctx.output_dir,
+                    name,
+                    &error_text,
+                    is_encoding_error,
+                )
             } else {
                 (None, None)
             };
@@ -1427,7 +1438,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     .push(structured_feedback_from_report_file(
                         ctx.output_dir,
                         atom,
-                        Some(&error_text),
+                        if is_encoding_error {
+                            Some(verification::FAILURE_ENCODING_ERROR)
+                        } else {
+                            infer_failure_type_from_error_text(&error_text)
+                        },
                     ));
             }
             if report_cleared {

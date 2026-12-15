@@ -45,6 +45,11 @@ loops can consume counterexamples deterministically.
 | `reconstruction_loss` | Nullable `p9-de/v1` loss vector payload. |
 | `feedback_instruction` | Actionable repair guidance for agents. |
 
+An `encoding_error` means the verifier could not resolve a name or encode an
+expression. It is not a refuted contract: these reports have no counterexample
+or reconstruction loss. The diagnostic describes what could not be resolved or
+encoded.
+
 ## Reconstruction loss payload
 
 `L_recon(S,V,c)` measures the reconstruction gap between:

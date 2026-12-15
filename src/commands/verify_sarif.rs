@@ -603,6 +603,7 @@ fn rule_description(rule_id: &str) -> &'static str {
         "fails_on_some_inputs" => "The postcondition fails for some inputs.",
         "fails" => "The postcondition could not be proved.",
         "postcondition_violated" => "A postcondition was violated.",
+        "encoding_error" => "The verifier could not resolve a name or encode an expression.",
         "invariant_violated" => "An invariant was violated.",
         "cover_unreachable" => "The verification context for this cover clause is unreachable.",
         "vacuous" => "The verification context is unreachable, so the clause is vacuous.",

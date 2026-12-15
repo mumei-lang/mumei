@@ -163,7 +163,9 @@ use std::path::Path;
 /// previously successful verdict can become invalid — but verdicts can
 /// change, so the policy version bumps per the maintainer rule.
 /// Version 69 rejects partial proofs with skipped contract clauses.
-pub const VERIFIER_POLICY_VERSION: u32 = 69;
+/// Version 70 rejects unresolved fields on known structs instead of lowering
+/// them to fresh solver symbols, which could produce spurious proofs.
+pub const VERIFIER_POLICY_VERSION: u32 = 70;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3485,7 +3487,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "26ba21b1b7c3d91422f8832e72ed296410f42a0b1889635cfef5c38a29b9db5c"
+            "af9a4cf9a08f21839c187f01440a88347c8a3717d821e5510b2f29a02d43ac37"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3497,7 +3499,6 @@ body: { p.a };\n";
         assert_ne!(baseline, changed);
     }
 
-    #[test]
     #[test]
     fn policy_version_bump_invalidates_proof_hash() {
         // Issue #1544 pin: bumping VERIFIER_POLICY_VERSION must change every
@@ -3517,7 +3518,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_69() {
+    fn effect_free_proof_hash_matches_policy_version_70() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3526,7 +3527,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "864a0de741b8cb0dc9704242e1a98df2928f2c719d9d5a0e1bcd2fe9c5a9cb24"
+            "62bdb1c0a6fa11ae3fd8087eb7283cce070f29d4c29c086478f24a9f4be2a21d"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
