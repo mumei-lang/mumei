@@ -6,6 +6,7 @@ use crate::verification::contract_view::{contract_view, ContractView};
 use crate::verification::{check_spec_satisfiability, check_spec_vacuity_for_hir, ModuleEnv};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::Write;
 
 pub const REPORT_SCHEMA: &str = "mumei.erosion-report/v1";
 
@@ -165,6 +166,114 @@ pub struct ErosionReport {
     pub atoms: Vec<ErosionAtomReport>,
     pub added: Vec<String>,
     pub totals: ErosionTotals,
+}
+
+pub fn render_markdown(report: &ErosionReport) -> String {
+    let baseline = markdown_text(&report.baseline);
+    let candidate = markdown_text(&report.candidate);
+    let status = markdown_text(&report.status.to_ascii_uppercase());
+    let mut output = format!(
+        "## Contract erosion: {status}\n\n**Baseline:** {baseline}  \n**Candidate:** {candidate}\n\n**Checked:** {} · **Eroded:** {} · **Added:** {}\n\n| Atom | Status | Detail | Next Check / Counterexample |\n| --- | --- | --- | --- |\n",
+        report.totals.checked,
+        report.totals.eroded,
+        report.added.len(),
+    );
+    if report.atoms.is_empty() {
+        output.push_str("| — | — | No baseline atoms. | — |\n");
+    }
+    for atom in &report.atoms {
+        let name = markdown_text(&atom.name);
+        if atom.findings.is_empty() {
+            write_markdown_finding(
+                &mut output,
+                &name,
+                &ErosionFinding {
+                    status: atom.status.clone(),
+                    detail: atom.detail.clone(),
+                    reason_code: atom.reason_code.clone(),
+                    next_check: atom.next_check.clone(),
+                    counterexample: atom.counterexample.clone(),
+                },
+            );
+        }
+        for finding in &atom.findings {
+            write_markdown_finding(&mut output, &name, finding);
+        }
+    }
+
+    if !report.added.is_empty() {
+        output.push_str("\n### Added atoms\n\n");
+        for name in &report.added {
+            writeln!(output, "- {}", markdown_text(name)).unwrap();
+        }
+    }
+    output
+}
+
+fn write_markdown_finding(output: &mut String, atom: &str, finding: &ErosionFinding) {
+    let mut status = markdown_label(&finding.status);
+    if finding.is_eroded() {
+        status = format!("**{status}**");
+    }
+    if let Some(reason) = &finding.reason_code {
+        write!(status, " ({})", markdown_label(reason)).unwrap();
+    }
+
+    let mut guidance = Vec::new();
+    if let Some(next_check) = &finding.next_check {
+        guidance.push(markdown_text(next_check));
+    }
+    if let Some(counterexample) = &finding.counterexample {
+        let values = counterexample
+            .iter()
+            .map(|(name, value)| format!("{} = {}", markdown_text(name), markdown_text(value)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        guidance.push(if values.is_empty() {
+            "**Counterexample:** no parameter values".into()
+        } else {
+            format!("**Counterexample:** {values}")
+        });
+    }
+    let guidance = if guidance.is_empty() {
+        "—".into()
+    } else {
+        guidance.join("<br>")
+    };
+    writeln!(
+        output,
+        "| {atom} | {status} | {} | {guidance} |",
+        markdown_text(&finding.detail),
+    )
+    .unwrap();
+}
+
+fn markdown_label(value: &str) -> String {
+    if value
+        .split('_')
+        .all(|part| !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_alphanumeric()))
+    {
+        value.to_owned()
+    } else {
+        markdown_text(value)
+    }
+}
+
+fn markdown_text(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.replace("\r\n", "\n").chars() {
+        match ch {
+            '\n' | '\r' => escaped.push_str("<br>"),
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '|' | '\\' | '`' | '*' | '_' | '[' | ']' | '~' | '@' | '#' => {
+                write!(escaped, "&#{};", u32::from(ch)).unwrap();
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 pub fn compare_contracts(
@@ -631,8 +740,9 @@ fn normalize_whitespace(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        atom_result, compare_contracts, compare_contracts_with_options, ErosionAtomReport,
-        ErosionFinding, ErosionOptions, ErosionReport, RefinementFailure, RefinementReason,
+        atom_result, compare_contracts, compare_contracts_with_options, render_markdown,
+        ErosionAtomReport, ErosionFinding, ErosionOptions, ErosionReport, RefinementFailure,
+        RefinementReason,
     };
     use crate::parser;
     use crate::verification::ModuleEnv;
@@ -683,6 +793,55 @@ mod tests {
             assert_eq!(finding.reason_code.as_deref(), Some(code));
             assert_eq!(finding.next_check.as_deref(), Some(guidance));
         }
+    }
+
+    #[test]
+    fn markdown_escapes_untrusted_text_without_breaking_table_rows() {
+        let mut report = compare(
+            "atom f(x: i64) -> i64 ensures: result > x; body: x + 1;",
+            "atom f(x: i64) -> i64 ensures: result >= x; body: x; atom added() -> i64 body: 0;",
+        );
+        report.baseline = "base|line\n# heading".into();
+        report.added[0] = "new|atom\r\n<script>".into();
+        let atom = &mut report.atoms[0];
+        atom.name = "f|x".into();
+        let finding = &mut atom.findings[0];
+        finding.detail = "`x || y`\r\n<img> & *literal*".into();
+        finding.next_check = Some("Check |\nthen compare.".into());
+        finding.counterexample = Some([("x|y".into(), "1\r2".into())].into());
+
+        let output = render_markdown(&report);
+        let rows: Vec<_> = output
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.matches('|').count() == 5));
+        assert_eq!(
+            rows[2],
+            "| f&#124;x | **post_weakened** | &#96;x &#124;&#124; y&#96;<br>&lt;img&gt; &amp; &#42;literal&#42; | Check &#124;<br>then compare.<br>**Counterexample:** x&#124;y = 1<br>2 |"
+        );
+        assert!(output.contains("base&#124;line<br>&#35; heading"));
+        assert!(output.contains("- new&#124;atom<br>&lt;script&gt;"));
+    }
+
+    #[test]
+    fn markdown_covers_empty_and_legacy_reports() {
+        let report = compare("", "atom added() -> i64 body: 0;");
+        let output = render_markdown(&report);
+        assert!(output.starts_with("## Contract erosion: PASS"));
+        assert!(output.contains("| — | — | No baseline atoms. | — |"));
+        assert!(output.contains("### Added atoms\n\n- added\n"));
+
+        let mut report = compare(
+            "atom f(x: i64) -> i64 ensures: result == x; body: x;",
+            "atom f(x: i64) -> i64 body: x;",
+        );
+        report.atoms[0].findings.clear();
+        let output = render_markdown(&report);
+        assert!(output.starts_with("## Contract erosion: FAIL"));
+        assert!(output.contains("| f | **post_weakened** |"));
+        assert!(output.contains("**Counterexample:** x ="));
     }
 
     #[test]

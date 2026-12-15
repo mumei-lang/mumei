@@ -22,12 +22,20 @@ cache or report files.
 ## Usage
 
 ```bash
-mumei erosion candidate.mm --baseline baseline.mm --json
+mumei erosion candidate.mm --baseline baseline.mm
+mumei erosion candidate.mm --baseline baseline.mm --format json
+mumei erosion candidate.mm --baseline baseline.mm --format markdown > erosion.md
 ```
 
-Without `--json`, the command prints a short human summary, every eroded
-finding, and the names of newly added atoms. JSON mode writes the complete
-report to standard output.
+The default, `--format text`, prints a short summary, every eroded finding,
+and the names of newly added atoms. `--format json` writes the complete
+report to standard output; the existing `--json` flag is equivalent and
+takes precedence over `--format` if both are given.
+
+`--format markdown` writes a self-contained PR review comment to standard
+output. It shows the gate result, one row per finding (including passing
+findings), next checks and counterexamples when available, and the added
+atoms. It does not post to a PR or change the command's exit status.
 
 Use `--enable-vacuity-check` to also run mutation-based vacuity checks on
 matched candidate atoms, excluding `trusted` and unmonomorphized generic
@@ -35,6 +43,25 @@ bodies. A surviving mutant fails the gate. Unsatisfiable contracts are
 checked with or without this flag. A pass is not a proof of implementation
 correctness or of non-vacuity (for example, an atom may have no mutations to
 test).
+
+## GitHub Actions example
+
+Copy [the contract erosion workflow template](../templates/github-actions/contract-erosion.yml)
+to `.github/workflows/contract-erosion.yml`. Set `CONTRACT_FILE` to a
+repository-relative `.mm` file that exists on the base branch, and pin
+`MUMEI_VERSION` to an available release with Markdown support (v0.7.6 or later).
+For multiple files, add a comparison job per path or use a job matrix.
+
+The template compares the file at the exact PR head and base commits, runs
+mutation-based vacuity checks, and appends the Markdown to the Actions job
+summary before returning the erosion command's exit code. A failure stays
+red even though the report is published. It runs on `pull_request` with
+read-only repository access and does not build Mumei from the PR or post a
+comment. To gate merging, make the erosion job a required status check.
+Because `pull_request` uses the PR branch's workflow file, also protect
+`.github/workflows/` with required code-owner reviews (via `CODEOWNERS`) or a
+repository ruleset. Otherwise a PR author could edit the workflow to bypass
+the check.
 
 ## Statuses
 

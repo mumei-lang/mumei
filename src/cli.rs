@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
@@ -18,6 +18,13 @@ pub(crate) struct Cli {
     /// Output base name (for .ll)
     #[arg(short, long, default_value = "katana")]
     pub(crate) output: String,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ErosionFormat {
+    Text,
+    Json,
+    Markdown,
 }
 
 #[derive(Subcommand)]
@@ -256,9 +263,12 @@ pub(crate) enum Command {
         /// Baseline .mm file
         #[arg(long, value_name = "FILE")]
         baseline: String,
-        /// Print the erosion report as JSON
+        /// Print the erosion report as JSON (overrides --format)
         #[arg(long)]
         json: bool,
+        /// Output format for the erosion report
+        #[arg(long, value_enum, default_value = "text")]
+        format: ErosionFormat,
         /// Check candidate specifications for vacuity via mutation testing
         #[arg(long)]
         enable_vacuity_check: bool,
