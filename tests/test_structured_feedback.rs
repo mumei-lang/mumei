@@ -446,6 +446,24 @@ fn verify_json_summarizes_distinct_rejection_classes() {
 
 #[test]
 fn finite_field_feedback_reports_an_unproved_obligation() {
+    assert_finite_field_feedback(false);
+}
+
+#[test]
+fn finite_field_feedback_reports_lean_verified_acceptance() {
+    if std::env::var_os("MUMEI_LEAN_PATH").is_none()
+        || !Command::new("lake")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    {
+        eprintln!("Skipping live Lean verification; set MUMEI_LEAN_PATH and put lake on PATH.");
+        return;
+    }
+    assert_finite_field_feedback(true);
+}
+
+fn assert_finite_field_feedback(escalate: bool) {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("finite_field.mm");
     let feedback_path = dir.path().join("feedback.json");
@@ -455,14 +473,13 @@ fn finite_field_feedback_reports_an_unproved_obligation() {
          ensures: ff_eq(result, 0, p); body: ff_zero(p);",
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mumei"))
-        .args([
-            "verify",
-            "--json",
-            "--emit",
-            "structured-feedback",
-            "--output",
-        ])
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    cmd.args(["verify", "--json"]);
+    if escalate {
+        cmd.arg("--escalate-lean");
+    }
+    let out = cmd
+        .args(["--emit", "structured-feedback", "--output"])
         .arg(&feedback_path)
         .arg(input)
         .current_dir(dir.path())
@@ -470,15 +487,22 @@ fn finite_field_feedback_reports_an_unproved_obligation() {
         .unwrap();
     let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
     let feedback: Value = serde_json::from_slice(&std::fs::read(feedback_path).unwrap()).unwrap();
-    assert_eq!(out.status.code(), Some(3), "{payload:#}");
-    assert_eq!(payload["outcome_class"], "unsupported_fragment");
-    assert_eq!(feedback["status"], "verification_failed");
     assert_eq!(feedback["outcome_class"], payload["outcome_class"]);
-    assert_eq!(feedback["raw_reason"], payload["raw_reason"]);
-    assert!(feedback["feedback_instruction"]
-        .as_str()
-        .unwrap()
-        .contains("Verify this obligation with the Lean bridge"));
+    if escalate {
+        assert_eq!(out.status.code(), Some(0), "{payload:#}");
+        assert_eq!(feedback["status"], "verification_passed");
+        assert_eq!(feedback["outcome_class"], "passed");
+        assert!(feedback.get("raw_reason").is_none());
+    } else {
+        assert_eq!(out.status.code(), Some(3), "{payload:#}");
+        assert_eq!(feedback["status"], "verification_failed");
+        assert_eq!(feedback["outcome_class"], "unsupported_fragment");
+        assert_eq!(feedback["raw_reason"], payload["raw_reason"]);
+        assert!(feedback["feedback_instruction"]
+            .as_str()
+            .unwrap()
+            .contains("Verify this obligation with the Lean bridge"));
+    }
 }
 
 #[test]

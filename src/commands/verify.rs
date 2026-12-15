@@ -862,7 +862,7 @@ struct VerifyContext<'a> {
     diagnostics: &'a mut Vec<verification::Diagnostic>,
     failure_diagnostics: &'a mut Vec<verification::Diagnostic>,
     loss_vectors: &'a mut Vec<serde_json::Value>,
-    structured_feedbacks: &'a mut Vec<StructuredFeedback>,
+    structured_feedbacks: &'a mut Vec<VerifyFeedback>,
     reconstruction_losses: &'a mut std::collections::HashMap<String, ReconstructionLoss>,
     inferred_invariants: &'a mut std::collections::HashMap<
         String,
@@ -1056,7 +1056,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     );
                     feedback.outcome_class = OutcomeClass::EncodingError;
                     feedback.raw_reason = Some(diagnostic.message.clone());
-                    ctx.structured_feedbacks.push(feedback);
+                    ctx.structured_feedbacks.push(feedback.into());
                 }
                 ctx.diagnostics.push(diagnostic);
                 return;
@@ -1078,17 +1078,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         );
         *ctx.escalated += 1;
         if ctx.emit_structured_feedback || ctx.json_output {
-            let mut feedback = StructuredFeedback::verification_failed(
-                None,
-                Location::from_span(&atom.span),
-                None,
-                None,
-            );
-            feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
-            feedback.raw_reason = Some("Finite-field semantics require the Lean bridge.".into());
-            feedback.feedback_instruction =
-                "Verify this obligation with the Lean bridge; Z3 did not prove it.".into();
-            ctx.structured_feedbacks.push(feedback);
+            ctx.structured_feedbacks.push(VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: Location::from_span(&atom.span),
+            });
         }
         ctx.verification_cache.remove(name);
         return;
@@ -1099,7 +1092,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
         if promote_outside_fragment {
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
@@ -1215,7 +1208,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         verification::phase_artifacts::record_cached_atom(&atom.span.file, name);
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
         write_cached_success_report(ctx.output_dir, atom, &cached_entry.cover_results);
         *ctx.skipped += 1;
@@ -1294,7 +1287,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             }
             if ctx.emit_structured_feedback {
                 ctx.structured_feedbacks
-                    .push(structured_feedback_for_passed_atom(atom));
+                    .push(structured_feedback_for_passed_atom(atom).into());
             }
             ctx.verification_cache.insert(
                 name.to_string(),
@@ -1487,7 +1480,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 }
             }
             if ctx.emit_structured_feedback || ctx.json_output {
-                ctx.structured_feedbacks.push(feedback);
+                ctx.structured_feedbacks.push(feedback.into());
             }
             if !ctx.quiet_output {
                 let resolved = resolve_source_for_span(ctx.source, &atom.span);
@@ -1521,6 +1514,44 @@ struct LeanBridgeApplyStats {
     newly_proven: usize,
     lean_verified_atoms: Vec<String>,
     axiom_rejected_atoms: Vec<(String, Option<Vec<String>>)>,
+}
+
+enum VerifyFeedback {
+    Ready(Box<StructuredFeedback>),
+    FiniteField {
+        name: String,
+        location: Option<Location>,
+    },
+}
+
+impl From<StructuredFeedback> for VerifyFeedback {
+    fn from(feedback: StructuredFeedback) -> Self {
+        Self::Ready(Box::new(feedback))
+    }
+}
+
+impl VerifyFeedback {
+    fn finalize(self, lean_verified_atoms: &[String]) -> StructuredFeedback {
+        match self {
+            Self::Ready(feedback) => *feedback,
+            Self::FiniteField { name, location } if lean_verified_atoms.contains(&name) => {
+                StructuredFeedback {
+                    location,
+                    ..StructuredFeedback::verification_passed()
+                }
+            }
+            Self::FiniteField { location, .. } => {
+                let mut feedback =
+                    StructuredFeedback::verification_failed(None, location, None, None);
+                feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
+                feedback.raw_reason =
+                    Some("Finite-field semantics require the Lean bridge.".into());
+                feedback.feedback_instruction =
+                    "Verify this obligation with the Lean bridge; Z3 did not prove it.".into();
+                feedback
+            }
+        }
+    }
 }
 
 fn format_count_map(map: &std::collections::BTreeMap<String, usize>) -> String {
@@ -2069,7 +2100,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         Vec<verification::invariant_inference::InferredInvariant>,
     > = std::collections::HashMap::new();
     let mut loss_vectors: Vec<serde_json::Value> = Vec::new();
-    let mut structured_feedbacks: Vec<StructuredFeedback> = Vec::new();
+    let mut structured_feedbacks = Vec::new();
     let mut diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let mut failure_diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let emit_lean_artifacts = escalate_lean || emit_escalation_bundle || emit_escalation_metrics;
@@ -2217,12 +2248,15 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             );
                         }
                         if emit_structured_feedback || json_output {
-                            structured_feedbacks.push(structured_feedback_for_error(
-                                report.as_ref(),
-                                &impl_def.span,
-                                None,
-                                &e,
-                            ));
+                            structured_feedbacks.push(
+                                structured_feedback_for_error(
+                                    report.as_ref(),
+                                    &impl_def.span,
+                                    None,
+                                    &e,
+                                )
+                                .into(),
+                            );
                         }
                         if !quiet_output {
                             let resolved = resolve_source_for_span(&source, &impl_def.span);
@@ -2693,6 +2727,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let structured_feedbacks: Vec<_> = structured_feedbacks
+        .into_iter()
+        .map(|feedback| feedback.finalize(&lean_verified_atoms))
+        .collect();
     if emit_structured_feedback {
         let payload = structured_feedback_payload(
             &structured_feedbacks,
@@ -3576,6 +3614,21 @@ impl S {
         assert_eq!(cert.atoms[0].z3_check_result, "lean_verified");
         assert_eq!(stats.lean_verified, 1);
         assert!(stats.axiom_rejected_atoms.is_empty());
+        for (name, class) in [
+            ("atom", OutcomeClass::Passed),
+            ("other", OutcomeClass::UnsupportedFragment),
+        ] {
+            let feedback = VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: None,
+            }
+            .finalize(&stats.lean_verified_atoms);
+            assert_eq!(feedback.outcome_class, class);
+            assert_eq!(
+                feedback.status == "verification_passed",
+                class == OutcomeClass::Passed
+            );
+        }
     }
 
     #[test]
