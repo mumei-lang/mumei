@@ -280,7 +280,10 @@ fn check_candidate_health(
         }
     }
 
-    if options.enable_vacuity_check && atom.trust_level != TrustLevel::Trusted {
+    if options.enable_vacuity_check
+        && atom.trust_level != TrustLevel::Trusted
+        && atom.type_params.is_empty()
+    {
         let hir = lower_atom_to_hir_with_env(atom, Some(module_env));
         let mir = lower_hir_to_mir_with_env(&hir, Some(module_env));
         if let Err(error) = check_spec_vacuity_for_hir(atom, &hir, &mir, module_env, 10, 10_000) {
@@ -542,6 +545,24 @@ mod tests {
         assert_eq!(report.status, "fail");
         assert_eq!(atom_status(&report, "f"), "vacuous");
         assert!(report.atoms[0].detail.contains("surviving mutants"));
+    }
+
+    #[test]
+    fn opt_in_vacuity_skips_unmonomorphized_generic_bodies() {
+        let generic = parse("atom increment<T>(x: T) -> i64 ensures: result == 2; body: 1 + 1;");
+        let report = compare_contracts_with_options(
+            "baseline.mm",
+            "candidate.mm",
+            &generic,
+            &[],
+            &generic,
+            &ModuleEnv::new(),
+            &ErosionOptions {
+                enable_vacuity_check: true,
+            },
+        );
+        assert_eq!(report.status, "pass");
+        assert_eq!(atom_status(&report, "increment"), "preserved");
     }
 
     #[test]

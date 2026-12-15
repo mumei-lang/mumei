@@ -29,9 +29,9 @@ Without `--json`, the command prints a short human summary. JSON mode writes
 the complete report to standard output.
 
 Use `--enable-vacuity-check` to also run mutation-based vacuity checks on
-matched candidate atoms whose bodies are not `trusted`. A surviving mutant
-fails the gate. Unsatisfiable contracts are checked with or without this flag,
-including on trusted bodies. A pass is not a proof of implementation
+matched candidate atoms, excluding `trusted` and unmonomorphized generic
+bodies. A surviving mutant fails the gate. Unsatisfiable contracts are
+checked with or without this flag. A pass is not a proof of implementation
 correctness or of non-vacuity (for example, an atom may have no mutations to
 test).
 
