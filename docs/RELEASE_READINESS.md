@@ -1,11 +1,11 @@
 # v0.7.5 release-readiness checklist
 
-This is a draft for review on `develop`, not a release decision. The
-[draft changelog](CHANGELOG.md#v075-release-draft) records the candidate scope;
+This is a checklist for the release candidate, not a release decision. The
+[changelog](CHANGELOG.md#v075-release) records the candidate scope;
 [mumei#1713](https://github.com/mumei-lang/mumei/issues/1713) (§4)
 tracks the first signed release. **Recommendation: no-go for tagging until
 the release prerequisites below are complete and a maintainer explicitly
-approves the release.** This draft does not change versions or create a tag.
+approves the release.** This checklist does not create a tag.
 
 ## Required before tagging
 
