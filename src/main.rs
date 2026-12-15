@@ -135,8 +135,10 @@ fn run(cli: Cli) {
             candidate,
             baseline,
             json,
+            enable_vacuity_check,
         }) => {
-            let exit_code = commands::erosion::cmd_erosion(&candidate, &baseline, json);
+            let exit_code =
+                commands::erosion::cmd_erosion(&candidate, &baseline, json, enable_vacuity_check);
             if exit_code != 0 {
                 std::process::exit(exit_code);
             }
@@ -212,6 +214,9 @@ fn run(cli: Cli) {
             allow_lean_verified,
             format,
             out_dir,
+            trust_inventory,
+            trust_baseline,
+            trust_approvals,
             observations,
             controls,
             max_mutants,
@@ -226,6 +231,9 @@ fn run(cli: Cli) {
                 allow_lean_verified,
                 format: &format,
                 out_dir: &out_dir,
+                trust_inventory,
+                trust_baseline: trust_baseline.as_deref(),
+                trust_approvals: trust_approvals.as_deref(),
                 observations: observations.as_deref(),
                 controls_enabled: controls,
                 max_mutants,

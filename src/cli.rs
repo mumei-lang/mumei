@@ -259,6 +259,9 @@ pub(crate) enum Command {
         /// Print the erosion report as JSON
         #[arg(long)]
         json: bool,
+        /// Check candidate specifications for vacuity via mutation testing
+        #[arg(long)]
+        enable_vacuity_check: bool,
     },
     /// Generate a new Mumei project template
     Init {
@@ -372,9 +375,18 @@ pub(crate) enum Command {
         /// Output format: json, md, or both
         #[arg(long, default_value = "both", value_parser = ["json", "md", "both"])]
         format: String,
-        /// Directory for claimbook.json and CLAIMBOOK.md (default: current directory)
+        /// Directory for Claim Book artifacts (default: current directory)
         #[arg(long, default_value = ".")]
         out_dir: String,
+        /// Inventory trust boundaries by module and list their dependent atoms
+        #[arg(long)]
+        trust_inventory: bool,
+        /// Require approval for additions to this trust inventory baseline (implies --trust-inventory)
+        #[arg(long, value_name = "PATH")]
+        trust_baseline: Option<String>,
+        /// Approval records for added trust boundaries (requires --trust-baseline)
+        #[arg(long, value_name = "PATH", requires = "trust_baseline")]
+        trust_approvals: Option<String>,
         /// Attach observations from a mumei.test-harvest/v1 file
         #[arg(long)]
         observations: Option<String>,

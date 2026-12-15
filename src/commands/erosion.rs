@@ -1,7 +1,12 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
 use mumei_core::{erosion, parser};
 
-pub(crate) fn cmd_erosion(candidate: &str, baseline: &str, json: bool) -> i32 {
+pub(crate) fn cmd_erosion(
+    candidate: &str,
+    baseline: &str,
+    json: bool,
+    enable_vacuity_check: bool,
+) -> i32 {
     let (candidate_items, module_env, _, _) =
         match try_load_and_prepare_with_full_options_and_persistence(candidate, false, false, false)
         {
@@ -39,13 +44,16 @@ pub(crate) fn cmd_erosion(candidate: &str, baseline: &str, json: bool) -> i32 {
         }
     };
 
-    let report = erosion::compare_contracts(
+    let report = erosion::compare_contracts_with_options(
         baseline,
         candidate,
         &baseline_items,
         &candidate_items,
         &generic_candidate,
         &module_env,
+        &erosion::ErosionOptions {
+            enable_vacuity_check,
+        },
     );
     if json {
         match serde_json::to_string(&report) {
@@ -62,19 +70,13 @@ pub(crate) fn cmd_erosion(candidate: &str, baseline: &str, json: bool) -> i32 {
             report.totals.eroded,
             report.added.len()
         );
-        for atom in report.atoms.iter().filter(|atom| {
-            matches!(
-                atom.status.as_str(),
-                "pre_weakened"
-                    | "post_weakened"
-                    | "missing"
-                    | "signature_mismatch"
-                    | "trust_added"
-                    | "effects_widened"
-                    | "inconclusive"
-            )
-        }) {
-            println!("  {}: {} ({})", atom.name, atom.status, atom.detail);
+        for atom in &report.atoms {
+            for finding in atom.findings.iter().filter(|finding| finding.is_eroded()) {
+                println!("  {}: {} ({})", atom.name, finding.status, finding.detail);
+            }
+        }
+        if !report.added.is_empty() {
+            println!("  Added atoms: {}", report.added.join(", "));
         }
     }
 

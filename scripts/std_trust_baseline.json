@@ -1,0 +1,950 @@
+{
+  "schema": "mumei.trust-inventory/v1",
+  "by_kind": {
+    "trusted_atom": 0,
+    "assume": 0,
+    "assumed_clause": 0,
+    "extern_ffi": 66,
+    "skip": 0,
+    "lean_axiom": 0
+  },
+  "by_module": {
+    "std/algebra/finite_field.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/alloc.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/bitwise.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/compliance.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/concurrency/aviation.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/binary_heap.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/bounded_array.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/deque.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/priority_queue.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/ring_buffer.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/safe_list.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/safe_queue.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/set.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/sorted_list.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/sorted_map.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/stack.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/container/verified_vector.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/contracts.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/core.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/core_guards.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/core_predicates.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/core_ranges.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/crypto/hash.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 2,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/crypto/hmac.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 2,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/crypto/primitives.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/crypto/signature.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 1,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/effects.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/file.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 4,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/hash.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/http.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 12,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/http_secure.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 8,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/http_server.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 8,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/iter.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/json.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 20,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/libc.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 9,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/list.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/abs.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/clamp.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/factorial.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/fibonacci.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/fixed_point.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/gcd.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/log2.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/min_max.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/patterns.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/pow.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/pow_nat.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/safe_div.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/safe_mul.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/math/sqrt.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/option.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/ownership.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/prelude.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/result.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/settlement.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/stack.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/string/validator.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/string_utils.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    },
+    "std/trait/iterable.mm": {
+      "trusted_atom": 0,
+      "assume": 0,
+      "assumed_clause": 0,
+      "extern_ffi": 0,
+      "skip": 0,
+      "lean_axiom": 0
+    }
+  },
+  "entries": [
+    {
+      "kind": "extern_ffi",
+      "module": "std/crypto/hash.mm",
+      "atom": "crypto_hash_eq",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/crypto/hash.mm",
+      "atom": "crypto_sha256",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/crypto/hmac.mm",
+      "atom": "crypto_hash_eq",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/crypto/hmac.mm",
+      "atom": "crypto_hmac_sha256",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/crypto/signature.mm",
+      "atom": "crypto_verify_signature",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/file.mm",
+      "atom": "file_delete",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/file.mm",
+      "atom": "file_exists",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/file.mm",
+      "atom": "file_read",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/file.mm",
+      "atom": "file_write",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_body",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_body_json",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_delete",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_get",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_header_get",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_header_set",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_is_error",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_is_ok",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_post",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_put",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http.mm",
+      "atom": "http_status",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_body",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_delete",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_get",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_is_ok",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_post",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_put",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_secure.mm",
+      "atom": "http_status",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_request_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_request_method",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_request_path",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_server_accept",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_server_bind",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_server_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_server_listen",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/http_server.mm",
+      "atom": "http_server_respond",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_array_get",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_array_len",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_array_new",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_array_push",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_from_bool",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_from_int",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_from_str",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_get",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_get_bool",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_get_int",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_get_str",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_is_array",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_is_null",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_is_object",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_object_new",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_object_set",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_parse",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "json_stringify",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/json.mm",
+      "atom": "string_free",
+      "detail": "Rust",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "calloc",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "free",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "malloc",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "memcpy",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "memmove",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "memset",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "realloc",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "snprintf",
+      "detail": "C",
+      "dependent_atoms": []
+    },
+    {
+      "kind": "extern_ffi",
+      "module": "std/libc.mm",
+      "atom": "strlen",
+      "detail": "C",
+      "dependent_atoms": []
+    }
+  ],
+  "non_trust_skips": []
+}

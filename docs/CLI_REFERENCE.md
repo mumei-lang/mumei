@@ -61,7 +61,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei execution-log` | 0 | Inspect the append-only execution log (hash-chained verify history) |
 | `mumei execution-log verify-chain` | 2 | Recompute the hash chain and detect removal, rollback, or insertion |
 | `mumei check` | 0 | Parse + resolve + monomorphize only (no Z3, fast syntax check) |
-| `mumei erosion` | 2 | Compare candidate contracts with a baseline file |
+| `mumei erosion` | 3 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
@@ -74,7 +74,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
 | `mumei verify-cert` | 3 | Verify a proof certificate against current source |
-| `mumei claims` | 11 | Summarize atom evidence and its freshness in a Claim Book |
+| `mumei claims` | 14 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
 | `mumei charter` | 0 | Lock or check human-owned charter contracts |
@@ -1356,6 +1356,7 @@ Usage: mumei erosion [OPTIONS] --baseline <FILE> <CANDIDATE>
 |---|---|---|---|
 | `--baseline <FILE>` | — | — | Baseline .mm file |
 | `--json` | false | — | Print the erosion report as JSON |
+| `--enable-vacuity-check` | false | — | Check candidate specifications for vacuity via mutation testing |
 
 ## `mumei init`
 
@@ -1593,7 +1594,10 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--cert <CERT>` | — | — | Proof certificate path (defaults to the path written by `mumei verify --proof-cert`) |
 | `--allow-lean-verified` | false | — | Accept current Lean-verified certificate evidence |
 | `--format <FORMAT>` | both | json, md, both | Output format: json, md, or both |
-| `--out-dir <OUT_DIR>` | . | — | Directory for claimbook.json and CLAIMBOOK.md (default: current directory) |
+| `--out-dir <OUT_DIR>` | . | — | Directory for Claim Book artifacts (default: current directory) |
+| `--trust-inventory` | false | — | Inventory trust boundaries by module and list their dependent atoms |
+| `--trust-baseline <PATH>` | — | — | Require approval for additions to this trust inventory baseline (implies --trust-inventory) |
+| `--trust-approvals <PATH>` | — | — | Approval records for added trust boundaries (requires --trust-baseline) |
 | `--observations <OBSERVATIONS>` | — | — | Attach observations from a mumei.test-harvest/v1 file |
 | `--controls` | false | — | Attach negative-control results to claims |
 | `--max-mutants <MAX_MUTANTS>` | 32 | — | Maximum mutants to test per atom (requires --controls) |
