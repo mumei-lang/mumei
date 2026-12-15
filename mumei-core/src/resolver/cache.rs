@@ -170,7 +170,8 @@ use std::path::Path;
 /// Version 73 records Core build identity and the observed std tree in source
 /// certificates; the format rollout invalidates proof reuse across the bump.
 /// Version 74 makes verify inconclusive when cross-file session analysis exceeds its bounds.
-pub const VERIFIER_POLICY_VERSION: u32 = 74;
+/// Version 75 makes verify inconclusive when an executed cover query returns Unknown.
+pub const VERIFIER_POLICY_VERSION: u32 = 75;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3492,7 +3493,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "143c968e7f4fbdcdc32116e178d325611bed9a22f375ed058c7ee5ed1b0f838d"
+            "c4d455932de500fcb3c4420292dcb025005e01a40583f3d6649ef6ddab6ba018"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3523,7 +3524,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_74() {
+    fn effect_free_proof_hash_matches_policy_version_75() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3532,7 +3533,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "0c41accc2d0a5826b3777023f6bc41a431135f2d8b71585671b19cdbcaf6e2a0"
+            "1dcd301c41fdcc843926af8ba820704c827575ac9ee34d43633e99f35934e1e0"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

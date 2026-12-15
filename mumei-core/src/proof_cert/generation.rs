@@ -369,7 +369,11 @@ pub fn generate_certificate_with_reconstruction_losses(
 
             AtomCertificate {
                 name: atom.name.clone(),
-                z3_check_result: z3_result,
+                z3_check_result: if z3_result == verification::COVER_SOLVER_UNKNOWN {
+                    status::Z3_UNKNOWN.into()
+                } else {
+                    z3_result
+                },
                 content_hash,
                 status,
                 reused_from_store: false,

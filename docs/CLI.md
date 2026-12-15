@@ -159,6 +159,10 @@ and reports `session_analysis_skipped` warnings. The run is `inconclusive`
 (exit `3`) unless another check determines a stronger outcome.
 For this inconclusive case, `--emit loss-vector` reports
 `verification_unverifiable` rather than `verification_passed`.
+If an executed `cover` query returns solver Unknown, verification is
+`inconclusive` (exit `3`) unless another check determines a stronger outcome.
+The main JSON reports a `cover_solver_unknown` warning; this is not a skipped
+contract clause and there is no cover witness.
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory

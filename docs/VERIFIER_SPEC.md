@@ -530,6 +530,17 @@ atom contract clause. Verifier policy 74 makes this outcome inconclusive
 instead of successful. See
 [`oversized_protocol_is_inconclusive_in_primary_json`](../tests/test_session_types.rs).
 
+### Executed cover queries with an unknown result
+
+[Phase 7](../mumei-core/src/verification/executor.rs) distinguishes an
+executed query that returns Unknown from an unsupported clause that was never
+queried. Under verifier policy 75, the former makes verification inconclusive
+(exit `3`) unless a stronger outcome applies. The main JSON warns with
+`cover_solver_unknown`; the atom report records an `unknown` solver result
+and no witness. This is not a skipped contract clause, and proving the
+postcondition in Lean cannot supply the missing reachability witness.
+See [`executed_cover_unknown_is_inconclusive_in_primary_json`](../tests/test_cover_clauses.rs).
+
 ### Other boundaries where exit 0 remains possible
 
 These are **not** #1781 clause skips or positive proof reuse. They can produce
@@ -538,7 +549,6 @@ a successful process result without proving the specific skipped obligation.
 | Path | Current behavior and evidence |
 |---|---|
 | Explicit trust or opt-out | [`write_body_skip_report`](../mumei-core/src/verification/executor.rs) reports when the body (and any cover) is bypassed for `trusted`, or when an `unverified` atom has trivial requires/ensures and no cover. The per-atom status is `trusted` or `unverified` with exit `0`, including on a project-cache hit. Unchecked trusted covers remain visible in main JSON when a later atom supplies the report ([`cached_trust_boundaries_keep_their_report_status_and_cover_warning`](../tests/test_cover_clauses.rs)). Shared-store exclusion and nontrivial covers are covered by [`failed_and_trusted_atoms_are_not_written` and `unverified_trivial_contract_is_neither_written_nor_reused`](../tests/proof_store_cli.rs) and [`unverified_atoms_do_not_skip_cover_checks`](../tests/test_cover_clauses.rs). Explicit `assume` is separate: the assumed clause is identified in certificate evidence (rule T1; [`certificate_records_assumed_clauses`](../tests/test_clause_trust_modes.rs)). |
-| Cover query ran but returned Unknown | [Phase 7](../mumei-core/src/verification/executor.rs) reports `cover_results[].status: unknown` and a warning, but no unsupported clause skip. A cold probe with a nonlinear integer reachability query (positive `x,y,z`, `x³ + y³ == z³`) returned `0 / success` with the warning and no witness. No dedicated regression test for this exact solver-Unknown route was identified; [`unreachable_cover_fails_with_structured_failure_type`](../tests/test_cover_clauses.rs) covers the distinct Unsat route. |
 
 Other conservative or advisory fallbacks are not evidence of a checked
 obligation either. Ineligible recursive contract instantiation uses an

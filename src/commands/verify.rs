@@ -265,7 +265,11 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
 pub(crate) fn is_solver_inconclusive(z3_result: &str) -> bool {
     matches!(
         z3_result,
-        "unknown" | "timeout" | "resource_limit" | "spurious_candidate"
+        "unknown"
+            | "timeout"
+            | "resource_limit"
+            | "spurious_candidate"
+            | verification::COVER_SOLVER_UNKNOWN
     )
 }
 
@@ -1531,9 +1535,15 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             } else {
                 (None, None)
             };
-            ctx.failure_diagnostics.push(verification::Diagnostic {
-                code: status.to_string(),
-                severity: if status == "failed" {
+            let cover_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
+            let diagnostic = verification::Diagnostic {
+                code: if cover_unknown {
+                    verification::COVER_SOLVER_UNKNOWN
+                } else {
+                    status
+                }
+                .into(),
+                severity: if status == "failed" && !cover_unknown {
                     "error"
                 } else {
                     "warning"
@@ -1549,7 +1559,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 } else {
                     None
                 },
-            });
+            };
+            if cover_unknown {
+                ctx.diagnostics.push(diagnostic);
+            } else {
+                ctx.failure_diagnostics.push(diagnostic);
+            }
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
             let report = report_cleared
