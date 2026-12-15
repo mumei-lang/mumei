@@ -161,6 +161,37 @@ body: x;
     )
     .unwrap();
     assert_eq!(bundle["summary"]["candidate_count"], 0, "{bundle:#}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args([
+            "verify",
+            "--solver-timeout",
+            "200",
+            "--proof-cert",
+            "--emit",
+            "human-review-queue",
+        ])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let queue: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("human_review_queue.json")).unwrap())
+            .unwrap();
+    let entry = &queue["atoms"][0];
+    assert_eq!(entry["name"], "fermat_cover", "{queue:#}");
+    assert_eq!(entry["reason"], "cover_solver_unknown", "{queue:#}");
+    let action = entry["suggested_action"].as_str().unwrap();
+    assert!(action.contains("--solver-timeout"), "{action}");
+    assert!(!action.to_lowercase().contains("lean"), "{action}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Consider running mumei-lean"));
+
+    let cert: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.with_extension("proof.json")).unwrap())
+            .unwrap();
+    assert_eq!(cert["atoms"][0]["z3_check_result"], "unknown");
+    assert_eq!(cert["atoms"][0]["cover_solver_unknown"], true);
 }
 
 #[test]

@@ -54,6 +54,7 @@ fn lean_verified_atom(
     AtomCertificate {
         name: name.to_string(),
         z3_check_result: "lean_verified".to_string(),
+        cover_solver_unknown: false,
         content_hash: format!("{name}-content"),
         status: "verified".to_string(),
         spec_validation_result: None,

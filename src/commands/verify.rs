@@ -2821,7 +2821,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             let unknown_count = cert
                 .atoms
                 .iter()
-                .filter(|a| a.z3_check_result == "unknown")
+                .filter(|a| a.z3_check_result == "unknown" && !a.cover_solver_unknown)
                 .count();
             if unknown_count > 0 {
                 println!(
