@@ -1,0 +1,93 @@
+; ModuleID = 'program.ll'
+source_filename = "mumei_merged"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-linux-gnu"
+
+define i64 @overtime_minutes({ i64, ptr } %0, i64 %1, i64 %2) {
+entry:
+  %daily_len = extractvalue { i64, ptr } %0, 0
+  %daily_data = extractvalue { i64, ptr } %0, 1
+  br label %loop.header
+
+loop.header:                                      ; preds = %merge, %entry
+  %phi_n = phi i64 [ %1, %entry ], [ %phi_n, %merge ]
+  %phi_daily = phi i64 [ %daily_len, %entry ], [ %phi_daily, %merge ]
+  %phi_threshold = phi i64 [ %2, %entry ], [ %phi_threshold, %merge ]
+  %phi_extra = phi i64 [ 0, %entry ], [ %add_tmp, %merge ]
+  %phi_i = phi i64 [ 0, %entry ], [ %add_tmp12, %merge ]
+  %task_group_cancel_check = call i64 @__mumei_task_group_should_cancel_current()
+  %loop_cancelled = icmp ne i64 %task_group_cancel_check, 0
+  br i1 %loop_cancelled, label %loop.after, label %loop.cond
+
+loop.cond:                                        ; preds = %loop.header
+  %cmp_tmp = icmp slt i64 %phi_i, %phi_n
+  %bool_tmp = zext i1 %cmp_tmp to i64
+  %loop_cond = icmp ne i64 %bool_tmp, 0
+  br i1 %loop_cond, label %loop.body, label %loop.after
+
+loop.body:                                        ; preds = %loop.cond
+  %bounds_check = icmp slt i64 %phi_i, %daily_len
+  %non_neg_check = icmp sge i64 %phi_i, 0
+  %safe_access = and i1 %bounds_check, %non_neg_check
+  br i1 %safe_access, label %arr.safe, label %arr.oob
+
+loop.after:                                       ; preds = %loop.cond, %loop.header
+  ret i64 %phi_extra
+
+arr.safe:                                         ; preds = %loop.body
+  %elem_ptr = getelementptr i64, ptr %daily_data, i64 %phi_i
+  %elem_val = load i64, ptr %elem_ptr, align 4
+  br label %arr.merge
+
+arr.oob:                                          ; preds = %loop.body
+  br label %arr.merge
+
+arr.merge:                                        ; preds = %arr.oob, %arr.safe
+  %arr_result = phi i64 [ %elem_val, %arr.safe ], [ 0, %arr.oob ]
+  %cmp_tmp1 = icmp sgt i64 %arr_result, %phi_threshold
+  %bool_tmp2 = zext i1 %cmp_tmp1 to i64
+  %if_cond = icmp ne i64 %bool_tmp2, 0
+  br i1 %if_cond, label %then, label %else
+
+then:                                             ; preds = %arr.merge
+  %bounds_check3 = icmp slt i64 %phi_i, %daily_len
+  %non_neg_check4 = icmp sge i64 %phi_i, 0
+  %safe_access5 = and i1 %bounds_check3, %non_neg_check4
+  br i1 %safe_access5, label %arr.safe6, label %arr.oob7
+
+else:                                             ; preds = %arr.merge
+  br label %merge
+
+merge:                                            ; preds = %arr.merge8, %else
+  %if_result = phi i64 [ %sub_tmp, %arr.merge8 ], [ 0, %else ]
+  %add_tmp = add i64 %phi_extra, %if_result
+  %add_tmp12 = add i64 %phi_i, 1
+  br label %loop.header
+
+arr.safe6:                                        ; preds = %then
+  %elem_ptr9 = getelementptr i64, ptr %daily_data, i64 %phi_i
+  %elem_val10 = load i64, ptr %elem_ptr9, align 4
+  br label %arr.merge8
+
+arr.oob7:                                         ; preds = %then
+  br label %arr.merge8
+
+arr.merge8:                                       ; preds = %arr.oob7, %arr.safe6
+  %arr_result11 = phi i64 [ %elem_val10, %arr.safe6 ], [ 0, %arr.oob7 ]
+  %sub_tmp = sub i64 %arr_result11, %phi_threshold
+  br label %merge
+}
+
+declare i64 @__mumei_task_group_should_cancel_current()
+
+define i64 @__mumei_user_main() {
+entry:
+  ret i64 0
+}
+
+define i32 @main(i32 %0, ptr %1) {
+entry:
+  %result = call i64 @__mumei_user_main()
+  %exit_code = trunc i64 %result to i32
+  ret i32 %exit_code
+}

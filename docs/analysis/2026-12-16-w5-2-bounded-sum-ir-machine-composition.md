@@ -31,7 +31,7 @@ admission and cache policy are unchanged. W5-1's coverage matrix is separate.
 | Stage | Outcome | Solver and budget | Time |
 | --- | --- | --- | ---: |
 | Bundle build | Emitted and identity-checked; no artifact semantics claim | Linked Z3 4.14.1.0; build timing includes verification and emission | 9.53 s |
-| Pinned identity and source postcondition | **Verified within profile**: identity consistency and fresh source recheck | Z3 4.14.1.0; domain SAT and counterexample queries UNSAT as implied by `RecheckedWithinProfile`; rlimit 100,000,000, timeout 10,000 ms | 8.88 s |
+| Pinned identity and source postcondition | **Verified within profile**: identity consistency and fresh source recheck | Z3 4.14.1.0; domain SAT and counterexample queries UNSAT as implied by `RecheckedWithinProfile`; configured rlimit 100,000,000 and timeout 10,000 ms | 8.88 s |
 | Separate HIR/MIR identity or equivalence | **Unchecked**: no separate run or evidence collected | Not applicable | — |
 | Source body → pinned LLVM IR | **Verified within profile**: `overtime_minutes_source_to_llvm_user_body` completed and established; command also rechecks source/identity | Z3 4.14.1.0; `EquivalentWithinProfile` implies SAT for the bounded domain and UNSAT for the mismatch, undefinedness and uncovered-return queries; LLVM rlimit 1,000,000, timeout 5,000 ms | 9.37 s |
 | LLVM comparison encoding and x86-64 disassembly | 37 IR return edges, 30 definedness entries, 55 decoded instructions; these are preparation, not equivalence | Linked Z3 4.14.1.0; same model and source/IR pins as above | IR encoding 613.019 ms |
@@ -49,47 +49,60 @@ second composition trial was used to fill the gap.
 
 ## Reproduce and inspect
 
-Use a checkout of the measured Core commit with the two evidence inputs
-copied from this report's companion directory. The commands below use a
-fresh work directory; the measured run used
-`$HOME/.devin-files/w5-2-trial.rT9ccp` and timed each of the final four
-invocations with `/usr/bin/time -f 'wall_seconds=%e'`.
+From the root of a checkout of the measured Core commit, set `e` to the
+absolute path to the evidence directory from this PR. The commands use a
+fresh work directory and time the four trial invocations. Timings and
+executable-dependent build metadata are observations, not golden outputs.
 
 ```sh
 set -e
+: "${e:?Set e to the absolute path to the evidence directory}"
 export LLVM_SYS_170_PREFIX=/usr/lib/llvm-17
 export LIBCLANG_PATH=/usr/lib/x86_64-linux-gnu
 export LD_LIBRARY_PATH=/opt/z3-4.14.1/lib
 z3 --version
 "$LLVM_SYS_170_PREFIX/bin/llvm-config" --version
 cargo build --bin mumei
-e=docs/evidence/machine-tv/2026-12-16-w5-2
 work=$(mktemp -d)
 cp "$e/fixed_module.mm.txt" "$work/fixed_module.mm"
 test ! -e examples/w5_2_probe.rs
 cp "$e/probe.rs.txt" examples/w5_2_probe.rs
 trap 'rm examples/w5_2_probe.rs' EXIT
 cargo build --example w5_2_probe
-target/debug/mumei native-bundle build "$work/fixed_module.mm" \
+run() {
+  name=$1
+  shift
+  /usr/bin/time -f 'wall_seconds=%e' -o "$work/$name.time" \
+    "$@" >"$work/$name.stdout" 2>"$work/$name.stderr"
+}
+run build target/debug/mumei native-bundle build "$work/fixed_module.mm" \
   -o "$work/bundle" --enable-bounded-aggregates
-id=$(sha256sum "$work/bundle/native-bundle.json" | cut -d' ' -f1)
-target/debug/mumei native-bundle recheck-source "$work/bundle" \
+id=$(sha256sum "$work/bundle/native-bundle.json")
+id=${id%% *}
+run source target/debug/mumei native-bundle recheck-source "$work/bundle" \
   "$work/fixed_module.mm" --expected-build-id "$id" --enable-bounded-aggregates
-target/debug/mumei native-bundle recheck-llvm "$work/bundle" \
+run llvm target/debug/mumei native-bundle recheck-llvm "$work/bundle" \
   "$work/fixed_module.mm" --expected-build-id "$id" --json --enable-bounded-aggregates
-target/debug/examples/w5_2_probe "$work/fixed_module.mm" "$work/bundle"
+run ir_object target/debug/examples/w5_2_probe "$work/fixed_module.mm" "$work/bundle"
+printf 'Trial output: %s\n' "$work"
 ```
 
-| Recorded file | SHA-256 |
+## Evidence digest pins
+
+Each digest below covers the linked file verbatim. The LLVM IR is retained
+as text, and the object is retained as bytes for inspection, not execution.
+
+| Committed evidence file | SHA-256 |
 | --- | --- |
-| `fixed_module.mm` | `0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e` |
-| `native-bundle.json` (build ID) | `2a02b267043fa81663209d2d332faee890475753e44703609d5f55744fd707af` |
-| `program.ll` | `b0537545668dc81c285c192bd2bcf69a1c72d1f65d521e459919358c97a8ebd7` |
-| `program.o` | `4c7a436eddc7d09762ca3a90a64d537e0336b23ad70afedb2baa565827151dbd` |
-| `target/debug/mumei` | `5518263cdb1b4d07bc3f003c4d7fa4d3b42b2cc67aec63814166d2c5f36d532d` |
-| `recheck-source` stdout | `45ab66f01319cba1e90c0757d02ac25fd12ea08fa491f248fddf5761713d9f65` |
-| `recheck-llvm --json` stdout | `18d8838cfeab401e474f7bde402b0f8a6489ffd007715ab3f23ac0b0d0645bd6` |
-| Probe stdout | `f9b0c292cedffdb6f46b9853b1ef31f8394eaba6a60630f1bd266f075bdac3f0` |
+| [Fixed module](../evidence/machine-tv/2026-12-16-w5-2/fixed_module.mm.txt) | `0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e` |
+| [Probe source](../evidence/machine-tv/2026-12-16-w5-2/probe.rs.txt) | `582f6132a7eb708c3aaf4cf20eb7997790c5097a3b277e98fadd08098e16fdec` |
+| [Bundle record](../evidence/machine-tv/2026-12-16-w5-2/native-bundle.json) (build ID) | `2a02b267043fa81663209d2d332faee890475753e44703609d5f55744fd707af` |
+| [LLVM IR](../evidence/machine-tv/2026-12-16-w5-2/program.ll.txt) | `b0537545668dc81c285c192bd2bcf69a1c72d1f65d521e459919358c97a8ebd7` |
+| [Object](../evidence/machine-tv/2026-12-16-w5-2/program.o) | `4c7a436eddc7d09762ca3a90a64d537e0336b23ad70afedb2baa565827151dbd` |
+| [Source recheck stdout](../evidence/machine-tv/2026-12-16-w5-2/recheck-source.txt) | `45ab66f01319cba1e90c0757d02ac25fd12ea08fa491f248fddf5761713d9f65` |
+| [LLVM recheck stdout](../evidence/machine-tv/2026-12-16-w5-2/recheck-llvm.json) | `18d8838cfeab401e474f7bde402b0f8a6489ffd007715ab3f23ac0b0d0645bd6` |
+| [Probe stdout](../evidence/machine-tv/2026-12-16-w5-2/probe.json) | `f9b0c292cedffdb6f46b9853b1ef31f8394eaba6a60630f1bd266f075bdac3f0` |
+| [Wall times](../evidence/machine-tv/2026-12-16-w5-2/wall-times.txt) | `542dd07743b85ddb30593d32e77f8b696a883d179a4b43ad20f4fa17944eac70` |
 
 ## Revisit conditions
 
