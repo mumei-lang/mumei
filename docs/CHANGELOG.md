@@ -1,8 +1,4 @@
-### v0.7.5 release (draft)
-
-Not yet released. This draft covers changes merged into `develop` since
-`v0.7.4`. See the [release-readiness checklist](RELEASE_READINESS.md) for the
-remaining steps before tagging.
+### v0.7.5 release
 
 - **Machine-TV independent double-check**: connected LLVM 17 instruction
   decoding to the independent semantics checker. Opt in with
@@ -33,6 +29,11 @@ remaining steps before tagging.
   version and evidence fingerprint inputs did not change, but affected saved
   descriptors fail exact replay; regenerate them and any detached signatures
   over their bytes. (#1733)
+- **Opt-in native verification**: added an experimental profile for a
+  single writable caller-memory loan, with independent checks of the
+  compiled write footprint. Added a separate opt-in for CompositeV30
+  bounded sum aggregates, including the pinned PY02-D05 case. Neither
+  profile broadens the default path. (#1755–#1756, #1758–#1760, #1762–#1763)
 - **Release artifact authenticity**: the release workflow is configured to
   publish `SHA256SUMS.txt` and attest build provenance for the archives and
   the checksum manifest. Before publishing from a tag, it requires an
@@ -44,6 +45,8 @@ remaining steps before tagging.
   counterexamples and other verification feedback to proposed spec changes
   and re-verification. The design keeps provisional automation separate from
   human approval and requires guards against weakening. (#1714)
+- **Version and installation examples**: aligned the released crates and
+  version-pinned install examples with `v0.7.5`.
 
 ### v0.7.4 release
 
