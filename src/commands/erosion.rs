@@ -72,7 +72,7 @@ pub(crate) fn cmd_erosion(
         );
         for atom in &report.atoms {
             for finding in atom.findings.iter().filter(|finding| finding.is_eroded()) {
-                println!("  {}: {} ({})", atom.name, finding.status, finding.detail);
+                println!("  {}: {}", atom.name, finding_text(finding));
             }
         }
         if !report.added.is_empty() {
@@ -87,7 +87,39 @@ pub(crate) fn cmd_erosion(
     }
 }
 
+fn finding_text(finding: &erosion::ErosionFinding) -> String {
+    let mut text = finding.status.clone();
+    if let Some(reason_code) = &finding.reason_code {
+        text.push_str(&format!(" [{reason_code}]"));
+    }
+    text.push_str(&format!(" ({})", finding.detail));
+    if let Some(next_check) = &finding.next_check {
+        text.push_str(&format!("; next: {next_check}"));
+    }
+    text
+}
+
 fn input_error(message: &str) -> i32 {
     eprintln!("erosion input error: {message}");
     4
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solver_unknown_text_includes_the_code_and_next_check() {
+        let finding: erosion::ErosionFinding = serde_json::from_value(serde_json::json!({
+            "status": "inconclusive",
+            "reason_code": "solver_unknown",
+            "detail": "Z3 could not decide the pre refinement: timeout",
+            "next_check": "Review the solver reason and simplify the implication or prove it separately.",
+        }))
+        .unwrap();
+        assert_eq!(
+            finding_text(&finding),
+            "inconclusive [solver_unknown] (Z3 could not decide the pre refinement: timeout); next: Review the solver reason and simplify the implication or prove it separately."
+        );
+    }
 }
