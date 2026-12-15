@@ -244,6 +244,9 @@ fn refinement_finding(baseline: &Atom, candidate: &Atom, module_env: &ModuleEnv)
     if contract_text_unchanged(baseline, candidate) {
         return ErosionFinding::new("preserved", "contract text unchanged", None);
     }
+    if refinement_text_unchanged(baseline, candidate) {
+        return ErosionFinding::new("preserved", "refinement contract text unchanged", None);
+    }
 
     if let Some(detail) = contract_field_difference(baseline, candidate) {
         return ErosionFinding::new("inconclusive", detail, None);
@@ -333,9 +336,12 @@ fn atom_result(
 }
 
 fn contract_text_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
+    decreases_unchanged(baseline, candidate) && refinement_text_unchanged(baseline, candidate)
+}
+
+fn refinement_text_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
     normalize_whitespace(&baseline.requires) == normalize_whitespace(&candidate.requires)
         && normalize_whitespace(&baseline.ensures) == normalize_whitespace(&candidate.ensures)
-        && decreases_unchanged(baseline, candidate)
         && charter::normalized_forall_constraints(baseline)
             == charter::normalized_forall_constraints(candidate)
         && normalized_clause_modes(baseline) == normalized_clause_modes(candidate)
@@ -578,6 +584,27 @@ mod tests {
         let added_measure = compare("atom f(n: i64) -> i64 body: n;", baseline);
         assert_eq!(added_measure.status, "pass");
         assert_eq!(atom_status(&added_measure, "f"), "preserved");
+    }
+
+    #[test]
+    fn decreases_only_changes_do_not_send_unchanged_unsupported_clauses_to_refinement() {
+        let atom = |measure| {
+            format!(
+                "atom f(n: i64) -> i64 requires: unknown_predicate(n); ensures: result == n; {measure} body: n;"
+            )
+        };
+        let no_measure = atom("");
+        let measure = atom("decreases: n;");
+        let changed_measure = atom("decreases: n + 1;");
+        for (baseline, candidate, status) in [
+            (&no_measure, &measure, "preserved"),
+            (&measure, &no_measure, "decreases_removed"),
+            (&measure, &changed_measure, "decreases_relaxed"),
+        ] {
+            let report = compare(baseline, candidate);
+            assert_eq!(atom_status(&report, "f"), status);
+            assert_eq!(report.atoms[0].findings.last().unwrap().status, "preserved");
+        }
     }
 
     #[test]
