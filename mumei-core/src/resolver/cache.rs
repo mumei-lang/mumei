@@ -166,9 +166,10 @@ use std::path::Path;
 /// Version 70 rejects unresolved fields on known structs instead of lowering
 /// them to fresh solver symbols, which could produce spurious proofs.
 /// Version 71 rejects reuse of a proof that depends on an uncertified import.
-/// Version 72 records Core build identity and the observed std tree in source
+/// Version 72 preserves trusted and unverified verdicts on cache reuse.
+/// Version 73 records Core build identity and the observed std tree in source
 /// certificates; the format rollout invalidates proof reuse across the bump.
-pub const VERIFIER_POLICY_VERSION: u32 = 72;
+pub const VERIFIER_POLICY_VERSION: u32 = 73;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3490,7 +3491,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "16df10b944075ad76add31cc46b577343c7914d4017acf1237a5a3b9e48bddf0"
+            "fc69e46647593ea4be79b9b7768bcd547e559485ab673cb7e0706727789a6005"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3521,7 +3522,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_72() {
+    fn effect_free_proof_hash_matches_policy_version_73() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3530,7 +3531,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "a619551af13692da36e2f9658751f4bf97782d6c37833ccbb935e63a28489408"
+            "e8f4096ad05831f1cc5333fade85f0bb24eb12de2006cfefc846ec38edadef95"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

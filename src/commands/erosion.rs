@@ -1,10 +1,11 @@
+use crate::cli::ErosionFormat;
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
 use mumei_core::{erosion, parser};
 
 pub(crate) fn cmd_erosion(
     candidate: &str,
     baseline: &str,
-    json: bool,
+    format: ErosionFormat,
     enable_vacuity_check: bool,
 ) -> i32 {
     let (candidate_items, module_env, _, _) =
@@ -55,28 +56,30 @@ pub(crate) fn cmd_erosion(
             enable_vacuity_check,
         },
     );
-    if json {
-        match serde_json::to_string(&report) {
+    match format {
+        ErosionFormat::Json => match serde_json::to_string(&report) {
             Ok(output) => println!("{output}"),
             Err(error) => {
                 return input_error(&format!("could not serialize erosion report: {error}"))
             }
-        }
-    } else {
-        println!(
-            "Contract erosion {}: {} checked, {} eroded, {} added.",
-            report.status,
-            report.totals.checked,
-            report.totals.eroded,
-            report.added.len()
-        );
-        for atom in &report.atoms {
-            for finding in atom.findings.iter().filter(|finding| finding.is_eroded()) {
-                println!("  {}: {}", atom.name, finding_text(finding));
+        },
+        ErosionFormat::Markdown => print!("{}", erosion::render_markdown(&report)),
+        ErosionFormat::Text => {
+            println!(
+                "Contract erosion {}: {} checked, {} eroded, {} added.",
+                report.status,
+                report.totals.checked,
+                report.totals.eroded,
+                report.added.len()
+            );
+            for atom in &report.atoms {
+                for finding in atom.findings.iter().filter(|finding| finding.is_eroded()) {
+                    println!("  {}: {}", atom.name, finding_text(finding));
+                }
             }
-        }
-        if !report.added.is_empty() {
-            println!("  Added atoms: {}", report.added.join(", "));
+            if !report.added.is_empty() {
+                println!("  Added atoms: {}", report.added.join(", "));
+            }
         }
     }
 
