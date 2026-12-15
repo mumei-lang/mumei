@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from bundle_std_certs import build_bundle
 
 
-def generate(binary: Path, certs: Path, bundle: Path) -> None:
+def generate(binary: Path, certs: Path, bundle: Path, mumei_version: str) -> None:
     certs.mkdir(parents=True, exist_ok=True)
     if any(certs.iterdir()):
         raise ValueError(f"certificate directory must be empty: {certs}")
@@ -47,7 +47,9 @@ def generate(binary: Path, certs: Path, bundle: Path) -> None:
                        for d in report.get("diagnostics", [])):
                     retry.append(source)
 
-            payload = build_bundle(certs, "unknown")
+            payload = build_bundle(certs, mumei_version)
+            if not payload["modules"]:
+                raise RuntimeError("no proof certificates were generated")
             bundle.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
             current = {
                 (module, atom["name"], atom["proof_hash"])
@@ -68,8 +70,9 @@ def main() -> None:
     parser.add_argument("--mumei-bin", required=True, type=Path)
     parser.add_argument("--certs-dir", required=True, type=Path)
     parser.add_argument("--bundle", required=True, type=Path)
+    parser.add_argument("--mumei-version", default="unknown")
     args = parser.parse_args()
-    generate(args.mumei_bin.resolve(), args.certs_dir, args.bundle)
+    generate(args.mumei_bin.resolve(), args.certs_dir, args.bundle, args.mumei_version)
 
 
 if __name__ == "__main__":
