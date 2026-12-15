@@ -33,6 +33,7 @@ EXPECTED_VERIFICATION_STATUSES = [
     "trusted",
     "escalation_candidate",
     "unknown",
+    "unverifiable",
 ]
 
 
@@ -86,6 +87,15 @@ def test_escalation_candidate_atom_is_accepted():
     atom["z3_check_result"] = "unknown"
     atom["status"] = "escalation_candidate"
     jsonschema.validate(instance, schema)
+
+
+def test_unverifiable_atom_with_skip_details_is_accepted():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    atom = instance["atoms"][0]
+    atom["z3_check_result"] = "skipped"
+    atom["status"] = "unverifiable"
+    atom["skipped_clause_details"] = ["Skipped unsupported Z3 clause"]
+    jsonschema.validate(instance, _load_schema())
 
 
 def test_forall_constraints_atom_is_accepted():

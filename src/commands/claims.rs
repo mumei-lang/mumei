@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
+
 pub(crate) struct ClaimsOptions<'a> {
     pub(crate) cert_arg: Option<&'a str>,
     pub(crate) allow_lean_verified: bool,
@@ -37,9 +39,8 @@ fn collect_trust_inventory(
         let imported_source = read_source_file(module)
             .map_err(|error| format!("Could not read imported module '{module}': {error}"))?;
         sources.insert(module.clone(), parser::parse_module(&imported_source));
-        let path = super::verify::proof_certificate_path(module, None);
-        if path.exists() {
-            imported_certificates.insert(module.clone(), proof_cert::load_certificate(&path)?);
+        if let Some(certificate) = load_imported_inventory_certificate(Path::new(module))? {
+            imported_certificates.insert(module.clone(), certificate);
         }
     }
     let mut certificates = imported_certificates
@@ -52,6 +53,33 @@ fn collect_trust_inventory(
     let cwd = std::env::current_dir()
         .map_err(|error| format!("Could not get working directory: {error}"))?;
     Ok(TrustInventory::collect(&sources, &certificates, env, &cwd))
+}
+
+fn load_imported_inventory_certificate(
+    module: &Path,
+) -> Result<Option<proof_cert::ProofCertificate>, String> {
+    let path = module.with_extension("proof.json");
+    let error = |reason: &str| {
+        format!(
+            "Could not load imported proof certificate for '{}': {reason}",
+            module.display()
+        )
+    };
+    match fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(error("cannot inspect component")),
+        Ok(_) => {}
+    }
+    let bytes = super::input::read_regular(&path, MAX_IMPORTED_CERTIFICATE_BYTES).map_err(error)?;
+    let certificate: proof_cert::ProofCertificate =
+        serde_json::from_slice(&bytes).map_err(|_| error("invalid certificate JSON"))?;
+    let source = Path::new(&certificate.file);
+    if source.as_os_str().is_empty() || !module.ends_with(source) {
+        return Err(error("certificate identifies a different module"));
+    }
+    proof_cert::validate_certificate_translator_versions(&certificate)
+        .map_err(|_| error("invalid Lean translator metadata"))?;
+    Ok(Some(certificate))
 }
 
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {

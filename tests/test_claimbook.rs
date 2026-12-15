@@ -210,6 +210,78 @@ atom boundary_top(x: i64) -> i64
 }
 
 #[test]
+fn trust_inventory_loads_adjacent_evidence_for_the_resolved_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let imported = write_source(
+        dir.path(),
+        "dep.mm",
+        "trusted atom boundary() -> i64 body: { 0 }",
+    );
+    write_source(dir.path(), "main.mm", "import \"dep\" as d;\n");
+    let sidecar = certify(dir.path(), &imported);
+    let mut certificate = json_report(&sidecar);
+    certificate["atoms"][0]["status"] = json!("skipped");
+    std::fs::write(&sidecar, serde_json::to_vec(&certificate).unwrap()).unwrap();
+
+    let run = || claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    let output = run();
+    assert!(output.status.success(), "{output:?}");
+    let inventory = json_report(&dir.path().join("trust-inventory.json"));
+    assert_eq!(inventory["by_module"]["dep.mm"]["skip"], 1);
+    assert_eq!(
+        inventory["non_trust_skips"],
+        json!([{"module": "dep.mm", "atom": "boundary", "reason": "import"}])
+    );
+
+    certificate["file"] = json!("../FAKE_PRIVATE_PATH/dep.mm");
+    std::fs::write(&sidecar, serde_json::to_vec(&certificate).unwrap()).unwrap();
+    let output = run();
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("certificate identifies a different module"));
+    assert!(!stderr.contains("FAKE_PRIVATE_PATH"));
+}
+
+#[test]
+fn trust_inventory_rejects_oversized_and_invalid_imported_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(dir.path(), "dep.mm", "atom boundary() -> i64 body: { 0 }");
+    write_source(dir.path(), "main.mm", "import \"dep\";\n");
+    let sidecar = dir.path().join("dep.proof.json");
+    std::fs::File::create(&sidecar)
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    let run = || claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    let output = run();
+    assert_eq!(output.status.code(), Some(4));
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("unsupported component type or size"));
+    assert!(claims(dir.path(), Path::new("main.mm"), &[])
+        .status
+        .success());
+
+    std::fs::write(&sidecar, b"\"FAKE_PRIVATE_CERTIFICATE_CONTENT\"").unwrap();
+    let output = run();
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("invalid certificate JSON"));
+    assert!(!stderr.contains("FAKE_PRIVATE_CERTIFICATE_CONTENT"));
+
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&sidecar).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing"), &sidecar).unwrap();
+        let output = run();
+        assert_eq!(output.status.code(), Some(4));
+        assert!(String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("unsupported component type or size"));
+    }
+}
+
+#[test]
 fn trust_inventory_separates_clause_skips_from_warm_cache_and_lean_evidence() {
     let dir = tempfile::tempdir().expect("test directory");
     let source = write_source(
@@ -239,6 +311,14 @@ atom partial(x: i64) -> i64
         .contains("requires clause 'is_hex_digit(x)'"));
     let path = source.with_extension("proof.json");
     let mut cert: ProofCertificate = serde_json::from_value(json_report(&path)).unwrap();
+    assert_eq!(
+        cert.atoms
+            .iter()
+            .find(|atom| atom.name == "partial")
+            .unwrap()
+            .status,
+        status::UNVERIFIABLE
+    );
     let complete = cert
         .atoms
         .iter_mut()
@@ -276,6 +356,118 @@ atom partial(x: i64) -> i64
             {"module": "main.mm", "atom": "complete", "reason": "project_cache"}
         ])
     );
+}
+
+#[test]
+fn trust_inventory_does_not_keep_deleted_assumptions_from_a_stale_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = "atom boundary(x: i64) -> i64\n  requires assume: x > 0;\n  body: { x }";
+    let source = write_source(dir.path(), "main.mm", body);
+    certify(dir.path(), &source);
+    let run = || {
+        let output = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+        assert!(output.status.success(), "{output:?}");
+        json_report(&dir.path().join("trust-inventory.json"))
+    };
+    assert_eq!(run()["by_kind"]["assumed_clause"], 1);
+    std::fs::write(source, body.replace("requires assume:", "requires:")).unwrap();
+    assert_eq!(run()["by_kind"]["assumed_clause"], 0);
+}
+
+#[test]
+fn trust_inventory_links_generic_instances_and_their_callers_to_the_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+atom generic_boundary<T>(x: T) -> T
+  requires: is_hex_digit(49);
+  ensures: result == x;
+  body: { x }
+atom use_int() -> i64 body: { generic_boundary<i64>(49) }
+atom use_bool() -> bool body: { generic_boundary<bool>(true) }
+atom outer() -> i64 body: { use_int() }
+"#,
+    );
+    let proof = json_report(&certify(dir.path(), &source));
+    for name in ["generic_boundary<i64>", "generic_boundary<bool>"] {
+        assert!(proof["atoms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|atom| { atom["name"] == name && atom["status"] == "unverifiable" }));
+    }
+    let output = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    assert!(output.status.success(), "{output:?}");
+    let inventory = json_report(&dir.path().join("trust-inventory.json"));
+    assert_eq!(inventory["by_kind"]["skip"], 1);
+    assert_eq!(inventory["entries"][0]["atom"], "generic_boundary");
+    assert_eq!(
+        inventory["entries"][0]["dependent_atoms"],
+        json!([
+            {"module": "main.mm", "atom": "outer"},
+            {"module": "main.mm", "atom": "use_bool"},
+            {"module": "main.mm", "atom": "use_int"}
+        ])
+    );
+}
+
+#[test]
+fn trust_inventory_tracks_callbacks_passed_as_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+trusted atom leaf(x: i64) -> i64 body: { x }
+atom apply(f: atom_ref(i64) -> i64) -> i64 body: { call(f, 42) }
+atom uses_callback() -> i64 body: { apply(atom_ref(leaf)) }
+atom outer() -> i64 body: { uses_callback() }
+"#,
+    );
+    let output = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    assert!(output.status.success(), "{output:?}");
+    let inventory = json_report(&dir.path().join("trust-inventory.json"));
+    assert_eq!(
+        inventory["entries"][0]["dependent_atoms"],
+        json!([
+            {"module": "main.mm", "atom": "outer"},
+            {"module": "main.mm", "atom": "uses_callback"}
+        ])
+    );
+}
+
+#[test]
+fn trust_inventory_counts_only_unverified_atoms_whose_body_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+unverified atom unchecked(x: i64) -> i64 body: { x }
+unverified atom contracted(x: i64) -> i64 ensures: result == x; body: { x }
+unverified atom covered(x: i64) -> i64 cover "reachable": x == 0; body: { x }
+"#,
+    );
+    let proof = json_report(&certify(dir.path(), &source));
+    assert_eq!(proof["atoms"].as_array().unwrap().len(), 3);
+    for atom in proof["atoms"].as_array().unwrap() {
+        assert_eq!(atom["status"], "verified", "{atom}");
+    }
+    for _ in 0..2 {
+        let output = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+        assert!(output.status.success(), "{output:?}");
+        let inventory = json_report(&dir.path().join("trust-inventory.json"));
+        assert_eq!(
+            inventory["entries"],
+            json!([
+                {"module": "main.mm", "atom": "unchecked", "kind": "skip",
+                 "detail": "unverified atom with no contract to verify", "dependent_atoms": []}
+            ])
+        );
+        std::fs::remove_file(source.with_extension("proof.json")).ok();
+    }
 }
 
 #[test]

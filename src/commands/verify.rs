@@ -1348,7 +1348,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 if !ctx.quiet_output {
                     println!("  ⚖️  '{}': unverifiable ⚠️", name);
                 }
-                "unverifiable"
+                proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
                 if !ctx.quiet_output {
                     if z3_result == "unknown" {

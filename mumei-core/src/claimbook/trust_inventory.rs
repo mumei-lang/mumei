@@ -2,7 +2,9 @@ use crate::parser::{self, Atom, ClauseKind, ClauseTrustMode, Item, TrustLevel};
 use crate::proof_cert::{status, ProofCertificate, VerificationReuse};
 use crate::resolver::IMPORT_ALIAS_METADATA_KEY;
 use crate::trust_boundary::extern_fn_as_trusted_atom;
-use crate::verification::support::{collect_call_edges_expr, collect_call_edges_stmt};
+use crate::verification::support::{
+    collect_call_edges_expr, collect_call_edges_stmt, collect_callees_expr, collect_callees_stmt,
+};
 use crate::verification::ModuleEnv;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,6 +89,16 @@ struct Declaration {
     extern_abi: Option<String>,
 }
 
+fn generic_instance(name: &str) -> Option<crate::ast::TypeRef> {
+    if name.contains('<') {
+        let ty = parser::parse_type_ref(name);
+        if !ty.type_args.is_empty() && ty.display_name() == name {
+            return Some(ty);
+        }
+    }
+    None
+}
+
 impl TrustInventory {
     pub fn collect(
         sources: &BTreeMap<String, Vec<Item>>,
@@ -134,6 +146,19 @@ impl TrustInventory {
             }
         }
 
+        let find_declaration = |module: &str, name: &str| {
+            let mut key = InventoryAtom {
+                module: module.to_owned(),
+                atom: name.to_owned(),
+            };
+            declarations.get_key_value(&key).or_else(|| {
+                let instance = generic_instance(name)?;
+                key.atom = instance.name;
+                declarations
+                    .get_key_value(&key)
+                    .filter(|(_, decl)| decl.atom.type_params.len() == instance.type_args.len())
+            })
+        };
         let mut bindings = BTreeMap::new();
         let mut imported = BTreeSet::new();
         for (binding, atom) in &env.atoms {
@@ -142,13 +167,9 @@ impl TrustInventory {
                 .get(IMPORT_ALIAS_METADATA_KEY)
                 .and_then(|alias| atom.name.strip_prefix(alias)?.strip_prefix("::"))
                 .unwrap_or(&atom.name);
-            let owner = InventoryAtom {
-                module: module_name(&atom.span.file),
-                atom: source_name.to_owned(),
-            };
-            if declarations.contains_key(&owner) {
+            if let Some((owner, _)) = find_declaration(&module_name(&atom.span.file), source_name) {
                 if env.is_verified(binding) {
-                    imported.insert(owner.clone());
+                    imported.insert(owner);
                 }
                 bindings.insert(binding.as_str(), owner);
             }
@@ -157,16 +178,16 @@ impl TrustInventory {
         for (owner, declaration) in &declarations {
             for name in callees(&declaration.atom) {
                 let name = name.replace('.', "::");
-                let same_module = InventoryAtom {
-                    module: owner.module.clone(),
-                    atom: name.clone(),
-                };
-                if declarations.contains_key(&same_module) {
-                    reverse
-                        .entry(same_module)
-                        .or_default()
-                        .insert(owner.clone());
-                } else if let Some(callee) = bindings.get(name.as_str()) {
+                let callee = find_declaration(&owner.module, &name)
+                    .map(|(callee, _)| callee)
+                    .or_else(|| bindings.get(name.as_str()).copied())
+                    .or_else(|| {
+                        let instance = generic_instance(&name)?;
+                        bindings.get(instance.name.as_str()).copied().filter(|key| {
+                            declarations[*key].atom.type_params.len() == instance.type_args.len()
+                        })
+                    });
+                if let Some(callee) = callee {
                     reverse
                         .entry(callee.clone())
                         .or_default()
@@ -186,28 +207,22 @@ impl TrustInventory {
             entries: Vec::new(),
             non_trust_skips: BTreeSet::new(),
         };
-        let evidence = certificates
-            .iter()
-            .map(|(module, cert)| {
-                (
-                    module_name(module),
-                    cert.atoms
-                        .iter()
-                        .map(|atom| (atom.name.as_str(), atom))
-                        .collect::<BTreeMap<_, _>>(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        for (owner, declaration) in declarations {
+        let mut evidence = BTreeMap::<_, Vec<_>>::new();
+        for (module, cert) in certificates {
+            let module = module_name(module);
+            for atom in &cert.atoms {
+                if let Some((owner, _)) = find_declaration(&module, &atom.name) {
+                    evidence.entry(owner).or_default().push(atom);
+                }
+            }
+        }
+        for (owner, declaration) in &declarations {
             let mut boundaries = BTreeSet::new();
-            let cert = evidence
-                .get(&owner.module)
-                .and_then(|atoms| atoms.get(owner.atom.as_str()))
-                .copied();
-            if let Some(abi) = declaration.extern_abi {
-                boundaries.insert((TrustKind::ExternFfi, Some(abi)));
+            let cert = evidence.get(owner).map(Vec::as_slice).unwrap_or_default();
+            if let Some(abi) = &declaration.extern_abi {
+                boundaries.insert((TrustKind::ExternFfi, Some(abi.clone())));
             } else if declaration.atom.trust_level == TrustLevel::Trusted
-                || cert.is_some_and(|atom| atom.status == status::TRUSTED)
+                || cert.iter().any(|atom| atom.status == status::TRUSTED)
             {
                 boundaries.insert((TrustKind::TrustedAtom, None));
             }
@@ -223,30 +238,27 @@ impl TrustInventory {
                     ));
                 }
             }
-            let reused = cert
-                .and_then(|atom| {
-                    if atom.reused_from_store {
-                        Some(ReuseKind::ProofStore)
-                    } else {
-                        atom.verification_reuse.map(|reuse| match reuse {
-                            VerificationReuse::ProjectCache => ReuseKind::ProjectCache,
-                            VerificationReuse::Import => ReuseKind::Import,
-                        })
-                    }
-                })
-                .or_else(|| imported.contains(&owner).then_some(ReuseKind::Import));
-            if let Some(reason) = reused {
-                inventory.non_trust_skips.insert(NonTrustSkip {
-                    owner: owner.clone(),
-                    reason,
-                });
+            if declaration.atom.trust_level == TrustLevel::Unverified
+                && declaration.atom.requires.trim() == "true"
+                && declaration.atom.ensures.trim() == "true"
+                && declaration.atom.covers.is_empty()
+            {
+                boundaries.insert((
+                    TrustKind::Skip,
+                    Some("unverified atom with no contract to verify".to_owned()),
+                ));
             }
-            if let Some(atom) = cert {
-                boundaries.extend(
-                    atom.assumed_clauses
-                        .iter()
-                        .map(|clause| (TrustKind::AssumedClause, Some(clause.clone()))),
-                );
+            let mut reuse_reasons = BTreeSet::new();
+            for atom in cert {
+                let certificate_reuse = if atom.reused_from_store {
+                    Some(ReuseKind::ProofStore)
+                } else {
+                    atom.verification_reuse.map(|reuse| match reuse {
+                        VerificationReuse::ProjectCache => ReuseKind::ProjectCache,
+                        VerificationReuse::Import => ReuseKind::Import,
+                    })
+                };
+                reuse_reasons.extend(certificate_reuse);
                 for metadata in atom
                     .lean_metadata
                     .iter()
@@ -268,13 +280,13 @@ impl TrustInventory {
                             .iter()
                             .map(|reason| (TrustKind::Skip, Some(reason.clone()))),
                     );
-                } else if atom.status == "unverifiable"
-                    || (atom.status == status::SKIPPED && reused.is_none())
+                } else if atom.status == status::UNVERIFIABLE
+                    || (atom.status == status::SKIPPED && certificate_reuse.is_none())
                 {
                     boundaries.insert((
                         TrustKind::Skip,
-                        Some(if atom.status == "unverifiable" {
-                            "unverifiable".to_owned()
+                        Some(if atom.status == status::UNVERIFIABLE {
+                            status::UNVERIFIABLE.to_owned()
                         } else {
                             "skipped (no reuse provenance)".to_owned()
                         }),
@@ -282,8 +294,17 @@ impl TrustInventory {
                 }
             }
 
+            if reuse_reasons.is_empty() && imported.contains(owner) {
+                reuse_reasons.insert(ReuseKind::Import);
+            }
+            inventory
+                .non_trust_skips
+                .extend(reuse_reasons.into_iter().map(|reason| NonTrustSkip {
+                    owner: owner.clone(),
+                    reason,
+                }));
             if !boundaries.is_empty() {
-                let dependent_atoms = transitive_dependents(&owner, &reverse);
+                let dependent_atoms = transitive_dependents(owner, &reverse);
                 for (kind, detail) in boundaries {
                     *inventory.by_kind.entry(kind).or_default() += 1;
                     *inventory
@@ -401,7 +422,9 @@ fn transitive_dependents(
 }
 
 fn callees(atom: &Atom) -> BTreeSet<String> {
-    let mut callees = collect_call_edges_stmt(&parser::parse_body_expr(&atom.body_expr));
+    let body = parser::parse_body_expr(&atom.body_expr);
+    let mut callees = collect_call_edges_stmt(&body);
+    callees.extend(collect_callees_stmt(&body));
     let mut contracts = vec![atom.requires.as_str(), &atom.ensures];
     contracts.extend(atom.invariant.as_deref());
     contracts.extend(atom.decreases.as_deref());
@@ -413,21 +436,30 @@ fn callees(atom: &Atom) -> BTreeSet<String> {
         ]);
     }
     for clause in contracts {
-        callees.extend(collect_call_edges_expr(&parser::parse_expression(clause)));
+        let expr = parser::parse_expression(clause);
+        callees.extend(collect_call_edges_expr(&expr));
+        callees.extend(collect_callees_expr(&expr));
     }
     callees.into_iter().collect()
 }
 
 fn markdown_cell(text: &str) -> String {
-    text.replace('\\', "\\\\")
+    text.replace(char::is_control, " ")
+        .replace('\\', "\\\\")
         .replace('|', "\\|")
-        .replace(['\r', '\n'], " ")
+        .replace('<', "\\<")
+        .replace('>', "\\>")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inventory_cells_do_not_insert_html_or_control_characters() {
+        assert_eq!(markdown_cell("<img>|\n\x1b[1m"), r"\<img\>\|  [1m");
+    }
 
     #[test]
     fn legacy_certificate_evidence_and_explicit_reuse_remain_distinct() {
@@ -437,7 +469,7 @@ mod tests {
                 r#"
 atom leaf(x: i64) -> i64
   requires assume: x > 0;
-  ensures: true;
+  ensures assume: true;
   body: { x }
 atom legacy_skip() -> i64 body: { 0 }
 atom unverifiable() -> i64 body: { 0 }

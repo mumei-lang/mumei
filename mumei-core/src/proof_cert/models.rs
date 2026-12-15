@@ -100,7 +100,7 @@ pub struct AtomCertificate {
     pub z3_check_result: String,
     /// SHA-256 hash of the atom's source text (requires + ensures + body)
     pub content_hash: String,
-    /// Verification status: "verified", "failed", "skipped", "trusted"
+    /// Per-atom verification status, as listed in `status::VERIFICATION_STATUSES`.
     pub status: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reused_from_store: bool,

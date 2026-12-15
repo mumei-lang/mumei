@@ -50,15 +50,21 @@ boundary and the atoms that transitively depend on it. JSON formats attach
 The inventory covers the input and its resolved imports, using paths relative
 to the working directory where possible. It uses the selected certificate for
 the input and adjacent `<module>.proof.json` files, when present, for imports.
+Imported sidecars must name the corresponding module and be regular files
+no larger than 32 MiB. A missing sidecar is allowed; an invalid one is an error.
 It counts one entry per declaring atom and distinct boundary: trusted atoms,
 assumed clauses, extern/FFI functions, verification skips, and Lean kernel
-axioms. The `assume` column is zero: Mumei supports clause-level assumption
+axioms. Evidence for concrete generic instances is grouped under the source
+declaration. The `assume` column is zero: Mumei supports clause-level assumption
 modes, not an inline `assume(...)` construct. Source declarations are included
-even without a certificate; missing certificate evidence is not a skip.
+even without a certificate, and current source determines which assumed
+clauses are present. Missing certificate evidence is not itself a skip.
 
 Use `mumei verify --proof-cert` to capture reasons for skipped clauses
 (`skipped_clause_details`); older certificates without details report
-`unverifiable` or an unclassified skip. Proof-store, project-cache, and import
+`unverifiable` or an unclassified skip. The inventory also reports
+`unverified` atoms whose bodies the verifier skips because both contracts
+are trivial and there are no cover clauses. Proof-store, project-cache, and import
 reuse are listed separately as `non_trust_skips`, not counted as trust
 additions. Inventory is reporting only: it does not change proof results,
 grades, or reuse decisions.

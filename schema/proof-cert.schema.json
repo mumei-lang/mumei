@@ -75,7 +75,7 @@
     "verificationStatus": {
       "description": "Atom verification status. 'verified' = proven, 'failed' = counter-example, 'skipped' = not checked, 'trusted' = assumed (e.g. FFI), 'escalation_candidate' = pending Lean escalation, 'unknown' = solver returned unknown and the atom awaits Lean escalation.",
       "type": "string",
-      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown"]
+      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown", "unverifiable"]
     },
     "atomCertificate": {
       "type": "object",
