@@ -3855,22 +3855,16 @@ fn build_module(
     Ok((id, build_time, raw_link_argv_sha256))
 }
 
-/// Build a multifile bundle: read the root file's transitive imports
+/// Read the root file's transitive imports
 /// through the language's own resolution chain — file-relative to the
 /// importing member's directory first, then the `std/` fallbacks —
-/// merge the closure into the canonical text the module pipeline
-/// compiles, and pin every original member under `sources/`. Members
+/// using the same member keys a multifile bundle pins under `sources/`. Members
 /// may live in subdirectories of the root's directory
 /// (`import "sub/dep"`) or come from the compiler-shipped /
 /// MUMEI_STD_PATH stdlib (`import "std/option"`, pinned under its
 /// importer-prefixed member key); `..` and absolute paths stay outside
 /// the member grammar.
-fn build_multifile(
-    source: &str,
-    input: &Path,
-    output: &Path,
-    bounded_aggregates: bool,
-) -> Result<(String, String, String), BundleError> {
+fn collect_multifile_sources(source: &str, input: &Path) -> Result<MultifileSources, BundleError> {
     if source.len() as u64 > SOURCE_BYTES {
         return Err(BundleError("unsupported component type or size"));
     }
@@ -3950,6 +3944,30 @@ fn build_multifile(
             queue.push_back(member);
         }
     }
+    Ok(MultifileSources {
+        root,
+        members,
+        resolved_paths,
+    })
+}
+
+struct MultifileSources {
+    root: String,
+    members: BTreeMap<String, String>,
+    resolved_paths: BTreeMap<String, PathBuf>,
+}
+
+fn build_multifile(
+    source: &str,
+    input: &Path,
+    output: &Path,
+    bounded_aggregates: bool,
+) -> Result<(String, String, String), BundleError> {
+    let MultifileSources {
+        root,
+        members,
+        resolved_paths,
+    } = collect_multifile_sources(source, input)?;
     let admission = if bounded_aggregates {
         RefinedAdmission::CompositeV30
     } else {

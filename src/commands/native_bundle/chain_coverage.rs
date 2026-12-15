@@ -518,16 +518,31 @@ pub(super) fn bounded_coverage(
 
 pub(crate) fn claim_reference(
     args: &[String],
-    source_bytes: &[u8],
+    input: &Path,
+    source: &str,
 ) -> Result<Option<ChainCoverageReference>, BundleError> {
     let Some((matrix, reference)) = matrix_reference(args)? else {
         return Ok(None);
     };
-    let source = sha256(source_bytes);
-    if source != matrix.source_sha256 && !matrix.source_inputs.values().any(|pin| *pin == source) {
-        return Err(BundleError(
-            "chain coverage matrix does not bind this Claim Book source",
-        ));
+    let mismatch =
+        || BundleError("chain coverage matrix does not bind this Claim Book source closure");
+    if matrix.source_inputs.is_empty() {
+        if sha256(source.as_bytes()) != matrix.source_sha256
+            || parser::parse_module(source)
+                .iter()
+                .any(|item| matches!(item, parser::Item::Import(_)))
+        {
+            return Err(mismatch());
+        }
+    } else {
+        let sources = collect_multifile_sources(source, input).map_err(|_| mismatch())?;
+        if sources.members.len() != matrix.source_inputs.len()
+            || !sources.members.iter().all(|(name, text)| {
+                matrix.source_inputs.get(name) == Some(&sha256(text.as_bytes()))
+            })
+        {
+            return Err(mismatch());
+        }
     }
     Ok(Some(reference))
 }

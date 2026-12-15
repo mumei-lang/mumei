@@ -1360,6 +1360,39 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
 }
 
 #[test]
+fn chain_coverage_claim_book_rejects_stale_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let output = cli(&[
+        "native-bundle",
+        "chain-coverage",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+    ]);
+    assert_success(&output);
+    let digest = native_bundle::sha256(&output.stdout);
+    let matrix = root.path().join("coverage.json");
+    fs::write(&matrix, output.stdout).unwrap();
+    let claims = [
+        "claims",
+        source.to_str().unwrap(),
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--chain-coverage",
+        matrix.to_str().unwrap(),
+        &digest,
+    ];
+    assert_success(&cli(&claims));
+
+    fs::write(root.path().join("helpers.mm"), format!("\n{MF_HELPERS}")).unwrap();
+    let rejected = cli(&claims);
+    assert!(!rejected.status.success(), "stale dependency was accepted");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("Claim Book source closure"));
+}
+
+#[test]
 fn chain_coverage_excludes_ordinary_tv_for_single_writable_loan() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.mm");

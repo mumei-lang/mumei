@@ -227,12 +227,15 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
-    book.chain_coverage =
-        super::native_bundle::chain_coverage::claim_reference(chain_coverage, source.as_bytes())
-            .unwrap_or_else(|error| {
-                eprintln!("❌ {error}");
-                std::process::exit(super::verify::EXIT_INPUT_ERROR);
-            });
+    book.chain_coverage = super::native_bundle::chain_coverage::claim_reference(
+        chain_coverage,
+        Path::new(input),
+        &source,
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("❌ {error}");
+        std::process::exit(super::verify::EXIT_INPUT_ERROR);
+    });
     if trust_inventory || trust_baseline.is_some() {
         let inventory = collect_trust_inventory(input, &source, cert.as_ref(), &module_env)
             .unwrap_or_else(|error| {
