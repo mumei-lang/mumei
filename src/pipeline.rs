@@ -155,6 +155,24 @@ fn try_load_and_prepare_inner(
 ) -> Result<(Vec<Item>, verification::ModuleEnv, Vec<ImportDecl>, String), String> {
     let source =
         read_source_file(input).map_err(|e| format!("Could not read '{}': {}", input, e))?;
+    try_prepare_source(
+        input,
+        source,
+        strict_imports,
+        allow_lean_verified,
+        persist_cache,
+        defer_prelude_import_checks,
+    )
+}
+
+pub(crate) fn try_prepare_source(
+    input: &str,
+    source: String,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+    persist_cache: bool,
+    defer_prelude_import_checks: bool,
+) -> Result<(Vec<Item>, verification::ModuleEnv, Vec<ImportDecl>, String), String> {
     let items = parser::parse_module_checked(&source).map_err(|failures| {
         format!(
             "Syntax error(s) in '{}':\n  {}",

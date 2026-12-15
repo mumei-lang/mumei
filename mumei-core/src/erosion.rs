@@ -5,6 +5,7 @@ use crate::parser::{Atom, Effect, Item, TrustLevel};
 use crate::verification::contract_view::{contract_view, ContractView};
 use crate::verification::{check_spec_satisfiability, check_spec_vacuity_for_hir, ModuleEnv};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
@@ -162,10 +163,22 @@ pub struct ErosionReport {
     pub schema: String,
     pub baseline: String,
     pub candidate: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_sha256: Option<String>,
     pub status: String,
     pub atoms: Vec<ErosionAtomReport>,
     pub added: Vec<String>,
     pub totals: ErosionTotals,
+}
+
+impl ErosionReport {
+    pub fn with_input_digests(mut self, baseline_bytes: &[u8], candidate_bytes: &[u8]) -> Self {
+        self.baseline_sha256 = Some(hex::encode(Sha256::digest(baseline_bytes)));
+        self.candidate_sha256 = Some(hex::encode(Sha256::digest(candidate_bytes)));
+        self
+    }
 }
 
 pub fn render_markdown(report: &ErosionReport) -> String {
@@ -342,6 +355,8 @@ pub fn compare_contracts_with_options(
         schema: REPORT_SCHEMA.to_string(),
         baseline: baseline_path.to_string(),
         candidate: candidate_path.to_string(),
+        baseline_sha256: None,
+        candidate_sha256: None,
         status: if eroded == 0 { "pass" } else { "fail" }.to_string(),
         atoms,
         added,
@@ -871,6 +886,33 @@ mod tests {
         assert_eq!(atom.next_check, None);
         assert_eq!(atom.findings[0].reason_code, None);
         assert_eq!(atom.findings[0].next_check, None);
+    }
+
+    #[test]
+    fn input_digests_are_optional_and_round_trip() {
+        let report = compare("", "");
+        let legacy = serde_json::to_value(&report).unwrap();
+        assert!(legacy.get("baseline_sha256").is_none());
+        assert!(legacy.get("candidate_sha256").is_none());
+        assert_eq!(
+            serde_json::from_value::<ErosionReport>(legacy).unwrap(),
+            report
+        );
+
+        let report = report.with_input_digests(b"", b"abc");
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(
+            json["baseline_sha256"],
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            json["candidate_sha256"],
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            serde_json::from_value::<ErosionReport>(json).unwrap(),
+            report
+        );
     }
 
     #[test]

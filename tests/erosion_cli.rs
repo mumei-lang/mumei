@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -101,6 +102,66 @@ fn run_format(dir: &Path, flags: &[&str]) -> Output {
     let mut args = vec!["erosion", "candidate.mm", "--baseline", "baseline.mm"];
     args.extend_from_slice(flags);
     run(dir, &args)
+}
+
+#[test]
+fn json_digests_bind_exact_input_bytes_even_without_a_contract_change() {
+    let dir = TestDir::new("input-digests");
+    let baseline_path = dir.path().join("baseline.mm");
+    let candidate_path = dir.path().join("candidate.mm");
+    let baseline = b"atom f(x: i64) -> i64\r\n  ensures: result == x; body: x;\r\n";
+    let candidate = "atom f(x: i64) -> i64\n  ensures: result == x; body: x;\n";
+    // The decoder strips the BOM and transcodes this input before parsing.
+    let candidate_utf16 = [0xff, 0xfe]
+        .into_iter()
+        .chain(candidate.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect::<Vec<_>>();
+
+    std::fs::write(&baseline_path, baseline).unwrap();
+    std::fs::write(&candidate_path, &candidate_utf16).unwrap();
+    let (output, original) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        original["baseline_sha256"],
+        hex::encode(Sha256::digest(baseline))
+    );
+    assert_eq!(
+        original["candidate_sha256"],
+        hex::encode(Sha256::digest(&candidate_utf16))
+    );
+
+    std::fs::write(&candidate_path, candidate).unwrap();
+    let (output, candidate_changed) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        candidate_changed["baseline_sha256"],
+        original["baseline_sha256"]
+    );
+    assert_ne!(
+        candidate_changed["candidate_sha256"],
+        original["candidate_sha256"]
+    );
+    assert_eq!(
+        candidate_changed["candidate_sha256"],
+        hex::encode(Sha256::digest(candidate.as_bytes()))
+    );
+
+    std::fs::write(&baseline_path, candidate).unwrap();
+    let (output, baseline_changed) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    assert_ne!(
+        baseline_changed["baseline_sha256"],
+        original["baseline_sha256"]
+    );
+    assert_eq!(
+        baseline_changed["baseline_sha256"],
+        candidate_changed["candidate_sha256"]
+    );
+    assert_eq!(
+        baseline_changed["candidate_sha256"],
+        candidate_changed["candidate_sha256"]
+    );
+    assert_eq!(baseline_changed["atoms"], original["atoms"]);
 }
 
 #[test]
@@ -817,6 +878,7 @@ fn missing_and_unparsable_inputs_are_input_errors() {
         ],
     );
     assert_eq!(missing_candidate.status.code(), Some(4));
+    assert!(missing_candidate.stdout.is_empty());
 
     let missing_baseline = run(
         dir.path(),

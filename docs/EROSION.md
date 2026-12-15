@@ -147,6 +147,8 @@ above apply to `atoms[].status`, `atoms[].findings[].status`, and the keys of
   "schema": "mumei.erosion-report/v1",
   "baseline": "baseline.mm",
   "candidate": "candidate.mm",
+  "baseline_sha256": "47f4a8851e982b9f9127169c73760b2cabffff41b60351e11f9a2c202ff46882",
+  "candidate_sha256": "a7100359a3f71bc6b9db800552f0df6dabb0e56b0a3a233fcf517855e2324569",
   "status": "fail",
   "atoms": [
     {
@@ -182,6 +184,19 @@ above apply to `atoms[].status`, `atoms[].findings[].status`, and the keys of
   }
 }
 ```
+
+`baseline_sha256` and `candidate_sha256` are lowercase, 64-character hex
+SHA-256 digests of the exact input file bytes read by the CLI, including
+whitespace, line endings, and any encoding marker. Older reports and reports
+built directly from parsed items may omit them.
+
+To independently check a report, compare these fields with SHA-256 hashes of
+the received files (for example, `sha256sum baseline.mm candidate.mm`), then
+rerun `mumei erosion candidate.mm --baseline baseline.mm --json` with the same
+Core version, comparison flags (including `--enable-vacuity-check` if used), and
+candidate import environment. The digests bind the two files, not transitive
+imports or solver configuration; matching digests alone do not verify a
+reported verdict.
 
 `atoms` follow baseline source order. Each atom's top-level `status`,
 `detail`, and optional `counterexample`, `reason_code`, and `next_check`
