@@ -2431,6 +2431,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 .remove(atom.name.as_str())
                 .unwrap_or_default();
         }
+        super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = proof_certificate_path(input, cert_output);
 
@@ -3447,6 +3448,8 @@ impl S {
             artifact_paths: None,
             budget_policy_fingerprint: None,
             verifier_policy_version: 0,
+            core_build_identity: None,
+            std_tree_digest: None,
         }
     }
 

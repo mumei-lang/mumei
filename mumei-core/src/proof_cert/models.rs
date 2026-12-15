@@ -63,6 +63,33 @@ pub struct ProofCertificate {
     /// this field (legacy; treated as unknown, never as a match).
     #[serde(default)]
     pub verifier_policy_version: u32,
+    /// Observed build metadata of the Core producing this source certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_build_identity: Option<CoreBuildIdentity>,
+    /// Observed SHA-256 digest of the source certificate's standard-library tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub std_tree_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreBuildIdentity {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_commit: Option<String>,
+    pub build_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_triple: Option<String>,
+}
+
+impl CoreBuildIdentity {
+    pub fn current() -> Self {
+        Self {
+            git_commit: Some(env!("MUMEI_CORE_GIT_COMMIT"))
+                .filter(|commit| !commit.is_empty())
+                .map(str::to_owned),
+            build_profile: env!("MUMEI_CORE_BUILD_PROFILE").to_owned(),
+            target_triple: option_env!("MUMEI_CORE_BUILD_TARGET").map(str::to_owned),
+        }
+    }
 }
 
 /// A single `forall`/`exists` quantifier constraint as serialized into an

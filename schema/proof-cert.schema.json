@@ -28,6 +28,21 @@
       "type": "string",
       "description": "Version of the libz3 linked into the mumei binary that discharged the obligations, e.g. \"4.12.1\"."
     },
+    "core_build_identity": {
+      "type": ["object", "null"],
+      "description": "Observed Core build metadata. Absent means unrecorded, not a pin match.",
+      "required": ["build_profile"],
+      "properties": {
+        "git_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+        "build_profile": { "type": "string", "minLength": 1 },
+        "target_triple": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "std_tree_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Observed SHA-256 digest of the selected standard-library tree's .mm files. Absent means unrecorded, not a pin match."
+    },
     "file": {
       "type": "string",
       "description": "Source file path the certificate was generated for."

@@ -485,6 +485,8 @@ pub fn generate_certificate_with_reconstruction_losses(
         artifact_paths: harness_metadata.artifact_paths,
         budget_policy_fingerprint: harness_metadata.budget_policy_fingerprint,
         verifier_policy_version: crate::resolver::VERIFIER_POLICY_VERSION,
+        core_build_identity: None,
+        std_tree_digest: None,
     };
 
     // P5-A: Compute certificate_hash as SHA-256 of serialized cert (with empty hash field)

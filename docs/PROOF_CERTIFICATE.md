@@ -95,6 +95,25 @@ A proof certificate (`.proof-cert.json`) is a JSON file containing cryptographic
 | `intent_fidelity` | `Option<IntentFidelityMetadata>` | Natural-language intent traceability metadata for harness review gates |
 | `artifact_paths` | `Option<Vec<String>>` | Generated artifacts that a harness should collect or compare |
 | `budget_policy_fingerprint` | `Option<String>` | Fingerprint of the harness retry/budget policy used for this certificate |
+| `core_build_identity` | `Option<CoreBuildIdentity>` | Recorded Core Git HEAD (when available), Cargo build profile, and target triple (when available) |
+| `std_tree_digest` | `Option<String>` | Lowercase SHA-256 of the observed standard-library tree |
+
+Source certificates from `verify --proof-cert`, `build --emit proof-cert`,
+and `publish` record this metadata when available. The std digest uses the
+first existing std root: `std/` beside the input, the executable, the working
+directory, or the runtime Cargo manifest directory, then `MUMEI_STD_PATH`,
+then the build workspace's `std/`. It describes one tree, not the full
+per-import resolution trace. The digest starts with the bytes
+`mumei.std-tree/v1\0` and then, in bytewise order of slash-separated relative
+UTF-8 paths, appends each `.mm` path and its raw contents, each preceded by an
+8-byte big-endian length. Unavailable or unsupported trees (including symlinks
+or a read exceeding 32 MiB per file, 256 MiB total, or 100,000 directory entries)
+leave the digest unrecorded; no paths or file contents are added to the metadata.
+
+Both fields are covered by `certificate_hash` when present. Older certificates
+without them retain their original hash encoding. These fields record observations,
+not a comparison against an expected pin or proof of publisher authenticity.
+The Git commit identifies HEAD, not any uncommitted changes in the build checkout.
 
 The `All verified:` line from `mumei verify-cert` reports whether the stored
 claim is supported by the current re-check and integrity result; it is not a
