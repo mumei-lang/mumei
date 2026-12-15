@@ -1050,10 +1050,12 @@ def validate_logic(
                 "Verification could not complete: tooling error "
                 "(see stderr; no report was produced).",
             )
-            if result.stderr:
-                response_parts.append(
-                    f"\n### Error Details\n```\n{result.stderr}\n```"
-                )
+        if result.stderr and (
+            result.returncode == 3 or (result.returncode != 0 and not report_file.exists())
+        ):
+            response_parts.append(
+                f"\n### Error Details\n```\n{result.stderr}\n```"
+            )
 
         return "\n".join(response_parts)
 

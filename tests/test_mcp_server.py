@@ -252,6 +252,28 @@ def test_validate_logic_forwards_solver_reason(with_atom_report: bool) -> None:
     assert '"raw_reason": "canceled"' in response
 
 
+def test_validate_logic_preserves_inconclusive_trait_law_diagnostic() -> None:
+    from mcp_server import validate_logic
+
+    diagnostic = "impl Cubic for i64: Z3 returned unknown for law 'fermat'"
+
+    def fake_run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        output_path = Path(args[args.index("--output") + 1])
+        output_path.write_text(
+            json.dumps({"status": "verification_failed", "outcome_class": "timeout", "raw_reason": "canceled"}),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 3, "", diagnostic)
+
+    with patch("mcp_server.get_allowed_effects", return_value='{"unrestricted": true}'):
+        with patch("mcp_server.subprocess.run", side_effect=fake_run):
+            response = validate_logic("trait Cubic { law fermat: true; }")
+
+    assert response.startswith("Verification inconclusive:")
+    assert '"raw_reason": "canceled"' in response
+    assert f"### Error Details\n```\n{diagnostic}" in response
+
+
 def test_forge_blade_includes_structured_feedback_once() -> None:
     from mcp_server import forge_blade
 
