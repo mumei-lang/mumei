@@ -259,6 +259,9 @@ pub(crate) enum Command {
         /// Print the erosion report as JSON
         #[arg(long)]
         json: bool,
+        /// Check candidate specifications for vacuity via mutation testing
+        #[arg(long)]
+        enable_vacuity_check: bool,
     },
     /// Generate a new Mumei project template
     Init {

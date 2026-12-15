@@ -61,7 +61,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei execution-log` | 0 | Inspect the append-only execution log (hash-chained verify history) |
 | `mumei execution-log verify-chain` | 2 | Recompute the hash chain and detect removal, rollback, or insertion |
 | `mumei check` | 0 | Parse + resolve + monomorphize only (no Z3, fast syntax check) |
-| `mumei erosion` | 2 | Compare candidate contracts with a baseline file |
+| `mumei erosion` | 3 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
@@ -1356,6 +1356,7 @@ Usage: mumei erosion [OPTIONS] --baseline <FILE> <CANDIDATE>
 |---|---|---|---|
 | `--baseline <FILE>` | — | — | Baseline .mm file |
 | `--json` | false | — | Print the erosion report as JSON |
+| `--enable-vacuity-check` | false | — | Check candidate specifications for vacuity via mutation testing |
 
 ## `mumei init`
 
