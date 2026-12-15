@@ -245,14 +245,16 @@ Rules:
 - **C3 (no encoding change).** Covers add queries only in their own push/pop
   frames after Phase 6; they never add a hypothesis to the frames that decide
   ensures outcomes or the final check.
-- **C4 (fail closed to `unknown`).** A cover is `unknown`, never `covered` or
+- **C4 (unsupported cover is `unknown`).** A cover is `unknown`, never `covered` or
   unreachable, when: a `requires check` clause cannot be lowered (whether it
   is unsupported or its lowering errors); the cover itself uses a construct
   the solver encoding does not support (it is `skipped` by
   `lower_clause_with_skip`); it uses a bitwise operator under the default Int
   encoding; or it refers to `result` of a tuple-returning atom. Any other
   lowering error in the cover itself is a hard error that fails the atom, as
-  for ensures (rule E5). `executor.rs::verify_inner` (Phase 7).
+  for ensures (rule E5). The unsupported cases also prevent a successful
+  atom verdict; a solver query that runs and returns Unknown is different
+  (see §9). `executor.rs::verify_inner` (Phase 7).
 - **C5 (trusted atoms).** A trusted atom has no body verification, so its
   covers are not checked and a warning says so. `executor.rs::verify_inner`
   (`TrustLevel::Trusted` branch).
@@ -260,8 +262,9 @@ Rules:
 ## 5. Trust boundaries
 
 A trust boundary is a place where the verifier accepts a fact without proving
-it. Every boundary is classified, reported, and recorded in the proof
-certificate; none of them turns an `unknown` into `proved`.
+it. The atom-level boundaries below are classified and recorded in proof
+certificates; none turns an `unknown` into `proved`. Import and prelude
+trust, and what a CLI result may omit, are covered in §9.
 
 | Kind | Arises when | Code |
 |---|---|---|
@@ -474,6 +477,66 @@ Rules:
   unfolded because constant-argument keys cover scalar Int, bit-vector, and
   Boolean values only. See
   `mumei-core/src/verification/translator/expr.rs::unfold_constant_calls`.
+
+## 9. Skipped checks, trust and proof reuse
+
+The word “skipped” is not a verdict. Read the process exit code, the atom
+status, and the evidence for the particular check. The classifications below
+apply to source `mumei verify`; they do not describe native verification or
+whether a proof certificate is acceptable to a downstream consumer.
+
+### Fail closed: no successful verdict
+
+| Path | What happens and where | Regression coverage |
+|---|---|---|
+| Malformed input module, including a required clause terminator hidden by `//` | Exit `4` before verification. [`try_load_and_prepare_with_full_options_and_persistence`](../src/pipeline.rs) calls the checked module parser; [`collect_until_semicolon_or`](../mumei-core/src/parser/item.rs) detects the next clause header. Expression text inside a correctly delimited contract is handled separately below. | [`hidden_terminator_does_not_swallow_an_ensures_clause`](../tests/test_clause_comment_corruption.rs) |
+| Hard lowering/type error or unsupported atom-wide semantics | No success: ordinary verification errors reject (`1`). For example an unknown `semantics:` value is rejected before the solver, not silently given the default meaning. [`verify_inner_impl` and `lower_clause_with_skip`](../mumei-core/src/verification/executor.rs). | [`unknown_semantics_mode_is_rejected`](../tests/test_bitvec_i64.rs), [`lowering_failure_attributes_to_the_clause_owner`](../tests/test_clause_comment_corruption.rs) |
+| Solver does not discharge a proof obligation | Solver Unknown, timeout and resource limit do not prove the atom (`3`, absent a harder failure). This is different from an obligation that was never lowered. [`is_solver_inconclusive` and `VerifyOutcome::from_counts`](../src/commands/verify.rs). | [`solver_unknown_without_counterexample_is_inconclusive`](../tests/test_verify_exit_codes.rs), [`direct_call_precondition_unknown_is_inconclusive`](../tests/test_call_precondition_unknown_fail_closed.rs) |
+| Lean escalation | Finite-field atoms bypass Z3; unresolved finite-field/other solver-inconclusive candidates give exit `3`. Merely emitting an escalation artifact is not a proof. The open count in [`cmd_verify`](../src/commands/verify.rs) excludes candidates accepted by the Lean bridge and does not treat a candidate already proved by Z3 as open. See the [Lean acceptance contract](PROOF_CERTIFICATE.md#lean_verified-acceptance-contract). | [`undischarged_lean_escalation_candidate_is_inconclusive`](../tests/test_verify_exit_codes.rs), [`detects_finite_field_helpers_as_lean_bridge_fragment`](../tests/test_decidable_fragment.rs), [`verify_escalate_lean_rejects_stale_bridge_metadata`](../tests/test_escalation_bundle_emit.rs) |
+| Missing or unusable ordinary import certificate under `--strict-imports` (also enabled by the strict profile) | The resolver requires eligible certificate evidence; importing a missing/stale certificate is an input error (`4`), not a skip. [`resolve_imports_recursive` and `mark_dependency_atoms_with_cert`](../mumei-core/src/resolver/imports.rs); [pipeline error mapping](../src/pipeline.rs). The implicit prelude is a separate path, below. | [`test_strict_imports_propagated_to_sub_imports`](../mumei-core/src/resolver.rs), [`generic_enum_dependency_hash_matches_strict_import_path`](../tests/test_cert_dependency_freshness.rs) |
+
+### Explicit unsupported-clause skip: `unverifiable`
+
+| Path | What happens and where | Regression coverage |
+|---|---|---|
+| Contract expression does not parse, or the solver encoding cannot lower it | [`lower_clause_with_skip`](../mumei-core/src/verification/executor.rs) uses checked expression parsing and recognizes specific unsupported lowering errors. A skip carries the clause and reason; since #1781, any such skip prevents success (`unverifiable`, exit `3` unless a harder error takes precedence). [`verify_inner_impl` and `save_visualizer_report`](../mumei-core/src/verification/executor.rs) record the skip; [`verify_single_atom_inner` and `cmd_verify`](../src/commands/verify.rs) aggregate `skipped_clauses` and `skipped_clause_details`. A quantifier-dependent call in `requires` takes a direct unverifiable-error path instead of this diagnostic path. | [`test_executor_skips_nested_comparison_chain_clause_instead_of_reinterpreting_it`](../mumei-core/src/verification/tests.rs), [`verify_json_rejects_skipped_requires_on_default_and_strict_runs` and `verify_json_reports_skip_when_later_atom_succeeds`](../tests/test_unverifiable_cli.rs), [`call_on_bound_variable_in_requires_does_not_verify`](../tests/test_quantifier_calls.rs) |
+| Cover query not run because its predicate or a `requires check` cannot be encoded | [Phase 7 of `verify_inner_impl`](../mumei-core/src/verification/executor.rs) marks that cover `unknown` and emits a clause skip, including bitwise cover predicates under Int semantics and unsupported tuple-result covers. The atom is not verified. This is not the same as a cover solver query that runs and returns Unknown, or a trusted atom that bypasses the phase. | [`bitwise_cover_without_bitvec_mode_is_unverifiable` and `tuple_result_cover_is_unverifiable`](../tests/test_cover_clauses.rs), [`quantifier_call_in_cover_is_unknown`](../tests/test_quantifier_calls.rs) |
+
+**W1-5 example.** In `mumei-demo/evidence/machine-tv/pilot_{add,max,mul}.mm`,
+the atoms use `requires: x >= 0 and y >= 0;`. The language uses `&&` for
+conjunction; checked expression parsing sees `and` as an unexpected trailing
+identifier. The entire requires was skipped. In default and strict runs the
+pre-#1781 verifier returned `0 / success` for all three files; after #1781 it
+returns `3 / unverifiable` with one requires skip per file and the reason in
+`skipped_clause_details`.
+
+### Legitimate reuse: no new solver run
+
+| Path | What happens and where | Regression coverage |
+|---|---|---|
+| Project verification cache hit | [`VerificationCacheEntry::reusable_for`](../mumei-core/src/resolver/cache.rs) requires no skipped clauses, a matching proof hash (including dependencies, proof flags and verifier policy), and the linked Z3 version. [`verify_single_atom_inner`](../src/commands/verify.rs) may report `skipped (unchanged, cached)` and replay cover results. This is a positive proof reuse path **when the entry came from a proof**; the trust exceptions below can also enter the project cache. | [`cache_reuse_is_unchanged_and_cached_atoms_are_marked`](../tests/test_phase_artifacts.rs), [`verification_cache_reuse_requires_the_linked_z3_version`](../tests/test_verification_cache_z3.rs), [`cover_results_survive_verification_cache_hits`](../tests/test_cover_clauses.rs) |
+| Shared proof store hit | [`ProofStore::lookup` and `read_valid_entry`](../mumei-core/src/resolver/proof_store.rs) check key inputs, permissions, digest, verified result and zero skipped clauses. Invalid or missing entries fall back to Z3. The CLI does not write trusted, unverified or Lean-candidate atoms to this store. | [`identical_modules_reuse_proof_and_certificate_provenance` and `invalid_records_warn_and_fall_back_to_z3`](../tests/proof_store_cli.rs), [`proof_store_does_not_record_partial_verification`](../mumei-core/src/resolver/proof_store.rs) |
+| Import backed by an accepted certificate | [`verify_import_certificate` and `check_cert_for_atom`](../mumei-core/src/resolver/imports.rs) gate the resolver's verified marker; [`verify_single_atom_inner`](../src/commands/verify.rs) skips re-verifying an already marked atom. This reuses the accepted evidence, not an import source-hash match. If the certificate records trust, only that trust is carried forward (see §5); no new proof is produced. | [`strict_import_keeps_resource_free_module_certificate_proven`](../tests/test_cert_dependency_freshness.rs), [`test_mark_dependency_atoms_with_cert_unverified`](../mumei-core/src/resolver.rs) |
+
+### Other boundaries where exit 0 remains possible
+
+These are **not** #1781 clause skips or positive proof reuse. They can produce
+a successful process result without proving the specific skipped obligation.
+
+| Path | Current behavior and evidence |
+|---|---|
+| Explicit trust or opt-out | [`verify_inner_impl`, Phase 0](../mumei-core/src/verification/executor.rs) bypasses the body (and any cover) for `trusted`; a deliberately `unverified` atom with trivial requires/ensures and no cover also returns early. A cold single-atom JSON report uses `trusted` or `unverified` with exit `0`. The CLI's project-cache write and [`write_cached_success_report`](../src/commands/verify.rs) can turn the warm JSON report into `success` without repeating the trust/cover warning; a later successful atom can also replace a trusted atom's report. Shared-store exclusion and nontrivial covers are covered by [`failed_and_trusted_atoms_are_not_written` and `unverified_trivial_contract_is_neither_written_nor_reused`](../tests/proof_store_cli.rs) and [`trusted_atoms_warn_when_covers_are_not_checked` and `unverified_atoms_do_not_skip_cover_checks`](../tests/test_cover_clauses.rs). The JSON warning loss was reproduced manually. Explicit `assume` is separate: the assumed clause is identified in certificate evidence (rule T1; [`certificate_records_assumed_clauses`](../tests/test_clause_trust_modes.rs)). |
+| Non-strict uncertified imports and implicit prelude | [`resolve_imports_recursive` and `mark_dependency_atoms_with_cert`](../mumei-core/src/resolver/imports.rs) still mark uncertified imports contract-trusted in non-strict mode. [`resolve_prelude_with_persistence`](../mumei-core/src/resolver/imports.rs) marks prelude atoms trusted for reuse without the ordinary certificate gate, even when the caller enables strict imports. In a cold CLI probe, a dependency with a false postcondition was rejected when checked directly; its caller returned JSON `success` without a skip warning when using the contract via either path. Ordinary strict import returned `4`. [`test_mark_dependency_atoms_with_cert_legacy`](../mumei-core/src/resolver.rs) protects legacy trust; the strict-prelude contrast was checked manually. |
+| Cover query ran but returned Unknown | [Phase 7](../mumei-core/src/verification/executor.rs) reports `cover_results[].status: unknown` and a warning, but no unsupported clause skip. A cold probe with a nonlinear integer reachability query (positive `x,y,z`, `x³ + y³ == z³`) returned `0 / success` with the warning and no witness. No dedicated regression test for this exact solver-Unknown route was identified; [`unreachable_cover_fails_with_structured_failure_type`](../tests/test_cover_clauses.rs) covers the distinct Unsat route. |
+| Cross-spec session analysis limits | [`analyze_session_protocols`](../mumei-core/src/cross_spec/session_types.rs) can omit an oversized protocol. [`cmd_verify`](../src/commands/verify.rs) does not fail on that omission: the human-readable run warns, while a JSON run can return `0 / success` without the warning in the main payload. The reason remains in `cross_spec.json`. [`oversized_protocol_is_reported_as_skipped`](../tests/test_session_types.rs) checks the human-readable run and side report; a JSON run of the same fixture was also checked manually. |
+
+Other conservative or advisory fallbacks are not evidence of a checked
+obligation either. Ineligible recursive contract instantiation uses an
+unconstrained result (rule D5; [`test_tri_without_decreases_fails_with_hint`](../tests/test_recursive_contract_decreases.rs)
+checks the hint on a rejected case). The temporal effect merge probe can also
+fall back to an advisory warning when its complexity budget is exceeded
+([`verify_inner_impl`](../mumei-core/src/verification/executor.rs)).
+The latter fallback was identified in code, not reproduced in a CLI run.
 
 ## Keeping this document in sync
 
