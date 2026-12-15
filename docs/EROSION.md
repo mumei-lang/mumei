@@ -58,6 +58,10 @@ summary before returning the erosion command's exit code. A failure stays
 red even though the report is published. It runs on `pull_request` with
 read-only repository access and does not build Mumei from the PR or post a
 comment. To gate merging, make the erosion job a required status check.
+Because `pull_request` uses the PR branch's workflow file, also protect
+`.github/workflows/` with required code-owner reviews (via `CODEOWNERS`) or a
+repository ruleset. Otherwise a PR author could edit the workflow to bypass
+the check.
 
 ## Statuses
 

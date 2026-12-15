@@ -1,5 +1,7 @@
 name: Contract erosion
 
+# pull_request uses the PR branch's workflow file. For a required gate, protect
+# .github/workflows/ with required CODEOWNERS reviews or a repository ruleset.
 on: pull_request
 
 permissions:
