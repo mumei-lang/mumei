@@ -1,5 +1,7 @@
 use std::process::Command;
 
+mod std_proof_support;
+
 fn mumei_verify(file: &str) -> std::process::Output {
     let bin = env!("CARGO_BIN_EXE_mumei");
     Command::new(bin)
@@ -20,8 +22,14 @@ fn combined(output: &std::process::Output) -> String {
 
 #[test]
 fn libc_wrapper_tests_verify_without_panic() {
+    let (_proof, bundle) = std_proof_support::bundle_for("libc");
     for file in ["tests/test_libc.mm", "tests/test_libc_contracts.mm"] {
-        let output = mumei_verify(file);
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(["verify", file])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("MUMEI_PROOF_BUNDLE", &bundle)
+            .output()
+            .expect("verify the libc wrapper");
         let out = combined(&output);
         assert!(
             output.status.success() && out.contains("Verification passed"),

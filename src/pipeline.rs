@@ -129,6 +129,30 @@ pub(crate) fn try_load_and_prepare_with_full_options_and_persistence(
     allow_lean_verified: bool,
     persist_cache: bool,
 ) -> Result<(Vec<Item>, verification::ModuleEnv, Vec<ImportDecl>, String), String> {
+    try_load_and_prepare_inner(
+        input,
+        strict_imports,
+        allow_lean_verified,
+        persist_cache,
+        false,
+    )
+}
+
+pub(crate) fn try_load_and_prepare_for_verify(
+    input: &str,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+) -> Result<(Vec<Item>, verification::ModuleEnv, Vec<ImportDecl>, String), String> {
+    try_load_and_prepare_inner(input, strict_imports, allow_lean_verified, true, true)
+}
+
+fn try_load_and_prepare_inner(
+    input: &str,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+    persist_cache: bool,
+    defer_prelude_import_checks: bool,
+) -> Result<(Vec<Item>, verification::ModuleEnv, Vec<ImportDecl>, String), String> {
     let source =
         read_source_file(input).map_err(|e| format!("Could not read '{}': {}", input, e))?;
     let items = parser::parse_module_checked(&source).map_err(|failures| {
@@ -145,9 +169,21 @@ pub(crate) fn try_load_and_prepare_with_full_options_and_persistence(
     let input_path = Path::new(input);
     let base_dir = input_path.parent().unwrap_or(Path::new("."));
 
-    if let Err(e) =
-        resolver::resolve_prelude_with_persistence(base_dir, &mut module_env, persist_cache)
-    {
+    let resolve_prelude = if defer_prelude_import_checks {
+        resolver::resolve_prelude_for_verify
+    } else {
+        resolver::resolve_prelude_with_options
+    };
+    if let Err(e) = resolve_prelude(
+        base_dir,
+        &mut module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+    ) {
+        if strict_imports {
+            return Err(format!("Prelude resolution failed (strict mode): {e}"));
+        }
         eprintln!("  ⚠️  Prelude load warning: {}", e);
     }
 
@@ -402,7 +438,7 @@ pub(crate) fn load_cross_spec_files(
             );
         }
         let (mut extra_items, extra_env, mut extra_imports, _source) =
-            try_load_and_prepare_with_full_options(file, strict_imports, allow_lean_verified)?;
+            try_load_and_prepare_for_verify(file, strict_imports, allow_lean_verified)?;
         items.append(&mut extra_items);
         imports.append(&mut extra_imports);
         merge_module_env(module_env, extra_env);
@@ -416,7 +452,10 @@ pub(crate) fn merge_module_env(
 ) {
     target.types.extend(source.types);
     target.structs.extend(source.structs);
-    target.atoms.extend(source.atoms);
+    for atom in source.atoms.values() {
+        target.register_atom(atom);
+    }
+    target.unproven_imports.extend(source.unproven_imports);
     target.extern_blocks.extend(source.extern_blocks);
     target.enums.extend(source.enums);
     target.traits.extend(source.traits);

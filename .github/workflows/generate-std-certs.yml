@@ -43,31 +43,15 @@ jobs:
         uses: ./.github/actions/setup-z3
       - name: Build mumei (release)
         run: cargo build --release
-      - name: Generate per-module certificates
+      - name: Generate per-module certificates and bundle
         run: |
-          set -u
-          mkdir -p std/certs
-          # Iterate every .mm file under std/, including nested subdirectories.
-          # Failures are tolerated per-file so one broken module doesn't block
-          # certificate generation for the rest.
-          find std -type f -name '*.mm' -print0 | while IFS= read -r -d '' f; do
-            rel="${f#std/}"            # e.g. container/safe_queue.mm
-            stem="${rel%.mm}"          # e.g. container/safe_queue
-            outdir="std/certs/$(dirname "$stem")"
-            mkdir -p "$outdir"
-            out="std/certs/${stem}.proof.json"
-            echo "Generating cert for $f -> $out"
-            ./target/release/mumei verify --proof-cert --output "$out" "$f" \
-              || echo "::warning::verify failed for $f (continuing)"
-          done
+          python3 scripts/generate_std_certs.py \
+            --mumei-bin ./target/release/mumei \
+            --certs-dir std/certs \
+            --bundle std-proof-bundle.json \
+            --mumei-version "${GITHUB_REF_NAME#v}"
       - name: Gate on certificate validity (mumei verify-cert --strict)
         run: python3 scripts/verify_packaged_certs.py . --mumei-bin ./target/release/mumei --baseline scripts/std_proof_baseline.json
-      - name: Bundle std/ proof certificates
-        run: |
-          python3 scripts/bundle_std_certs.py \
-            --certs-dir std/certs \
-            --output std-proof-bundle.json \
-            --mumei-version "${GITHUB_REF_NAME#v}"
       - name: Upload certificates artifact
         uses: actions/upload-artifact@v7
         with:

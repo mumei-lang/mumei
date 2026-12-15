@@ -143,6 +143,12 @@ fn collision_project(
              body: x;\n"
         ),
     );
+    for source in [&a, &b] {
+        assert_success(
+            &fixture.certify(source, &source.with_file_name(".proof-cert.json")),
+            "certify dependency fixture",
+        );
+    }
     let g = fixture.write(
         "g.mm",
         "import \"a/f.mm\" as lib;\n\
@@ -349,6 +355,10 @@ fn legacy_bare_dependency_key_remains_verifiable_for_aliased_call() {
          requires: x >= 0;\n\
          ensures: result >= x;\n\
          body: f(x);\n",
+    );
+    assert_success(
+        &fixture.certify(&a, &a.with_file_name(".proof-cert.json")),
+        "certify the legacy-key dependency",
     );
     let aliased = fixture.write(
         "aliased.mm",
