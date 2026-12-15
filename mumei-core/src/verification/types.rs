@@ -153,9 +153,10 @@ pub enum MumeiError {
         /// Z3 から抽出した反例（counter-example）。
         /// エディタや LSP がインライン装飾用に取り出して表示する。
         counterexample: Option<serde_json::Value>,
-        counterexample_provenance: Option<serde_json::Value>,
+        counterexample_provenance: Option<Box<serde_json::Value>>,
         verdict: Option<VerdictKind>,
         encoding_error: bool,
+        solver_unknown_reason: Option<Box<(String, bool)>>,
     },
     #[error("Contract Mutation: atom '{atom_name}' contract hash changed from {expected_hash} to {actual_hash}")]
     #[diagnostic(code(mumei::contract_mutation))]
@@ -217,6 +218,7 @@ impl MumeiError {
             counterexample_provenance: None,
             verdict: None,
             encoding_error: false,
+            solver_unknown_reason: None,
         }
     }
     pub fn contract_mutation(
@@ -265,6 +267,7 @@ impl MumeiError {
             counterexample_provenance: None,
             verdict: None,
             encoding_error: false,
+            solver_unknown_reason: None,
         }
     }
     /// ソースコード付きで VerificationError を生成（リッチ出力対応）
@@ -294,6 +297,7 @@ impl MumeiError {
             counterexample_provenance: None,
             verdict: None,
             encoding_error: false,
+            solver_unknown_reason: None,
         }
     }
 
@@ -465,6 +469,33 @@ impl MumeiError {
         }
     }
 
+    pub(crate) fn with_solver_unknown_reason(
+        mut self,
+        reason: String,
+        timeout_configured: bool,
+    ) -> Self {
+        if let Self::VerificationError {
+            solver_unknown_reason,
+            ..
+        } = &mut self
+        {
+            *solver_unknown_reason = Some(Box::new((reason, timeout_configured)));
+        }
+        self
+    }
+
+    pub fn solver_unknown_reason(&self) -> Option<(&str, bool)> {
+        match self {
+            Self::VerificationError {
+                solver_unknown_reason,
+                ..
+            } => solver_unknown_reason
+                .as_deref()
+                .map(|(reason, timeout)| (reason.as_str(), *timeout)),
+            _ => None,
+        }
+    }
+
     pub fn with_raised_counterexample(
         mut self,
         raised: &crate::verification::RaisedCounterexample,
@@ -476,7 +507,7 @@ impl MumeiError {
         } = &mut self
         {
             *counterexample = Some(raised.to_counterexample_json());
-            *counterexample_provenance = Some(raised.provenance_json());
+            *counterexample_provenance = Some(Box::new(raised.provenance_json()));
         }
         self
     }
@@ -493,7 +524,7 @@ impl MumeiError {
         } = &mut self
         {
             *counterexample = ce;
-            *counterexample_provenance = provenance;
+            *counterexample_provenance = provenance.map(Box::new);
         }
         self
     }
@@ -534,6 +565,7 @@ impl MumeiError {
                 counterexample_provenance,
                 verdict,
                 encoding_error,
+                solver_unknown_reason,
                 ..
             } => {
                 // Propagate source to related diagnostics that share the same file.
@@ -566,6 +598,7 @@ impl MumeiError {
                     counterexample_provenance,
                     verdict,
                     encoding_error,
+                    solver_unknown_reason,
                 }
             }
             MumeiError::ContractMutation {
@@ -665,6 +698,7 @@ impl MumeiError {
                 counterexample_provenance,
                 verdict,
                 encoding_error,
+                solver_unknown_reason,
                 ..
             } => MumeiError::VerificationError {
                 msg,
@@ -677,6 +711,7 @@ impl MumeiError {
                 counterexample_provenance,
                 verdict,
                 encoding_error,
+                solver_unknown_reason,
             },
             MumeiError::ContractMutation {
                 atom_name,

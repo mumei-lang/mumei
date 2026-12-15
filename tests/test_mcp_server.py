@@ -107,6 +107,8 @@ def test_encoding_error_has_repair_action_not_counterexample() -> None:
         "status": "failed",
         "atom": "bad",
         "reason": reason,
+        "raw_reason": reason,
+        "outcome_class": "encoding_error",
         "failure_type": "encoding_error",
         "semantic_feedback": {"failure_type": "encoding_error"},
     }
@@ -114,10 +116,14 @@ def test_encoding_error_has_repair_action_not_counterexample() -> None:
     feedback = _format_semantic_feedback(report_json)
     machine_readable = json.loads(feedback.split("### Machine Readable\n```json\n")[1].split("\n```")[0])
     assert machine_readable["failure_type"] == "encoding_error"
+    assert machine_readable["outcome_class"] == "encoding_error"
+    assert machine_readable["raw_reason"] == reason
     assert machine_readable["actions"] == [{"action": "fix_encoding", "reason": reason}]
     assert "counter_example" not in machine_readable
     structured = _structured_feedback_from_report(report_json)
     assert structured["error_type"] == "encoding_error"
+    assert structured["outcome_class"] == "encoding_error"
+    assert structured["raw_reason"] == reason
     assert structured["reconstruction_loss"] is None
 
 
@@ -131,6 +137,8 @@ def test_get_structured_feedback_returns_cli_payload() -> None:
                 {
                     "status": "verification_failed",
                     "error_type": "postcondition_violated",
+                    "outcome_class": "refuted",
+                    "raw_reason": "Postcondition violated.",
                     "location": {"file": "input.mm", "line": 2},
                     "reconstruction_loss": None,
                     "feedback_instruction": "Fix the body to satisfy `ensures`.",
@@ -145,6 +153,8 @@ def test_get_structured_feedback_returns_cli_payload() -> None:
 
     assert payload["status"] == "verification_failed"
     assert payload["error_type"] == "postcondition_violated"
+    assert payload["outcome_class"] == "refuted"
+    assert payload["raw_reason"] == "Postcondition violated."
     assert "ensures" in payload["feedback_instruction"]
 
 
@@ -178,6 +188,60 @@ def test_validate_logic_includes_structured_feedback_once() -> None:
 
     assert raw.count("### Structured Feedback") == 1
     assert '"error_type": "postcondition_violated"' in raw
+
+
+def test_validate_logic_prefers_whole_file_feedback_over_last_atom_report() -> None:
+    from mcp_server import validate_logic
+
+    feedback = {
+        "structured_feedback": [
+            {"status": "verification_failed", "outcome_class": "contradictory_spec"},
+            {"status": "verification_passed", "outcome_class": "passed"},
+        ],
+        "summary": {"verified": 1, "failed": 1},
+    }
+
+    def fake_run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        report_dir = Path(args[args.index("--report-dir") + 1])
+        (report_dir / "report.json").write_text(
+            json.dumps({"atom": "good", "status": "success", "outcome_class": "passed"}),
+            encoding="utf-8",
+        )
+        output_path = Path(args[args.index("--output") + 1])
+        output_path.write_text(json.dumps(feedback), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    with patch("mcp_server.get_allowed_effects", return_value='{"unrestricted": true}'):
+        with patch("mcp_server.subprocess.run", side_effect=fake_run):
+            response = validate_logic(
+                "atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x; "
+                "atom good() -> i64 ensures: result == 0; body: 0;"
+            )
+
+    assert response.startswith("Verification failed:")
+    assert "all_constraints_satisfied" not in response
+    assert response.count("### Structured Feedback") == 1
+    assert json.loads(response.split("### Structured Feedback\n```json\n")[1].split("\n```")[0]) == feedback
+
+
+def test_validate_logic_forwards_solver_reason_without_an_atom_report() -> None:
+    from mcp_server import validate_logic
+
+    def fake_run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+        output_path = Path(args[args.index("--output") + 1])
+        output_path.write_text(
+            json.dumps({"status": "verification_failed", "outcome_class": "timeout", "raw_reason": "canceled"}),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 3, "", "")
+
+    with patch("mcp_server.get_allowed_effects", return_value='{"unrestricted": true}'):
+        with patch("mcp_server.subprocess.run", side_effect=fake_run):
+            response = validate_logic("atom hard() -> i64 { body: { 0 } }")
+
+    assert response.count("### Structured Feedback") == 1
+    assert '"outcome_class": "timeout"' in response
+    assert '"raw_reason": "canceled"' in response
 
 
 def test_forge_blade_includes_structured_feedback_once() -> None:

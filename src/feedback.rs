@@ -2,11 +2,12 @@ use crate::pipeline::read_source_file;
 use mumei_core::{
     parser, proof_cert,
     reconstruction_loss::ReconstructionLoss,
-    structured_feedback::{Location, StructuredFeedback},
+    structured_feedback::{
+        classify_outcome, Location, OutcomeClass, OutcomeEvidence, StructuredFeedback,
+    },
     verification,
 };
 use std::collections::HashSet;
-use std::path::Path;
 
 pub(crate) fn resolve_source_for_span(main_source: &str, span: &parser::Span) -> String {
     if span.file.is_empty() {
@@ -23,31 +24,82 @@ pub(crate) fn structured_feedback_for_passed_atom(atom: &parser::Atom) -> Struct
     }
 }
 
-pub(crate) fn structured_feedback_from_report_file(
-    output_dir: &Path,
-    atom: &parser::Atom,
+pub(crate) fn structured_feedback_for_error(
+    report: Option<&serde_json::Value>,
+    span: &parser::Span,
     fallback_failure_type: Option<&str>,
+    error: &verification::MumeiError,
 ) -> StructuredFeedback {
-    let report_path = output_dir.join("report.json");
-    if let Ok(report_json) = std::fs::read_to_string(&report_path) {
-        if let Ok(report) = serde_json::from_str::<serde_json::Value>(&report_json) {
-            if report
-                .get("atom")
-                .and_then(serde_json::Value::as_str)
-                .map(|name| name == atom.name)
-                .unwrap_or(true)
-            {
-                return StructuredFeedback::from_report(&report);
-            }
+    let error_text = error.to_string();
+    let mut feedback = report
+        .map(StructuredFeedback::from_report)
+        .unwrap_or_else(|| {
+            StructuredFeedback::verification_failed(
+                fallback_failure_type.map(str::to_string),
+                Location::from_span(span),
+                None,
+                None,
+            )
+        });
+    let legacy_solver_result = verification::z3_result_from_error_message(&error_text);
+    let evidence = if error.is_encoding_error()
+        || matches!(error, verification::MumeiError::TypeError { .. })
+    {
+        Some(OutcomeEvidence::EncodingError)
+    } else if verification::is_unverifiable_error_message(&error_text) {
+        Some(OutcomeEvidence::UnsupportedFragment)
+    } else if let Some((reason, timeout_configured)) = error.solver_unknown_reason() {
+        if !reason.is_empty() {
+            feedback.raw_reason = Some(reason.to_string());
         }
+        Some(OutcomeEvidence::SolverUnknown {
+            reason,
+            timeout_configured,
+        })
+    } else if report.is_some_and(|report| report["failure_type"] == "constraint_budget_exceeded")
+        || error_text.starts_with("Verification Error: Constraint budget exceeded")
+    {
+        Some(OutcomeEvidence::FailureType(Some(
+            "constraint_budget_exceeded",
+        )))
+    } else if error_text.starts_with("Verification Error: Z3 nlsat timeout") {
+        Some(OutcomeEvidence::FailureType(legacy_solver_result))
+    } else if error.verdict() == Some(verification::VerdictKind::Inconclusive)
+        || matches!(legacy_solver_result, Some("unknown" | "spurious_candidate"))
+    {
+        Some(OutcomeEvidence::FailureType(None))
+    } else if error_text.starts_with("Verification Error: Specification is vacuous:") {
+        Some(OutcomeEvidence::Vacuous)
+    } else if report.is_none() {
+        Some(OutcomeEvidence::FailureType(fallback_failure_type))
+    } else {
+        None
+    };
+    if let Some(evidence) = evidence {
+        feedback.outcome_class = classify_outcome(evidence);
     }
+    if feedback.outcome_class == OutcomeClass::Unknown
+        && error.verdict() == Some(verification::VerdictKind::Rejected)
+    {
+        feedback.outcome_class = classify_outcome(OutcomeEvidence::Rejected);
+    }
+    feedback.raw_reason.get_or_insert(error_text);
+    feedback
+}
 
-    StructuredFeedback::verification_failed(
-        fallback_failure_type.map(str::to_string),
-        Location::from_span(&atom.span),
-        None,
-        None,
-    )
+pub(crate) fn summary_outcome_class(feedbacks: &[StructuredFeedback]) -> OutcomeClass {
+    let mut classes = feedbacks
+        .iter()
+        .map(|feedback| feedback.outcome_class)
+        .filter(|class| *class != OutcomeClass::Passed);
+    let Some(first) = classes.next() else {
+        return OutcomeClass::Unknown;
+    };
+    if classes.all(|class| class == first) {
+        first
+    } else {
+        OutcomeClass::Unknown
+    }
 }
 
 pub(crate) fn infer_failure_type_from_error_text(error_text: &str) -> Option<&'static str> {
@@ -306,7 +358,7 @@ pub(crate) fn counterexample_model_from_error(
     {
         for (name, value) in values {
             let provenance = counterexample_provenance
-                .as_ref()
+                .as_deref()
                 .and_then(serde_json::Value::as_object)
                 .and_then(|provenance| provenance.get("values"))
                 .and_then(serde_json::Value::as_object)
