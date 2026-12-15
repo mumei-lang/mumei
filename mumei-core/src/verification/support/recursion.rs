@@ -2,6 +2,7 @@ use super::super::module_env::*;
 use super::super::types::Diagnostic;
 use crate::lowering::{lower, LoweredType};
 use crate::parser::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 // =============================================================================
@@ -60,10 +61,15 @@ pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
     collect_edges_expr(expr, None)
 }
 
-fn collect_edges_expr(expr: &Expr, dependency_env: Option<&ModuleEnv>) -> Vec<String> {
+struct ImportDependencyWalk<'a> {
+    env: &'a ModuleEnv,
+    visited_resources: RefCell<HashSet<String>>,
+}
+
+fn collect_edges_expr(expr: &Expr, dependencies: Option<&ImportDependencyWalk<'_>>) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependency_env);
-    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependency_env);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
     match expr {
         Expr::Call(name, args) => {
             edges.push(name.clone());
@@ -72,7 +78,7 @@ fn collect_edges_expr(expr: &Expr, dependency_env: Option<&ModuleEnv>) -> Vec<St
             }
         }
         Expr::CallRef { callee, args } => {
-            if dependency_env.is_some() {
+            if dependencies.is_some() {
                 edges.extend(expr_edges(callee));
             } else if let Expr::AtomRef { name } = callee.as_ref() {
                 edges.push(name.clone());
@@ -81,7 +87,7 @@ fn collect_edges_expr(expr: &Expr, dependency_env: Option<&ModuleEnv>) -> Vec<St
                 edges.extend(expr_edges(arg));
             }
         }
-        Expr::AtomRef { name } if dependency_env.is_some() => edges.push(name.clone()),
+        Expr::AtomRef { name } if dependencies.is_some() => edges.push(name.clone()),
         Expr::IfThenElse {
             cond,
             then_branch,
@@ -139,10 +145,10 @@ pub(crate) fn collect_call_edges_stmt(stmt: &Stmt) -> Vec<String> {
     collect_edges_stmt(stmt, None)
 }
 
-fn collect_edges_stmt(stmt: &Stmt, dependency_env: Option<&ModuleEnv>) -> Vec<String> {
+fn collect_edges_stmt(stmt: &Stmt, dependencies: Option<&ImportDependencyWalk<'_>>) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependency_env);
-    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependency_env);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
     match stmt {
         Stmt::Block(stmts, _) => {
             for s in stmts {
@@ -164,7 +170,7 @@ fn collect_edges_stmt(stmt: &Stmt, dependency_env: Option<&ModuleEnv>) -> Vec<St
             ..
         } => {
             edges.extend(expr_edges(cond));
-            if dependency_env.is_some() {
+            if dependencies.is_some() {
                 edges.extend(expr_edges(invariant));
                 if let Some(measure) = decreases {
                     edges.extend(expr_edges(measure));
@@ -173,8 +179,9 @@ fn collect_edges_stmt(stmt: &Stmt, dependency_env: Option<&ModuleEnv>) -> Vec<St
             edges.extend(stmt_edges(body));
         }
         Stmt::Acquire { resource, body, .. } => {
-            if let Some(invariant) = dependency_env
-                .and_then(|env| env.get_resource(resource))
+            if let Some(invariant) = dependencies
+                .filter(|walk| walk.visited_resources.borrow_mut().insert(resource.clone()))
+                .and_then(|walk| walk.env.get_resource(resource))
                 .and_then(|definition| definition.invariant.as_ref())
             {
                 edges.extend(expr_edges(invariant));
@@ -250,12 +257,15 @@ pub fn unproven_import_dependencies(
     }
 
     fn edges(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
+        let walk = ImportDependencyWalk {
+            env: module_env,
+            visited_resources: RefCell::default(),
+        };
         let resolve = |name: String| resolve_edge_name(module_env, &name);
-        let mut edges: Vec<_> =
-            collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(module_env))
-                .into_iter()
-                .filter_map(resolve)
-                .collect();
+        let mut edges: Vec<_> = collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(&walk))
+            .into_iter()
+            .filter_map(resolve)
+            .collect();
         let additional = contract_clause_texts(atom).into_iter().chain(
             atom.invariant
                 .iter()
@@ -271,7 +281,7 @@ pub fn unproven_import_dependencies(
         );
         for clause in additional {
             edges.extend(
-                collect_edges_expr(&parse_expression(clause), Some(module_env))
+                collect_edges_expr(&parse_expression(clause), Some(&walk))
                     .into_iter()
                     .filter_map(resolve),
             );

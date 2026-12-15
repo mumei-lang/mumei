@@ -432,6 +432,28 @@ body: 1;
 }
 
 #[test]
+fn reacquiring_a_resource_inside_its_invariant_terminates_the_import_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "resource.mm",
+        r#"
+import "dep";
+resource counter { value: i64 } priority: 1 mode: exclusive invariant: { acquire counter { dep(counter.value) > counter.value } };
+atom caller() -> i64
+ensures: result == 1;
+body: { acquire counter { 1 } };
+"#,
+    );
+    let output = verify(dir, &["--json", "resource.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["diagnostics"][0]["code"], "unproven_import");
+}
+
+#[test]
 fn counterexample_rejection_keeps_exit_code_one() {
     let dir = temp_dir("rejected");
     write(&dir, "bad.mm", REJECTED_SRC);
