@@ -9,6 +9,9 @@ keywords: "mumei specification guide, Z3 decidable fragment, formal methods, pro
 
 This guide describes the P8-D decidable specification fragment that Mumei expects Z3 to verify reliably. Stay inside these patterns for first-pass verification; use Lean escalation for specifications that intentionally need stronger reasoning.
 
+If verification fails, see the [Diagnostic fix catalog](DIAGNOSTIC_FIX_CATALOG.md)
+for verified repairs by structured feedback `outcome_class`.
+
 ## Contract patterns
 
 These complete examples can be copied into a `.mm` file. Run
