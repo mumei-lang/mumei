@@ -1,3 +1,12 @@
+### Unreleased (v0.7.6)
+
+- **Parser**: the checked parser now reports a parse error when a `//` line
+  comment swallows a clause's terminating `;`, instead of absorbing the next
+  clause. (#1777)
+- **Contract patterns**: the [Spec Guide](SPEC_GUIDE.md#contract-patterns)
+  now covers bounds, arrays, aggregation, and effects, with verified `.mm`
+  examples and tests that keep the snippets in sync with their sources. (#1778)
+
 ### v0.7.5 release
 
 - **Machine-TV independent double-check**: connected LLVM 17 instruction
