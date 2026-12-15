@@ -16,6 +16,8 @@ const ERODED_STATUSES: &[&str] = &[
     "signature_mismatch",
     "trust_added",
     "effects_widened",
+    "decreases_removed",
+    "decreases_relaxed",
     "requires_unsat",
     "ensures_unsat",
     "vacuous",
@@ -36,9 +38,37 @@ pub struct ErosionAtomReport {
     pub counterexample: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_candidate: Option<String>,
+    #[serde(default)]
+    pub findings: Vec<ErosionFinding>,
 }
 
 impl ErosionAtomReport {
+    pub fn is_eroded(&self) -> bool {
+        ERODED_STATUSES.contains(&self.status.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ErosionFinding {
+    pub status: String,
+    pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterexample: Option<BTreeMap<String, String>>,
+}
+
+impl ErosionFinding {
+    fn new(
+        status: impl Into<String>,
+        detail: impl Into<String>,
+        counterexample: Option<BTreeMap<String, String>>,
+    ) -> Self {
+        Self {
+            status: status.into(),
+            detail: detail.into(),
+            counterexample,
+        }
+    }
+
     pub fn is_eroded(&self) -> bool {
         ERODED_STATUSES.contains(&self.status.as_str())
     }
@@ -150,19 +180,21 @@ fn compare_atom(
         Ok(None) => {
             return atom_result(
                 &baseline.name,
-                "missing",
-                "no matching implementation atom",
                 None,
-                None,
+                Vec::new(),
+                ErosionFinding::new("missing", "no matching implementation atom", None),
             )
         }
         Err(names) => {
             return atom_result(
                 &baseline.name,
-                "signature_mismatch",
-                &format!("method name is ambiguous: {}", names.join(", ")),
                 None,
-                None,
+                Vec::new(),
+                ErosionFinding::new(
+                    "signature_mismatch",
+                    format!("method name is ambiguous: {}", names.join(", ")),
+                    None,
+                ),
             )
         }
     };
@@ -171,92 +203,73 @@ fn compare_atom(
     if let Some(detail) = charter::signature_mismatch(baseline.atom, candidate.atom) {
         return atom_result(
             &baseline.name,
-            "signature_mismatch",
-            &detail,
-            None,
             matched_candidate,
+            Vec::new(),
+            ErosionFinding::new("signature_mismatch", detail, None),
         );
     }
 
+    let mut findings = Vec::new();
     if baseline.atom.trust_level != TrustLevel::Trusted
         && candidate.atom.trust_level == TrustLevel::Trusted
     {
-        return atom_result(
-            &baseline.name,
+        findings.push(ErosionFinding::new(
             "trust_added",
             "candidate marks a verified baseline atom as trusted",
             None,
-            matched_candidate,
-        );
+        ));
     }
 
     if let Some(detail) = effects_widened(baseline.atom, candidate.atom, module_env) {
-        return atom_result(
-            &baseline.name,
-            "effects_widened",
-            detail,
-            None,
-            matched_candidate,
-        );
+        findings.push(ErosionFinding::new("effects_widened", detail, None));
+    }
+
+    if let Some(finding) = decreases_finding(baseline.atom, candidate.atom) {
+        findings.push(finding);
     }
 
     if let Err((status, detail)) = check_candidate_health(candidate.atom, module_env, options) {
-        return atom_result(&baseline.name, status, &detail, None, matched_candidate);
+        findings.push(ErosionFinding::new(status, detail, None));
     }
 
-    if contract_text_unchanged(baseline.atom, candidate.atom) {
-        return atom_result(
-            &baseline.name,
-            "preserved",
-            "contract text unchanged",
-            None,
-            matched_candidate,
-        );
+    atom_result(
+        &baseline.name,
+        matched_candidate,
+        findings,
+        refinement_finding(baseline.atom, candidate.atom, module_env),
+    )
+}
+
+fn refinement_finding(baseline: &Atom, candidate: &Atom, module_env: &ModuleEnv) -> ErosionFinding {
+    if contract_text_unchanged(baseline, candidate) {
+        return ErosionFinding::new("preserved", "contract text unchanged", None);
     }
 
-    if let Some(detail) = contract_field_difference(baseline.atom, candidate.atom) {
-        return atom_result(
-            &baseline.name,
-            "inconclusive",
-            detail,
-            None,
-            matched_candidate,
-        );
+    if let Some(detail) = contract_field_difference(baseline, candidate) {
+        return ErosionFinding::new("inconclusive", detail, None);
     }
 
     if let Err((status, detail, counterexample)) =
-        charter::check_refinement(baseline.atom, candidate.atom, module_env)
+        charter::check_refinement(baseline, candidate, module_env)
     {
-        return atom_result(
-            &baseline.name,
-            &status,
-            &detail,
-            counterexample,
-            matched_candidate,
-        );
+        return ErosionFinding::new(status, detail, counterexample);
     }
 
-    match charter::check_refinement(candidate.atom, baseline.atom, module_env) {
-        Ok(()) => atom_result(
-            &baseline.name,
+    match charter::check_refinement(candidate, baseline, module_env) {
+        Ok(()) => ErosionFinding::new(
             "preserved",
             "baseline and candidate contracts are equivalent",
             None,
-            matched_candidate,
         ),
-        Err((status, detail, counterexample)) if status == "inconclusive" => atom_result(
-            &baseline.name,
+        Err((status, detail, counterexample)) if status == "inconclusive" => ErosionFinding::new(
             "refined",
-            &format!("reverse refinement was inconclusive: {detail}"),
+            format!("reverse refinement was inconclusive: {detail}"),
             counterexample,
-            matched_candidate,
         ),
-        Err((_, detail, counterexample)) => atom_result(
-            &baseline.name,
+        Err((_, detail, counterexample)) => ErosionFinding::new(
             "strengthened",
-            &format!("candidate contract is stronger than the baseline: {detail}"),
+            format!("candidate contract is stronger than the baseline: {detail}"),
             counterexample,
-            matched_candidate,
         ),
     }
 }
@@ -295,23 +308,34 @@ fn check_candidate_health(
 
 fn atom_result(
     name: &str,
-    status: &str,
-    detail: &str,
-    counterexample: Option<BTreeMap<String, String>>,
     matched_candidate: Option<String>,
+    mut findings: Vec<ErosionFinding>,
+    outcome: ErosionFinding,
 ) -> ErosionAtomReport {
+    let primary = findings
+        .iter()
+        .find(|finding| finding.is_eroded())
+        .unwrap_or(&outcome);
+    let (status, detail, counterexample) = (
+        primary.status.clone(),
+        primary.detail.clone(),
+        primary.counterexample.clone(),
+    );
+    findings.push(outcome);
     ErosionAtomReport {
         name: name.to_string(),
-        status: status.to_string(),
-        detail: detail.to_string(),
+        status,
+        detail,
         counterexample,
         matched_candidate,
+        findings,
     }
 }
 
 fn contract_text_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
     normalize_whitespace(&baseline.requires) == normalize_whitespace(&candidate.requires)
         && normalize_whitespace(&baseline.ensures) == normalize_whitespace(&candidate.ensures)
+        && decreases_unchanged(baseline, candidate)
         && charter::normalized_forall_constraints(baseline)
             == charter::normalized_forall_constraints(candidate)
         && normalized_clause_modes(baseline) == normalized_clause_modes(candidate)
@@ -319,6 +343,30 @@ fn contract_text_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
         && effect_contracts_unchanged(baseline, candidate)
         && normalize_whitespace(&contract_view(baseline, ContractView::CallerEnsures))
             == normalize_whitespace(&contract_view(candidate, ContractView::CallerEnsures))
+}
+
+fn decreases_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
+    normalize_optional_contract(baseline.decreases.as_deref())
+        == normalize_optional_contract(candidate.decreases.as_deref())
+}
+
+fn decreases_finding(baseline: &Atom, candidate: &Atom) -> Option<ErosionFinding> {
+    let previous = baseline.decreases.as_deref()?;
+    match candidate.decreases.as_deref() {
+        None => Some(ErosionFinding::new(
+            "decreases_removed",
+            format!("candidate removed baseline decreases measure `{previous}`"),
+            None,
+        )),
+        Some(current) if !decreases_unchanged(baseline, candidate) => Some(ErosionFinding::new(
+            "decreases_relaxed",
+            format!(
+                "cannot establish that the changed decreases measure is no weaker: baseline `{previous}`, candidate `{current}`"
+            ),
+            None,
+        )),
+        Some(_) => None,
+    }
 }
 
 fn effects_widened(
@@ -498,6 +546,101 @@ mod tests {
             .expect("atom report")
             .status
             .as_str()
+    }
+
+    #[test]
+    fn decreases_changes_fail_closed() {
+        let baseline = "atom f(n: i64) -> i64 decreases: n + 1; body: n;";
+        for (measure, status, primary_detail) in [
+            ("", "decreases_removed", "candidate removed"),
+            (
+                "decreases: n + 2;",
+                "decreases_relaxed",
+                "baseline `n + 1`, candidate `n + 2`",
+            ),
+            (
+                "decreases: n   +  1;",
+                "preserved",
+                "contract text unchanged",
+            ),
+        ] {
+            let report = compare(
+                baseline,
+                &format!("atom f(n: i64) -> i64 {measure} body: n;"),
+            );
+            let atom = &report.atoms[0];
+            assert_eq!(atom.status, status);
+            assert!(atom.detail.contains(primary_detail), "{}", atom.detail);
+            assert_eq!(report.totals.eroded, usize::from(status != "preserved"));
+            assert_eq!(atom.findings.last().unwrap().status, "preserved");
+        }
+
+        let added_measure = compare("atom f(n: i64) -> i64 body: n;", baseline);
+        assert_eq!(added_measure.status, "pass");
+        assert_eq!(atom_status(&added_measure, "f"), "preserved");
+    }
+
+    #[test]
+    fn matched_atom_collects_findings_in_order_without_changing_primary_fields() {
+        let baseline =
+            "atom f(n: i64) -> i64 effects: [File]; ensures: result >= 0; decreases: n; body: n;";
+        let report = compare(
+            baseline,
+            "trusted atom f(n: i64) -> i64 effects: [File, Network]; body: n;",
+        );
+        let atom = &report.atoms[0];
+        assert_eq!(
+            atom.findings
+                .iter()
+                .map(|f| f.status.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "trust_added",
+                "effects_widened",
+                "decreases_removed",
+                "post_weakened"
+            ]
+        );
+        assert_eq!(atom.status, atom.findings[0].status);
+        assert_eq!(atom.detail, atom.findings[0].detail);
+        assert_eq!(atom.counterexample, None);
+        assert!(atom.findings[3].counterexample.is_some());
+        assert_eq!(report.totals.eroded, 1);
+        assert_eq!(
+            report.totals.by_status,
+            [("trust_added".to_string(), 1)].into()
+        );
+
+        let unsat = compare(
+            "atom f(n: i64) -> i64 body: n;",
+            "trusted atom f(n: i64) -> i64 ensures: false; body: n;",
+        );
+        let atom = &unsat.atoms[0];
+        assert_eq!(
+            atom.findings
+                .iter()
+                .map(|f| f.status.as_str())
+                .collect::<Vec<_>>(),
+            ["trust_added", "ensures_unsat", "strengthened"]
+        );
+        assert_eq!(atom.status, "trust_added");
+        assert_eq!(unsat.status, "fail");
+    }
+
+    #[test]
+    fn missing_and_incompatible_signatures_only_have_one_finding() {
+        let baseline = "atom f(n: i64) -> i64 decreases: n; body: n;";
+        let missing = compare(baseline, "");
+        let mismatched = compare(
+            baseline,
+            "trusted atom f(n: bool) -> i64 ensures: false; body: 0;",
+        );
+        for (report, status) in [(missing, "missing"), (mismatched, "signature_mismatch")] {
+            let atom = &report.atoms[0];
+            assert_eq!(atom.status, status);
+            assert_eq!(atom.findings.len(), 1);
+            assert_eq!(atom.findings[0].status, status);
+        }
     }
 
     #[test]
