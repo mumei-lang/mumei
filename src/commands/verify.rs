@@ -2759,7 +2759,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     if emit_loss_vector {
-        let payload = loss_vector_payload(&loss_vectors, failed, unverifiable);
+        let payload = loss_vector_payload(
+            &loss_vectors,
+            failed,
+            unverifiable,
+            !session_analysis_skips.is_empty(),
+        );
         match serde_json::to_string_pretty(&payload) {
             Ok(serialized) => {
                 if let Some(output) = cert_output {
@@ -3128,6 +3133,7 @@ fn loss_vector_payload(
     loss_vectors: &[serde_json::Value],
     failed: usize,
     unverifiable: usize,
+    session_analysis_skipped: bool,
 ) -> serde_json::Value {
     if let Some(first) = loss_vectors.first() {
         first.clone()
@@ -3139,13 +3145,17 @@ fn loss_vector_payload(
             "reconstruction_loss": null,
             "feedback_instruction": "Verification failed before a counterexample loss vector could be produced."
         })
-    } else if unverifiable > 0 {
+    } else if unverifiable > 0 || session_analysis_skipped {
         serde_json::json!({
             "status": "verification_unverifiable",
             "error_type": null,
             "location": null,
             "reconstruction_loss": null,
-            "feedback_instruction": "Verification was unverifiable before a counterexample loss vector could be produced."
+            "feedback_instruction": if session_analysis_skipped {
+                "Verification was inconclusive because cross-file session analysis exceeded its limits."
+            } else {
+                "Verification was unverifiable before a counterexample loss vector could be produced."
+            }
         })
     } else {
         serde_json::json!({

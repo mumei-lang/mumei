@@ -148,6 +148,25 @@ fn oversized_protocol_is_inconclusive_in_primary_json() {
             warning["code"] == "session_analysis_skipped"
                 && warning["message"].as_str().unwrap().contains("BulkChannel")
         }));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args([
+            "verify",
+            "--emit",
+            "loss-vector",
+            "--cross-spec-files",
+            "bulk_server.mm",
+            "bulk_client.mm",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let loss_vector: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        loss_vector["status"], "verification_unverifiable",
+        "{loss_vector:#}"
+    );
 }
 
 #[test]
