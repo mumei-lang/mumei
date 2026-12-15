@@ -9,13 +9,13 @@ approves the release.** This draft does not change versions or create a tag.
 
 ## Required before tagging
 
-- [ ] **Maintainer signing key.** A maintainer selects and takes custody of
+- [ ] **Maintainer signing key (initial setup).** A maintainer selects and takes custody of
   the release SSH signing key. Commit the real public key in OpenSSH
   allowed-signers format to `.github/release-signing-keys` on `main`, and
   verify the intended signer against that file. Do not share or commit the
   private key. The tag gate reads the allowlist from `origin/main`, not from
   the tagged commit alone; missing or untrusted keys fail closed.
-- [ ] **Approval to prepare the release candidate.** Confirm the candidate
+- [ ] **Release candidate preparation.** Confirm the candidate
   scope before finalizing the changelog, bumping release versions (workspace,
   versioned members, lockfile and version-pinned examples/fixtures), and
   synchronizing the candidate to `main` via reviewed PRs. The v0.7.4 version
@@ -27,18 +27,28 @@ approves the release.** This draft does not change versions or create a tag.
   build matrix without uploading a GitHub Release. Dry-run does not
   exercise the tag signature or publication gates.
 - [ ] **Final go/no-go and tag.** Record the maintainer's decision and the
-  exact commit approved for release. Only after an explicit go should the
+  exact commit approved for release. Record an explicit `accept` (proceed
+  with the item unresolved) or `defer` and a reason for each unresolved
+  item on the decision sheet, and an overall `go` or `defer` with a reason.
+  Only after an explicit go should the
   maintainer create and push the annotated SSH-signed `v0.7.5` tag for that
   commit. Follow the [release verification guide](RELEASE_VERIFICATION.md)
   to verify the published tag, archives, checksum manifest and attestations.
 
-## Separate deferred prerequisite: live Sigsum
+## Non-blocking deferrals
 
-- [ ] **DNS and submission token.** For
-  [mumei-demo#468](https://github.com/mumei-lang/mumei-demo/issues/468), a domain
-  owner must publish the rate-limit public key in the
-  `_sigsum_v1.<domain>` TXT record, and the operator must provision the
-  matching Sigsum submission token for the target log before enabling live
-  submissions. Do not treat fixture evidence as live witnessing. This is
-  deferred under [mumei#1713](https://github.com/mumei-lang/mumei/issues/1713);
-  it is not a gate in the Mumei GitHub release workflow.
+Completion of these items is not required to publish v0.7.5 or subsequent
+version releases. They remain unresolved; this policy does not bypass the
+maintainer's go/no-go, the signing workflow, or the decision sheet's
+validation. In the current v0.7.5 sheet, recording T7 C2 as `accept` means
+proceeding with it unresolved, not claiming it is complete; a sheet answer
+of `defer` still prevents an overall `go`.
+
+- **T7 C2:** The private cohort and independent human verdicts are deferred.
+  Rehearsal data does not substitute for them.
+- **Live Sigsum:** DNS registration and submission-token provisioning
+  ([mumei-demo#468](https://github.com/mumei-lang/mumei-demo/issues/468))
+  are deferred. Fixture evidence is not live witnessing.
+- **Production acceptance:** Deferred and not established. A release
+  go/no-go and a signed tag authorize publication, not production
+  acceptance.
