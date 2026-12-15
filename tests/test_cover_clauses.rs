@@ -592,6 +592,60 @@ body: 0;
 }
 
 #[test]
+fn cached_trust_boundaries_keep_their_report_status_and_cover_warning() {
+    let trusted = r#"
+trusted atom fixed() -> i64
+cover "one": result == 1;
+body: 0;
+"#;
+    let unverified = "unverified atom fixed() -> i64 body: 0;";
+    let mixed = format!("{trusted}\natom ordinary(x: i64) -> i64 ensures: result == x; body: x;");
+    for (source, expected_status, expect_cover_warning) in [
+        (trusted, "trusted", true),
+        (unverified, "unverified", false),
+        (&mixed, "success", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("trust.mm"), source).unwrap();
+        let run = |json: bool| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+            command.current_dir(dir.path()).arg("verify");
+            if json {
+                command.arg("--json");
+            }
+            let output = command.arg("trust.mm").output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let mut reports = Vec::new();
+        for _ in 0..2 {
+            let report: serde_json::Value = serde_json::from_str(&run(true)).unwrap();
+            assert_eq!(report["status"], expected_status, "{report}");
+            assert_eq!(report["exit_code"], 0);
+            let warnings: Vec<_> = report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("cover clauses in trusted atom"))
+                })
+                .cloned()
+                .collect();
+            assert_eq!(
+                warnings.len(),
+                usize::from(expect_cover_warning),
+                "{report}"
+            );
+            reports.push(warnings);
+        }
+        assert_eq!(reports[0], reports[1]);
+        assert!(run(false).contains("'fixed': skipped (unchanged, cached)"));
+    }
+}
+
+#[test]
 fn unverified_atoms_do_not_skip_cover_checks() {
     let (dir, output, report, text) = verify_source(
         "unverified_cover",

@@ -55,6 +55,63 @@ pub fn clause_label_for_atom<'a>(
     clause_label_for(atom, kind, conjunct)
 }
 
+pub fn unchecked_trusted_cover_warning(atom: &crate::parser::Atom) -> Option<String> {
+    (atom.trust_level == TrustLevel::Trusted && !atom.covers.is_empty()).then(|| {
+        format!(
+            "warning: cover clauses in trusted atom `{}` were not checked because body verification is skipped",
+            atom.name
+        )
+    })
+}
+
+pub fn write_body_skip_report(
+    atom: &crate::parser::Atom,
+    output_dir: &Path,
+    diagnostics: &[String],
+) -> bool {
+    let (status, reason) = match atom.trust_level {
+        TrustLevel::Trusted => (
+            "trusted",
+            "Trusted: body verification skipped, contract assumed correct.",
+        ),
+        TrustLevel::Unverified => {
+            eprintln!(
+                "  ⚠️  Warning: atom '{}' is marked as 'unverified'. \
+                       Verification results may be incomplete.",
+                atom.name
+            );
+            if atom.ensures.trim() != "true"
+                || atom.requires.trim() != "true"
+                || !atom.covers.is_empty()
+            {
+                return false;
+            }
+            ("unverified", "Unverified: no contract to verify.")
+        }
+        TrustLevel::Verified => return false,
+    };
+    let mut diagnostics = diagnostics.to_vec();
+    diagnostics.extend(unchecked_trusted_cover_warning(atom));
+    save_visualizer_report(
+        output_dir,
+        status,
+        &atom.name,
+        "N/A",
+        "N/A",
+        reason,
+        None,
+        "",
+        None,
+        Some(&atom.span),
+        None,
+        None,
+        None,
+        Some(&diagnostics),
+        None,
+    );
+    true
+}
+
 /// mumei.toml の [proof]/[build] 設定を反映した verify
 /// timeout_ms: Z3 ソルバのタイムアウト（ミリ秒）
 /// global_max_unroll: BMC のグローバル展開深度
@@ -919,71 +976,8 @@ fn verify_inner_impl(
     }
 
     // Phase 0: 信頼レベルチェック（Trust Boundary）
-    match &atom.trust_level {
-        TrustLevel::Trusted => {
-            // trusted atom: body の検証をスキップし、契約（requires/ensures）のみ信頼する。
-            // 呼び出し元は契約に基づいて Compositional Verification を行う。
-            if !atom.covers.is_empty() {
-                diagnostics.push(format!(
-                    "warning: cover clauses in trusted atom `{}` were not checked because body verification is skipped",
-                    atom.name
-                ));
-            }
-            save_visualizer_report(
-                output_dir,
-                "trusted",
-                &atom.name,
-                "N/A",
-                "N/A",
-                "Trusted: body verification skipped, contract assumed correct.",
-                None,
-                "",
-                None,
-                Some(&atom.span),
-                None,
-                None,
-                None,
-                Some(&diagnostics),
-                None,
-            );
-            return Ok((Vec::new(), Vec::new()));
-        }
-        TrustLevel::Unverified => {
-            // unverified atom: 警告を出すが、検証は続行する。
-            // ensures が non-trivial な場合のみ検証を試みる。
-            eprintln!(
-                "  ⚠️  Warning: atom '{}' is marked as 'unverified'. \
-                       Verification results may be incomplete.",
-                atom.name
-            );
-            if atom.ensures.trim() == "true"
-                && atom.requires.trim() == "true"
-                && atom.covers.is_empty()
-            {
-                // 契約が trivial な場合、検証する意味がないのでスキップ
-                save_visualizer_report(
-                    output_dir,
-                    "unverified",
-                    &atom.name,
-                    "N/A",
-                    "N/A",
-                    "Unverified: no contract to verify.",
-                    None,
-                    "",
-                    None,
-                    Some(&atom.span),
-                    None,
-                    None,
-                    None,
-                    Some(&diagnostics),
-                    None,
-                );
-                return Ok((Vec::new(), Vec::new()));
-            }
-        }
-        TrustLevel::Verified => {
-            // 通常の検証フロー
-        }
+    if write_body_skip_report(atom, output_dir, &diagnostics) {
+        return Ok((Vec::new(), Vec::new()));
     }
 
     #[cfg(feature = "otel")]
