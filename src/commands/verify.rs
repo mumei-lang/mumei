@@ -934,11 +934,14 @@ fn read_atom_report(output_dir: &Path, label: &str) -> Option<serde_json::Value>
     (report["atom"].as_str() == Some(label)).then_some(report)
 }
 
-fn write_cached_success_report(
+fn write_cached_atom_report(
     output_dir: &Path,
     atom: &parser::Atom,
     cover_results: &[serde_json::Value],
 ) {
+    if verification::write_body_skip_report(atom, output_dir, &[]) {
+        return;
+    }
     let mut structured = StructuredFeedback::verification_passed();
     structured.location = Location::from_span(&atom.span);
     let mut report = serde_json::json!({
@@ -967,6 +970,21 @@ fn write_cached_success_report(
         output_dir.join("report.json"),
         serde_json::to_string(&report).unwrap_or_else(|_| report.to_string()),
     );
+}
+
+fn collect_unchecked_trusted_cover(atom: &parser::Atom, ctx: &mut VerifyContext<'_>) {
+    if let Some(message) = verification::unchecked_trusted_cover_warning(atom) {
+        ctx.diagnostics.push(verification::Diagnostic {
+            code: "trusted_cover_not_checked".to_string(),
+            severity: "warning".to_string(),
+            atom: atom.name.clone(),
+            message,
+            failure_type: None,
+            violation_type: None,
+            tags: Vec::new(),
+            escalation_reason: None,
+        });
+    }
 }
 
 fn verify_single_atom(atom: &parser::Atom, name: &str, ctx: &mut VerifyContext<'_>) {
@@ -1195,7 +1213,8 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ctx.structured_feedbacks
                 .push(structured_feedback_for_passed_atom(atom));
         }
-        write_cached_success_report(ctx.output_dir, atom, &cached_entry.cover_results);
+        write_cached_atom_report(ctx.output_dir, atom, &cached_entry.cover_results);
+        collect_unchecked_trusted_cover(atom, ctx);
         *ctx.skipped += 1;
         return;
     }
@@ -1233,6 +1252,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         atom_verification_config,
     ) {
         Ok((inferred, cover_results)) => {
+            collect_unchecked_trusted_cover(atom, ctx);
             if !unproven_imports.is_empty() {
                 let strict_prelude = ctx.strict_imports
                     && unproven_imports
@@ -2918,7 +2938,17 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         } else {
             match std::fs::read_to_string(&report_path) {
                 Ok(content) => match serde_json::from_str::<serde_json::Value>(&content) {
-                    Ok(payload) => {
+                    Ok(mut payload) => {
+                        if let Some(notes) = payload["diagnostics"].as_array_mut() {
+                            notes.retain(|note| {
+                                !note.as_str().is_some_and(|message| {
+                                    diagnostics.iter().any(|diagnostic| {
+                                        diagnostic.code == "trusted_cover_not_checked"
+                                            && diagnostic.message == message
+                                    })
+                                })
+                            });
+                        }
                         let mut payload = enrich_verify_json_payload(
                             payload,
                             &merged_diagnostics,

@@ -130,8 +130,10 @@ outcome directly: `exit_code` is the process exit code from the table above,
 in agreement with `exit_code` (a run whose only open items are Lean escalation
 candidates or an infrastructure error reports the aggregate summary rather than
 the single atom's `report.json`). A single-file run whose atoms all verified
-prints the last atom's `report.json` instead of the summary; its `status` is the
-per-atom `success` and it carries `exit_code: 0`. Runs that stop before any
+prints the last atom's `report.json` instead of the summary, with `exit_code: 0`.
+An atom whose body was not checked retains `trusted` or `unverified` on a
+project-cache hit. Warnings for unchecked covers on trusted atoms appear in the
+main JSON even if a later atom supplies the report. Runs that stop before any
 atom is checked — unreadable input, an unresolved import, a failed
 `--cross-spec-files` load, Z3 unavailable — still print one summary payload
 with zero counts and the reason under `diagnostics`, so stdout is a single
