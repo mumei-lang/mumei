@@ -680,15 +680,86 @@ fn field_clause_angle_open(fragment: &str) -> bool {
 }
 
 fn collect_until_semicolon(ctx: &mut ParseContext) -> String {
+    collect_until_semicolon_or(ctx, |_| false)
+}
+
+fn starts_atom_clause(ctx: &ParseContext, callback: bool) -> bool {
+    if follows_lambda_parameter_separator(ctx) {
+        return false;
+    }
+    let colon_at = |offset| ctx.peek_at(offset) == Some(&Token::Colon);
+    match ctx.peek() {
+        Token::Requires | Token::Ensures if !callback => {
+            let mut offset = 1;
+            if matches!(ctx.peek_at(offset), Some(Token::Ident(_))) {
+                offset += 1;
+            }
+            if matches!(ctx.peek_at(offset), Some(Token::StringLit(_))) {
+                offset += 1;
+            }
+            colon_at(offset)
+        }
+        Token::Ident(name) if name == "cover" => {
+            colon_at(1) || matches!(ctx.peek_at(1), Some(Token::StringLit(_))) && colon_at(2)
+        }
+        Token::Ident(name) if name == "effect_pre" || name == "effect_post" => colon_at(1),
+        Token::Contract => {
+            ctx.peek_at(1) == Some(&Token::LParen)
+                && ctx.peek_at(2).is_some_and(Token::is_word_like)
+                && ctx.peek_at(3) == Some(&Token::RParen)
+                && colon_at(4)
+        }
+        Token::Consume => {
+            ctx.peek_at(1).is_some_and(Token::is_word_like)
+                && matches!(ctx.peek_at(2), Some(Token::Comma | Token::Semicolon))
+        }
+        Token::Body
+        | Token::Resources
+        | Token::Semantics
+        | Token::MaxUnroll
+        | Token::StrBound
+        | Token::Invariant
+        | Token::Decreases
+        | Token::Effects => colon_at(1),
+        _ => false,
+    }
+}
+
+fn follows_lambda_parameter_separator(ctx: &ParseContext) -> bool {
+    matches!(
+        ctx.pos().checked_sub(1).map(|i| &ctx.tokens_ref()[i].token),
+        Some(Token::Bar | Token::Comma)
+    )
+}
+
+fn collect_atom_clause(ctx: &mut ParseContext) -> String {
+    collect_until_semicolon_or(ctx, |ctx| starts_atom_clause(ctx, false))
+}
+
+fn collect_until_semicolon_or(
+    ctx: &mut ParseContext,
+    starts_next_clause: impl Fn(&ParseContext) -> bool,
+) -> String {
     let mut text = String::new();
     let mut depth_brace = 0i32;
     let mut depth_paren = 0i32;
     let mut depth_bracket = 0i32;
     loop {
-        match ctx.peek() {
-            Token::Eof => break,
-            Token::Semicolon if depth_brace == 0 && depth_paren == 0 && depth_bracket == 0 => break,
-            _ => {}
+        if ctx.peek() == &Token::Eof {
+            break;
+        }
+        if depth_brace == 0 && depth_paren == 0 && depth_bracket == 0 {
+            if ctx.peek() == &Token::Semicolon {
+                break;
+            }
+            if ctx.checked && starts_next_clause(ctx) {
+                let next = &ctx.tokens_ref()[ctx.pos()];
+                ctx.syntax_failure(format!(
+                    "preceding clause is missing its terminating `;` before `{}` at {}:{} — a `//` line comment may have consumed it",
+                    next.token, next.line, next.col
+                ));
+                break;
+            }
         }
         let tok = ctx.advance().clone();
         match &tok.token {
@@ -2168,7 +2239,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
-                let clause = collect_until_semicolon(ctx);
+                let clause = collect_atom_clause(ctx);
                 if let Some(label) = label {
                     clause_labels.push(ClauseLabel {
                         kind: ClauseKind::Requires,
@@ -2197,7 +2268,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
-                let clause = collect_until_semicolon(ctx);
+                let clause = collect_atom_clause(ctx);
                 if let Some(label) = label {
                     clause_labels.push(ClauseLabel {
                         kind: ClauseKind::Ensures,
@@ -2219,7 +2290,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 ctx.advance();
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
-                let clause = collect_until_semicolon(ctx);
+                let clause = collect_atom_clause(ctx);
                 covers.push(CoverClause { clause, label });
                 ctx.expect(Token::Semicolon);
             }
@@ -2231,7 +2302,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             }
             Token::Consume => {
                 ctx.advance();
-                let text = collect_until_semicolon(ctx);
+                let text = collect_atom_clause(ctx);
                 for p in text.split(',') {
                     let p = p.trim();
                     if !p.is_empty() {
@@ -2246,7 +2317,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 if ctx.peek() == &Token::LBracket {
                     resources = parse_bracket_list(ctx);
                 } else {
-                    let text = collect_until_semicolon(ctx);
+                    let text = collect_atom_clause(ctx);
                     for r in text.split(',') {
                         let r = r.trim();
                         if !r.is_empty() {
@@ -2263,7 +2334,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             Token::Semantics => {
                 ctx.advance();
                 ctx.expect(Token::Colon);
-                let value = collect_until_semicolon(ctx);
+                let value = collect_atom_clause(ctx);
                 ctx.expect(Token::Semicolon);
                 spec_metadata.insert("semantics".to_string(), value.trim().to_string());
             }
@@ -2288,13 +2359,13 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             Token::Invariant => {
                 ctx.advance();
                 ctx.expect(Token::Colon);
-                invariant = Some(collect_until_semicolon(ctx));
+                invariant = Some(collect_atom_clause(ctx));
                 ctx.expect(Token::Semicolon);
             }
             Token::Decreases => {
                 ctx.advance();
                 ctx.expect(Token::Colon);
-                let clause = collect_until_semicolon(ctx);
+                let clause = collect_atom_clause(ctx);
                 ctx.expect(Token::Semicolon);
                 if decreases.is_some() {
                     ctx.syntax_failure(format!("duplicate `decreases` clause in atom '{name}'"));
@@ -2324,7 +2395,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                     ctx.expect(Token::RBracket);
                     effects = parse_effect_list(&effect_text);
                 } else {
-                    let text = collect_until_semicolon(ctx);
+                    let text = collect_atom_clause(ctx);
                     effects = parse_effect_list(&text);
                 }
                 ctx.expect(Token::Semicolon);
@@ -2335,7 +2406,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 let param_name = ctx.expect_ident();
                 ctx.expect(Token::RParen);
                 ctx.expect(Token::Colon);
-                let clauses = collect_until_semicolon(ctx);
+                let clauses = collect_until_semicolon_or(ctx, |ctx| starts_atom_clause(ctx, true));
                 ctx.expect(Token::Semicolon);
                 let (fn_req, fn_ens) = parse_contract_clauses(&clauses);
                 contracts.push((param_name, fn_req, fn_ens));
@@ -2928,6 +2999,7 @@ pub fn parse_module_from_source_checked(source: &str) -> Result<Vec<Item>, Vec<S
     let mut lexer = super::lexer::Lexer::new(source);
     let tokens = lexer.tokenize_checked()?;
     let mut ctx = ParseContext::new(tokens);
+    ctx.checked = true;
     let items = parse_module_from_tokens(&mut ctx);
     let failures = ctx.expect_failures();
     if failures.is_empty() {

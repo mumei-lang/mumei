@@ -36,6 +36,7 @@ pub struct ParseContext {
     pos: usize,
     expect_failures: Vec<String>,
     track_parens: bool,
+    checked: bool,
 }
 
 impl ParseContext {
@@ -45,6 +46,7 @@ impl ParseContext {
             pos: 0,
             expect_failures: Vec::new(),
             track_parens: false,
+            checked: false,
         }
     }
 
@@ -3097,6 +3099,77 @@ atom fine(x: i64) -> i64
             item::parse_module_from_source_checked(source).is_ok(),
             "every known atom clause should parse cleanly"
         );
+    }
+
+    #[test]
+    fn checked_parse_preserves_a_clause_after_a_terminated_comment_line() {
+        let source = r#"
+atom probe(x: i64) -> i64
+    requires: x >= 0; // comment after the terminator
+    ensures: result == x + 2;
+    body: { x + 1 }
+"#;
+        let items = parse_module_checked(source).expect("comment must not hide a real terminator");
+        let [Item::Atom(atom)] = items.as_slice() else {
+            panic!("expected one atom");
+        };
+        assert_eq!(atom.requires, "x >= 0");
+        assert_eq!(atom.ensures, "result == x + 2");
+    }
+
+    #[test]
+    fn checked_parse_preserves_contextual_clause_names_in_lambda_binders() {
+        let items = parse_module_checked(
+            "atom probe() -> i64
+               requires: |cover: i64, body: i64, effect_pre: i64| cover == body + effect_pre;
+               body: { 0 }",
+        )
+        .expect("lambda binders are not clause headers");
+        let [Item::Atom(atom)] = items.as_slice() else {
+            panic!("expected one atom");
+        };
+        assert!(atom.requires.contains("cover == body + effect_pre"));
+    }
+
+    #[test]
+    fn checked_parse_preserves_consume_as_an_expression_identifier() {
+        let items = parse_module_checked(
+            "atom probe(consume: i64) -> i64
+               requires: consume >= 0;
+               ensures: result == consume;
+               body: { consume }",
+        )
+        .expect("consume used as a variable is not a clause header");
+        let [Item::Atom(atom)] = items.as_slice() else {
+            panic!("expected one atom");
+        };
+        assert_eq!(atom.requires, "consume >= 0");
+        assert_eq!(atom.ensures, "result == consume");
+    }
+
+    #[test]
+    fn missing_clause_terminator_reports_the_next_header() {
+        for header in [
+            "requires: true;",
+            "ensures assume \"law\": true;",
+            "body: { x }",
+            "invariant: true;",
+            "decreases: x;",
+            "effects: [];",
+            "cover \"case\": true;",
+            "contract(f): ensures: result == x;",
+            "effect_post: { File: Open };",
+            "consume x;",
+        ] {
+            let source = format!("atom probe(x: i64) -> i64\n  requires: x >= 0\n  {header}");
+            let errors = parse_module_checked(&source).expect_err(header);
+            assert!(
+                errors[0].starts_with("preceding clause is missing its terminating `;`")
+                    && errors[0].contains("at 3:3")
+                    && errors[0].contains("`//`"),
+                "{header}: {errors:?}"
+            );
+        }
     }
 
     #[test]
