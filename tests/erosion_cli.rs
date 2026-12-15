@@ -45,16 +45,19 @@ fn write_pair(dir: &Path, baseline: &str, candidate: &str) {
 }
 
 fn run_json(dir: &Path) -> (Output, Value) {
-    let output = run(
-        dir,
-        &[
-            "erosion",
-            "candidate.mm",
-            "--baseline",
-            "baseline.mm",
-            "--json",
-        ],
-    );
+    run_json_with_flags(dir, &[])
+}
+
+fn run_json_with_flags(dir: &Path, flags: &[&str]) -> (Output, Value) {
+    let mut args = vec![
+        "erosion",
+        "candidate.mm",
+        "--baseline",
+        "baseline.mm",
+        "--json",
+    ];
+    args.extend_from_slice(flags);
+    let output = run(dir, &args);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
             "parse erosion report: {error}\nstdout:\n{}\nstderr:\n{}",
@@ -149,6 +152,92 @@ fn statuses_map_to_the_expected_cli_exit_codes() {
         assert_eq!(output.status.code(), Some(expected_exit), "{label}");
         assert_eq!(report["atoms"][0]["status"], expected_status, "{label}");
     }
+}
+
+#[test]
+fn unsatisfiable_candidate_contracts_fail_the_gate() {
+    let dir = TestDir::new("spec-health");
+    let baseline = "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: x;";
+    for (requires, ensures, status) in [
+        ("x >= 0", "false", "ensures_unsat"),
+        ("false", "result >= 0", "requires_unsat"),
+        ("x >= 0", "x < 0", "ensures_unsat"),
+    ] {
+        let candidate =
+            format!("atom f(x: i64) -> i64 requires: {requires}; ensures: {ensures}; body: x;");
+        write_pair(dir.path(), baseline, &candidate);
+        let (output, report) = run_json(dir.path());
+        assert_eq!(output.status.code(), Some(1), "{candidate}");
+        assert_eq!(report["status"], "fail");
+        assert_eq!(report["atoms"][0]["status"], status, "{candidate}");
+        assert_eq!(report["totals"]["eroded"], 1);
+        assert_eq!(report["totals"]["by_status"][status], 1);
+
+        let human = run(
+            dir.path(),
+            &["erosion", "candidate.mm", "--baseline", "baseline.mm"],
+        );
+        assert_eq!(human.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&human.stdout).contains(&format!("f: {status}")));
+    }
+}
+
+#[test]
+fn mutation_vacuity_is_opt_in() {
+    let dir = TestDir::new("mutation-vacuity");
+    let baseline = "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;";
+    let candidate = "atom f(x: i64) -> i64 requires: true; ensures: true; body: x + 1;";
+    write_pair(dir.path(), baseline, candidate);
+
+    let (output, report) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["atoms"][0]["status"], "preserved");
+
+    let (output, report) = run_json_with_flags(dir.path(), &["--enable-vacuity-check"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["status"], "fail");
+    assert_eq!(report["atoms"][0]["status"], "vacuous");
+    assert_eq!(report["totals"]["by_status"]["vacuous"], 1);
+    assert!(report["atoms"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("surviving mutants"));
+    assert!(!dir.path().join(".mumei_cache").exists());
+
+    write_pair(dir.path(), baseline, baseline);
+    let (output, report) = run_json_with_flags(dir.path(), &["--enable-vacuity-check"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(report["atoms"][0]["status"], "preserved");
+
+    write_pair(
+        dir.path(),
+        baseline,
+        "atom f(x: i64) -> i64 requires: true; ensures: result == x + 1; body: x + 1;",
+    );
+    let (output, report) = run_json_with_flags(dir.path(), &["--enable-vacuity-check"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(report["atoms"][0]["status"], "strengthened");
+}
+
+#[test]
+fn trusted_candidates_get_spec_validation_without_body_mutations() {
+    let dir = TestDir::new("trusted-spec-health");
+    let baseline = "trusted atom f(x: i64) -> i64 ensures: result == x + 1; body: x + 1;";
+    write_pair(dir.path(), baseline, baseline);
+
+    let (output, report) = run_json_with_flags(dir.path(), &["--enable-vacuity-check"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(report["atoms"][0]["status"], "preserved");
+
+    write_pair(
+        dir.path(),
+        baseline,
+        "trusted atom f(x: i64) -> i64 ensures: false; body: x + 1;",
+    );
+    let (output, report) = run_json_with_flags(dir.path(), &["--enable-vacuity-check"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["atoms"][0]["status"], "ensures_unsat");
 }
 
 #[test]
