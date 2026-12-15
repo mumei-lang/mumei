@@ -1,6 +1,13 @@
 use crate::cli::ErosionFormat;
-use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use crate::pipeline::{decode_source_bytes, try_prepare_source};
 use mumei_core::{erosion, parser};
+
+fn read_erosion_source(path: &str) -> Result<(Vec<u8>, String), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("Could not read '{path}': {error}"))?;
+    let source = decode_source_bytes(&bytes)
+        .ok_or_else(|| format!("Could not read '{path}': unsupported source encoding"))?;
+    Ok((bytes, source))
+}
 
 pub(crate) fn cmd_erosion(
     candidate: &str,
@@ -8,18 +15,15 @@ pub(crate) fn cmd_erosion(
     format: ErosionFormat,
     enable_vacuity_check: bool,
 ) -> i32 {
-    let (candidate_items, module_env, _, _) =
-        match try_load_and_prepare_with_full_options_and_persistence(candidate, false, false, false)
-        {
+    let (candidate_bytes, candidate_source) = match read_erosion_source(candidate) {
+        Ok(input) => input,
+        Err(error) => return input_error(&error),
+    };
+    let (candidate_items, module_env, _, candidate_source) =
+        match try_prepare_source(candidate, candidate_source, false, false, false, false) {
             Ok(loaded) => loaded,
             Err(error) => return input_error(&error),
         };
-    let candidate_source = match read_source_file(candidate) {
-        Ok(source) => source,
-        Err(error) => {
-            return input_error(&format!("could not read candidate '{candidate}': {error}"))
-        }
-    };
     let generic_candidate = match parser::parse_module_checked(&candidate_source) {
         Ok(items) => items,
         Err(errors) => {
@@ -29,11 +33,9 @@ pub(crate) fn cmd_erosion(
             ))
         }
     };
-    let baseline_source = match read_source_file(baseline) {
-        Ok(source) => source,
-        Err(error) => {
-            return input_error(&format!("could not read baseline '{baseline}': {error}"))
-        }
+    let (baseline_bytes, baseline_source) = match read_erosion_source(baseline) {
+        Ok(input) => input,
+        Err(error) => return input_error(&error),
     };
     let baseline_items = match parser::parse_module_checked(&baseline_source) {
         Ok(items) => items,
@@ -55,7 +57,8 @@ pub(crate) fn cmd_erosion(
         &erosion::ErosionOptions {
             enable_vacuity_check,
         },
-    );
+    )
+    .with_input_digests(&baseline_bytes, &candidate_bytes);
     match format {
         ErosionFormat::Json => match serde_json::to_string(&report) {
             Ok(output) => println!("{output}"),
