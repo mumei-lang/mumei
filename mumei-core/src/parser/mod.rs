@@ -3180,6 +3180,27 @@ atom probe(x: i64) -> i64
     }
 
     #[test]
+    fn missing_clause_terminator_reports_headers_with_underscore_arguments() {
+        for (header, keyword) in [
+            ("contract(_f): ensures: result == 1;", "contract"),
+            ("consume _x;", "consume"),
+        ] {
+            let source = format!(
+                "atom probe(_x: i64, _f: atom_ref(i64) -> i64) -> i64\n    requires: true;\n    {header}\n    body: {{ 0 }}"
+            );
+            parse_module_checked(&source).expect("underscore clause arguments are valid");
+            let broken = source.replace("requires: true;", "requires: true // hidden ;");
+            let errors = parse_module_checked(&broken).expect_err("missing clause terminator");
+            assert!(
+                errors[0].contains(&format!(
+                    "missing its terminating `;` before `{keyword}` at 3:5"
+                )),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn missing_clause_terminator_reports_the_next_header() {
         for header in [
             "requires: true;",

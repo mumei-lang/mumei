@@ -705,12 +705,12 @@ fn starts_atom_clause(ctx: &ParseContext) -> bool {
         Token::Ident(name) if name == "effect_pre" || name == "effect_post" => colon_at(1),
         Token::Contract => {
             ctx.peek_at(1) == Some(&Token::LParen)
-                && ctx.peek_at(2).is_some_and(Token::is_word_like)
+                && ctx.peek_at(2).is_some_and(is_clause_argument)
                 && ctx.peek_at(3) == Some(&Token::RParen)
                 && colon_at(4)
         }
         Token::Consume => {
-            ctx.peek_at(1).is_some_and(Token::is_word_like)
+            ctx.peek_at(1).is_some_and(is_clause_argument)
                 && matches!(ctx.peek_at(2), Some(Token::Comma | Token::Semicolon))
         }
         Token::Body
@@ -723,6 +723,10 @@ fn starts_atom_clause(ctx: &ParseContext) -> bool {
         | Token::Effects => colon_at(1),
         _ => false,
     }
+}
+
+fn is_clause_argument(token: &Token) -> bool {
+    matches!(token, Token::Ident(_)) || token.is_word_like()
 }
 
 fn follows_lambda_parameter_separator(ctx: &ParseContext) -> bool {
