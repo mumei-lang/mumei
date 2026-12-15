@@ -57,3 +57,15 @@ fn lowering_failure_attributes_to_the_clause_owner() {
         "failure must not be misattributed to the preceding atom:\n{out}"
     );
 }
+
+#[test]
+fn hidden_terminator_does_not_swallow_an_ensures_clause() {
+    let output = mumei_verify("tests/fixtures/atom_clause_swallows_ensures.mm");
+    let out = combined(&output);
+    assert!(!output.status.success(), "{out}");
+    assert!(
+        out.contains("missing its terminating `;` before `ensures` at 3:5")
+            && out.contains("`//` line comment"),
+        "{out}"
+    );
+}
