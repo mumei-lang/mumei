@@ -373,6 +373,8 @@ pub fn generate_certificate_with_reconstruction_losses(
                 content_hash,
                 status,
                 reused_from_store: false,
+                verification_reuse: None,
+                skipped_clause_details: Vec::new(),
                 spec_validation_result,
                 proof_hash,
                 dependencies,
