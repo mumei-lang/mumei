@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mumei verifier toolchain pin",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema"],
+  "minProperties": 2,
+  "properties": {
+    "schema": { "const": "mumei.toolchain-pin/v1" },
+    "mumei_version": { "type": "string", "minLength": 1 },
+    "z3_version": { "type": "string", "minLength": 1 },
+    "verifier_policy_version": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "core_git_commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])" },
+    "core_build_profile": { "type": "string", "minLength": 1 },
+    "core_target_triple": { "type": "string", "minLength": 1 },
+    "std_tree_digest": { "type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])" }
+  }
+}

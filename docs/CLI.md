@@ -185,6 +185,17 @@ version is a warning by default; `--require-z3-match` makes either condition
 exit non-zero after the normal results are printed. This flag is independent
 of `--strict`. The command exits 0 otherwise.
 
+Use `--toolchain-pin <PATH>` to require an exact match against expected
+values in a [toolchain pin file](PROOF_CERTIFICATE.md#toolchain-pins). Any
+mismatch, unrecorded pinned value, or invalid pin file makes the command exit
+1. This compares recorded certificate values to the supplied pin, not to the
+running toolchain, and does not authenticate the publisher.
+
+`--json` writes a toolchain report to stdout and sends the normal source
+verification output to stderr. The report distinguishes `observed_toolchain`
+from `pin_verification`; without a pin file the status is `unchecked`. Use the
+process exit code to check the combined result, including source verification.
+
 ## `mumei claims`
 
 ```bash

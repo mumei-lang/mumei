@@ -1,7 +1,75 @@
 use crate::pipeline::*;
 use mumei_core::parser::Item;
 use mumei_core::{parser, proof_cert, verification};
+use serde_json::{json, Value};
 use std::path::Path;
+
+const MAX_TOOLCHAIN_PIN_BYTES: u64 = 64 * 1024;
+
+fn display_toolchain_value(value: &Value) -> String {
+    if value.is_null() {
+        "unrecorded".to_owned()
+    } else {
+        value.to_string()
+    }
+}
+
+fn report_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>, json: bool) -> bool {
+    let observed = proof_cert::ObservedToolchain::from(cert);
+    let pin = path.map(|path| {
+        let bytes = super::input::read_regular_no_symlinks(path, MAX_TOOLCHAIN_PIN_BYTES).map_err(
+            |_| "cannot read toolchain pin as a regular, non-symlink file of at most 64 KiB",
+        )?;
+        proof_cert::ToolchainPin::parse(&bytes)
+    });
+    let (status, mismatches, error) = match pin {
+        None => ("unchecked", Vec::new(), None),
+        Some(Err(error)) => ("invalid", Vec::new(), Some(error)),
+        Some(Ok(pin)) => {
+            let mismatches = pin.mismatches(&observed);
+            let status = if mismatches.is_empty() {
+                "matched"
+            } else {
+                "mismatch"
+            };
+            (status, mismatches, None)
+        }
+    };
+    let observed = json!(observed);
+    if json {
+        println!(
+            "{}",
+            json!({
+                "observed_toolchain": observed,
+                "pin_verification": {
+                    "status": status,
+                    "mismatches": mismatches,
+                    "error": error,
+                },
+            })
+        );
+    } else {
+        println!("Observed toolchain (recorded in certificate):");
+        if let Value::Object(fields) = observed {
+            for (field, value) in fields {
+                println!("  {field}: {}", display_toolchain_value(&value));
+            }
+        }
+        println!("Toolchain pin verification: {status}");
+        for mismatch in mismatches {
+            println!(
+                "  {}: expected {}, observed {}",
+                mismatch.field,
+                display_toolchain_value(&mismatch.expected),
+                display_toolchain_value(&mismatch.observed)
+            );
+        }
+    }
+    if let Some(error) = error {
+        eprintln!("❌ --toolchain-pin: {error}");
+    }
+    matches!(status, "invalid" | "mismatch")
+}
 
 pub(crate) fn cmd_verify_cert(
     cert_path: &str,
@@ -9,13 +77,25 @@ pub(crate) fn cmd_verify_cert(
     allow_lean_verified: bool,
     strict: bool,
     require_z3_match: bool,
+    toolchain_pin: Option<&Path>,
+    json: bool,
 ) {
-    println!(
+    macro_rules! human {
+        ($($arg:tt)*) => {
+            if json {
+                eprintln!($($arg)*)
+            } else {
+                println!($($arg)*)
+            }
+        };
+    }
+    human!(
         "🔍 Mumei verify-cert: checking '{}' against '{}'...",
-        cert_path, input
+        cert_path,
+        input
     );
     if allow_lean_verified {
-        println!("  ℹ️  --allow-lean-verified: lean_verified atoms will be accepted as proven");
+        human!("  ℹ️  --allow-lean-verified: lean_verified atoms will be accepted as proven");
     }
 
     let cert = match proof_cert::load_certificate(Path::new(cert_path)) {
@@ -25,6 +105,7 @@ pub(crate) fn cmd_verify_cert(
             std::process::exit(1);
         }
     };
+    let pin_failure = report_toolchain(&cert, toolchain_pin, json);
     let runtime_z3 = verification::linked_z3_version();
     let runtime_z3_string = verification::linked_z3_version_string();
     let z3_version_mismatch = match verification::parse_z3_version(&cert.z3_version) {
@@ -142,18 +223,18 @@ pub(crate) fn cmd_verify_cert(
             }
         };
         if status == proof_cert::status::CERTIFICATE_TRUSTED {
-            println!("  {} {}: trusted (body not checked)", icon, name);
+            human!("  {} {}: trusted (body not checked)", icon, name);
         } else {
-            println!("  {} {}: {}", icon, name, status);
+            human!("  {} {}: {}", icon, name, status);
         }
         if !check.changed_dependencies.is_empty() {
-            println!(
+            human!(
                 "      changed_dependencies: [{}]",
                 check.changed_dependencies.join(", ")
             );
         }
         if !check.unchecked_dependencies.is_empty() {
-            println!(
+            human!(
                 "      unchecked_dependencies: [{}]",
                 check.unchecked_dependencies.join(", ")
             );
@@ -162,22 +243,22 @@ pub(crate) fn cmd_verify_cert(
         // P5-A: Print extended fields for each atom certificate
         if let Some(ac) = cert.atoms.iter().find(|a| a.name == *name) {
             if !ac.proof_hash.is_empty() {
-                println!("      proof_hash: {}", ac.proof_hash);
+                human!("      proof_hash: {}", ac.proof_hash);
             }
             if !ac.dependencies.is_empty() {
-                println!("      dependencies: [{}]", ac.dependencies.join(", "));
+                human!("      dependencies: [{}]", ac.dependencies.join(", "));
             }
             if !ac.effects.is_empty() {
-                println!("      effects: [{}]", ac.effects.join(", "));
+                human!("      effects: [{}]", ac.effects.join(", "));
             }
             if !ac.requires.is_empty() {
-                println!("      requires: {}", ac.requires);
+                human!("      requires: {}", ac.requires);
             }
             if !ac.ensures.is_empty() {
-                println!("      ensures: {}", ac.ensures);
+                human!("      ensures: {}", ac.ensures);
             }
             if !ac.assumed_clauses.is_empty() {
-                println!(
+                human!(
                     "      ⚠️  assumed_clauses: [{}]",
                     ac.assumed_clauses.join(", ")
                 );
@@ -195,7 +276,7 @@ pub(crate) fn cmd_verify_cert(
                     .or(ac.lean_metadata.as_ref());
                 if let Some(metadata) = lean_metadata {
                     if let Some(kernel_axioms) = metadata.kernel_axioms.as_ref() {
-                        println!("      kernel_axioms: {:?}", kernel_axioms);
+                        human!("      kernel_axioms: {:?}", kernel_axioms);
                     }
                 }
                 let audit = match proof_cert::lean_axiom_audit(ac) {
@@ -206,36 +287,38 @@ pub(crate) fn cmd_verify_cert(
                     proof_cert::LeanAxiomAudit::Error => "error".to_string(),
                     proof_cert::LeanAxiomAudit::Unaudited => "unaudited".to_string(),
                 };
-                println!("      axiom_audit: {}", audit);
+                human!("      axiom_audit: {}", audit);
             }
         }
     }
 
-    println!();
+    human!();
     // P5-A: Print package metadata if present
     if let Some(ref pkg) = cert.package_name {
-        println!(
+        human!(
             "Package: {} v{}",
             pkg,
             cert.package_version.as_deref().unwrap_or("?")
         );
     }
-    println!(
+    human!(
         "Certificate: {} (generated {} by mumei v{})",
-        cert_path, cert.timestamp, cert.mumei_version
+        cert_path,
+        cert.timestamp,
+        cert.mumei_version
     );
-    println!("Certificate hash: {}", cert.certificate_hash);
+    human!("Certificate hash: {}", cert.certificate_hash);
     // The stored hash is evidence only once it has been re-derived: without
     // this a hand-edited certificate is echoed back unchallenged.
     let mut tampered = false;
     let mut unhashed = false;
     match proof_cert::check_certificate_hash(&cert) {
         proof_cert::CertificateHashCheck::Match => {
-            println!("  ✅ certificate_hash recomputed: match");
+            human!("  ✅ certificate_hash recomputed: match");
         }
         proof_cert::CertificateHashCheck::Absent => {
             unhashed = true;
-            println!("  ⚠️  certificate_hash absent: integrity cannot be checked");
+            human!("  ⚠️  certificate_hash absent: integrity cannot be checked");
         }
         proof_cert::CertificateHashCheck::Mismatch {
             recomputed,
@@ -250,7 +333,7 @@ pub(crate) fn cmd_verify_cert(
                     recomputed
                 );
             } else {
-                println!(
+                human!(
                     "  ⚠️  certificate_hash mismatch: recomputed {} (certificate written by mumei v{}, this build is v{}). Serialization may differ across versions; re-run `mumei verify --proof-cert` to refresh.",
                     recomputed,
                     generator_version,
@@ -265,15 +348,15 @@ pub(crate) fn cmd_verify_cert(
             check.status == proof_cert::status::CERTIFICATE_PROVEN
                 || check.status == proof_cert::status::CERTIFICATE_TRUSTED
         });
-    println!("All verified: {}", all_verified_now);
-    println!(
+    human!("All verified: {}", all_verified_now);
+    human!(
         "Results: {} proven, {} trusted (body not checked), {} changed, {} dependency_changed, {} dependency_unchecked, {} unproven, {} axiom_rejected, {} missing",
         proven, trusted, changed, dependency_changed, dependency_unchecked, unproven, axiom_rejected, missing
     );
 
     if changed > 0 {
-        println!();
-        println!("⚠️  {} atom(s) have changed since certification. Re-run `mumei verify --proof-cert` to update.", changed);
+        human!();
+        human!("⚠️  {} atom(s) have changed since certification. Re-run `mumei verify --proof-cert` to update.", changed);
     }
     let unaudited_lean_atoms: Vec<&str> = if strict && allow_lean_verified {
         results
@@ -313,7 +396,7 @@ pub(crate) fn cmd_verify_cert(
         );
     }
     if strict && (changed > 0 || dependency_changed > 0 || strict_dependency_failure || unhashed) {
-        println!();
+        human!();
         eprintln!(
             "❌ --strict: certificate '{}' no longer matches '{}' ({} changed atom(s), certificate_hash {}).",
             cert_path,
@@ -329,6 +412,7 @@ pub(crate) fn cmd_verify_cert(
         );
     }
     if tampered
+        || pin_failure
         || strict_failure
         || z3_version_failure
         || unproven > 0
