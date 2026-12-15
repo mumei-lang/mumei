@@ -417,6 +417,34 @@ fn verify_distinguishes_contradictory_requires_from_solver_timeout() {
 }
 
 #[test]
+fn verify_json_summarizes_distinct_rejection_classes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.mm");
+    std::fs::write(
+        &input,
+        "atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x;\n\
+         atom wrong() -> i64 ensures: result == 1; body: 0;",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["verify", "--json"])
+        .arg(input)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{payload:#}");
+    assert_eq!(payload["outcome_class"], "unknown", "{payload:#}");
+    assert_eq!(payload["failed"], 2);
+    let atoms = payload["structured_feedback"].as_array().unwrap();
+    assert_eq!(atoms.len(), 2);
+    assert!(atoms
+        .iter()
+        .any(|atom| atom["outcome_class"] == "contradictory_spec"));
+    assert!(atoms.iter().any(|atom| atom["outcome_class"] == "refuted"));
+}
+
+#[test]
 fn verify_emit_structured_feedback_stdout_for_success() {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");

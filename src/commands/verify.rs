@@ -2817,12 +2817,15 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             })
         });
         let report_path = atom_report_dir.join("report.json");
-        // When the module contains a mix of passing and failing/unverifiable atoms,
-        // report.json only reflects the last atom. Emitting a per-atom report in that
-        // case would hide failures and report a spurious success. Fall back to the
-        // summary payload so the JSON status matches the exit code.
+        // report.json only reflects the last atom. Emit a summary when either
+        // the legacy status or the normalized class differs between atoms.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
-            || (failed > 0 && unverifiable > 0);
+            || (failed > 0 && unverifiable > 0)
+            || structured_feedbacks.first().is_some_and(|first| {
+                structured_feedbacks
+                    .iter()
+                    .any(|entry| entry.outcome_class != first.outcome_class)
+            });
         let skipped_clauses = skipped_clause_details.len();
         // report.json describes a single atom's own result; it cannot express an
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
