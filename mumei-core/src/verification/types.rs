@@ -1392,7 +1392,7 @@ pub fn z3_result_from_error_message(message: &str) -> Option<&'static str> {
 }
 
 pub const UNVERIFIABLE_ERROR_PREFIX: &str =
-    "Unverifiable: skipped unsupported Z3 clause(s) in ensures.";
+    "Unverifiable: skipped unsupported Z3 contract clause(s).";
 
 /// Marker for a call whose arguments depend on a variable bound by an
 /// enclosing `forall` / `exists` / `sum` / `count`. Such calls are not lowered (see
@@ -1402,6 +1402,7 @@ pub const QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED: &str =
 
 pub fn is_unverifiable_error_message(message: &str) -> bool {
     message.contains(UNVERIFIABLE_ERROR_PREFIX)
+        || message.contains("Unverifiable: skipped unsupported Z3 clause(s) in ensures.")
         || message.contains(QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED)
         || message.contains("sum/count are only supported in the Int encoding")
 }

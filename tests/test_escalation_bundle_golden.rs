@@ -3,8 +3,7 @@
 //! fields) while the lane is generalized behind a backend registry. If this
 //! test fails after the refactor, the refactor changed observable behavior.
 //!
-//! Schema evolution note: the golden was regenerated exactly once, for the
-//! W3 schema-versioning workstream, and the regeneration diff was verified
+//! Schema evolution note: the W3 schema-versioning regeneration was verified
 //! to be exactly the two additive fields (`bundle_schema_version: 2` on the
 //! bundle, `obligation_kind: "postcondition"` on each candidate) with zero
 //! removals and zero changed values. Any further regeneration needs the

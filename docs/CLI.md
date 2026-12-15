@@ -136,6 +136,10 @@ atom is checked — unreadable input, an unresolved import, a failed
 `--cross-spec-files` load, Z3 unavailable — still print one summary payload
 with zero counts and the reason under `diagnostics`, so stdout is a single
 JSON document for every single-file run that gets past argument parsing.
+When an unsupported contract clause is skipped during proof, its atom is
+`unverifiable` rather than successful, in both the default and strict profiles.
+The JSON includes `skipped_clauses` (count) and `skipped_clause_details`
+(entries containing the atom and a diagnostic with the clause and reason).
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory

@@ -3798,9 +3798,14 @@ fn verify_inner_impl(
                     "result",
                 )
             {
-                diagnostics.push(format!(
-                    "warning: reachability of cover clause {cover_name:?} is unknown because tuple result components are not linked to the body"
-                ));
+                push_skip_warning(
+                    &mut diagnostics,
+                    unsupported_clause_warning(
+                        "cover",
+                        &cover.clause,
+                        &"tuple result components are not linked to the body",
+                    ),
+                );
                 cover_results.push(json!({
                     "clause": cover.clause,
                     "label": cover.label,
@@ -3811,8 +3816,8 @@ fn verify_inner_impl(
             }
 
             if !vc.bitvec_i64 && expr_has_bitwise_op(&parse_expression(&cover.clause)) {
-                diagnostics.push(format!(
-                    "warning: reachability of cover clause {cover_name:?} is unknown because it uses bitwise operators but the atom is verified with the Int encoding; add `semantics: bitvec;` to check it"
+                push_skip_warning(&mut diagnostics, unsupported_clause_warning(
+                    "cover", &cover.clause, &"bitwise operators require bit-vector encoding; add `semantics: bitvec;` to check it",
                 ));
                 cover_results.push(json!({
                     "clause": cover.clause,
@@ -3842,7 +3847,15 @@ fn verify_inner_impl(
                 ) {
                     Ok(ClauseLoweringOutcome::Trivial) => {}
                     Ok(ClauseLoweringOutcome::Lowered(req_bool)) => solver.assert(&req_bool),
-                    Ok(ClauseLoweringOutcome::Skipped) | Err(_) => {
+                    Ok(ClauseLoweringOutcome::Skipped) => {
+                        check_requires_skipped = true;
+                        break;
+                    }
+                    Err(err) => {
+                        push_skip_warning(
+                            &mut diagnostics,
+                            unsupported_clause_warning("requires check", &mode.clause, &err),
+                        );
                         check_requires_skipped = true;
                         break;
                     }
@@ -4017,15 +4030,26 @@ fn verify_inner_impl(
     if !atom.covers.is_empty() {
         success_extra_fields["cover_results"] = json!(cover_results);
     }
+    let skipped_clauses = diagnostics
+        .iter()
+        .any(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX));
     save_visualizer_report(
         output_dir,
-        "success",
+        if skipped_clauses {
+            "unverifiable"
+        } else {
+            "success"
+        },
         &atom.name,
         "N/A",
         "N/A",
-        "Verified safe.",
+        if skipped_clauses {
+            UNVERIFIABLE_ERROR_PREFIX
+        } else {
+            "Verified safe."
+        },
         None,
-        "",
+        if skipped_clauses { "unverifiable" } else { "" },
         None,
         Some(&atom.span),
         None,
@@ -4034,6 +4058,12 @@ fn verify_inner_impl(
         Some(&diagnostics),
         Some(&success_extra_fields),
     );
+    if skipped_clauses {
+        return Err(
+            MumeiError::verification_at(UNVERIFIABLE_ERROR_PREFIX, atom.span.clone())
+                .with_help(diagnostics.join("\n")),
+        );
+    }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();
     Ok((inferred_invariants, cover_results))
 }
@@ -4472,17 +4502,18 @@ pub(crate) fn save_visualizer_report(
             report[key.as_str()] = value.clone();
         }
     }
-    let skipped_clauses = diagnostics
-        .map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry.starts_with(super::spec_validation::SKIPPED_CLAUSE_PREFIX))
-                .count()
-        })
-        .unwrap_or(0);
-    report["skipped_clauses"] = json!(skipped_clauses);
-    if skipped_clauses > 0 {
+    let skipped_clauses: Vec<_> = diagnostics
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX))
+        .collect();
+    report["skipped_clauses"] = json!(skipped_clauses.len());
+    if !skipped_clauses.is_empty() {
         report["partial"] = json!(true);
+        report["skipped_clause_details"] = json!(skipped_clauses
+            .iter()
+            .map(|message| json!({ "atom": name, "message": message }))
+            .collect::<Vec<_>>());
     }
     if let Some(task_id) = orchestration_task_id_from_env() {
         report["task_id"] = json!(task_id);

@@ -154,7 +154,8 @@ impl ProofStore {
     ) -> std::io::Result<()> {
         self.check_directory_permissions(&self.root)
             .map_err(|reason| std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason))?;
-        if entry.result != "verified" || entry.proof_hash != proof_hash {
+        if entry.result != "verified" || entry.proof_hash != proof_hash || entry.skipped_clauses > 0
+        {
             return Ok(());
         }
         let key = Self::key(proof_hash, z3_version);
@@ -249,6 +250,9 @@ impl ProofStore {
         }
         if stored.entry.result != "verified" {
             return Err("entry is not verified".to_string());
+        }
+        if stored.entry.skipped_clauses > 0 {
+            return Err("entry contains skipped contract clauses".to_string());
         }
         if stored.entry.proof_hash != stored.key_inputs.proof_hash {
             return Err("entry proof_hash mismatch".to_string());
@@ -405,6 +409,24 @@ mod tests {
             inferred_invariants: Vec::new(),
             cover_results: Vec::new(),
         }
+    }
+
+    #[test]
+    fn proof_store_does_not_record_partial_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProofStore::open(Some(dir.path())).unwrap();
+        let proof_hash = "proof-hash";
+        let z3_version = "z3-test";
+        let key = ProofStore::key(proof_hash, z3_version);
+        let mut entry = cache_entry(proof_hash);
+        entry.skipped_clauses = 1;
+        store
+            .record("atom", proof_hash, z3_version, &entry)
+            .unwrap();
+        assert!(matches!(
+            store.lookup(&key, proof_hash, z3_version),
+            StoreLookup::Miss
+        ));
     }
 
     #[test]

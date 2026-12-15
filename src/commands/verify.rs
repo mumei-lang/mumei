@@ -862,7 +862,7 @@ struct VerifyContext<'a> {
     unverifiable: &'a mut usize,
     solver_inconclusive: &'a mut usize,
     skipped: &'a mut usize,
-    skipped_clauses: &'a mut usize,
+    skipped_clause_details: &'a mut Vec<serde_json::Value>,
     escalated: &'a mut usize,
 }
 
@@ -923,24 +923,9 @@ fn read_fresh_impl_report(
     (report["atom"].as_str() == Some(label)).then_some(report)
 }
 
-fn read_report_skipped_clauses(output_dir: &Path, atom_name: &str) -> usize {
-    std::fs::read_to_string(output_dir.join("report.json"))
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        // All atoms in a module share output_dir/report.json, and some failure
-        // paths return without writing a fresh report. Only count the report if
-        // it belongs to the current atom, otherwise we'd re-read a prior atom's
-        // count and inflate the aggregate.
-        .filter(|report| report["atom"].as_str() == Some(atom_name))
-        .and_then(|report| report["skipped_clauses"].as_u64())
-        .and_then(|count| usize::try_from(count).ok())
-        .unwrap_or(0)
-}
-
 fn write_cached_success_report(
     output_dir: &Path,
     atom: &parser::Atom,
-    skipped_clauses: usize,
     cover_results: &[serde_json::Value],
 ) {
     let mut structured = StructuredFeedback::verification_passed();
@@ -961,11 +946,8 @@ fn write_cached_success_report(
         "structured_feedback": structured,
         "suggestion": structured.feedback_instruction,
         "diagnostics": [],
-        "skipped_clauses": skipped_clauses,
+        "skipped_clauses": 0,
     });
-    if skipped_clauses > 0 {
-        report["partial"] = serde_json::json!(true);
-    }
     if !cover_results.is_empty() {
         report["cover_results"] = serde_json::json!(cover_results);
     }
@@ -1142,7 +1124,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     });
     if let Some(cached_entry) = cached_entry {
-        let skipped_clauses = cached_entry.skipped_clauses;
         if !ctx.quiet_output {
             if ctx.reused_atoms.contains(name) {
                 println!("  ⚖️  '{}': skipped (reused from proof store) ⏩", name);
@@ -1189,13 +1170,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ctx.structured_feedbacks
                 .push(structured_feedback_for_passed_atom(atom));
         }
-        write_cached_success_report(
-            ctx.output_dir,
-            atom,
-            skipped_clauses,
-            &cached_entry.cover_results,
-        );
-        *ctx.skipped_clauses += skipped_clauses;
+        write_cached_success_report(ctx.output_dir, atom, &cached_entry.cover_results);
         *ctx.skipped += 1;
         return;
     }
@@ -1226,6 +1201,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     }
 
+    let started_at = std::time::SystemTime::now();
     match verification::verify_with_verification_config(
         &hir_atom,
         ctx.output_dir,
@@ -1274,8 +1250,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 ctx.structured_feedbacks
                     .push(structured_feedback_for_passed_atom(atom));
             }
-            let skipped_clauses = read_report_skipped_clauses(ctx.output_dir, name);
-            *ctx.skipped_clauses += skipped_clauses;
             ctx.verification_cache.insert(
                 name.to_string(),
                 resolver::VerificationCacheEntry {
@@ -1291,7 +1265,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                             .unwrap_or_default()
                             .as_secs()
                     ),
-                    skipped_clauses,
+                    skipped_clauses: 0,
                     inferred_invariants: inferred,
                     cover_results,
                 },
@@ -1449,7 +1423,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         Some(&error_text),
                     ));
             }
-            *ctx.skipped_clauses += read_report_skipped_clauses(ctx.output_dir, name);
+            if let Some(report) = read_fresh_impl_report(ctx.output_dir, name, started_at) {
+                if let Some(details) = report["skipped_clause_details"].as_array() {
+                    ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+            }
             ctx.verification_cache.remove(name);
         }
     }
@@ -1998,7 +1976,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let mut solver_inconclusive = 0;
     let mut infra_errors = 0;
     let mut skipped = 0;
-    let mut skipped_clauses = 0;
+    let mut skipped_clause_details = Vec::new();
     let mut escalated = 0;
     let mut loop_suggestions: Vec<serde_json::Value> = Vec::new();
     let mut reconstruction_losses: std::collections::HashMap<String, ReconstructionLoss> =
@@ -2195,7 +2173,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     unverifiable: &mut unverifiable,
                     solver_inconclusive: &mut solver_inconclusive,
                     skipped: &mut skipped,
-                    skipped_clauses: &mut skipped_clauses,
+                    skipped_clause_details: &mut skipped_clause_details,
                     escalated: &mut escalated,
                 };
                 verify_single_atom(atom, &atom.name, &mut ctx);
@@ -2234,7 +2212,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         unverifiable: &mut unverifiable,
                         solver_inconclusive: &mut solver_inconclusive,
                         skipped: &mut skipped,
-                        skipped_clauses: &mut skipped_clauses,
+                        skipped_clause_details: &mut skipped_clause_details,
                         escalated: &mut escalated,
                     };
                     verify_single_atom(&qualified_method, &qualified_name, &mut ctx);
@@ -2760,7 +2738,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         // report.json only reflects the last atom. Emitting a per-atom report in that
         // case would hide failures and report a spurious success. Fall back to the
         // summary payload so the JSON status matches the exit code.
-        let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0);
+        let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
+            || (failed > 0 && unverifiable > 0);
+        let skipped_clauses = skipped_clause_details.len();
         // report.json describes a single atom's own result; it cannot express an
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
         // so those runs always report the aggregate summary instead.
@@ -2813,6 +2793,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
             if skipped_clauses > 0 {
                 payload["partial"] = serde_json::json!(true);
+                payload["skipped_clause_details"] = serde_json::json!(skipped_clause_details);
             }
             if let Some(ref metrics) = lean_escalation_metrics_json {
                 payload["lean_escalation_metrics"] = metrics.clone();
@@ -2851,6 +2832,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);
+                            payload["skipped_clause_details"] =
+                                serde_json::json!(skipped_clause_details);
                         }
                         if let Some(ref metrics) = lean_escalation_metrics_json {
                             payload["lean_escalation_metrics"] = metrics.clone();
