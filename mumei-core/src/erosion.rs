@@ -181,20 +181,22 @@ fn compare_atom(
             return atom_result(
                 &baseline.name,
                 None,
-                Vec::new(),
-                ErosionFinding::new("missing", "no matching implementation atom", None),
+                vec![ErosionFinding::new(
+                    "missing",
+                    "no matching implementation atom",
+                    None,
+                )],
             )
         }
         Err(names) => {
             return atom_result(
                 &baseline.name,
                 None,
-                Vec::new(),
-                ErosionFinding::new(
+                vec![ErosionFinding::new(
                     "signature_mismatch",
                     format!("method name is ambiguous: {}", names.join(", ")),
                     None,
-                ),
+                )],
             )
         }
     };
@@ -204,8 +206,7 @@ fn compare_atom(
         return atom_result(
             &baseline.name,
             matched_candidate,
-            Vec::new(),
-            ErosionFinding::new("signature_mismatch", detail, None),
+            vec![ErosionFinding::new("signature_mismatch", detail, None)],
         );
     }
 
@@ -232,49 +233,69 @@ fn compare_atom(
         findings.push(ErosionFinding::new(status, detail, None));
     }
 
-    atom_result(
-        &baseline.name,
-        matched_candidate,
-        findings,
-        refinement_finding(baseline.atom, candidate.atom, module_env),
-    )
+    findings.extend(refinement_findings(
+        baseline.atom,
+        candidate.atom,
+        module_env,
+    ));
+    atom_result(&baseline.name, matched_candidate, findings)
 }
 
-fn refinement_finding(baseline: &Atom, candidate: &Atom, module_env: &ModuleEnv) -> ErosionFinding {
+fn refinement_findings(
+    baseline: &Atom,
+    candidate: &Atom,
+    module_env: &ModuleEnv,
+) -> Vec<ErosionFinding> {
     if contract_text_unchanged(baseline, candidate) {
-        return ErosionFinding::new("preserved", "contract text unchanged", None);
+        return vec![ErosionFinding::new(
+            "preserved",
+            "contract text unchanged",
+            None,
+        )];
     }
     if refinement_text_unchanged(baseline, candidate) {
-        return ErosionFinding::new("preserved", "refinement contract text unchanged", None);
+        return vec![ErosionFinding::new(
+            "preserved",
+            "refinement contract text unchanged",
+            None,
+        )];
     }
 
     if let Some(detail) = contract_field_difference(baseline, candidate) {
-        return ErosionFinding::new("inconclusive", detail, None);
+        return vec![ErosionFinding::new("inconclusive", detail, None)];
     }
 
-    if let Err((status, detail, counterexample)) =
-        charter::check_refinement(baseline, candidate, module_env)
-    {
-        return ErosionFinding::new(status, detail, counterexample);
+    let failures = charter::check_refinement_all(baseline, candidate, module_env);
+    if !failures.is_empty() {
+        return failures
+            .into_iter()
+            .map(|(status, detail, counterexample)| {
+                ErosionFinding::new(status, detail, counterexample)
+            })
+            .collect();
     }
 
-    match charter::check_refinement(candidate, baseline, module_env) {
-        Ok(()) => ErosionFinding::new(
-            "preserved",
-            "baseline and candidate contracts are equivalent",
-            None,
-        ),
-        Err((status, detail, counterexample)) if status == "inconclusive" => ErosionFinding::new(
-            "refined",
-            format!("reverse refinement was inconclusive: {detail}"),
-            counterexample,
-        ),
-        Err((_, detail, counterexample)) => ErosionFinding::new(
-            "strengthened",
-            format!("candidate contract is stronger than the baseline: {detail}"),
-            counterexample,
-        ),
-    }
+    vec![
+        match charter::check_refinement(candidate, baseline, module_env) {
+            Ok(()) => ErosionFinding::new(
+                "preserved",
+                "baseline and candidate contracts are equivalent",
+                None,
+            ),
+            Err((status, detail, counterexample)) if status == "inconclusive" => {
+                ErosionFinding::new(
+                    "refined",
+                    format!("reverse refinement was inconclusive: {detail}"),
+                    counterexample,
+                )
+            }
+            Err((_, detail, counterexample)) => ErosionFinding::new(
+                "strengthened",
+                format!("candidate contract is stronger than the baseline: {detail}"),
+                counterexample,
+            ),
+        },
+    ]
 }
 
 fn check_candidate_health(
@@ -312,19 +333,17 @@ fn check_candidate_health(
 fn atom_result(
     name: &str,
     matched_candidate: Option<String>,
-    mut findings: Vec<ErosionFinding>,
-    outcome: ErosionFinding,
+    findings: Vec<ErosionFinding>,
 ) -> ErosionAtomReport {
     let primary = findings
         .iter()
         .find(|finding| finding.is_eroded())
-        .unwrap_or(&outcome);
+        .unwrap_or(&findings[0]);
     let (status, detail, counterexample) = (
         primary.status.clone(),
         primary.detail.clone(),
         primary.counterexample.clone(),
     );
-    findings.push(outcome);
     ErosionAtomReport {
         name: name.to_string(),
         status,
@@ -1004,6 +1023,32 @@ mod tests {
 
         assert_eq!(atom_status(&report, "f"), "pre_weakened");
         assert!(report.atoms[0].counterexample.is_some());
+    }
+
+    #[test]
+    fn tightened_requires_and_weakened_ensures_are_both_reported() {
+        let report = compare(
+            "atom f(x: i64) -> i64 requires: x >= 0; ensures: result > x; body: x + 1;",
+            "atom f(x: i64) -> i64 requires: x > 0; ensures: result >= x; body: x;",
+        );
+
+        let atom = &report.atoms[0];
+        assert_eq!(report.status, "fail");
+        assert_eq!(report.totals.eroded, 1);
+        assert_eq!(atom.status, "pre_weakened");
+        assert_eq!(
+            atom.findings
+                .iter()
+                .map(|finding| finding.status.as_str())
+                .collect::<Vec<_>>(),
+            ["pre_weakened", "post_weakened"]
+        );
+        assert_eq!(atom.detail, atom.findings[0].detail);
+        assert_eq!(atom.counterexample, atom.findings[0].counterexample);
+        assert!(atom
+            .findings
+            .iter()
+            .all(|finding| finding.counterexample.is_some()));
     }
 
     #[test]

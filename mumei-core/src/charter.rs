@@ -789,6 +789,33 @@ pub(crate) fn check_refinement(
     implementation: &Atom,
     module_env: &ModuleEnv,
 ) -> Result<(), RefinementFailure> {
+    check_refinement_quantifiers(charter, implementation)?;
+    check_pre_refinement(charter, implementation, module_env)?;
+    check_post_refinement(charter, implementation, module_env)
+}
+
+pub(crate) fn check_refinement_all(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Vec<RefinementFailure> {
+    if let Err(failure) = check_refinement_quantifiers(charter, implementation) {
+        return vec![failure];
+    }
+
+    [
+        check_pre_refinement(charter, implementation, module_env),
+        check_post_refinement(charter, implementation, module_env),
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect()
+}
+
+fn check_refinement_quantifiers(
+    charter: &Atom,
+    implementation: &Atom,
+) -> Result<(), RefinementFailure> {
     if (!charter.forall_constraints.is_empty() || !implementation.forall_constraints.is_empty())
         && normalized_forall_constraints(charter) != normalized_forall_constraints(implementation)
     {
@@ -798,7 +825,14 @@ pub(crate) fn check_refinement(
             None,
         ));
     }
+    Ok(())
+}
 
+fn check_pre_refinement(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Result<(), RefinementFailure> {
     match check_implication(
         charter,
         implementation,
@@ -807,19 +841,21 @@ pub(crate) fn check_refinement(
         &implementation.requires,
         "pre",
     ) {
-        ImplicationResult::Proven => {}
-        ImplicationResult::Counterexample(counterexample) => {
-            return Err((
-                "pre_weakened".to_string(),
-                "implementation requires more than the charter".to_string(),
-                Some(counterexample),
-            ))
-        }
-        ImplicationResult::Inconclusive(detail) => {
-            return Err(("inconclusive".to_string(), detail, None))
-        }
+        ImplicationResult::Proven => Ok(()),
+        ImplicationResult::Counterexample(counterexample) => Err((
+            "pre_weakened".to_string(),
+            "implementation requires more than the charter".to_string(),
+            Some(counterexample),
+        )),
+        ImplicationResult::Inconclusive(detail) => Err(("inconclusive".to_string(), detail, None)),
     }
+}
 
+fn check_post_refinement(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Result<(), RefinementFailure> {
     let public_ensures = contract_view(implementation, ContractView::CallerEnsures);
     let post_antecedent = if charter.requires.trim().is_empty() {
         public_ensures
