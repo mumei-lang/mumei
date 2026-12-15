@@ -683,13 +683,13 @@ fn collect_until_semicolon(ctx: &mut ParseContext) -> String {
     collect_until_semicolon_or(ctx, |_| false)
 }
 
-fn starts_atom_clause(ctx: &ParseContext, callback: bool) -> bool {
+fn starts_atom_clause(ctx: &ParseContext) -> bool {
     if follows_lambda_parameter_separator(ctx) {
         return false;
     }
     let colon_at = |offset| ctx.peek_at(offset) == Some(&Token::Colon);
     match ctx.peek() {
-        Token::Requires | Token::Ensures if !callback => {
+        Token::Requires | Token::Ensures => {
             let mut offset = 1;
             if matches!(ctx.peek_at(offset), Some(Token::Ident(_))) {
                 offset += 1;
@@ -733,7 +733,16 @@ fn follows_lambda_parameter_separator(ctx: &ParseContext) -> bool {
 }
 
 fn collect_atom_clause(ctx: &mut ParseContext) -> String {
-    collect_until_semicolon_or(ctx, |ctx| starts_atom_clause(ctx, false))
+    collect_until_semicolon_or(ctx, starts_atom_clause)
+}
+
+fn collect_callback_clause(ctx: &mut ParseContext) -> String {
+    let start = ctx.pos();
+    let starts_with_callback_condition = matches!(ctx.peek(), Token::Requires | Token::Ensures)
+        && ctx.peek_at(1) == Some(&Token::Colon);
+    collect_until_semicolon_or(ctx, |ctx| {
+        !(starts_with_callback_condition && ctx.pos() == start) && starts_atom_clause(ctx)
+    })
 }
 
 fn collect_until_semicolon_or(
@@ -2406,7 +2415,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 let param_name = ctx.expect_ident();
                 ctx.expect(Token::RParen);
                 ctx.expect(Token::Colon);
-                let clauses = collect_until_semicolon_or(ctx, |ctx| starts_atom_clause(ctx, true));
+                let clauses = collect_callback_clause(ctx);
                 ctx.expect(Token::Semicolon);
                 let (fn_req, fn_ens) = parse_contract_clauses(&clauses);
                 contracts.push((param_name, fn_req, fn_ens));

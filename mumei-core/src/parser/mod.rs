@@ -3148,6 +3148,38 @@ atom probe(x: i64) -> i64
     }
 
     #[test]
+    fn checked_parse_distinguishes_callback_conditions_from_atom_clauses() {
+        for (conditions, expected_requires) in [
+            ("ensures: result == 1", None),
+            ("requires: x >= 0, ensures: result == 1", Some("x >= 0")),
+        ] {
+            let source = format!(
+                "atom probe(x: i64, f: atom_ref(i64) -> i64) -> i64\n    contract(f): {conditions};\n    requires: x >= 1;\n    body: {{ x }}"
+            );
+            let items = parse_module_checked(&source).expect("terminated callback contract");
+            let [Item::Atom(atom)] = items.as_slice() else {
+                panic!("expected one atom");
+            };
+            assert_eq!(atom.requires, "x >= 1");
+            assert_eq!(
+                atom.params[1].fn_contract_requires.as_deref(),
+                expected_requires
+            );
+            assert_eq!(
+                atom.params[1].fn_contract_ensures.as_deref(),
+                Some("result == 1")
+            );
+
+            let broken = source.replace("result == 1;", "result == 1 // hidden ;");
+            let errors = parse_module_checked(&broken).expect_err("missing callback terminator");
+            assert!(
+                errors[0].contains("missing its terminating `;` before `requires` at 3:5"),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn missing_clause_terminator_reports_the_next_header() {
         for header in [
             "requires: true;",
