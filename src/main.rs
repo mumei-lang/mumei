@@ -203,12 +203,16 @@ fn run(cli: Cli) {
             allow_lean_verified,
             strict,
             require_z3_match,
+            toolchain_pin,
+            json,
         }) => commands::verify_cert::cmd_verify_cert(
             &cert,
             &input,
             allow_lean_verified,
             strict,
             require_z3_match,
+            toolchain_pin.as_deref(),
+            json,
         ),
         Some(Command::ProofStore { command }) => commands::proof_store::cmd_proof_store(command),
         Some(Command::ExecutionLog { command }) => {

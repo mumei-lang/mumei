@@ -49,6 +49,46 @@ version, is warned about without changing the default exit status.
 `--require-z3-match` makes either condition fail after the normal verification
 results are printed; it is separate from `--strict`.
 
+### Toolchain pins
+
+`mumei verify-cert <certificate> <input> --toolchain-pin <PATH>` checks the
+toolchain values **recorded in the certificate** against the expected values in
+a [`mumei.toolchain-pin/v1` file](../schema/toolchain-pin.schema.json). For
+example:
+
+```json
+{
+  "schema": "mumei.toolchain-pin/v1",
+  "z3_version": "4.14.1",
+  "core_build_profile": "release"
+}
+```
+
+Supply at least one of `mumei_version`, `z3_version`,
+`verifier_policy_version`, `core_git_commit`, `core_build_profile`,
+`core_target_triple`, or `std_tree_digest`. Omitted fields are not checked.
+Each supplied field must match exactly. Whitespace-only strings are invalid
+pins and are treated as unrecorded in certificates. An unrecorded value
+(including policy version `0`) never matches. Write the expected policy
+version as a whole number without a decimal point or exponent. A pin file
+must be a JSON object in a regular file no larger than 64 KiB, with no
+symlinks in its path. Unknown schemas and fields are rejected.
+Pin values are reported in mismatch diagnostics; do not put credentials in
+pin files.
+
+The command lists observed values separately from the pin result. With
+`--json`, unrecorded values are `null` and `pin_verification.status` is
+`unchecked`, `matched`, `mismatch`, or `invalid`. Mismatches list each
+`field`, `expected`, and `observed` value. A mismatch or invalid file makes the
+command exit 1; a match does not override any other verification failure.
+Without a pin file, the report is observational only. If the certificate
+cannot be loaded, `observed_toolchain` is `null` and pin verification is
+`unchecked` with an error.
+
+Pin verification checks recorded-vs-expected consistency. It does not
+authenticate a publisher, compare against the running toolchain (see
+`--require-z3-match` for the runtime Z3 check), or change proof reuse.
+
 ## Roadmap authority and vocabulary
 
 `docs/CROSS_PROJECT_ROADMAP.md` is the single top-level roadmap for cross-repository harness work. This certificate spec is the mumei-side contract surface for that roadmap and uses these canonical fields without aliases: `harness_contract`, `intent_fidelity`, `artifact_paths`, `budget_policy_fingerprint`, and `lean_verified`. Cross-spec and no-`.mm` review artifacts use the same names as mumei-agent: `contract_consistency[]` maps to `missing_constraints[]`, `global_invariant_conflicts[]` maps to `divergences[]`, `circular_dependencies[]` maps to `drift_issues[]`, and Lean escalation remains limited to Z3 `unknown` / timeout / resource-limit obligations that cannot be closed automatically.

@@ -371,6 +371,12 @@ pub(crate) enum Command {
         /// Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime
         #[arg(long, help_heading = "Certificate verification")]
         require_z3_match: bool,
+        /// Require recorded toolchain values to match the expected pins in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        toolchain_pin: Option<std::path::PathBuf>,
+        /// Print the recorded toolchain and pin verification result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Summarize atom evidence and its freshness in a Claim Book
     Claims {

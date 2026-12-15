@@ -11,6 +11,7 @@ mod generation;
 mod models;
 mod review;
 pub mod status;
+mod toolchain_pin;
 mod validation;
 
 /// Native-bundle certificates carry this fixed value; it is not a generation time.
@@ -43,6 +44,7 @@ pub use models::{
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
+pub use toolchain_pin::{ObservedToolchain, ToolchainPin, ToolchainPinMismatch};
 
 pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
     let original_timestamp = std::mem::replace(
