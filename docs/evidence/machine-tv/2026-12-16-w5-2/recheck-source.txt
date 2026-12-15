@@ -1,0 +1,4 @@
+Pinned snapshot identities consistent; source postcondition freshly rechecked within profile.
+Profile: mumei.native-module-source-recheck/v1
+Scope: source_postcondition_and_identity_only/no_translation_authenticity_or_binary_semantic_proof
+LLVM/object/linker/runtime/executable semantics: not checked.
