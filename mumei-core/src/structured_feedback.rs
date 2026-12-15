@@ -6,6 +6,94 @@ use serde_json::{json, Value};
 pub const STATUS_VERIFICATION_FAILED: &str = "verification_failed";
 pub const STATUS_VERIFICATION_PASSED: &str = "verification_passed";
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeClass {
+    Passed,
+    Refuted,
+    ContradictorySpec,
+    Vacuous,
+    Timeout,
+    ResourceLimit,
+    UnsupportedFragment,
+    EncodingError,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum OutcomeEvidence<'a> {
+    Passed,
+    EncodingError,
+    UnsupportedFragment,
+    Vacuous,
+    SolverUnknown {
+        reason: &'a str,
+        timeout_configured: bool,
+    },
+    FailureType(Option<&'a str>),
+}
+
+pub fn classify_outcome(evidence: OutcomeEvidence<'_>) -> OutcomeClass {
+    use OutcomeClass as Class;
+    match evidence {
+        OutcomeEvidence::Passed => Class::Passed,
+        OutcomeEvidence::EncodingError => Class::EncodingError,
+        OutcomeEvidence::UnsupportedFragment => Class::UnsupportedFragment,
+        OutcomeEvidence::Vacuous => Class::Vacuous,
+        OutcomeEvidence::SolverUnknown {
+            reason,
+            timeout_configured,
+        } => {
+            let reason = reason.trim().to_ascii_lowercase();
+            if reason == "timeout"
+                || (timeout_configured && matches!(reason.as_str(), "canceled" | "cancelled"))
+            {
+                Class::Timeout
+            } else if reason.contains("resource limit") || reason == "rlimit" {
+                Class::ResourceLimit
+            } else if reason.contains("incomplete (theory arithmetic)")
+                || reason.contains("incomplete (theory quantifiers)")
+                || reason.starts_with("smt tactic failed to show goal to be sat/unsat (incomplete")
+                || reason == "unsupported"
+            {
+                Class::UnsupportedFragment
+            } else {
+                Class::Unknown
+            }
+        }
+        OutcomeEvidence::FailureType(kind) => match kind {
+            Some("requires_unsat" | "ensures_unsat" | "spec_contradiction") => {
+                Class::ContradictorySpec
+            }
+            Some("vacuous") => Class::Vacuous,
+            Some("timeout") => Class::Timeout,
+            Some("resource_limit" | "constraint_budget_exceeded") => Class::ResourceLimit,
+            Some("unverifiable" | "unsupported_fragment") => Class::UnsupportedFragment,
+            Some("encoding_error" | "spec_lowering_failed" | "spec_not_boolean") => {
+                Class::EncodingError
+            }
+            Some(
+                "postcondition_violated"
+                | "precondition_violated"
+                | "division_by_zero"
+                | "trait_law_violated"
+                | "termination_measure_violation"
+                | "linearity_violated"
+                | "exhaustiveness_failed"
+                | "effect_not_allowed"
+                | "temporal_effect_violated"
+                | "resource_conflict"
+                | "shift_out_of_range"
+                | "division_overflow"
+                | "cover_unreachable"
+                | "invariant_violated",
+            ) => Class::Refuted,
+            _ => Class::Unknown,
+        },
+    }
+}
+
 /// Source location for AI-consumable structured feedback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
@@ -52,6 +140,10 @@ pub struct StructuredFeedback {
     pub location: Option<Location>,
     pub reconstruction_loss: Option<ReconstructionLoss>,
     pub feedback_instruction: String,
+    #[serde(default)]
+    pub outcome_class: OutcomeClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_reason: Option<String>,
 }
 
 impl StructuredFeedback {
@@ -62,6 +154,8 @@ impl StructuredFeedback {
             location: None,
             reconstruction_loss: None,
             feedback_instruction: "Verification passed; no fix is required.".to_string(),
+            outcome_class: classify_outcome(OutcomeEvidence::Passed),
+            raw_reason: None,
         }
     }
 
@@ -83,12 +177,29 @@ impl StructuredFeedback {
                 "Verification failed. Review the verifier report and repair the atom.".to_string()
             });
 
+        let raw_reason = report
+            .and_then(|report| report.get("raw_reason").or_else(|| report.get("reason")))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let evidence = if report.is_some_and(|report| {
+            report["context_reachability"] == "unreachable"
+                && report["failure_type"] == "invariant_violated"
+        }) {
+            OutcomeEvidence::Vacuous
+        } else {
+            OutcomeEvidence::FailureType(error_type.as_deref())
+        };
+        let outcome_class = report
+            .and_then(|report| serde_json::from_value(report["outcome_class"].clone()).ok())
+            .unwrap_or_else(|| classify_outcome(evidence));
         Self {
             status: STATUS_VERIFICATION_FAILED.to_string(),
             error_type,
             location,
             reconstruction_loss,
             feedback_instruction,
+            outcome_class,
+            raw_reason,
         }
     }
 
@@ -104,6 +215,7 @@ impl StructuredFeedback {
         if passed {
             return Self {
                 location: Location::from_report(report),
+                raw_reason: report["reason"].as_str().map(str::to_string),
                 ..Self::verification_passed()
             };
         }
@@ -149,12 +261,25 @@ impl StructuredFeedback {
         serde_json::to_string_pretty(self)
     }
 
+    pub fn attach_to_report(report: &mut Value) {
+        let feedback = Self::from_report(report);
+        feedback.attach_outcome(report);
+        report["structured_feedback"] = json!(feedback);
+    }
+
+    pub fn attach_outcome(&self, payload: &mut Value) {
+        payload["outcome_class"] = json!(self.outcome_class);
+        if let Some(reason) = &self.raw_reason {
+            payload["raw_reason"] = json!(reason);
+        }
+    }
+
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
         serde_json::from_str(json)
     }
 
     pub fn json_schema() -> Value {
-        json!({
+        let mut schema = json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "MumeiStructuredFeedback",
             "description": "P9-E Loss Vector structured verification feedback for AI agents.",
@@ -285,7 +410,15 @@ impl StructuredFeedback {
                     "description": "Human-readable, actionable instruction optimized for AI repair loops."
                 }
             }
-        })
+        });
+        schema["properties"]["outcome_class"] = json!({
+            "type": "string",
+            "enum": [OutcomeClass::Passed, OutcomeClass::Refuted, OutcomeClass::ContradictorySpec,
+                OutcomeClass::Vacuous, OutcomeClass::Timeout, OutcomeClass::ResourceLimit,
+                OutcomeClass::UnsupportedFragment, OutcomeClass::EncodingError, OutcomeClass::Unknown]
+        });
+        schema["properties"]["raw_reason"] = json!({"type": "string"});
+        schema
     }
 }
 

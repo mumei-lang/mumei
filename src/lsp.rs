@@ -392,7 +392,7 @@ fn diagnose(uri: &str, source: &str) -> Vec<serde_json::Value> {
                 verification::MumeiError::VerificationError {
                     counterexample_provenance,
                     ..
-                } => counterexample_provenance.clone(),
+                } => counterexample_provenance.as_deref().cloned(),
                 _ => None,
             };
             let mut message = format!("{}", detail);

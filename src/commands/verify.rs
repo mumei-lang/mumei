@@ -7,7 +7,9 @@ use mumei_core::{
     cross_spec, manifest, mir, mir_analysis, parser, proof_cert, proof_graph,
     reconstruction_loss::ReconstructionLoss,
     resolver,
-    structured_feedback::{Location, StructuredFeedback},
+    structured_feedback::{
+        classify_outcome, Location, OutcomeClass, OutcomeEvidence, StructuredFeedback,
+    },
     verification,
 };
 use std::cell::RefCell;
@@ -176,6 +178,15 @@ impl VerifyOutcome {
         }
     }
 
+    fn feedback_class(self, feedbacks: &[StructuredFeedback]) -> OutcomeClass {
+        match self {
+            Self::Verified => OutcomeClass::Passed,
+            Self::InputError => OutcomeClass::EncodingError,
+            Self::InternalError => OutcomeClass::Unknown,
+            Self::Rejected | Self::Inconclusive => summary_outcome_class(feedbacks),
+        }
+    }
+
     /// Exit code for a whole-directory run: a single input error or crash
     /// dominates, otherwise a rejection dominates an inconclusive result.
     pub(crate) fn combine(self, other: Self) -> Self {
@@ -238,6 +249,8 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
             "exit_code": outcome.exit_code(),
             "diagnostics": [diagnostic],
             "warnings": [],
+            "outcome_class": outcome.feedback_class(&[]),
+            "raw_reason": message,
         });
         println!(
             "{}",
@@ -957,6 +970,7 @@ fn write_cached_success_report(
         "diagnostics": [],
         "skipped_clauses": 0,
     });
+    StructuredFeedback::attach_to_report(&mut report);
     if !cover_results.is_empty() {
         report["cover_results"] = serde_json::json!(cover_results);
     }
@@ -1030,12 +1044,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         if let Some(diagnostic) =
             collect_untyped_array_access_diagnostic(atom, ctx.strict_array_types, ctx.json_output)
         {
-            ctx.diagnostics.push(diagnostic);
             if ctx.strict_array_types {
                 *ctx.failed += 1;
                 ctx.verification_cache.remove(name);
+                if ctx.emit_structured_feedback || ctx.json_output {
+                    let mut feedback = StructuredFeedback::verification_failed(
+                        None,
+                        Location::from_span(&atom.span),
+                        None,
+                        None,
+                    );
+                    feedback.outcome_class = OutcomeClass::EncodingError;
+                    feedback.raw_reason = Some(diagnostic.message.clone());
+                    ctx.structured_feedbacks.push(feedback);
+                }
+                ctx.diagnostics.push(diagnostic);
                 return;
             }
+            ctx.diagnostics.push(diagnostic);
         }
     }
     let promote_outside_fragment = ctx.emit_lean_artifacts && has_fragment_warning;
@@ -1051,9 +1077,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ("unknown".to_string(), "unknown".to_string()),
         );
         *ctx.escalated += 1;
-        if ctx.emit_structured_feedback {
-            ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+        if ctx.emit_structured_feedback || ctx.json_output {
+            let mut feedback = structured_feedback_for_passed_atom(atom);
+            feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
+            feedback.raw_reason = Some("Finite-field semantics require the Lean bridge.".into());
+            ctx.structured_feedbacks.push(feedback);
         }
         ctx.verification_cache.remove(name);
         return;
@@ -1312,11 +1340,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 None
             };
             let reconstruction_loss = reconstruction_loss_from_error(&e, &atom.ensures);
-            if !ctx.quiet_output {
-                let resolved = resolve_source_for_span(ctx.source, &atom.span);
-                let e = e.with_source(&resolved, &atom.span);
-                eprintln!("{:?}", miette::Report::new(e));
-            }
             let is_unverifiable =
                 !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
             let z3_result = if is_unverifiable || is_type_error || is_encoding_error {
@@ -1433,24 +1456,36 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             });
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            if ctx.emit_structured_feedback {
-                ctx.structured_feedbacks
-                    .push(structured_feedback_from_report_file(
-                        ctx.output_dir,
-                        atom,
-                        if is_encoding_error {
-                            Some(verification::FAILURE_ENCODING_ERROR)
-                        } else {
-                            infer_failure_type_from_error_text(&error_text)
-                        },
-                    ));
-            }
-            if report_cleared {
-                if let Some(report) = read_atom_report(ctx.output_dir, name) {
-                    if let Some(details) = report["skipped_clause_details"].as_array() {
-                        ctx.skipped_clause_details.extend(details.iter().cloned());
-                    }
+            let report = report_cleared
+                .then(|| read_atom_report(ctx.output_dir, name))
+                .flatten();
+            let feedback = structured_feedback_for_error(
+                report.as_ref(),
+                &atom.span,
+                if is_encoding_error {
+                    Some(verification::FAILURE_ENCODING_ERROR)
+                } else {
+                    infer_failure_type_from_error_text(&error_text)
+                },
+                &e,
+            );
+            if let Some(mut report) = report {
+                feedback.attach_outcome(&mut report);
+                if let Some(envelope) = report.get_mut("structured_feedback") {
+                    feedback.attach_outcome(envelope);
                 }
+                let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
+                if let Some(details) = report["skipped_clause_details"].as_array() {
+                    ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+            }
+            if ctx.emit_structured_feedback || ctx.json_output {
+                ctx.structured_feedbacks.push(feedback);
+            }
+            if !ctx.quiet_output {
+                let resolved = resolve_source_for_span(ctx.source, &atom.span);
+                let e = e.with_source(&resolved, &atom.span);
+                eprintln!("{:?}", miette::Report::new(e));
             }
             ctx.verification_cache.remove(name);
         }
@@ -1864,12 +1899,29 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let structured_feedback_stdout = emit_structured_feedback && cert_output.is_none();
     let loss_vector_stdout = emit_loss_vector && cert_output.is_none();
     let quiet_output = json_output || structured_feedback_stdout || loss_vector_stdout;
+    let emit_early_outcome = |outcome: VerifyOutcome, message: &str| {
+        if emit_structured_feedback {
+            let mut feedback = StructuredFeedback::verification_failed(None, None, None, None);
+            feedback.outcome_class = outcome.feedback_class(&[]);
+            feedback.raw_reason = Some(message.to_string());
+            if let Ok(payload) = feedback.to_json() {
+                if let Some(output) = cert_output {
+                    if let Err(err) = std::fs::write(output, payload) {
+                        eprintln!("❌ Failed to write structured feedback: {err}");
+                    }
+                } else if !json_output {
+                    println!("{payload}");
+                }
+            }
+        }
+        early_outcome(outcome, message, json_output)
+    };
     if let Err(message) = z3_availability() {
         eprintln!("{message}");
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InternalError, &message, json_output);
+        return emit_early_outcome(VerifyOutcome::InternalError, &message);
     }
     let (build_cfg, proof_cfg) = if let Some((_, ref m)) = manifest_config {
         (m.build.clone(), m.proof.clone())
@@ -1925,7 +1977,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 if discard_stale_report_on_early_exit {
                     discard_stale_report(report_dir);
                 }
-                return early_outcome(VerifyOutcome::InputError, &e, json_output);
+                return emit_early_outcome(VerifyOutcome::InputError, &e);
             }
         };
     if let Err(e) = load_cross_spec_files(
@@ -1941,7 +1993,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InputError, &e, json_output);
+        return emit_early_outcome(VerifyOutcome::InputError, &e);
     }
 
     let output_dir = match report_dir {
@@ -2147,9 +2199,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
+                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
                         if let Some(sarif) = sarif {
-                            let report =
-                                read_fresh_impl_report(atom_report_dir, &label, started_at);
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
                                 &error_message,
@@ -2157,6 +2208,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                                 report.as_ref(),
                                 &impl_def.span,
                             );
+                        }
+                        if emit_structured_feedback || json_output {
+                            structured_feedbacks.push(structured_feedback_for_error(
+                                report.as_ref(),
+                                &impl_def.span,
+                                None,
+                                &e,
+                            ));
                         }
                         if !quiet_output {
                             let resolved = resolve_source_for_span(&source, &impl_def.span);
@@ -2797,7 +2856,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "diagnostics": &merged_diagnostics,
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
+                "outcome_class": outcome.feedback_class(&structured_feedbacks),
             });
+            if let [feedback] = structured_feedbacks.as_slice() {
+                if let Some(reason) = &feedback.raw_reason {
+                    payload["raw_reason"] = serde_json::json!(reason);
+                }
+            }
+            if !structured_feedbacks.is_empty() {
+                payload["structured_feedback"] = serde_json::json!(&structured_feedbacks);
+            }
             if let Some(metrics) = &query_cache_metrics {
                 payload["query_cache"] = metrics.clone();
             }
@@ -2842,6 +2910,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             &diagnostics,
                             &loop_suggestions,
                         );
+                        if payload.get("outcome_class").is_none() {
+                            StructuredFeedback::from_report(&payload).attach_outcome(&mut payload);
+                        }
                         payload["z3_version"] =
                             serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);

@@ -2,8 +2,8 @@ use std::process::Command;
 
 use mumei_core::reconstruction_loss::ReconstructionLoss;
 use mumei_core::structured_feedback::{
-    feedback_instruction_for_error_type, Location, StructuredFeedback, STATUS_VERIFICATION_FAILED,
-    STATUS_VERIFICATION_PASSED,
+    classify_outcome, feedback_instruction_for_error_type, Location, OutcomeClass, OutcomeEvidence,
+    StructuredFeedback, STATUS_VERIFICATION_FAILED, STATUS_VERIFICATION_PASSED,
 };
 use serde_json::Value;
 
@@ -21,6 +21,8 @@ fn structured_feedback_json_roundtrip_preserves_schema() {
             std::collections::HashMap::from([("x".to_string(), Value::Number(5.into()))]),
         )),
         feedback_instruction: "Fix the body to satisfy `ensures`.".to_string(),
+        outcome_class: OutcomeClass::Refuted,
+        raw_reason: Some("Postcondition violated.".into()),
     };
 
     let encoded = feedback.to_json().expect("serialize structured feedback");
@@ -34,6 +36,18 @@ fn structured_feedback_json_roundtrip_preserves_schema() {
     assert_eq!(decoded.location.as_ref().map(|loc| loc.line), Some(12));
     assert!(decoded.reconstruction_loss.is_some());
     assert!(decoded.feedback_instruction.contains("ensures"));
+    assert_eq!(decoded.outcome_class, OutcomeClass::Refuted);
+    assert_eq!(
+        decoded.raw_reason.as_deref(),
+        Some("Postcondition violated.")
+    );
+    let old_payload: Value = serde_json::json!({
+        "status": "verification_failed", "error_type": null, "location": null,
+        "reconstruction_loss": null, "feedback_instruction": "Review the report.",
+    });
+    let old_feedback: StructuredFeedback = serde_json::from_value(old_payload).unwrap();
+    assert_eq!(old_feedback.outcome_class, OutcomeClass::Unknown);
+    assert!(old_feedback.raw_reason.is_none());
 
     let schema = StructuredFeedback::json_schema();
     assert_eq!(schema["title"], "MumeiStructuredFeedback");
@@ -187,6 +201,9 @@ body: { x + 1 };
     );
     assert_eq!(report["failure_type"], "postcondition_violated");
     assert!(report["counterexample"].is_object());
+    assert_eq!(report["outcome_class"], "refuted");
+    assert_eq!(payload["outcome_class"], "refuted");
+    assert_eq!(payload["raw_reason"], report["reason"]);
 }
 
 #[test]
@@ -233,6 +250,8 @@ fn verify_reports_encoding_errors_without_counterexamples() {
             assert!(payload["reason"].as_str().unwrap().contains(reason), "{name}: {payload}");
             assert!(payload.get("counterexample").is_none(), "{name}: {payload}");
             assert!(payload["semantic_feedback"].get("counter_example").is_none(), "{name}: {payload}");
+            assert_eq!(payload["outcome_class"], "encoding_error", "{name}: {payload}");
+            assert_eq!(payload["raw_reason"], payload["reason"], "{name}: {payload}");
         }
         assert_eq!(verify_json["exit_code"], 1, "{name}: {verify_json}");
         assert!(verify_json["diagnostics"].as_array().unwrap().iter().any(|diagnostic| {
@@ -244,8 +263,156 @@ fn verify_reports_encoding_errors_without_counterexamples() {
         assert_eq!(feedback, report["structured_feedback"], "{name}: {report}");
         assert_eq!(feedback["status"], STATUS_VERIFICATION_FAILED, "{name}: {feedback}");
         assert_eq!(feedback["error_type"], "encoding_error", "{name}: {feedback}");
+        assert_eq!(feedback["outcome_class"], "encoding_error", "{name}: {feedback}");
         assert!(feedback["reconstruction_loss"].is_null(), "{name}: {feedback}");
         assert!(feedback["feedback_instruction"].as_str().unwrap().contains("unresolved names"), "{name}: {feedback}");
+    }
+}
+
+#[test]
+fn legacy_outcome_inputs_map_to_normalized_classes() {
+    use OutcomeClass as Class;
+    for (class, failure_types) in [
+        (
+            Class::Refuted,
+            &[
+                "postcondition_violated",
+                "precondition_violated",
+                "division_by_zero",
+                "trait_law_violated",
+                "termination_measure_violation",
+                "linearity_violated",
+                "exhaustiveness_failed",
+                "effect_not_allowed",
+                "temporal_effect_violated",
+                "resource_conflict",
+                "shift_out_of_range",
+                "division_overflow",
+                "cover_unreachable",
+                "invariant_violated",
+            ][..],
+        ),
+        (
+            Class::ContradictorySpec,
+            &["requires_unsat", "ensures_unsat", "spec_contradiction"],
+        ),
+        (Class::Vacuous, &["vacuous"]),
+        (Class::Timeout, &["timeout"]),
+        (
+            Class::ResourceLimit,
+            &["resource_limit", "constraint_budget_exceeded"],
+        ),
+        (
+            Class::UnsupportedFragment,
+            &["unverifiable", "unsupported_fragment"],
+        ),
+        (
+            Class::EncodingError,
+            &["encoding_error", "spec_lowering_failed", "spec_not_boolean"],
+        ),
+        (
+            Class::Unknown,
+            &["unknown", "spurious_candidate", "future_failure_type"],
+        ),
+    ] {
+        for kind in failure_types {
+            let report = serde_json::json!({
+                "status": "failed", "failure_type": kind, "reason": "Retain this raw diagnostic.",
+            });
+            let feedback = StructuredFeedback::from_report(&report);
+            assert_eq!(feedback.outcome_class, class, "{kind}");
+            assert_eq!(feedback.raw_reason.as_deref(), report["reason"].as_str());
+        }
+    }
+    for (reason, class) in [
+        ("timeout", Class::Timeout),
+        ("max. resource limit exceeded", Class::ResourceLimit),
+        ("rlimit", Class::ResourceLimit),
+        (
+            "smt tactic failed to show goal to be sat/unsat (incomplete (theory arithmetic))",
+            Class::UnsupportedFragment,
+        ),
+        (
+            "(incomplete (theory quantifiers))",
+            Class::UnsupportedFragment,
+        ),
+        ("canceled", Class::Unknown),
+        ("", Class::Unknown),
+    ] {
+        assert_eq!(
+            classify_outcome(OutcomeEvidence::SolverUnknown {
+                reason,
+                timeout_configured: false
+            }),
+            class,
+            "{reason}"
+        );
+    }
+    assert_eq!(
+        classify_outcome(OutcomeEvidence::FailureType(None)),
+        Class::Unknown
+    );
+    assert_eq!(
+        classify_outcome(OutcomeEvidence::EncodingError),
+        Class::EncodingError
+    );
+    assert_eq!(
+        classify_outcome(OutcomeEvidence::UnsupportedFragment),
+        Class::UnsupportedFragment
+    );
+}
+
+#[test]
+fn solver_rlimit_reason_is_recognized() {
+    let context = z3::Context::new(&z3::Config::new());
+    let solver = z3::Solver::new(&context);
+    let mut params = z3::Params::new(&context);
+    params.set_u32("rlimit", 1);
+    solver.set_params(&params);
+    let x = z3::ast::Int::new_const(&context, "x");
+    use z3::ast::Ast;
+    solver.assert(&x._eq(&z3::ast::Int::from_i64(&context, 7)));
+    assert_eq!(solver.check(), z3::SatResult::Unknown);
+    let reason = solver.get_reason_unknown().expect("Z3 reason");
+    assert_eq!(
+        classify_outcome(OutcomeEvidence::SolverUnknown {
+            reason: &reason,
+            timeout_configured: false
+        }),
+        OutcomeClass::ResourceLimit,
+        "{reason}"
+    );
+}
+
+#[test]
+fn verify_distinguishes_contradictory_requires_from_solver_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source, class) in [
+        ("contradictory", "atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x;", "contradictory_spec"),
+        ("timeout", "atom fermat3(x: i64, y: i64, z: i64) -> i64 requires: x > 0 && y > 0 && z > 0; ensures: x * x * x + y * y * y != z * z * z; body: 0;", "timeout"),
+    ] {
+        let input = dir.path().join(format!("{name}.mm"));
+        let report_dir = dir.path().join(name);
+        let feedback_path = dir.path().join(format!("{name}.json"));
+        std::fs::write(&input, source).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(["verify", "--json", "--solver-timeout", "50", "--emit", "structured-feedback", "--output"])
+            .arg(&feedback_path)
+            .arg("--report-dir").arg(&report_dir)
+            .arg(&input)
+            .current_dir(dir.path())
+            .output().unwrap();
+        let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let feedback: Value = serde_json::from_slice(&std::fs::read(feedback_path).unwrap()).unwrap();
+        assert_eq!(out.status.code(), payload["exit_code"].as_i64().map(|code| code as i32), "{payload:#}");
+        assert_eq!(payload["outcome_class"], class, "{payload:#}");
+        assert_eq!(feedback["outcome_class"], class, "{feedback:#}");
+        assert_eq!(feedback["raw_reason"], payload["raw_reason"]);
+        if name == "timeout" {
+            assert!(matches!(feedback["raw_reason"].as_str(), Some("timeout" | "canceled" | "cancelled")));
+        } else {
+            assert_eq!(feedback["raw_reason"], payload["reason"]);
+        }
     }
 }
 

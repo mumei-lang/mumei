@@ -179,6 +179,10 @@ fn spurious_candidate_json_payload_is_inconclusive() {
     assert_eq!(payload["exit_code"], serde_json::json!(EXIT_INCONCLUSIVE));
     assert_eq!(payload["status"], serde_json::json!("inconclusive"));
     assert_eq!(payload["failed"], serde_json::json!(1));
+    assert_eq!(payload["outcome_class"], "unknown");
+    assert!(payload["raw_reason"]
+        .as_str()
+        .is_some_and(|reason| reason.contains("Spurious counterexample")));
     let tags = payload["diagnostics"]
         .as_array()
         .expect("diagnostics array")
@@ -206,6 +210,24 @@ fn counterexample_without_spurious_detection_is_still_a_rejection() {
 fn unreadable_input_is_an_input_error() {
     let dir = temp_dir("missing");
     assert_exit(&verify(&dir, &["does_not_exist.mm"]), EXIT_INPUT_ERROR);
+    let output = verify(
+        &dir,
+        &[
+            "--json",
+            "--emit",
+            "structured-feedback",
+            "--output",
+            "feedback.json",
+            "does_not_exist.mm",
+        ],
+    );
+    assert_exit(&output, EXIT_INPUT_ERROR);
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let feedback: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("feedback.json")).unwrap()).unwrap();
+    assert_eq!(payload["outcome_class"], "encoding_error");
+    assert_eq!(feedback["outcome_class"], payload["outcome_class"]);
+    assert_eq!(feedback["raw_reason"], payload["raw_reason"]);
 }
 
 #[test]
