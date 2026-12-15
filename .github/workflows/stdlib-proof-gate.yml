@@ -94,7 +94,8 @@ jobs:
             exit 1
           fi
           if [[ -n "$BASE_SHA" ]]; then
-            git cat-file -e "$BASE_SHA^{commit}"
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+              || git fetch --no-tags --depth=1 origin "$BASE_SHA"
             if git cat-file -e "$BASE_SHA:$baseline" 2>/dev/null; then
               base_inventory=$(mktemp)
               trap 'rm -f "$base_inventory"' EXIT
