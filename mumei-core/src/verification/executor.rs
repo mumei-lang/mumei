@@ -662,7 +662,10 @@ fn lower_clause_with_skip<'a>(
             }
             // Termination errors carry a counterexample that the generic
             // rewrap below would drop; propagate them unchanged.
-            Err(err) if format!("{err}").contains("Termination measure violation") => {
+            Err(err)
+                if err.is_encoding_error()
+                    || format!("{err}").contains("Termination measure violation") =>
+            {
                 return Err(err);
             }
             Err(err) => {
@@ -673,7 +676,7 @@ fn lower_clause_with_skip<'a>(
             }
         };
     let Some(clause_bool) = clause_z3.as_bool() else {
-        return Err(MumeiError::verification_at(
+        return Err(MumeiError::encoding_error(
             format!("{} clause '{}' must lower to boolean", label, trimmed),
             atom.atom.span.clone(),
         ));
@@ -689,6 +692,28 @@ pub(crate) fn verify_inner(
 ) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
+    if let Err(err) = &result {
+        if err.is_encoding_error() {
+            let atom = &hir_atom.atom;
+            save_visualizer_report(
+                output_dir,
+                "failed",
+                &atom.name,
+                "N/A",
+                "N/A",
+                &err.to_string(),
+                None,
+                FAILURE_ENCODING_ERROR,
+                Some(&json!({ "failure_type": FAILURE_ENCODING_ERROR })),
+                Some(&atom.span),
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+    }
     super::phase_artifacts::finish_atom(&result);
     result
 }
@@ -803,6 +828,15 @@ fn verify_inner_impl(
         phase_start.elapsed(),
     );
 
+    if atom.trust_level == TrustLevel::Verified
+        || (atom.trust_level == TrustLevel::Unverified
+            && (atom.requires.trim() != "true"
+                || atom.ensures.trim() != "true"
+                || !atom.covers.is_empty()))
+    {
+        check_clause_names(atom, module_env)?;
+    }
+
     // Phase 0a: 仕様健全性チェック（proof attempt 前の requires/ensures/refinement SAT）
     let phase_start = std::time::Instant::now();
     if let Err(err) = check_spec_satisfiability_with_timeout(
@@ -813,6 +847,12 @@ fn verify_inner_impl(
         bitvec_i64_global,
         timeout_ms,
     ) {
+        if matches!(
+            err.kind.as_str(),
+            FAILURE_ENCODING_ERROR | "spec_not_boolean" | "spec_lowering_failed"
+        ) {
+            return Err(MumeiError::encoding_error(err.message, err.span));
+        }
         let diagnostic = format!("{}: {}", err.kind, err.message);
         // Surface the requires-region SAT witness captured during spec
         // validation, when one exists. The witness is scaffolding evidence for
@@ -1119,68 +1159,16 @@ fn verify_inner_impl(
     let phase_start = std::time::Instant::now();
     let mut mir_body = crate::mir::lower_hir_to_mir_with_env(hir_atom, Some(module_env));
     if !mir_body.unbound_names.is_empty() {
-        return Err(MumeiError::verification(format!(
-            "unresolved variable(s) in body: {} — every name must be a parameter, \
-             a `let`/`assign` binding, or a match-arm binding",
-            mir_body.unbound_names.join(", ")
-        )));
+        return Err(MumeiError::encoding_error(
+            format!(
+                "unresolved variable(s) in body: {} — every name must be a parameter, \
+                 a `let`/`assign` binding, or a match-arm binding",
+                mir_body.unbound_names.join(", ")
+            ),
+            atom.span.clone(),
+        ));
     }
 
-    // Clause-scope counterpart of the body check: requires/ensures/invariant
-    // must not reference undeclared names. A phantom name in `requires` makes
-    // the precondition trivially satisfiable (vacuous verify); in `ensures` it
-    // produces a spurious postcondition failure — both hide real typos.
-    for (clause_name, clause_src, allow_result) in [
-        ("requires", hir_atom.atom.requires.as_str(), false),
-        ("ensures", hir_atom.atom.ensures.as_str(), true),
-        (
-            "invariant",
-            hir_atom.atom.invariant.as_deref().unwrap_or(""),
-            false,
-        ),
-    ] {
-        if clause_src.trim().is_empty() || clause_src.trim() == "true" {
-            continue;
-        }
-        let clause_expr = crate::parser::parse_expression(clause_src);
-        let bad = clause_unbound_names(&clause_expr, &hir_atom.atom, module_env, allow_result);
-        if !bad.is_empty() {
-            return Err(MumeiError::verification(format!(
-                "unresolved name(s) in {clause_name}: {} — every name must be a parameter, \
-                 `result`, a quantifier binder, or a match-arm binding",
-                bad.join(", ")
-            )));
-        }
-    }
-    // `forall <var> in [start, end]: <condition>` constraints declared at atom
-    // level — `var` is bound inside condition, everything else resolves against
-    // the same allowed set.
-    for q in &hir_atom.atom.forall_constraints {
-        for src in [&q.start, &q.end] {
-            if src.trim().is_empty() {
-                continue;
-            }
-            let e = crate::parser::parse_expression(src);
-            let bad = clause_unbound_names(&e, &hir_atom.atom, module_env, false);
-            if !bad.is_empty() {
-                return Err(MumeiError::verification(format!(
-                    "unresolved name(s) in forall bound: {} — every name must be a parameter",
-                    bad.join(", ")
-                )));
-            }
-        }
-        let e = crate::parser::parse_expression(&q.condition);
-        let mut bad = clause_unbound_names(&e, &hir_atom.atom, module_env, false);
-        bad.retain(|n| n != &q.var);
-        if !bad.is_empty() {
-            return Err(MumeiError::verification(format!(
-                "unresolved name(s) in forall condition: {} — every name must be a parameter \
-                 or the bound variable '{}'",
-                bad.join(", "),
-                q.var
-            )));
-        }
-    }
     let move_conflict_locals: Vec<(crate::mir::Local, crate::mir::BasicBlockId)> = Vec::new();
     if mir_body.check_analysis_budget().is_ok() {
         // Insert drops before move analysis so a local consumed on one branch
@@ -1841,7 +1829,7 @@ fn verify_inner_impl(
                             |env| expr_to_z3(&vc, &measure_ast, env, None),
                         )?;
                     if measure.as_int().is_none() && measure.as_bv().is_none() {
-                        return Err(MumeiError::verification_at(
+                        return Err(MumeiError::encoding_error(
                             format!(
                                 "decreases clause of '{}' must be an integer expression",
                                 atom.name
@@ -1891,7 +1879,8 @@ fn verify_inner_impl(
                      to every member of the cycle",
                         missing.join(", ")
                     ),
-                    RecursiveSccEligibility::Unsupported(reason) => format!(
+                    RecursiveSccEligibility::InvalidDecreases(reason)
+                    | RecursiveSccEligibility::Unsupported(reason) => format!(
                         "the shape is unsupported for congruent recursive contracts: {reason}. \
                      Restructure the recursion or see docs/ADT_STRUCTURAL_RECURSION_DESIGN.md \
                      for the structural-recursion direction"
@@ -1902,17 +1891,24 @@ fn verify_inner_impl(
                             .to_string()
                     }
                 };
-                return Err(MumeiError::verification_at(
-                    format!(
-                        "atom '{}' is on a recursive call cycle ({}) but {detail}. \
+                let message = format!(
+                    "atom '{}' is on a recursive call cycle ({}) but {detail}. \
                      Recursion without termination evidence cannot be verified: a \
                      cycle-internal call never produces a value, so it cannot evidence \
                      any postcondition.",
-                        atom.name,
-                        scc.members.join(", ")
-                    ),
-                    atom.span.clone(),
-                ));
+                    atom.name,
+                    scc.members.join(", ")
+                );
+                return Err(
+                    if matches!(
+                        scc.eligibility,
+                        RecursiveSccEligibility::InvalidDecreases(_)
+                    ) {
+                        MumeiError::encoding_error(message, atom.span.clone())
+                    } else {
+                        MumeiError::verification_at(message, atom.span.clone())
+                    },
+                );
             }
         }
     }
@@ -2614,6 +2610,7 @@ fn verify_inner_impl(
     };
     let body_result = match body_lowered {
         Ok(val) => val,
+        Err(e) if e.is_encoding_error() => return Err(e),
         Err(e) => {
             // Body evaluation errors (e.g., division by zero, out-of-bounds) propagate
             // before reaching the postcondition check. Write a failure report so the
@@ -4173,11 +4170,44 @@ fn check_resource_initial_state<'a>(
 /// neither by the allowed set (params, `result`, literals, type/atom names)
 /// nor by an inner binder (`forall`/`exists`/`sum`-style quantifier variables,
 /// match-arm patterns, lambda params, clause-local `let`s).
+fn check_clause_names(atom: &Atom, module_env: &ModuleEnv) -> MumeiResult<()> {
+    for (name, source, binder) in [
+        ("requires", atom.requires.as_str(), None),
+        ("ensures", atom.ensures.as_str(), Some("result")),
+        ("invariant", atom.invariant.as_deref().unwrap_or(""), None),
+    ]
+    .into_iter()
+    .chain(atom.forall_constraints.iter().flat_map(|q| {
+        [
+            ("forall bound", q.start.as_str(), None),
+            ("forall bound", q.end.as_str(), None),
+            (
+                "forall condition",
+                q.condition.as_str(),
+                Some(q.var.as_str()),
+            ),
+        ]
+    })) {
+        if source.trim().is_empty() || source.trim() == "true" {
+            continue;
+        }
+        let expr = parse_expression(source);
+        let bad = clause_unbound_names(&expr, atom, module_env, binder);
+        if !bad.is_empty() {
+            return Err(MumeiError::encoding_error(
+                format!("unresolved name(s) in {name}: {}", bad.join(", ")),
+                atom.span.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn clause_unbound_names(
     expr: &crate::parser::Expr,
     atom: &crate::parser::Atom,
     module_env: &crate::verification::ModuleEnv,
-    allow_result: bool,
+    binder: Option<&str>,
 ) -> Vec<String> {
     use std::collections::BTreeSet;
     let mut allowed: BTreeSet<String> = BTreeSet::new();
@@ -4188,8 +4218,8 @@ fn clause_unbound_names(
     allowed.extend(atom.type_params.iter().cloned());
     allowed.insert("true".to_string());
     allowed.insert("false".to_string());
-    if allow_result {
-        allowed.insert("result".to_string());
+    if let Some(name) = binder {
+        allowed.insert(name.to_string());
     }
     // Enum/struct/atom names appear as bare leaves in `Shape::Point`-style
     // field access and `atom_ref(name)` arguments.

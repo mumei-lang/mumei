@@ -26,7 +26,7 @@ pub(crate) fn structured_feedback_for_passed_atom(atom: &parser::Atom) -> Struct
 pub(crate) fn structured_feedback_from_report_file(
     output_dir: &Path,
     atom: &parser::Atom,
-    error_text: Option<&str>,
+    fallback_failure_type: Option<&str>,
 ) -> StructuredFeedback {
     let report_path = output_dir.join("report.json");
     if let Ok(report_json) = std::fs::read_to_string(&report_path) {
@@ -42,9 +42,8 @@ pub(crate) fn structured_feedback_from_report_file(
         }
     }
 
-    let error_type = error_text.and_then(infer_failure_type_from_error_text);
     StructuredFeedback::verification_failed(
-        error_type.map(str::to_string),
+        fallback_failure_type.map(str::to_string),
         Location::from_span(&atom.span),
         None,
         None,

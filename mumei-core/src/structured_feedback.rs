@@ -291,6 +291,9 @@ impl StructuredFeedback {
 
 pub fn feedback_instruction_for_error_type(error_type: &str, report: Option<&Value>) -> String {
     match error_type {
+        crate::verification::FAILURE_ENCODING_ERROR => {
+            crate::verification::suggestion_for_failure_type(error_type).to_string()
+        }
         "division_by_zero" => {
             let divisor = report
                 .and_then(|value| value.get("semantic_feedback"))

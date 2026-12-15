@@ -155,6 +155,7 @@ pub enum MumeiError {
         counterexample: Option<serde_json::Value>,
         counterexample_provenance: Option<serde_json::Value>,
         verdict: Option<VerdictKind>,
+        encoding_error: bool,
     },
     #[error("Contract Mutation: atom '{atom_name}' contract hash changed from {expected_hash} to {actual_hash}")]
     #[diagnostic(code(mumei::contract_mutation))]
@@ -215,6 +216,7 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
         }
     }
     pub fn contract_mutation(
@@ -262,6 +264,7 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
         }
     }
     /// ソースコード付きで VerificationError を生成（リッチ出力対応）
@@ -290,7 +293,26 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
         }
+    }
+
+    pub(crate) fn encoding_error(msg: impl Into<String>, span: Span) -> Self {
+        let mut error = Self::verification_at(msg, span);
+        if let Self::VerificationError { encoding_error, .. } = &mut error {
+            *encoding_error = true;
+        }
+        error
+    }
+
+    pub fn is_encoding_error(&self) -> bool {
+        matches!(
+            self,
+            Self::VerificationError {
+                encoding_error: true,
+                ..
+            }
+        )
     }
     /// Span なしで CodegenError を生成
     pub fn codegen(msg: impl Into<String>) -> Self {
@@ -511,6 +533,7 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
                 ..
             } => {
                 // Propagate source to related diagnostics that share the same file.
@@ -542,6 +565,7 @@ impl MumeiError {
                     counterexample,
                     counterexample_provenance,
                     verdict,
+                    encoding_error,
                 }
             }
             MumeiError::ContractMutation {
@@ -640,6 +664,7 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
                 ..
             } => MumeiError::VerificationError {
                 msg,
@@ -651,6 +676,7 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
             },
             MumeiError::ContractMutation {
                 atom_name,

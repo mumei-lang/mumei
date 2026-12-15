@@ -980,8 +980,10 @@ fn classify_lsp_failure(
     error: verification::MumeiError,
 ) -> LspVerifyFailure {
     let error_text = error.to_detail().message;
-    let is_unverifiable = verification::is_unverifiable_error_message(&error_text);
-    let z3_result = if is_unverifiable {
+    let is_encoding_error = error.is_encoding_error();
+    let is_unverifiable =
+        !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
+    let z3_result = if is_unverifiable || is_encoding_error {
         "skipped".to_string()
     } else {
         verification::z3_result_from_error_message(&error_text)

@@ -6291,10 +6291,12 @@ pub(crate) fn expr_to_z3<'a>(
                                 }
                             }
                         }
-                        Err(MumeiError::verification(format!(
-                            "Unknown function: {}",
-                            name
-                        )))
+                        Err(MumeiError::encoding_error(
+                            format!("Unknown function: {name}"),
+                            vc.current_atom
+                                .map(|atom| atom.span.clone())
+                                .unwrap_or_default(),
+                        ))
                     }
                 }
             }
@@ -9002,6 +9004,21 @@ pub(crate) fn expr_to_z3<'a>(
                     enum_payload_field_read(vc, inner_expr, field_name, env, solver_opt)?
                 {
                     return Ok(value);
+                }
+            }
+
+            if let Some(sdef) = datatype::declared_type_of_expr(vc, inner_expr).and_then(|ty| {
+                let resolved = vc.module_env.resolve_base_type(&ty);
+                vc.module_env
+                    .get_struct(datatype::type_name_base(&resolved))
+            }) {
+                if !sdef.fields.iter().any(|field| field.name == *field_name) {
+                    return Err(MumeiError::encoding_error(
+                        format!("Struct '{}' has no field named '{field_name}'", sdef.name),
+                        vc.current_atom
+                            .map(|atom| atom.span.clone())
+                            .unwrap_or_default(),
+                    ));
                 }
             }
 

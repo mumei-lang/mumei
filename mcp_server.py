@@ -634,7 +634,11 @@ def _build_machine_readable(report: dict, feedback: dict) -> "dict | None":
         result["line"] = span.get("line", 0)
 
     violated = feedback.get("violated_constraints", [])
-    if violated:
+    if failure_type == "encoding_error":
+        result["actions"] = [
+            {"action": "fix_encoding", "reason": report.get("reason", "")}
+        ]
+    elif violated:
         actions = []
         for vc in violated:
             action = {

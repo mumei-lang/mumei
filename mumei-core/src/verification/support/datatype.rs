@@ -1855,6 +1855,12 @@ fn field_type_at_path(module_env: &ModuleEnv, struct_name: &str, path: &str) -> 
 pub(crate) fn binding_declared_type(vc: &VCtx, name: &str) -> Option<String> {
     let atom = vc.current_atom;
     if name == "result" {
+        if let Some(callee) = vc.contracts_in_instantiation.borrow().last() {
+            return vc
+                .module_env
+                .get_atom(callee)
+                .and_then(|atom| atom.return_type.clone());
+        }
         return atom.and_then(|a| a.return_type.clone());
     }
     // Locals shadow params: a `let e = …` binding — or a callee param
