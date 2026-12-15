@@ -131,6 +131,10 @@ in agreement with `exit_code` (a run whose only open items are Lean escalation
 candidates or an infrastructure error reports the aggregate summary rather than
 the single atom's `report.json`). A single-file run whose atoms all verified
 prints the last atom's `report.json` instead of the summary, with `exit_code: 0`.
+When a run includes the last atom's report fields in stdout, its top-level
+`status` still describes the run. For example, constraint-budget exhaustion
+can produce an atom report with `status: "failed"` while the run reports
+`status: "inconclusive"` and exits `3`.
 An atom whose body was not checked retains `trusted` or `unverified` on a
 project-cache hit. Warnings for unchecked covers on trusted atoms appear in the
 main JSON even if a later atom supplies the report. Runs that stop before any

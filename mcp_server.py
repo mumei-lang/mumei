@@ -1033,6 +1033,10 @@ def validate_logic(
             response_parts.insert(
                 0, "Verification passed: no logical flaws detected."
             )
+        elif result.returncode == 3:
+            response_parts.insert(
+                0, "Verification inconclusive: no verification verdict was reached."
+            )
         elif report_file.exists():
             response_parts.insert(
                 0, "Verification failed: logical flaw detected."

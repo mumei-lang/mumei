@@ -918,14 +918,39 @@ fn failure_classification_for_diagnostic(
 
 fn common_failed_diagnostic_field<'a>(
     diagnostics: &'a [verification::Diagnostic],
+    outcome: VerifyOutcome,
     field: impl Fn(&'a verification::Diagnostic) -> Option<&'a str>,
 ) -> Option<&'a str> {
+    if !matches!(
+        outcome,
+        VerifyOutcome::Rejected | VerifyOutcome::Inconclusive
+    ) {
+        return None;
+    }
     let mut values = diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.severity == "error")
-        .filter_map(field);
+        .filter(|diagnostic| {
+            outcome != VerifyOutcome::Rejected
+                || !diagnostic
+                    .tags
+                    .iter()
+                    .any(|tag| tag.strip_prefix("z3_").is_some_and(is_solver_inconclusive))
+        })
+        .filter_map(field)
+        .filter(|value| {
+            outcome != VerifyOutcome::Inconclusive || is_inconclusive_failure_type(value)
+        });
     let first = values.next()?;
     values.all(|value| value == first).then_some(first)
+}
+
+fn is_inconclusive_failure_type(failure_type: &str) -> bool {
+    is_solver_inconclusive(failure_type)
+        || matches!(
+            failure_type,
+            "constraint_budget_exceeded" | "unverifiable" | "unsupported_fragment"
+        )
 }
 
 fn read_fresh_impl_report(
@@ -2965,7 +2990,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         // report.json only reflects the last atom. Keep the legacy JSON shape
         // for homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
-            || (failed > 0 && unverifiable > 0);
+            || (failed > 0 && unverifiable > 0)
+            || (solver_inconclusive > 0 && outcome == VerifyOutcome::Rejected);
+        let run_status = match outcome {
+            VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
+            other => other.json_status(),
+        };
         let skipped_clauses = skipped_clause_details.len();
         // report.json describes a single atom's own result; it cannot express an
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
@@ -2985,12 +3015,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .collect();
         if !report_path.exists() || mixed_results || outcome_beyond_atom_results {
             // No report.json produced, or the module has mixed results — emit a summary JSON status
-            let status = match outcome {
-                VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
-                other => other.json_status(),
-            };
             let mut payload = serde_json::json!({
-                "status": status,
+                "status": run_status,
                 "z3_version": verification::linked_z3_version_string(),
                 "verified": verified,
                 "failed": failed,
@@ -3017,18 +3043,20 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 payload["query_cache"] = metrics.clone();
             }
             if let Some(failure_type) =
-                common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
+                common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
                     diagnostic.failure_type.as_deref()
                 })
             {
                 payload["failure_type"] = serde_json::json!(failure_type);
             }
-            if let Some(violation_type) =
-                common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
-                    diagnostic.violation_type.as_deref()
-                })
-            {
-                payload["violation_type"] = serde_json::json!(violation_type);
+            if outcome == VerifyOutcome::Rejected {
+                if let Some(violation_type) =
+                    common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
+                        diagnostic.violation_type.as_deref()
+                    })
+                {
+                    payload["violation_type"] = serde_json::json!(violation_type);
+                }
             }
             if skipped_clauses > 0 {
                 payload["partial"] = serde_json::json!(true);
@@ -3044,7 +3072,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 Ok(json) => println!("{json}"),
                 Err(_) => println!(
                     "{{\"status\":\"{}\",\"verified\":{},\"failed\":{},\"unverifiable\":{},\"skipped\":{},\"skipped_clauses\":{},\"escalation_candidates\":{}}}",
-                    status, verified, failed, unverifiable, skipped, skipped_clauses, escalated
+                    run_status, verified, failed, unverifiable, skipped, skipped_clauses, escalated
                 ),
             }
         } else {
@@ -3069,6 +3097,21 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         );
                         if payload.get("outcome_class").is_none() {
                             StructuredFeedback::from_report(&payload).attach_outcome(&mut payload);
+                        }
+                        if outcome != VerifyOutcome::Verified {
+                            payload["status"] = serde_json::json!(run_status);
+                        }
+                        if outcome == VerifyOutcome::Inconclusive {
+                            if let Some(report) = payload.as_object_mut() {
+                                if !report
+                                    .get("failure_type")
+                                    .and_then(serde_json::Value::as_str)
+                                    .is_some_and(is_inconclusive_failure_type)
+                                {
+                                    report.remove("failure_type");
+                                }
+                                report.remove("violation_type");
+                            }
                         }
                         if structured_feedbacks.first().is_some_and(|first| {
                             structured_feedbacks
