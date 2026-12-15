@@ -26,6 +26,7 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) trust_baseline: Option<&'a str>,
     pub(crate) trust_approvals: Option<&'a str>,
     pub(crate) observations: Option<&'a str>,
+    pub(crate) chain_coverage: &'a [String],
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
     pub(crate) require_discriminating: bool,
@@ -119,6 +120,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         trust_baseline,
         trust_approvals,
         observations,
+        chain_coverage,
         controls_enabled,
         max_mutants,
         require_discriminating,
@@ -129,6 +131,21 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
+    if let Some(matrix) = chain_coverage.first() {
+        for (enabled, artifact) in [
+            (write_json, CLAIMBOOK_JSON),
+            (
+                write_json && (trust_inventory || trust_baseline.is_some()),
+                TRUST_INVENTORY_JSON,
+            ),
+            (write_markdown, CLAIMBOOK_MARKDOWN),
+        ] {
+            if enabled && same_existing_file(Path::new(matrix), &output_dir.join(artifact)) {
+                eprintln!("❌ --chain-coverage must not refer to the {artifact} output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+    }
     if let Some(baseline) = trust_baseline {
         let artifacts = [
             (write_json, CLAIMBOOK_JSON),
@@ -210,6 +227,12 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
+    book.chain_coverage =
+        super::native_bundle::chain_coverage::claim_reference(chain_coverage, source.as_bytes())
+            .unwrap_or_else(|error| {
+                eprintln!("❌ {error}");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            });
     if trust_inventory || trust_baseline.is_some() {
         let inventory = collect_trust_inventory(input, &source, cert.as_ref(), &module_env)
             .unwrap_or_else(|error| {

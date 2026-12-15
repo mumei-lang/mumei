@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod chain_coverage;
 mod evidence;
 mod loan_acceptance;
 mod object_acceptance;
@@ -1612,6 +1613,14 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
+        NativeBundleCommand::ChainCoverage {
+            bundle, source, expected_build_id, llvm_evidence, machine_evidence,
+            acceptance_evidence, enable_bounded_aggregates, caller_memory_store_lift,
+        } => chain_coverage::write_matrix(
+            Path::new(&bundle), Path::new(&source), &expected_build_id,
+            [&llvm_evidence, &machine_evidence, &acceptance_evidence],
+            bounded_aggregates_enabled(enable_bounded_aggregates), caller_memory_store_lift,
+        ),
         NativeBundleCommand::AcceptEvidence { bundle, source, evidence, expected_build_id, json } => {
             // The descriptor names the checks the chain ran: the
             // multifile variant adds the pinned-member merge to
@@ -1797,6 +1806,7 @@ pub(crate) fn run(command: NativeBundleCommand) {
             expected_build_id,
             caller_memory_store_lift,
             enable_bounded_aggregates,
+            chain_coverage,
         } => {
             let bounded_aggregates = bounded_aggregates_enabled(enable_bounded_aggregates);
             if caller_memory_store_lift && bounded_aggregates {
@@ -1818,10 +1828,15 @@ pub(crate) fn run(command: NativeBundleCommand) {
                         bounded_aggregates,
                     )
                 };
-                checked.map(|scope| {
+                checked.and_then(|scope| {
+                    let coverage = chain_coverage::bundle_reference(&chain_coverage, &expected_build_id)?;
                     println!(
                         "Native bundle identity consistent with pinned build ID.\nScope: {scope}"
                     );
+                    if let Some(coverage) = coverage {
+                        println!("Chain coverage: {} (SHA-256 {})", coverage.path, coverage.sha256);
+                    }
+                    Ok(())
                 })
             }
         }
@@ -6796,6 +6811,7 @@ fn write_machine_tv(
             std::process::exit(3);
         }
     };
+    let mut unknown = false;
     for (function_name, outcome) in &evaluation.outcomes {
         match outcome {
             FunctionOutcome::Different => {
@@ -6809,8 +6825,12 @@ fn write_machine_tv(
             }
             FunctionOutcome::Unknown => {
                 eprintln!("Machine-code TV inconclusive; Z3 returned unknown.");
-                drop(data);
-                std::process::exit(3);
+                if !json {
+                    drop(data);
+                    std::process::exit(3);
+                }
+                unknown = true;
+                break;
             }
             FunctionOutcome::OutsideProfile(reason)
                 if function_name == "main"
@@ -6826,7 +6846,7 @@ fn write_machine_tv(
     }
     let independent_semantics_status =
         independent_semantics_status(&evaluation.independent_semantics);
-    if independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
+    if !unknown && independent_semantics_mode != machine_tv::IndependentSemanticsMode::Disabled {
         let rejected = evaluation
             .independent_semantics
             .iter()
@@ -6893,6 +6913,8 @@ fn write_machine_tv(
         let correspondence = object_translation_correspondence_json(&data, &record);
         let mut descriptor = serde_json::json!({
             "schema_version": "mumei.machine-code-tv/v1",
+            "z3_version": verification::linked_z3_version_string(),
+            "solver_policy": if machine_tv_untested_z3_reason().is_none() { "admitted" } else { "unchecked_untested_z3" },
             "scope": evaluation.scope,
             "build_id": expected_build_id,
             "register_convention_assumed": machine_tv_register_convention_assumed_with_frame_memory(&evaluation.counts),
@@ -6973,6 +6995,10 @@ fn write_machine_tv(
         Ok(())
     };
     result?;
+    if unknown {
+        drop(data);
+        std::process::exit(3);
+    }
     if let Some(reason) = machine_tv_untested_z3_reason() {
         eprintln!("{reason}");
         std::process::exit(3);
@@ -13367,6 +13393,23 @@ atom main() -> i64
             write_llvm_recheck(llvm_recheck, true, &mut evidence_json).unwrap(),
             Outcome::EquivalentWithinProfile
         );
+        let coverage_evidence = dir.path().join("coverage-evidence.json");
+        fs::write(&coverage_evidence, &evidence_json).unwrap();
+        let coverage = chain_coverage::bounded_coverage(
+            &opt_in_out,
+            &fixed_src,
+            &build_id,
+            &[
+                coverage_evidence.display().to_string(),
+                sha256(&evidence_json),
+            ],
+        )
+        .unwrap();
+        let overtime = &coverage["atoms"]["overtime_minutes"];
+        assert_eq!(overtime["source"]["status"], "verified");
+        assert_eq!(overtime["llvm_tv"]["status"], "verified");
+        assert_eq!(overtime["llvm_tv"]["domain"]["scope"]["kind"], "bounded");
+        assert_eq!(overtime["machine_lift"]["status"], "unchecked");
         assert!(
             recheck_evidence_bytes(&opt_in_out, &fixed_src, &evidence_json, &build_id).is_err(),
             "default recheck-evidence must reject v31 evidence without opt-in"

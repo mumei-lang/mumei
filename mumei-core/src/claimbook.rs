@@ -161,6 +161,14 @@ pub struct ClaimBookGenerator {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChainCoverageReference {
+    pub schema_version: String,
+    pub path: String,
+    pub sha256: String,
+    pub native_bundle_build_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ClaimBook {
     pub schema: String,
     pub input: String,
@@ -172,6 +180,8 @@ pub struct ClaimBook {
     pub trust_inventory: Option<TrustInventory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_gate: Option<TrustGate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_coverage: Option<ChainCoverageReference>,
     pub summary: ClaimBookSummary,
     pub claims: Vec<Claim>,
     pub orphaned_entries: Vec<OrphanedEntry>,
@@ -816,6 +826,7 @@ pub fn create_claimbook(
         trusted_base: trusted_base(cert, atoms),
         trust_inventory: None,
         trust_gate: None,
+        chain_coverage: None,
         summary: ClaimBookSummary {
             by_effective_grade: BTreeMap::new(),
             by_freshness: BTreeMap::new(),
@@ -989,6 +1000,12 @@ pub fn fails_discrimination_gate(discrimination: &ClaimDiscrimination) -> bool {
 
 pub fn render_markdown(book: &ClaimBook) -> String {
     let mut markdown = format!("# Claim Book\n\nInput: `{}`\n\n", book.input);
+    if let Some(coverage) = &book.chain_coverage {
+        markdown.push_str(&format!(
+            "Native chain coverage: `{}` (SHA-256 `{}`, bundle `{}`).\n\n",
+            coverage.path, coverage.sha256, coverage.native_bundle_build_id,
+        ));
+    }
     markdown.push_str("## Summary\n\n| Effective grade | Count |\n|---|---:|\n");
     for grade in SealGrade::all() {
         let count = book
@@ -1417,6 +1434,7 @@ mod tests {
             trusted_base: trusted_base(None, &[]),
             trust_inventory: None,
             trust_gate: None,
+            chain_coverage: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),
@@ -3006,6 +3024,7 @@ mod tests {
             trusted_base: trusted_base(None, &[]),
             trust_inventory: None,
             trust_gate: None,
+            chain_coverage: None,
             summary: ClaimBookSummary {
                 by_effective_grade: summary,
                 by_freshness: BTreeMap::from([
@@ -3042,6 +3061,7 @@ mod tests {
             trusted_base: trusted_base(None, &[]),
             trust_inventory: None,
             trust_gate: None,
+            chain_coverage: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),

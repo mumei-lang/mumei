@@ -3357,6 +3357,61 @@ These descriptors name the exit-status observation only as
 `os_exit_status_observation` (formerly bare `os_exit_status` in the
 not-performed lists of the non-exit-status descriptors).
 
+### Per-atom chain coverage
+
+`native-bundle chain-coverage` summarizes a pinned bundle and optional
+reports from existing checks. It does not run LLVM TV, Machine-TV,
+independent semantics, or acceptance.
+
+```sh
+mumei native-bundle chain-coverage bundle source.mm --expected-build-id <trusted-id> \
+  --llvm-evidence llvm.json <trusted-llvm-json-sha256> \
+  --machine-evidence machine-tv.json <trusted-machine-json-sha256> \
+  --acceptance-evidence accepted-object.json <trusted-acceptance-json-sha256> > coverage.json
+mumei native-bundle check bundle source.mm --expected-build-id <trusted-id> \
+  --chain-coverage coverage.json <trusted-coverage-json-sha256>
+```
+
+All three evidence flags are optional. They take, respectively, the JSON
+outputs of `recheck-llvm`, `recheck-machine-tv`, and `accept-object`.
+Obtain digest pins from a trusted channel: matching a pin identifies bytes,
+not the producer or the truth of its report. A supplied but unreadable,
+replaced, or foreign report is rejected; omit a report that was not collected.
+`recheck-machine-tv --json` emits per-function results when Z3 returns
+Unknown after evaluation, while retaining exit code 3. Failures before
+function evaluation have no per-function report.
+
+The `mumei.chain-coverage/v1` object records the build ID (SHA-256 of
+`native-bundle.json`), source digest and multifile member digests, bundle and
+source profiles, LLVM version, and target. `atoms` maps source atom names to
+their preconditions, HIR/MIR fingerprints where available and these cells:
+
+| Cell | Evidence |
+|---|---|
+| `source` | Pinned producer certificate's verified postcondition; not proof replay |
+| `hir_mir` | Recomputed compiler-local fingerprints, which do **not** verify semantic equivalence |
+| `llvm_tv` | Pinned per-atom source-to-LLVM user-body correspondence and scope |
+| `machine_lift` | Pinned per-function Machine-TV outcome and admitted solver policy, or equivalent function in an accepted object report |
+| `independent_semantics` | Pinned independent observables check for the function, not independent verification of the source or ABI |
+| `native_acceptance` | Pinned object acceptance for the function in the descriptor's stated scope, not executable/runtime acceptance |
+
+Each cell contains a `status`, `reason`, and optional evidence kind, digest
+and entry key, domain, profile and Z3 version. A verified cell means the
+reported check established its **own** scoped claim. `unknown` means a
+reported inconclusive result, distinct from `unchecked` (no positive scoped
+evidence, including missing or partial checks; see the reason).
+`not_applicable` denotes an explicit profile exclusion. The native wrapper
+is not a source atom and does not get a row. Legacy reports without solver
+admission do not establish a verified machine cell.
+
+The coverage artifact is a sidecar, not a build input: its digest is
+referenced separately to avoid changing the bundle's identity. A
+[Claim Book](CLAIMBOOK.md#native-chain-coverage) can reference the same file.
+Use `--enable-bounded-aggregates` for an existing bounded-aggregate bundle
+or `--caller-memory-store-lift` for an existing single writable loan bundle,
+never both. Ordinary Machine-TV evidence is not admitted for either profile;
+ordinary LLVM TV does not apply to the single writable loan profile.
+
 ### First native consumer Evidence producer
 
 `mumei native-bundle recheck-llvm <bundle> <source> --expected-build-id <trusted-id> --json`

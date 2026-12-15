@@ -30,6 +30,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence check-consistency` | 3 | Check a bounded Evidence list envelope's cross-record identity-pin agreement, not pin correctness or truth |
 | `mumei evidence check-object-acceptance` | 3 | Validate a v1 or v2 native object-route acceptance descriptor and optionally project it into Common Evidence v1 |
 | `mumei native-bundle` | 0 | Build/check a restricted native identity bundle (not artifact semantic proof) |
+| `mumei native-bundle chain-coverage` | 6 | Summarize existing per-atom coverage of a pinned native bundle without running additional checks |
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
@@ -39,7 +40,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle recheck-source` | 2 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
 | `mumei native-bundle build` | 3 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
 | `mumei native-bundle observe-toolchain` | 1 | Observe effective linked solver and native toolchain identities; no artifact, environment, or semantic attestation |
-| `mumei native-bundle check` | 3 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
+| `mumei native-bundle check` | 4 | Check snapshot identities against an externally supplied build ID; does not execute or prove the artifact |
 | `mumei native-bundle recheck-artifact` | 2 | Recheck that the toolchain reproduces the pinned object and executable; does not execute or check runtime/ABI semantics |
 | `mumei native-bundle recheck-object` | 2 | Recheck object symbols, direct call edges and linked function placement/call targets; no instruction semantics, ABI or runtime claim |
 | `mumei native-bundle recheck-machine-tv` | 3 | Compare straight-line and acyclic-branch machine code, including conditional direct calls, with pure-i64 source models under assumed register conventions; no ABI or runtime claim |
@@ -74,7 +75,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
 | `mumei verify-cert` | 5 | Verify a proof certificate against current source |
-| `mumei claims` | 14 | Summarize atom evidence and its freshness in a Claim Book |
+| `mumei claims` | 15 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
 | `mumei charter` | 0 | Lock or check human-owned charter contracts |
@@ -574,6 +575,34 @@ Usage:
 Usage: mumei native-bundle <COMMAND>
 ```
 
+## `mumei native-bundle chain-coverage`
+
+Summarize existing per-atom coverage of a pinned native bundle without running additional checks
+
+Usage:
+
+```text
+Usage: mumei native-bundle chain-coverage [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `BUNDLE` | Yes | — |
+| `SOURCE` | Yes | — |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--llvm-evidence <PATH>` | — | — | Pinned recheck-llvm JSON evidence, if available |
+| `--machine-evidence <PATH>` | — | — | Pinned recheck-machine-tv JSON evidence, if available |
+| `--acceptance-evidence <PATH>` | — | — | Pinned accept-object JSON evidence, if available |
+| `--enable-bounded-aggregates` | false | — | Admit an existing opt-in bounded-aggregate bundle; does not run Machine-TV |
+| `--caller-memory-store-lift` | false | — | Admit an existing experimental single-writable-loan bundle |
+
 ## `mumei native-bundle accept-evidence`
 
 Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor
@@ -826,6 +855,7 @@ Usage: mumei native-bundle check [OPTIONS] --expected-build-id <EXPECTED_BUILD_I
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--caller-memory-store-lift` | false | — | Check snapshot identities for the experimental single writable loan profile |
+| `--chain-coverage <PATH>` | — | — | Reference a chain coverage matrix pinned by its SHA-256 |
 | `--enable-bounded-aggregates` | false | — | Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1 |
 
 ## `mumei native-bundle recheck-artifact`
@@ -1602,6 +1632,7 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--trust-baseline <PATH>` | — | — | Require approval for additions to this trust inventory baseline (implies --trust-inventory) |
 | `--trust-approvals <PATH>` | — | — | Approval records for added trust boundaries (requires --trust-baseline) |
 | `--observations <OBSERVATIONS>` | — | — | Attach observations from a mumei.test-harvest/v1 file |
+| `--chain-coverage <PATH>` | — | — | Reference a native chain coverage matrix pinned by its SHA-256 |
 | `--controls` | false | — | Attach negative-control results to claims |
 | `--max-mutants <MAX_MUTANTS>` | 32 | — | Maximum mutants to test per atom (requires --controls) |
 | `--require-discriminating` | false | — | Fail if any checked claim has weak or inconclusive controls |

@@ -1231,6 +1231,174 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
 }
 
 #[test]
+fn chain_coverage_pins_existing_reports_and_is_referenceable() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build(root.path());
+    let source = source.to_str().unwrap();
+    let bundle = bundle.to_str().unwrap();
+    let base = [
+        "native-bundle",
+        "chain-coverage",
+        bundle,
+        source,
+        "--expected-build-id",
+        &id,
+    ];
+    let read_json = |output: Output| {
+        assert_success(&output);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let bare = read_json(cli(&base));
+    assert_eq!(bare["schema_version"], "mumei.chain-coverage/v1");
+    assert_eq!(bare["native_bundle_build_id"], id);
+    assert_eq!(bare["atoms"]["main"]["source"]["status"], "verified");
+    assert!(bare["atoms"]["main"]["hir_sha256"].is_string());
+    for stage in [
+        "hir_mir",
+        "llvm_tv",
+        "machine_lift",
+        "independent_semantics",
+        "native_acceptance",
+    ] {
+        assert_eq!(
+            bare["atoms"]["main"][stage]["status"], "unchecked",
+            "{stage}"
+        );
+    }
+
+    let mut evidence = Vec::new();
+    for (flag, command) in [
+        ("--llvm-evidence", "recheck-llvm --json"),
+        (
+            "--machine-evidence",
+            "recheck-machine-tv --json --independent-semantics required",
+        ),
+        ("--acceptance-evidence", "accept-object --json"),
+    ] {
+        let output = consume(command, Path::new(source), Path::new(bundle), &id);
+        assert_success(&output);
+        let report = root.path().join(format!("{}.json", &flag[2..]));
+        let digest = native_bundle::sha256(&output.stdout);
+        fs::write(&report, output.stdout).unwrap();
+        evidence.push((flag, report, digest));
+    }
+    let mut args = base.to_vec();
+    for (flag, path, digest) in &evidence {
+        args.extend([flag, path.to_str().unwrap(), digest]);
+    }
+    let result = cli(&args);
+    assert_success(&result);
+    let matrix_digest = native_bundle::sha256(&result.stdout);
+    let matrix_path = root.path().join("coverage.json");
+    fs::write(&matrix_path, &result.stdout).unwrap();
+    let matrix = read_json(result);
+    assert_eq!(matrix["atoms"].as_object().unwrap().len(), 1);
+    assert!(matrix["llvm_version"].is_string());
+    let row = &matrix["atoms"]["main"];
+    for stage in [
+        "source",
+        "llvm_tv",
+        "machine_lift",
+        "independent_semantics",
+        "native_acceptance",
+    ] {
+        assert_eq!(row[stage]["status"], "verified", "{stage}: {}", row[stage]);
+        assert!(row[stage]["evidence"]["sha256"].is_string());
+        assert!(row[stage]["z3_version"].is_string());
+    }
+    assert_eq!(
+        row["machine_lift"]["evidence"]["entry"],
+        "__mumei_user_main"
+    );
+    assert_eq!(row["hir_mir"]["status"], "unchecked");
+
+    let matrix_path = matrix_path.to_str().unwrap();
+    let pin = ["--chain-coverage", matrix_path, &matrix_digest];
+    let mut check = vec![
+        "native-bundle",
+        "check",
+        bundle,
+        source,
+        "--expected-build-id",
+        &id,
+    ];
+    check.extend(pin);
+    let checked = cli(&check);
+    assert_success(&checked);
+    assert!(String::from_utf8_lossy(&checked.stdout).contains(&matrix_digest));
+    let certificate = Path::new(bundle).join("proof-cert.json");
+    let mut claims = vec![
+        "claims",
+        source,
+        "--format",
+        "both",
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--cert",
+        certificate.to_str().unwrap(),
+    ];
+    claims.extend(pin);
+    assert_success(&cli(&claims));
+    let book: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
+    assert_eq!(book["chain_coverage"]["sha256"], matrix_digest);
+    assert_eq!(book["chain_coverage"]["native_bundle_build_id"], id);
+    assert!(fs::read_to_string(root.path().join("CLAIMBOOK.md"))
+        .unwrap()
+        .contains(&matrix_digest));
+
+    fs::write(matrix_path, "{}").unwrap();
+    assert!(!cli(&check).status.success());
+    assert!(!cli(&claims).status.success());
+    let (_, llvm_path, _) = &evidence[0];
+    fs::write(llvm_path, "{}").unwrap();
+    let tampered = cli(&args);
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("evidence digest mismatch"));
+    fs::remove_file(llvm_path).unwrap();
+    assert!(!cli(&args).status.success());
+}
+
+#[test]
+fn chain_coverage_excludes_ordinary_tv_for_single_writable_loan() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.mm");
+    fs::write(&source, SINGLE_WRITABLE_LOAN).unwrap();
+    let bundle = root.path().join("bundle");
+    let (source, bundle) = (source.to_str().unwrap(), bundle.to_str().unwrap());
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source,
+        "-o",
+        bundle,
+        "--caller-memory-store-lift",
+    ]));
+    let id = native_bundle::sha256(&fs::read(Path::new(bundle).join(RECORD_FILE)).unwrap());
+    let output = consume(
+        "chain-coverage --caller-memory-store-lift",
+        Path::new(source),
+        Path::new(bundle),
+        &id,
+    );
+    assert_success(&output);
+    let matrix: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(matrix["atoms"].as_object().unwrap().len(), 2);
+    assert_eq!(
+        matrix["atoms"]["main"]["llvm_tv"]["status"],
+        "not_applicable"
+    );
+    assert_eq!(
+        matrix["atoms"]["main"]["machine_lift"]["status"],
+        "not_applicable"
+    );
+    assert_eq!(
+        matrix["atoms"]["main"]["native_acceptance"]["status"],
+        "unchecked"
+    );
+}
+
+#[test]
 fn hir_llvm_correspondence_models_composite_call_sites() {
     // A call chain through struct-carrying signatures — `sum(mk(1, 2))`
     // and the `sum(p)` pass-through — flattens to the same leaf slots
@@ -2007,6 +2175,29 @@ fn go02_d01_machine_tv_is_inconclusive_within_function_budget() {
         .to_ascii_lowercase()
         .contains("unknown"));
     assert!(!String::from_utf8_lossy(&recheck.stderr).contains("conditional_call"));
+    let report = root.path().join("machine-tv.json");
+    fs::write(&report, &recheck.stdout).unwrap();
+    let coverage = cli(&[
+        "native-bundle",
+        "chain-coverage",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+        "--machine-evidence",
+        report.to_str().unwrap(),
+        &native_bundle::sha256(&recheck.stdout),
+    ]);
+    assert_success(&coverage);
+    let matrix: serde_json::Value = serde_json::from_slice(&coverage.stdout).unwrap();
+    assert_eq!(
+        matrix["atoms"]["percentileAt"]["machine_lift"]["status"],
+        "unknown"
+    );
+    assert_eq!(
+        matrix["atoms"]["percentileAt"]["native_acceptance"]["status"],
+        "unchecked"
+    );
     assert!(recheck_elapsed < std::time::Duration::from_secs(90));
 
     let started = Instant::now();
