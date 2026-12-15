@@ -76,8 +76,8 @@ fn oversized_protocol_is_reported_as_skipped() {
     );
 
     assert!(
-        success,
-        "skipped protocol must not fail verification\n{log}"
+        !success,
+        "skipped protocol must not pass verification\n{log}"
     );
     assert_eq!(report["summary"]["session_protocol_violation_count"], 0);
 
@@ -100,6 +100,54 @@ fn oversized_protocol_is_reported_as_skipped() {
         log.contains("session protocol not checked"),
         "skip must be surfaced on the CLI\n{log}"
     );
+}
+
+#[test]
+fn oversized_protocol_is_inconclusive_in_primary_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/session_types");
+    for name in ["bulk_client.mm", "bulk_server.mm", "bulk_protocol.mm"] {
+        std::fs::copy(fixtures.join(name), dir.path().join(name)).unwrap();
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args([
+            "verify",
+            "--json",
+            "--report-dir",
+            ".",
+            "--cross-spec-files",
+            "bulk_server.mm",
+            "bulk_client.mm",
+        ])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "inconclusive", "{report:#}");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(report["exit_code"], 3);
+    let cross_spec: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("cross_spec.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        report["session_analysis_skips"],
+        cross_spec["session_analysis_skips"]
+    );
+    assert_eq!(report["session_analysis_skips"][0]["effect"], "BulkChannel");
+    assert_eq!(
+        report["session_analysis_skips"][0]["reason"],
+        "state_limit_exceeded"
+    );
+    assert!(report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| {
+            warning["code"] == "session_analysis_skipped"
+                && warning["message"].as_str().unwrap().contains("BulkChannel")
+        }));
 }
 
 #[test]

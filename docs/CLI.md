@@ -116,7 +116,7 @@ keep working.
 | `0` | Verified | every obligation discharged (or delegated to an accepted certificate) |
 | `1` | Rejected | confirmed Z3 counterexample, contract / type / session-protocol violation, strict array-type violation |
 | `2` | Usage error | invalid command-line arguments (reported by the argument parser), including unsupported `--emit` / `--no-emit` targets |
-| `3` | Inconclusive | no confirmed counterexample, but an obligation ended `unknown` / `timeout` / `resource_limit`, Z3's model was classified a spurious candidate (`spurious_candidate`: the counterexample replay could not confirm it), the obligation was reported `unverifiable` (unsupported Z3 clause), or it is a `--escalate-lean` candidate Z3 left inconclusive that the Lean bridge did not discharge |
+| `3` | Inconclusive | no confirmed counterexample, but an obligation ended `unknown` / `timeout` / `resource_limit`, Z3's model was classified a spurious candidate (`spurious_candidate`: the counterexample replay could not confirm it), the obligation was reported `unverifiable` (unsupported Z3 clause), a cross-file session check exceeded its bounds, or a `--escalate-lean` candidate was left inconclusive by Z3 and not discharged by the Lean bridge |
 | `4` | Input error | the input file, a `--cross-spec-files` entry, or the directory could not be read, parsed, or resolved (missing file, unresolved import, empty directory) |
 | `5` | Internal error | the verifier panicked, or an artifact / certificate / Lean-bridge step could not be completed |
 
@@ -149,6 +149,10 @@ does not replace a syntax, type, or proof rejection. With `--strict-imports`,
 ordinary imports require accepted evidence at load time; an otherwise passing
 caller that uses an uncertified implicit prelude atom gets an input error
 (exit `4`). Loading an unused implicit prelude does not require a certificate.
+When a cross-file session protocol exceeds the state or role limit, the main
+JSON lists the unchecked effects and exceeded bounds in `session_analysis_skips`
+and reports `session_analysis_skipped` warnings. The run is `inconclusive`
+(exit `3`) unless another check determines a stronger outcome.
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory
