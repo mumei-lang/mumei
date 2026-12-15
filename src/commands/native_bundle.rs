@@ -1,5 +1,5 @@
 use crate::{
-    cli::{NativeBundleCommand, ObjectDescriptorOutputArgs},
+    cli::{ChainCoverageArgs, NativeBundleCommand, ObjectDescriptorOutputArgs},
     codegen::MUMEI_RUNTIME_C,
     linker,
 };
@@ -1613,10 +1613,10 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
-        NativeBundleCommand::ChainCoverage {
+        NativeBundleCommand::ChainCoverage(ChainCoverageArgs {
             bundle, source, expected_build_id, llvm_evidence, machine_evidence,
             acceptance_evidence, enable_bounded_aggregates, caller_memory_store_lift,
-        } => chain_coverage::write_matrix(
+        }) => chain_coverage::write_matrix(
             Path::new(&bundle), Path::new(&source), &expected_build_id,
             [&llvm_evidence, &machine_evidence, &acceptance_evidence],
             bounded_aggregates_enabled(enable_bounded_aggregates), caller_memory_store_lift,
