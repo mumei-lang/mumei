@@ -23,6 +23,9 @@ fn structured_feedback_json_roundtrip_preserves_schema() {
         feedback_instruction: "Fix the body to satisfy `ensures`.".to_string(),
         outcome_class: OutcomeClass::Refuted,
         raw_reason: Some("Postcondition violated.".into()),
+        violated_constraints: Vec::new(),
+        failed_clause: None,
+        failed_clause_label: None,
     };
 
     let encoded = feedback.to_json().expect("serialize structured feedback");
@@ -422,8 +425,9 @@ fn verify_json_summarizes_distinct_rejection_classes() {
     let input = dir.path().join("mixed.mm");
     std::fs::write(
         &input,
-        "atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x;\n\
-         atom wrong() -> i64 ensures: result == 1; body: 0;",
+        "type NonNegative = i64 where v >= 0;\n\
+         atom bad(x: i64) -> i64 requires: x > 0 && x < 0; ensures: true; body: x;\n\
+         atom wrong(x: NonNegative) -> i64 ensures \"increments input\": result == x + 1; body: x;",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mumei"))
@@ -435,13 +439,28 @@ fn verify_json_summarizes_distinct_rejection_classes() {
     let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{payload:#}");
     assert_eq!(payload["outcome_class"], "unknown", "{payload:#}");
-    assert_eq!(payload["failed"], 2);
-    let atoms = payload["structured_feedback"].as_array().unwrap();
+    assert_eq!(payload["atom"], "wrong");
+    assert_eq!(payload["failure_type"], "postcondition_violated");
+    assert_eq!(payload["failed_clause"], "result == x + 1");
+    assert_eq!(payload["failed_clause_label"], "increments input");
+    assert_eq!(payload["structured_feedback"]["outcome_class"], "refuted");
+    let constraints = &payload["semantic_feedback"]["violated_constraints"];
+    assert_eq!(constraints[0]["constraint"], "v >= 0");
+    let atoms = payload["atom_feedback"].as_array().unwrap();
     assert_eq!(atoms.len(), 2);
     assert!(atoms
         .iter()
         .any(|atom| atom["outcome_class"] == "contradictory_spec"));
-    assert!(atoms.iter().any(|atom| atom["outcome_class"] == "refuted"));
+    let refuted = atoms
+        .iter()
+        .find(|atom| atom["outcome_class"] == "refuted")
+        .unwrap();
+    assert_eq!(refuted["failed_clause"], payload["failed_clause"]);
+    assert_eq!(
+        refuted["failed_clause_label"],
+        payload["failed_clause_label"]
+    );
+    assert_eq!(&refuted["violated_constraints"], constraints);
 }
 
 #[test]

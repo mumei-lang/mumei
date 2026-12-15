@@ -75,8 +75,12 @@ diagnostic. Neither field replaces the existing `status`, `error_type`,
 `verify --json` exposes the same classification on a single-atom report.
 For a summary, non-passing atoms with the same class share that class; mixed
 classes produce `unknown` and individual reasons appear in
-`structured_feedback`. MCP forwards the verifier's fields rather than
-reclassifying solver reasons.
+`structured_feedback`. When only the normalized classes differ, the CLI
+retains the legacy atom report and puts the per-atom feedback in
+`atom_feedback`; the top-level `outcome_class` still describes the whole run.
+Per-atom feedback includes `failed_clause`, `failed_clause_label`, and
+`violated_constraints` when available. MCP forwards the verifier's fields
+rather than reclassifying solver reasons.
 
 ## Reconstruction loss payload
 

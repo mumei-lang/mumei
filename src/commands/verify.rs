@@ -2862,15 +2862,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             })
         });
         let report_path = atom_report_dir.join("report.json");
-        // report.json only reflects the last atom. Emit a summary when either
-        // the legacy status or the normalized class differs between atoms.
+        // report.json only reflects the last atom. Keep the legacy JSON shape
+        // for homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
-            || (failed > 0 && unverifiable > 0)
-            || structured_feedbacks.first().is_some_and(|first| {
-                structured_feedbacks
-                    .iter()
-                    .any(|entry| entry.outcome_class != first.outcome_class)
-            });
+            || (failed > 0 && unverifiable > 0);
         let skipped_clauses = skipped_clause_details.len();
         // report.json describes a single atom's own result; it cannot express an
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
@@ -2960,6 +2955,18 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         );
                         if payload.get("outcome_class").is_none() {
                             StructuredFeedback::from_report(&payload).attach_outcome(&mut payload);
+                        }
+                        if structured_feedbacks.first().is_some_and(|first| {
+                            structured_feedbacks
+                                .iter()
+                                .any(|entry| entry.outcome_class != first.outcome_class)
+                        }) {
+                            payload["outcome_class"] =
+                                serde_json::json!(outcome.feedback_class(&structured_feedbacks));
+                            if let Some(report) = payload.as_object_mut() {
+                                report.remove("raw_reason");
+                            }
+                            payload["atom_feedback"] = serde_json::json!(&structured_feedbacks);
                         }
                         payload["z3_version"] =
                             serde_json::json!(verification::linked_z3_version_string());

@@ -146,6 +146,12 @@ pub struct StructuredFeedback {
     pub outcome_class: OutcomeClass,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub violated_constraints: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_clause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_clause_label: Option<String>,
 }
 
 impl StructuredFeedback {
@@ -158,6 +164,9 @@ impl StructuredFeedback {
             feedback_instruction: "Verification passed; no fix is required.".to_string(),
             outcome_class: classify_outcome(OutcomeEvidence::Passed),
             raw_reason: None,
+            violated_constraints: Vec::new(),
+            failed_clause: None,
+            failed_clause_label: None,
         }
     }
 
@@ -194,6 +203,15 @@ impl StructuredFeedback {
         let outcome_class = report
             .and_then(|report| serde_json::from_value(report["outcome_class"].clone()).ok())
             .unwrap_or_else(|| classify_outcome(evidence));
+        let violated_constraints = report
+            .and_then(|report| report["semantic_feedback"]["violated_constraints"].as_array())
+            .cloned()
+            .unwrap_or_default();
+        let report_string = |key: &str| {
+            report
+                .and_then(|report| report[key].as_str())
+                .map(str::to_string)
+        };
         Self {
             status: STATUS_VERIFICATION_FAILED.to_string(),
             error_type,
@@ -202,6 +220,9 @@ impl StructuredFeedback {
             feedback_instruction,
             outcome_class,
             raw_reason,
+            violated_constraints,
+            failed_clause: report_string("failed_clause"),
+            failed_clause_label: report_string("failed_clause_label"),
         }
     }
 
@@ -420,6 +441,10 @@ impl StructuredFeedback {
                 OutcomeClass::UnsupportedFragment, OutcomeClass::EncodingError, OutcomeClass::Unknown]
         });
         schema["properties"]["raw_reason"] = json!({"type": "string"});
+        schema["properties"]["violated_constraints"] =
+            json!({"type": "array", "items": {"type": "object"}});
+        schema["properties"]["failed_clause"] = json!({"type": "string"});
+        schema["properties"]["failed_clause_label"] = json!({"type": "string"});
         schema
     }
 }
