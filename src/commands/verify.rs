@@ -919,7 +919,12 @@ fn read_fresh_impl_report(
     if modified < started_at {
         return None;
     }
-    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    read_atom_report(output_dir, label)
+}
+
+fn read_atom_report(output_dir: &Path, label: &str) -> Option<serde_json::Value> {
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output_dir.join("report.json")).ok()?).ok()?;
     (report["atom"].as_str() == Some(label)).then_some(report)
 }
 
@@ -991,7 +996,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     // report.json describes the most recent atom only. Atoms rejected before Z3
     // runs (type/unit errors) write none, so a file left by a previous run or a
     // previous atom must not be mistaken for this atom's result.
-    let _ = std::fs::remove_file(ctx.output_dir.join("report.json"));
+    let report_cleared = match std::fs::remove_file(ctx.output_dir.join("report.json")) {
+        Ok(()) => true,
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    };
     // An atom that uses `&`/`|`/`^`/`<<`/`>>`, or opts in with
     // `semantics: bitvec;`, is verified with the `BV(64)` encoding even without
     // `--bitvec-i64`: the `Int` encoding cannot express its contract. Every
@@ -1201,7 +1209,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     }
 
-    let started_at = std::time::SystemTime::now();
     match verification::verify_with_verification_config(
         &hir_atom,
         ctx.output_dir,
@@ -1423,9 +1430,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                         Some(&error_text),
                     ));
             }
-            if let Some(report) = read_fresh_impl_report(ctx.output_dir, name, started_at) {
-                if let Some(details) = report["skipped_clause_details"].as_array() {
-                    ctx.skipped_clause_details.extend(details.iter().cloned());
+            if report_cleared {
+                if let Some(report) = read_atom_report(ctx.output_dir, name) {
+                    if let Some(details) = report["skipped_clause_details"].as_array() {
+                        ctx.skipped_clause_details.extend(details.iter().cloned());
+                    }
                 }
             }
             ctx.verification_cache.remove(name);
@@ -3140,6 +3149,31 @@ pub(crate) fn save_cross_spec_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atom_skip_report_survives_coarse_mtime() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.json");
+        let started_at = UNIX_EPOCH + Duration::from_millis(1_700_000_000_500);
+        let file = std::fs::File::create(&path).unwrap();
+        let details = serde_json::json!([{
+            "atom": "demo",
+            "message": "Skipped unsupported Z3 clause: requires clause 'no_such_fn(x)': Unknown function: no_such_fn"
+        }]);
+        serde_json::to_writer(
+            &file,
+            &serde_json::json!({"atom": "demo", "skipped_clause_details": details}),
+        )
+        .unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
+        assert!(file.metadata().unwrap().modified().unwrap() < started_at);
+        let report = read_atom_report(dir.path(), "demo")
+            .expect("a report from this atom must be read even if mtime rounds down");
+        assert_eq!(report["skipped_clause_details"], details);
+    }
 
     #[test]
     fn verify_profile_resolution_accepts_cli_profile() {
