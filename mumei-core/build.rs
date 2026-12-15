@@ -25,7 +25,11 @@ fn main() {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
     let root = Path::new(&manifest).parent().unwrap();
     let mut commit = String::new();
-    if root.join(".git").exists() {
+    let git_entry = root.join(".git");
+    if git_entry.is_file() {
+        println!("cargo:rerun-if-changed={}", git_entry.display());
+    }
+    if git_entry.exists() {
         for name in ["HEAD", "packed-refs"]
             .into_iter()
             .map(str::to_owned)

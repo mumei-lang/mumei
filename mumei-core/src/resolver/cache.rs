@@ -165,6 +165,7 @@ use std::path::Path;
 /// Version 69 rejects partial proofs with skipped contract clauses.
 /// Version 70 rejects unresolved fields on known structs instead of lowering
 /// them to fresh solver symbols, which could produce spurious proofs.
+/// Version 71 rejects reuse of a proof that depends on an uncertified import.
 /// Version 72 records Core build identity and the observed std tree in source
 /// certificates; the format rollout invalidates proof reuse across the bump.
 pub const VERIFIER_POLICY_VERSION: u32 = 72;

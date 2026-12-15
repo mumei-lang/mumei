@@ -100,15 +100,18 @@ A proof certificate (`.proof-cert.json`) is a JSON file containing cryptographic
 
 Source certificates from `verify --proof-cert`, `build --emit proof-cert`,
 and `publish` record this metadata when available. The std digest uses the
-first existing std root: `std/` beside the input, the executable, the working
-directory, or the runtime Cargo manifest directory, then `MUMEI_STD_PATH`,
-then the build workspace's `std/`. It describes one tree, not the full
-per-import resolution trace. The digest starts with the bytes
+tree selected by Core's automatic prelude lookup: it searches for
+`std/prelude.mm` beside the input, the executable, the working directory,
+or the runtime Cargo manifest directory, then for `prelude.mm` under
+`MUMEI_STD_PATH`, then in the build workspace's `std/`. A directory without
+a prelude does not shadow a later candidate. The digest describes one tree,
+not the full per-import resolution trace. The digest starts with the bytes
 `mumei.std-tree/v1\0` and then, in bytewise order of slash-separated relative
 UTF-8 paths, appends each `.mm` path and its raw contents, each preceded by an
-8-byte big-endian length. Unavailable or unsupported trees (including symlinks
-or a read exceeding 32 MiB per file, 256 MiB total, or 100,000 directory entries)
-leave the digest unrecorded; no paths or file contents are added to the metadata.
+8-byte big-endian length. Unavailable or unsupported trees
+(including symlinks or a read exceeding 32 MiB per file, 256 MiB total, or
+100,000 directory entries) leave the digest unrecorded; no paths or file
+contents are added to the metadata.
 
 Both fields are covered by `certificate_hash` when present. Older certificates
 without them retain their original hash encoding. These fields record observations,

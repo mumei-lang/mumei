@@ -520,14 +520,20 @@ fn generated_source_certificate_records_identity_and_integrity() {
     let source = dir.path().join("source.mm");
     let output = dir.path().join("source.proof.json");
     let std = dir.path().join("std");
-    std::fs::create_dir(&std).unwrap();
     std::fs::write(&source, SOURCE).unwrap();
-    let std_file = std.join("sample.mm");
-    std::fs::write(&std_file, SOURCE).unwrap();
     let generate = || {
         certify(&source, &output);
         serde_json::from_slice::<ProofCertificate>(&std::fs::read(&output).unwrap()).unwrap()
     };
+    let fallback = generate().std_tree_digest.unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let std_file = std.join("sample.mm");
+    std::fs::write(&std_file, SOURCE).unwrap();
+    assert_eq!(
+        generate().std_tree_digest.as_deref(),
+        Some(fallback.as_str())
+    );
+    std::fs::write(std.join("prelude.mm"), "// Local prelude").unwrap();
     let original = generate();
     let identity = original.core_build_identity.as_ref().unwrap();
     assert!(!identity.build_profile.is_empty());
@@ -540,6 +546,7 @@ fn generated_source_certificate_records_identity_and_integrity() {
     }
     let digest = original.std_tree_digest.as_ref().unwrap();
     assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(digest, &fallback);
     assert_eq!(
         check_certificate_hash(&original),
         CertificateHashCheck::Match
@@ -566,6 +573,23 @@ fn generated_source_certificate_records_identity_and_integrity() {
         assert_eq!(result.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&result.stderr).contains("certificate_hash"));
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn source_certificate_leaves_symlinked_prelude_tree_unrecorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let output = dir.path().join("source.proof.json");
+    let std = dir.path().join("std");
+    std::fs::write(&source, SOURCE).unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let prelude = dir.path().join("prelude.mm");
+    std::fs::write(&prelude, "// Symlink target").unwrap();
+    std::os::unix::fs::symlink(prelude, std.join("prelude.mm")).unwrap();
+    certify(&source, &output);
+    let cert: ProofCertificate = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    assert!(cert.std_tree_digest.is_none());
 }
 
 #[test]

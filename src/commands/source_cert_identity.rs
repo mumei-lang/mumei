@@ -1,9 +1,7 @@
 use mumei_core::proof_cert::{CoreBuildIdentity, ProofCertificate};
+use mumei_core::resolver::resolve_prelude_root;
 use sha2::{Digest, Sha256};
-use std::{
-    env, fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TREE_BYTES: u64 = 256 * 1024 * 1024;
@@ -11,27 +9,10 @@ const MAX_TREE_ENTRIES: usize = 100_000;
 
 pub(super) fn record(cert: &mut ProofCertificate, source: &str) {
     cert.core_build_identity = Some(CoreBuildIdentity::current());
-    cert.std_tree_digest = std_roots(Path::new(source))
-        .find_map(|root| match fs::symlink_metadata(&root) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            _ => Some(tree_digest(&root)),
-        })
-        .and_then(Result::ok);
-}
-
-fn std_roots(source: &Path) -> impl Iterator<Item = PathBuf> {
-    [
-        source.parent().map(|path| path.join("std")),
-        env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|path| path.join("std"))),
-        env::current_dir().ok().map(|path| path.join("std")),
-        env::var_os("CARGO_MANIFEST_DIR").map(|path| PathBuf::from(path).join("std")),
-        env::var_os("MUMEI_STD_PATH").map(PathBuf::from),
-        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("std")),
-    ]
-    .into_iter()
-    .flatten()
+    let base_dir = Path::new(source).parent().unwrap_or(Path::new("."));
+    cert.std_tree_digest = resolve_prelude_root(base_dir)
+        .filter(|root| fs::symlink_metadata(root.join("prelude.mm")).is_ok_and(|m| m.is_file()))
+        .and_then(|root| tree_digest(&root).ok());
 }
 
 fn tree_digest(root: &Path) -> Result<String, &'static str> {
@@ -113,6 +94,15 @@ mod tests {
         assert_ne!(original, hash(&[("b.mm", "b"), ("nested/a.mm", "changed")]));
         assert_ne!(original, hash(&[("b.mm", "b"), ("nested/c.mm", "a")]));
         assert_ne!(original, hash(&[]));
+    }
+
+    #[test]
+    fn empty_tree_has_a_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            tree_digest(dir.path()).unwrap(),
+            "b6e697f7768d68ae7e3daed9bd2a6f404756a80d804b034bb8e39e2080a57682"
+        );
     }
 
     #[test]

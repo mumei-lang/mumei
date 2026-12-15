@@ -33,14 +33,14 @@
       "description": "Observed Core build metadata. Absent means unrecorded, not a pin match.",
       "required": ["build_profile"],
       "properties": {
-        "git_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+        "git_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])" },
         "build_profile": { "type": "string", "minLength": 1 },
         "target_triple": { "type": ["string", "null"], "minLength": 1 }
       }
     },
     "std_tree_digest": {
       "type": ["string", "null"],
-      "pattern": "^[0-9a-f]{64}$",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
       "description": "Observed SHA-256 digest of the selected standard-library tree's .mm files. Absent means unrecorded, not a pin match."
     },
     "file": {

@@ -85,8 +85,12 @@ def test_unknown_status_is_rejected():
         ({}, "b" * 64, False),
         ({"build_profile": "release", "git_commit": "not-a-sha"}, "b" * 64, False),
         ({"build_profile": "debug"}, "not-a-digest", False),
+        ({"build_profile": "debug", "git_commit": "a" * 64}, "b" * 64, True),
+        ({"build_profile": "debug", "git_commit": "a" * 40 + "\n"}, "b" * 64, False),
+        ({"build_profile": "debug"}, "b" * 64 + "\n", False),
     ],
-    ids=["recorded", "partially-unrecorded", "no-profile", "bad-commit", "bad-digest"],
+    ids=["recorded", "partially-unrecorded", "no-profile", "bad-commit", "bad-digest",
+         "sha256-commit", "commit-trailing-newline", "digest-trailing-newline"],
 )
 def test_build_identity_and_std_digest_schema(identity, digest, valid):
     instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
