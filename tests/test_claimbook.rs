@@ -513,6 +513,365 @@ fn trust_inventory_reports_a_clean_module_and_respects_format_and_input_errors()
     assert!(!dir.path().join("error").exists());
 }
 
+#[test]
+fn trust_gate_accepts_unchanged_or_decreased_trust_and_ignores_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        "trusted atom boundary(x: i64) -> i64 ensures: result == x; body: { x }",
+    );
+    certify(dir.path(), &source);
+    certify(dir.path(), &source);
+    let collect = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    assert!(collect.status.success(), "{collect:?}");
+    let mut baseline = json_report(&dir.path().join("trust-inventory.json"));
+    assert!(!baseline["non_trust_skips"].as_array().unwrap().is_empty());
+    baseline["non_trust_skips"] = json!([]);
+    baseline["entries"][0]["dependent_atoms"] =
+        json!([{"module": "other.mm", "atom": "old_caller"}]);
+    let duplicate = baseline["entries"][0].clone();
+    baseline["entries"].as_array_mut().unwrap().push(duplicate);
+    let baseline_path = dir.path().join("baseline.json");
+    std::fs::write(&baseline_path, serde_json::to_vec(&baseline).unwrap()).unwrap();
+    let check = || {
+        let output = claims(
+            dir.path(),
+            Path::new("main.mm"),
+            &["--trust-baseline", "baseline.json"],
+        );
+        assert!(output.status.success(), "{output:?}");
+        json_report(&dir.path().join("claimbook.json"))["trust_gate"].clone()
+    };
+    assert_eq!(
+        check(),
+        json!({"schema": "mumei.trust-gate/v1", "accepted": true,
+               "added": [], "unchanged": 1, "removed": 0})
+    );
+    std::fs::remove_file(source.with_extension("proof.json")).unwrap();
+    std::fs::write(
+        source,
+        "atom boundary(x: i64) -> i64 ensures: result == x; body: { x }",
+    )
+    .unwrap();
+    assert_eq!(
+        check(),
+        json!({"schema": "mumei.trust-gate/v1", "accepted": true,
+               "added": [], "unchanged": 0, "removed": 1})
+    );
+}
+
+fn empty_trust_baseline() -> Value {
+    json!({
+        "schema": "mumei.trust-inventory/v1",
+        "by_kind": {},
+        "by_module": {},
+        "entries": [],
+        "non_trust_skips": []
+    })
+}
+
+fn trust_approval() -> Value {
+    json!({
+        "schema": "mumei.trust-approvals/v1",
+        "approvals": [{
+            "module": "main.mm",
+            "kind": "assumed_clause",
+            "atom": "boundary",
+            "detail": "requires: x > 0",
+            "reason": "FAKE_PRIVATE_REASON",
+            "approver": "FAKE_PRIVATE_APPROVER",
+            "revisit_trigger": "FAKE_PRIVATE_TRIGGER"
+        }]
+    })
+}
+
+#[test]
+fn trust_gate_requires_an_exact_valid_approval_without_changing_claims() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        "atom boundary(x: i64) -> i64 requires assume: x > 0; body: { x }",
+    );
+    certify(dir.path(), &source);
+    std::fs::write(
+        dir.path().join("baseline.json"),
+        serde_json::to_vec(&empty_trust_baseline()).unwrap(),
+    )
+    .unwrap();
+    let input = Path::new("main.mm");
+    let ungated = claims(dir.path(), input, &[]);
+    assert!(ungated.status.success(), "{ungated:?}");
+    let book_path = dir.path().join("claimbook.json");
+    let original = json_report(&book_path);
+    assert!(original.get("trust_gate").is_none());
+
+    let rejected = claims(dir.path(), input, &["--trust-baseline", "baseline.json"]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("Trust Gate: rejected"));
+    assert_eq!(
+        json_report(&book_path)["trust_gate"]["added"][0]["approved"],
+        false
+    );
+
+    let approvals_path = dir.path().join("approvals.json");
+    let check = |approval: &Value| {
+        std::fs::write(&approvals_path, serde_json::to_vec(approval).unwrap()).unwrap();
+        claims(
+            dir.path(),
+            input,
+            &[
+                "--trust-baseline",
+                "baseline.json",
+                "--trust-approvals",
+                "approvals.json",
+            ],
+        )
+    };
+    let accepted = check(&trust_approval());
+    assert!(accepted.status.success(), "{accepted:?}");
+    let approved = json_report(&book_path);
+    assert_eq!(approved["trust_gate"]["added"][0]["approved"], true);
+    for key in ["claims", "summary", "certificate_integrity", "trusted_base"] {
+        assert_eq!(approved[key], original[key]);
+    }
+    let markdown = std::fs::read_to_string(dir.path().join("CLAIMBOOK.md")).unwrap();
+    assert!(markdown.contains("## Trust Gate"));
+    assert!(
+        markdown.contains(r"| main.mm | assumed_clause | boundary | requires: x \> 0 | approved |")
+    );
+    for output in [
+        String::from_utf8_lossy(&accepted.stdout),
+        String::from_utf8_lossy(&accepted.stderr),
+        approved.to_string().into(),
+        markdown.into(),
+    ] {
+        assert!(!output.contains("FAKE_PRIVATE_"));
+    }
+
+    for (field, value) in [
+        ("kind", "skip"),
+        ("module", "other.mm"),
+        ("atom", "other_atom"),
+        ("detail", "requires: x > 1"),
+    ] {
+        let mut approval = trust_approval();
+        approval["approvals"][0][field] = json!(value);
+        assert_eq!(check(&approval).status.code(), Some(1), "{field}");
+    }
+    for field in ["reason", "approver", "revisit_trigger"] {
+        let mut approval = trust_approval();
+        approval["approvals"][0][field] = json!(" \t\n ");
+        assert_eq!(check(&approval).status.code(), Some(1), "{field}");
+        approval["approvals"][0][field] = json!("\u{85}\u{202f}");
+        assert_eq!(check(&approval).status.code(), Some(1), "{field}");
+        approval["approvals"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(check(&approval).status.code(), Some(1), "{field}");
+    }
+    let approvals_only = claims(dir.path(), input, &["--trust-approvals", "approvals.json"]);
+    assert!(!approvals_only.status.success());
+}
+
+#[test]
+fn trust_gate_rejects_unreadable_or_malformed_inputs_without_echoing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(dir.path(), "main.mm", "atom clean() -> i64 body: { 0 }");
+    let baseline = serde_json::to_vec(&empty_trust_baseline()).unwrap();
+    let approvals = serde_json::to_vec(&trust_approval()).unwrap();
+    let baseline_path = dir.path().join("baseline.json");
+    let approvals_path = dir.path().join("approvals.json");
+    let check = || {
+        let output = claims(
+            dir.path(),
+            Path::new("main.mm"),
+            &[
+                "--trust-baseline",
+                "baseline.json",
+                "--trust-approvals",
+                "approvals.json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("FAKE_PRIVATE"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Trust Gate: rejected"));
+        assert!(!stderr.contains("FAKE_PRIVATE"));
+    };
+    for candidate in [&baseline_path, &approvals_path] {
+        std::fs::write(&baseline_path, &baseline).unwrap();
+        std::fs::write(&approvals_path, &approvals).unwrap();
+        std::fs::write(candidate, b"\"FAKE_PRIVATE_FILE_CONTENTS\"").unwrap();
+        check();
+        std::fs::File::create(candidate)
+            .unwrap()
+            .set_len(32 * 1024 * 1024 + 1)
+            .unwrap();
+        check();
+        std::fs::remove_file(candidate).unwrap();
+        check();
+        #[cfg(unix)]
+        {
+            let valid = if candidate == &baseline_path {
+                &baseline
+            } else {
+                &approvals
+            };
+            let target = dir.path().join("target.json");
+            std::fs::write(&target, valid).unwrap();
+            std::os::unix::fs::symlink(target, candidate).unwrap();
+            check();
+            std::fs::remove_file(candidate).unwrap();
+        }
+    }
+}
+
+#[test]
+fn trust_gate_treats_leading_dot_as_the_same_module_in_baselines_and_approvals() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(
+        dir.path(),
+        "main.mm",
+        "atom boundary(x: i64) -> i64 requires assume: x > 0; body: { x }",
+    );
+    let check = |input, flags: &[&str]| claims(dir.path(), Path::new(input), flags);
+    let inventory = check("././main.mm", &["--trust-inventory"]);
+    assert!(inventory.status.success(), "{inventory:?}");
+    let root = dir.path();
+    std::fs::rename(
+        root.join("trust-inventory.json"),
+        root.join("baseline.json"),
+    )
+    .unwrap();
+    let same = check("main.mm", &["--trust-baseline", "baseline.json"]);
+    assert!(same.status.success(), "{same:?}");
+    assert_eq!(
+        json_report(&root.join("claimbook.json"))["trust_gate"]["unchanged"],
+        1
+    );
+
+    std::fs::write(
+        root.join("baseline.json"),
+        serde_json::to_vec(&empty_trust_baseline()).unwrap(),
+    )
+    .unwrap();
+    for (module, input) in [("main.mm", "./main.mm"), ("./main.mm", "main.mm")] {
+        let mut approval = trust_approval();
+        approval["approvals"][0]["module"] = json!(module);
+        std::fs::write(
+            root.join("approvals.json"),
+            serde_json::to_vec(&approval).unwrap(),
+        )
+        .unwrap();
+        let same = check(
+            input,
+            &[
+                "--trust-baseline",
+                "baseline.json",
+                "--trust-approvals",
+                "approvals.json",
+            ],
+        );
+        assert!(same.status.success(), "{same:?}");
+        assert_eq!(
+            json_report(&root.join("claimbook.json"))["trust_gate"]["added"][0]["approved"],
+            true
+        );
+    }
+}
+
+#[test]
+fn trust_gate_rejects_artifacts_that_would_overwrite_reviewed_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_source(
+        root,
+        "main.mm",
+        "trusted atom boundary() -> i64 body: { 0 }",
+    );
+    let baseline = serde_json::to_vec(&empty_trust_baseline()).unwrap();
+    let approvals = serde_json::to_vec(&trust_approval()).unwrap();
+    std::fs::write(root.join("baseline.json"), &baseline).unwrap();
+    for (flag, artifact, contents, format) in [
+        (
+            "--trust-baseline",
+            "trust-inventory.json",
+            &baseline,
+            "json",
+        ),
+        ("--trust-approvals", "claimbook.json", &approvals, "both"),
+        ("--trust-approvals", "CLAIMBOOK.md", &approvals, "md"),
+    ] {
+        let target = root.join(artifact);
+        std::fs::write(&target, contents).unwrap();
+        let path = format!("./{artifact}");
+        let mut flags = vec!["--format", format];
+        if flag == "--trust-approvals" {
+            flags.extend(["--trust-baseline", "baseline.json"]);
+        }
+        flags.extend([flag, &path]);
+        let output = claims(root, Path::new("main.mm"), &flags);
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("must not refer to"));
+        assert_eq!(std::fs::read(&target).unwrap(), *contents);
+        std::fs::remove_file(target).unwrap();
+        assert!(!root.join("claimbook.json").exists());
+        assert!(!root.join("CLAIMBOOK.md").exists());
+    }
+    #[cfg(unix)]
+    {
+        let target = root.join("trust-inventory.json");
+        std::fs::hard_link(root.join("baseline.json"), &target).unwrap();
+        let output = claims(
+            root,
+            Path::new("main.mm"),
+            &["--trust-baseline", "baseline.json"],
+        );
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        assert_eq!(std::fs::read(target).unwrap(), baseline);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn trust_gate_rejects_symlinked_parent_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(dir.path(), "main.mm", "atom clean() -> i64 body: { 0 }");
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("alias")).unwrap();
+    std::fs::write(
+        real.join("baseline.json"),
+        serde_json::to_vec(&empty_trust_baseline()).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        real.join("approvals.json"),
+        serde_json::to_vec(&trust_approval()).unwrap(),
+    )
+    .unwrap();
+    let check = |baseline, approvals| {
+        claims(
+            dir.path(),
+            Path::new("main.mm"),
+            &["--trust-baseline", baseline, "--trust-approvals", approvals],
+        )
+    };
+    let valid = check("real/baseline.json", "./real/approvals.json");
+    assert!(valid.status.success(), "{valid:?}");
+    for (baseline, approvals) in [
+        ("alias/baseline.json", "real/approvals.json"),
+        ("real/baseline.json", "alias/approvals.json"),
+    ] {
+        let output = check(baseline, approvals);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported parent directory"));
+    }
+}
+
 fn write_harvest(dir: &Path, name: &str, target: &str, result: i64) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(

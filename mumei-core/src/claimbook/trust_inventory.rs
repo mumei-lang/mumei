@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+pub(super) const TRUST_INVENTORY_SCHEMA: &str = "mumei.trust-inventory/v1";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrustKind {
@@ -32,7 +34,7 @@ impl TrustKind {
         Self::LeanAxiom,
     ];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::TrustedAtom => "trusted_atom",
             Self::Assume => "assume",
@@ -198,7 +200,7 @@ impl TrustInventory {
 
         let zero_counts = BTreeMap::from(TrustKind::ALL.map(|kind| (kind, 0)));
         let mut inventory = Self {
-            schema: "mumei.trust-inventory/v1".to_owned(),
+            schema: TRUST_INVENTORY_SCHEMA.to_owned(),
             by_kind: zero_counts.clone(),
             by_module: sources
                 .keys()
@@ -443,7 +445,7 @@ fn callees(atom: &Atom) -> BTreeSet<String> {
     callees.into_iter().collect()
 }
 
-fn markdown_cell(text: &str) -> String {
+pub(super) fn markdown_cell(text: &str) -> String {
     text.replace(char::is_control, " ")
         .replace('\\', "\\\\")
         .replace('|', "\\|")
