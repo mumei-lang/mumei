@@ -372,9 +372,12 @@ pub(crate) enum Command {
         /// Output format: json, md, or both
         #[arg(long, default_value = "both", value_parser = ["json", "md", "both"])]
         format: String,
-        /// Directory for claimbook.json and CLAIMBOOK.md (default: current directory)
+        /// Directory for Claim Book artifacts (default: current directory)
         #[arg(long, default_value = ".")]
         out_dir: String,
+        /// Inventory trust boundaries by module and list their dependent atoms
+        #[arg(long)]
+        trust_inventory: bool,
         /// Attach observations from a mumei.test-harvest/v1 file
         #[arg(long)]
         observations: Option<String>,

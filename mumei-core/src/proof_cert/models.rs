@@ -82,6 +82,13 @@ pub struct QuantifierConstraint {
     pub condition: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationReuse {
+    ProjectCache,
+    Import,
+}
+
 /// Per-atom verification certificate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AtomCertificate {
@@ -97,6 +104,12 @@ pub struct AtomCertificate {
     pub status: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reused_from_store: bool,
+    /// Why this run did not repeat an otherwise available proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_reuse: Option<VerificationReuse>,
+    /// Clause diagnostics from the verifier's `skipped_clause_details` report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_clause_details: Vec<String>,
     /// Pre-proof specification validation and traceability result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_validation_result: Option<verification::SpecValidationResult>,

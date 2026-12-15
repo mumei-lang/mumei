@@ -131,6 +131,176 @@ fn write_source(dir: &Path, name: &str, contents: &str) -> PathBuf {
     path
 }
 
+#[test]
+fn trust_inventory_groups_imported_boundaries_and_transitive_callers() {
+    let dir = tempfile::tempdir().expect("test directory");
+    write_source(
+        dir.path(),
+        "boundary.mm",
+        r#"
+trusted atom leaf(x: i64) -> i64
+  requires assume: x > 0;
+  ensures: result == x;
+  body: { x }
+
+extern "C" {
+  fn native_call(x: i64) -> i64
+    requires: true;
+    ensures: result == x;
+}
+"#,
+    );
+    write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+import "boundary" as dep;
+
+atom middle(x: i64) -> i64
+  requires: x > 0;
+  ensures: true;
+  body: { dep::native_call(dep::leaf(x)) }
+
+atom boundary_top(x: i64) -> i64
+  requires: true;
+  ensures: true;
+  body: { middle(x) }
+"#,
+    );
+    let output = claims(
+        dir.path(),
+        Path::new("main.mm"),
+        &["--trust-inventory", "--out-dir", "reports"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report_dir = dir.path().join("reports");
+    let inventory = json_report(&report_dir.join("trust-inventory.json"));
+    let book = json_report(&report_dir.join("claimbook.json"));
+    assert_eq!(book["trust_inventory"], inventory);
+    assert_eq!(inventory["schema"], "mumei.trust-inventory/v1");
+    for kind in ["trusted_atom", "assumed_clause", "extern_ffi"] {
+        assert_eq!(inventory["by_module"]["boundary.mm"][kind], 1);
+        assert_eq!(inventory["by_module"]["main.mm"][kind], 0);
+    }
+    assert_eq!(inventory["by_kind"]["assume"], 0);
+    assert_eq!(inventory["by_kind"]["skip"], 0);
+    assert_eq!(
+        inventory["non_trust_skips"],
+        json!([
+            {"module": "boundary.mm", "atom": "leaf", "reason": "import"}
+        ])
+    );
+    for entry in inventory["entries"].as_array().expect("inventory entries") {
+        assert_eq!(
+            entry["dependent_atoms"],
+            json!([
+                {"module": "main.mm", "atom": "boundary_top"},
+                {"module": "main.mm", "atom": "middle"}
+            ])
+        );
+    }
+    let markdown = std::fs::read_to_string(report_dir.join("CLAIMBOOK.md")).unwrap();
+    assert!(markdown.contains("## Trust Inventory"));
+    assert!(markdown.contains(
+        "| boundary.mm | extern_ffi | native_call | C | main.mm: boundary_top, main.mm: middle |"
+    ));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Trust Inventory"));
+    assert!(stdout.contains("| boundary.mm | 1 | 0 | 1 | 1 | 0 | 0 | 1 |"));
+}
+
+#[test]
+fn trust_inventory_separates_clause_skips_from_warm_cache_and_lean_evidence() {
+    let dir = tempfile::tempdir().expect("test directory");
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+atom complete(x: i64) -> i64
+  requires: true;
+  ensures: result == x;
+  body: { x }
+
+atom partial(x: i64) -> i64
+  requires: is_hex_digit(x);
+  ensures: result == x;
+  body: { x }
+"#,
+    );
+    let verify = || run_in(dir.path(), &["verify", "--json", "--proof-cert", "main.mm"]);
+    assert_eq!(verify().status.code(), Some(3));
+    let output = verify();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let skip_reason = &report["skipped_clause_details"][0]["message"];
+    assert!(skip_reason
+        .as_str()
+        .unwrap()
+        .contains("requires clause 'is_hex_digit(x)'"));
+    let path = source.with_extension("proof.json");
+    let mut cert: ProofCertificate = serde_json::from_value(json_report(&path)).unwrap();
+    let complete = cert
+        .atoms
+        .iter_mut()
+        .find(|atom| atom.name == "complete")
+        .unwrap();
+    complete.lean_dual_check = Some(LeanResultMetadata {
+        translator_version: verification::LEAN_TRANSLATOR_VERSION.to_owned(),
+        bridge_lemma_hash: verification::LEAN_BRIDGE_LEMMA_HASH.to_owned(),
+        kernel_axioms: Some(vec!["propext".to_owned()]),
+        ..LeanResultMetadata::default()
+    });
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(&path, serde_json::to_vec(&cert).unwrap()).unwrap();
+
+    let output = claims(
+        dir.path(),
+        Path::new("main.mm"),
+        &["--trust-inventory", "--format", "json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(!dir.path().join("CLAIMBOOK.md").exists());
+    let inventory = json_report(&dir.path().join("trust-inventory.json"));
+    assert_eq!(inventory["by_kind"]["skip"], 1);
+    assert_eq!(inventory["by_kind"]["lean_axiom"], 1);
+    assert_eq!(
+        inventory["entries"],
+        json!([
+            {"module": "main.mm", "atom": "complete", "kind": "lean_axiom", "detail": "propext", "dependent_atoms": []},
+            {"module": "main.mm", "atom": "partial", "kind": "skip", "detail": skip_reason, "dependent_atoms": []}
+        ])
+    );
+    assert_eq!(
+        inventory["non_trust_skips"],
+        json!([
+            {"module": "main.mm", "atom": "complete", "reason": "project_cache"}
+        ])
+    );
+}
+
+#[test]
+fn trust_inventory_reports_a_clean_module_and_respects_format_and_input_errors() {
+    let dir = tempfile::tempdir().expect("test directory");
+    write_source(dir.path(), "main.mm", "atom clean() -> i64 body: { 0 }");
+    let input = Path::new("main.mm");
+    let output = claims(dir.path(), input, &["--trust-inventory", "--format", "md"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!dir.path().join("trust-inventory.json").exists());
+    assert!(!dir.path().join("claimbook.json").exists());
+    let markdown = std::fs::read_to_string(dir.path().join("CLAIMBOOK.md")).unwrap();
+    assert!(markdown.contains("| main.mm | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"));
+    let broken = claims(
+        dir.path(),
+        Path::new("missing.mm"),
+        &["--trust-inventory", "--out-dir", "error"],
+    );
+    assert_eq!(broken.status.code(), Some(4));
+    assert!(String::from_utf8(broken.stderr)
+        .unwrap()
+        .contains("missing.mm"));
+    assert!(!dir.path().join("error").exists());
+}
+
 fn write_harvest(dir: &Path, name: &str, target: &str, result: i64) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(

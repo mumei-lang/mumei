@@ -177,6 +177,13 @@
           "type": "array",
           "items": { "type": "object" }
         },
+        "verification_reuse": {
+          "enum": ["project_cache", "import"]
+        },
+        "skipped_clause_details": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "reused_from_store": {
           "type": "boolean",
           "description": "True when this Z3 proof was reused from the local proof store."

@@ -5,6 +5,9 @@ use crate::proof_cert::{self, status, AtomCertificate, ProofCertificate};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod trust_inventory;
+use trust_inventory::TrustInventory;
+
 const SCHEMA: &str = "mumei.claimbook/v1";
 const DEPENDENCY_CONTRACT_CHANGED_REASON: &str =
     "a dependency's contract changed since the certificate was produced";
@@ -163,6 +166,8 @@ pub struct ClaimBook {
     pub certificate_integrity: CertificateIntegrity,
     pub generator: ClaimBookGenerator,
     pub trusted_base: TrustedBase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_inventory: Option<TrustInventory>,
     pub summary: ClaimBookSummary,
     pub claims: Vec<Claim>,
     pub orphaned_entries: Vec<OrphanedEntry>,
@@ -805,6 +810,7 @@ pub fn create_claimbook(
             z3_version: cert.map(|cert| cert.z3_version.clone()),
         },
         trusted_base: trusted_base(cert, atoms),
+        trust_inventory: None,
         summary: ClaimBookSummary {
             by_effective_grade: BTreeMap::new(),
             by_freshness: BTreeMap::new(),
@@ -1045,6 +1051,9 @@ pub fn render_markdown(book: &ClaimBook) -> String {
     }
 
     append_trusted_base(&mut markdown, &book.trusted_base);
+    if let Some(inventory) = &book.trust_inventory {
+        markdown.push_str(&inventory.render_markdown());
+    }
 
     if !book.orphaned_entries.is_empty() {
         markdown.push_str("\n## Orphaned certificate entries\n\n| Atom |\n|---|\n");
@@ -1397,6 +1406,7 @@ mod tests {
                 z3_version: None,
             },
             trusted_base: trusted_base(None, &[]),
+            trust_inventory: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),
@@ -2984,6 +2994,7 @@ mod tests {
                 z3_version: None,
             },
             trusted_base: trusted_base(None, &[]),
+            trust_inventory: None,
             summary: ClaimBookSummary {
                 by_effective_grade: summary,
                 by_freshness: BTreeMap::from([
@@ -3018,6 +3029,7 @@ mod tests {
                 z3_version: None,
             },
             trusted_base: trusted_base(None, &[]),
+            trust_inventory: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),

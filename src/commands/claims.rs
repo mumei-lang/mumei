@@ -1,11 +1,12 @@
-use crate::pipeline::try_load_and_prepare_with_full_options_and_persistence;
+use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
     attach_controls, attach_observations, create_claimbook, fails_discrimination_gate,
     limiting_premises_text, render_markdown, SealGrade,
 };
 use mumei_core::parser::Item;
-use mumei_core::{controls, observe, parser, proof_cert};
-use std::collections::BTreeSet;
+use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,7 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) allow_lean_verified: bool,
     pub(crate) format: &'a str,
     pub(crate) out_dir: &'a str,
+    pub(crate) trust_inventory: bool,
     pub(crate) observations: Option<&'a str>,
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
@@ -23,12 +25,42 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) require_evidence_acceptance: &'a [String],
 }
 
+fn collect_trust_inventory(
+    input: &str,
+    source: &str,
+    cert: Option<&proof_cert::ProofCertificate>,
+    env: &ModuleEnv,
+) -> Result<TrustInventory, String> {
+    let mut sources = BTreeMap::from([(input.to_owned(), parser::parse_module(source))]);
+    let mut imported_certificates = BTreeMap::new();
+    for module in env.import_closure.get(input).into_iter().flatten() {
+        let imported_source = read_source_file(module)
+            .map_err(|error| format!("Could not read imported module '{module}': {error}"))?;
+        sources.insert(module.clone(), parser::parse_module(&imported_source));
+        let path = super::verify::proof_certificate_path(module, None);
+        if path.exists() {
+            imported_certificates.insert(module.clone(), proof_cert::load_certificate(&path)?);
+        }
+    }
+    let mut certificates = imported_certificates
+        .iter()
+        .map(|(module, cert)| (module.clone(), cert))
+        .collect::<BTreeMap<_, _>>();
+    if let Some(cert) = cert {
+        certificates.insert(input.to_owned(), cert);
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|error| format!("Could not get working directory: {error}"))?;
+    Ok(TrustInventory::collect(&sources, &certificates, env, &cwd))
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
         allow_lean_verified,
         format,
         out_dir,
+        trust_inventory,
         observations,
         controls_enabled,
         max_mutants,
@@ -55,7 +87,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         None
     };
 
-    let (items, module_env, _imports, _source) =
+    let (items, module_env, _imports, source) =
         match try_load_and_prepare_with_full_options_and_persistence(
             input,
             false,
@@ -99,6 +131,16 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
+    if trust_inventory {
+        book.trust_inventory = Some(
+            collect_trust_inventory(input, &source, cert.as_ref(), &module_env).unwrap_or_else(
+                |error| {
+                    eprintln!("❌ {error}");
+                    std::process::exit(super::verify::EXIT_INPUT_ERROR);
+                },
+            ),
+        );
+    }
     if let Some(observations_path) = observations {
         let harvest_json = fs::read_to_string(observations_path).unwrap_or_else(|error| {
             eprintln!("❌ Error: could not read harvest '{observations_path}': {error}");
@@ -149,6 +191,16 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
         }
+        if let Some(inventory) = &book.trust_inventory {
+            let path = output_dir.join("trust-inventory.json");
+            let result = serde_json::to_vec_pretty(inventory)
+                .map_err(std::io::Error::other)
+                .and_then(|json| fs::write(&path, json));
+            if let Err(error) = result {
+                eprintln!("❌ Could not write '{}': {error}", path.display());
+                std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+            }
+        }
     }
     if format == "md" || format == "both" {
         let path = output_dir.join("CLAIMBOOK.md");
@@ -176,6 +228,9 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         "Claim Book: {} atoms; effective grades: {}; freshness: {}",
         book.summary.total, grades, freshness
     );
+    if let Some(inventory) = &book.trust_inventory {
+        print!("\nTrust Inventory\n\n{}", inventory.render_summary());
+    }
 
     let mut rejected = false;
     if require_complete {
