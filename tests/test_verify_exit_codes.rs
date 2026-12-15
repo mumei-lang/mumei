@@ -352,6 +352,37 @@ body: { let cb = atom_ref(dep); call(cb, x) };
 }
 
 #[test]
+fn uncertified_import_in_a_resource_invariant_is_reported_at_acquire() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "resource.mm",
+        r#"
+import "dep";
+resource counter { value: i64 } priority: 1 mode: exclusive invariant: dep(counter.value) > counter.value;
+
+atom caller() -> i64
+ensures: result == 1;
+body: { acquire counter { 1 } };
+
+atom unrelated() -> i64
+ensures: result == 1;
+body: 1;
+"#,
+    );
+    let output = verify(dir, &["--json", "resource.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "unverifiable");
+    assert_eq!(json["verified"], 1);
+    assert_eq!(json["unverifiable"], 1);
+    assert_eq!(json["diagnostics"][0]["atom"], "caller");
+    assert_eq!(json["diagnostics"][0]["code"], "unproven_import");
+}
+
+#[test]
 fn counterexample_rejection_keeps_exit_code_one() {
     let dir = temp_dir("rejected");
     write(&dir, "bad.mm", REJECTED_SRC);

@@ -57,13 +57,13 @@ impl RecursiveScc {
 /// A bare `atom_ref(f)` without a call is not an edge, and `call(var, ..)`
 /// through a non-atom_ref callee is not one either.
 pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
-    collect_edges_expr(expr, false)
+    collect_edges_expr(expr, None)
 }
 
-fn collect_edges_expr(expr: &Expr, include_refs: bool) -> Vec<String> {
+fn collect_edges_expr(expr: &Expr, dependency_env: Option<&ModuleEnv>) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, include_refs);
-    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, include_refs);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependency_env);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependency_env);
     match expr {
         Expr::Call(name, args) => {
             edges.push(name.clone());
@@ -72,7 +72,7 @@ fn collect_edges_expr(expr: &Expr, include_refs: bool) -> Vec<String> {
             }
         }
         Expr::CallRef { callee, args } => {
-            if include_refs {
+            if dependency_env.is_some() {
                 edges.extend(expr_edges(callee));
             } else if let Expr::AtomRef { name } = callee.as_ref() {
                 edges.push(name.clone());
@@ -81,7 +81,7 @@ fn collect_edges_expr(expr: &Expr, include_refs: bool) -> Vec<String> {
                 edges.extend(expr_edges(arg));
             }
         }
-        Expr::AtomRef { name } if include_refs => edges.push(name.clone()),
+        Expr::AtomRef { name } if dependency_env.is_some() => edges.push(name.clone()),
         Expr::IfThenElse {
             cond,
             then_branch,
@@ -136,13 +136,13 @@ fn collect_edges_expr(expr: &Expr, include_refs: bool) -> Vec<String> {
 }
 
 pub(crate) fn collect_call_edges_stmt(stmt: &Stmt) -> Vec<String> {
-    collect_edges_stmt(stmt, false)
+    collect_edges_stmt(stmt, None)
 }
 
-fn collect_edges_stmt(stmt: &Stmt, include_refs: bool) -> Vec<String> {
+fn collect_edges_stmt(stmt: &Stmt, dependency_env: Option<&ModuleEnv>) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, include_refs);
-    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, include_refs);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependency_env);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependency_env);
     match stmt {
         Stmt::Block(stmts, _) => {
             for s in stmts {
@@ -164,7 +164,7 @@ fn collect_edges_stmt(stmt: &Stmt, include_refs: bool) -> Vec<String> {
             ..
         } => {
             edges.extend(expr_edges(cond));
-            if include_refs {
+            if dependency_env.is_some() {
                 edges.extend(expr_edges(invariant));
                 if let Some(measure) = decreases {
                     edges.extend(expr_edges(measure));
@@ -172,7 +172,16 @@ fn collect_edges_stmt(stmt: &Stmt, include_refs: bool) -> Vec<String> {
             }
             edges.extend(stmt_edges(body));
         }
-        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => {
+        Stmt::Acquire { resource, body, .. } => {
+            if let Some(invariant) = dependency_env
+                .and_then(|env| env.get_resource(resource))
+                .and_then(|definition| definition.invariant.as_ref())
+            {
+                edges.extend(expr_edges(invariant));
+            }
+            edges.extend(stmt_edges(body));
+        }
+        Stmt::Task { body, .. } => {
             edges.extend(stmt_edges(body));
         }
         Stmt::TaskGroup { children, .. } => {
@@ -242,10 +251,11 @@ pub fn unproven_import_dependencies(
 
     fn edges(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
         let resolve = |name: String| resolve_edge_name(module_env, &name);
-        let mut edges: Vec<_> = collect_edges_stmt(&parse_body_expr(&atom.body_expr), true)
-            .into_iter()
-            .filter_map(resolve)
-            .collect();
+        let mut edges: Vec<_> =
+            collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(module_env))
+                .into_iter()
+                .filter_map(resolve)
+                .collect();
         let additional = contract_clause_texts(atom).into_iter().chain(
             atom.invariant
                 .iter()
@@ -261,7 +271,7 @@ pub fn unproven_import_dependencies(
         );
         for clause in additional {
             edges.extend(
-                collect_edges_expr(&parse_expression(clause), true)
+                collect_edges_expr(&parse_expression(clause), Some(module_env))
                     .into_iter()
                     .filter_map(resolve),
             );
