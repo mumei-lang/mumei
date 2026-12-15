@@ -11,11 +11,11 @@ name: Verify Standard Library
 #
 # Flow:
 #   1. Build the mumei compiler once on the PR head.
-#   2. Run `mumei verify` against every std/**/*.mm on the PR head and
+#   2. Generate the head proof bundle, run `mumei verify` against every std/**/*.mm, and
 #      record the failure set as /tmp/verify-std/head_failures.txt.
 #   3. Switch the working tree to the PR base (git checkout origin/<base>
 #      -- std), rebuild only if compiler sources changed, and rerun
-#      `mumei verify` to record the baseline failure set as
+#      `mumei verify` with a separate base proof bundle to record the baseline failure set as
 #      /tmp/verify-std/base_failures.txt.
 #   4. `comm -23 head_failures.txt base_failures.txt` yields the newly
 #      failing modules; if non-empty, fail the job.
@@ -40,6 +40,8 @@ on:
       - 'mumei-emit-**/**'
       - 'src/**'
       - 'Cargo.toml'
+      - 'scripts/generate_std_certs.py'
+      - 'scripts/bundle_std_certs.py'
       - '.github/workflows/verify-std.yml'
   workflow_dispatch:
 
@@ -110,6 +112,9 @@ jobs:
           LIBCLANG_PATH: /usr/lib/llvm-17/lib
         run: |
           mkdir -p /tmp/verify-std
+          python3 scripts/generate_std_certs.py --mumei-bin ./target/release/mumei \
+            --certs-dir /tmp/verify-std/head-certs --bundle /tmp/verify-std/head-bundle.json
+          export MUMEI_PROOF_BUNDLE=/tmp/verify-std/head-bundle.json
           : > /tmp/verify-std/head_failures.txt
           : > /tmp/verify-std/head_inconclusive.txt
           set +e
@@ -213,6 +218,8 @@ jobs:
           LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
           LIBCLANG_PATH: /usr/lib/llvm-17/lib
         run: |
+          python3 scripts/generate_std_certs.py --mumei-bin ./target/release/mumei \
+            --certs-dir /tmp/verify-std/base-certs --bundle /tmp/verify-std/base-bundle.json
           : > /tmp/verify-std/base_failures.txt
           : > /tmp/verify-std/base_inconclusive.txt
           # A base compiler that predates exit code 3 reports inconclusive
@@ -238,7 +245,7 @@ jobs:
           while IFS= read -r f; do
             TOTAL=$((TOTAL + 1))
             echo "::group::[base] Verifying $f"
-            ./target/release/mumei verify "$f"
+            MUMEI_PROOF_BUNDLE=/tmp/verify-std/base-bundle.json ./target/release/mumei verify "$f"
             rc=$?
             if [ "$rc" = "0" ]; then
               echo "OK: $f"

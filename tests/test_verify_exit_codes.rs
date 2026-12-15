@@ -137,6 +137,40 @@ fn sorted_map_verifies_with_a_bounded_array_certificate() {
 }
 
 #[test]
+fn std_certificate_generator_retries_imports_with_generated_evidence() {
+    let tree = tempfile::tempdir().unwrap();
+    let tree = tree.path();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::create_dir_all(tree.join("std/container")).unwrap();
+    for source in [
+        "std/core.mm",
+        "std/container/bounded_array.mm",
+        "std/container/sorted_map.mm",
+    ] {
+        std::fs::copy(repo.join(source), tree.join(source)).unwrap();
+    }
+    write(tree, "std/invalid.mm", "atom invalid(");
+    let output = Command::new("python3")
+        .arg(repo.join("scripts/generate_std_certs.py"))
+        .args(["--mumei-bin", env!("CARGO_BIN_EXE_mumei")])
+        .args(["--certs-dir", "certs", "--bundle", "bundle.json"])
+        .current_dir(tree)
+        .output()
+        .expect("generate std certificates");
+    assert_exit(&output, EXIT_VERIFIED);
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(log.contains("std/container/sorted_map.mm: exit 3"), "{log}");
+    assert!(log.contains("std/container/sorted_map.mm: exit 0"), "{log}");
+    assert!(log.contains("std/invalid.mm: exit 4"), "{log}");
+    assert!(!tree.join("certs/invalid.proof.json").exists());
+    let cert: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(tree.join("certs/container/sorted_map.proof.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cert["all_verified"], true);
+}
+
+#[test]
 fn uncertified_import_cannot_make_a_caller_successful() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
