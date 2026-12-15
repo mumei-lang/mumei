@@ -1165,6 +1165,7 @@ pub(crate) fn cmd_build(
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_store_atoms.contains(&atom.name);
         }
+        super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
 
         let cert_path = output_dir.join(format!("{}.proof-cert.json", file_stem));

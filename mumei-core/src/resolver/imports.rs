@@ -145,6 +145,8 @@ pub fn resolve_imports_with_full_options_persistence_and_source(
     Ok(())
 }
 
+const PRELUDE_IMPORT: &str = "std/prelude";
+
 /// std/prelude.mm を自動的にロードし、ModuleEnv に登録する。
 /// ユーザーが `import "std/prelude"` を書かなくても、
 /// Eq, Ord, Numeric, Option<T>, Result<T, E> 等が利用可能になる。
@@ -206,7 +208,7 @@ fn resolve_prelude_inner(
     defer_prelude_import_checks: bool,
 ) -> MumeiResult<()> {
     // prelude のパスを解決（見つからなければスキップ）
-    let prelude_path = match resolve_path("std/prelude", base_dir) {
+    let prelude_path = match resolve_path(PRELUDE_IMPORT, base_dir) {
         Ok(path) => path,
         Err(_) => {
             // prelude が見つからない場合は静かにスキップ
@@ -1260,6 +1262,20 @@ pub(crate) fn register_imported_alias_names(
 /// language's file resolution (e.g. native-bundle member collection)
 /// share it instead of duplicating the chain.
 pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> {
+    resolve_path_with_candidate(import_path, base_dir).map(|(_, canonical)| canonical)
+}
+
+/// Return the selected prelude's directory before canonicalization, so
+/// consumers can reject symlinks without changing the resolver's search order.
+pub fn resolve_prelude_root(base_dir: &Path) -> Option<PathBuf> {
+    let (candidate, _) = resolve_path_with_candidate(PRELUDE_IMPORT, base_dir).ok()?;
+    Some(candidate.parent()?.to_path_buf())
+}
+
+fn resolve_path_with_candidate(
+    import_path: &str,
+    base_dir: &Path,
+) -> MumeiResult<(PathBuf, PathBuf)> {
     let mut path = PathBuf::from(import_path);
     if path.extension().is_none() {
         path.set_extension("mm");
@@ -1269,12 +1285,12 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
     if path.is_relative() {
         let candidate = base_dir.join(&path);
         if let Ok(canonical) = candidate.canonicalize() {
-            return Ok(canonical);
+            return Ok((candidate, canonical));
         }
     } else {
         // 絶対パスの場合はそのまま解決
         if let Ok(canonical) = path.canonicalize() {
-            return Ok(canonical);
+            return Ok((path, canonical));
         }
     }
 
@@ -1286,7 +1302,7 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
             if let Some(exe_dir) = exe_path.parent() {
                 let std_candidate = exe_dir.join(&path);
                 if let Ok(canonical) = std_candidate.canonicalize() {
-                    return Ok(canonical);
+                    return Ok((std_candidate, canonical));
                 }
             }
         }
@@ -1295,7 +1311,7 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
         if let Ok(cwd) = std::env::current_dir() {
             let std_candidate = cwd.join(&path);
             if let Ok(canonical) = std_candidate.canonicalize() {
-                return Ok(canonical);
+                return Ok((std_candidate, canonical));
             }
         }
 
@@ -1303,7 +1319,7 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
         if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
             let std_candidate = Path::new(&manifest_dir).join(&path);
             if let Ok(canonical) = std_candidate.canonicalize() {
-                return Ok(canonical);
+                return Ok((std_candidate, canonical));
             }
         }
     }
@@ -1322,7 +1338,7 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
         }
         let std_candidate = std_base.join(&rel_path);
         if let Ok(canonical) = std_candidate.canonicalize() {
-            return Ok(canonical);
+            return Ok((std_candidate, canonical));
         }
     }
 
@@ -1330,7 +1346,7 @@ pub fn resolve_path(import_path: &str, base_dir: &Path) -> MumeiResult<PathBuf> 
     let workspace_std_candidate = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(&path);
     if import_str.starts_with("std/") || import_str.starts_with("std\\") {
         if let Ok(canonical) = workspace_std_candidate.canonicalize() {
-            return Ok(canonical);
+            return Ok((workspace_std_candidate, canonical));
         }
     }
 

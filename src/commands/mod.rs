@@ -20,6 +20,7 @@ pub(crate) mod proof_store;
 pub(crate) mod publish;
 pub(crate) mod repl;
 pub(crate) mod run;
+mod source_cert_identity;
 pub(crate) mod verify;
 pub(crate) mod verify_cert;
 pub(crate) mod verify_sarif;
