@@ -40,12 +40,13 @@ approves the release.** This checklist does not create a tag.
 Completion of these items is not required to publish v0.7.5 or subsequent
 version releases. They remain unresolved; this policy does not bypass the
 maintainer's go/no-go, the signing workflow, or the decision sheet's
-validation. In the current v0.7.5 sheet, recording T7 C2 as `accept` means
-proceeding with it unresolved, not claiming it is complete; a sheet answer
-of `defer` still prevents an overall `go`.
+validation.
 
 - **T7 C2:** The private cohort and independent human verdicts are deferred.
-  Rehearsal data does not substitute for them.
+  Rehearsal data does not substitute for them. Recording `accept` means
+  proceeding with T7 C2 unresolved, not claiming it is complete. Recording
+  `defer` for this non-blocking item does not prevent an overall `go`, but
+  the reason for deferral must still be recorded.
 - **Live Sigsum:** DNS registration and submission-token provisioning
   ([mumei-demo#468](https://github.com/mumei-lang/mumei-demo/issues/468))
   are deferred. Fixture evidence is not live witnessing.
