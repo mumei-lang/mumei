@@ -79,9 +79,12 @@ fn catalog_matches_outcome_classes_and_fixtures() {
             "{class}"
         );
         for (label, file) in [("Broken", "broken.mm"), ("Fixed", "fixed.mm")] {
+            let source = fs::read_to_string(fixture_root().join(&class).join(file)).unwrap();
+            let block =
+                format!("[{label}](../{FIXTURES}/{class}/{file})\n\n```mumei\n{source}```\n");
             assert!(
-                section.contains(&format!("[{label}](../{FIXTURES}/{class}/{file})")),
-                "{class}: missing or incorrect {file} link"
+                section.contains(&block),
+                "{class}: catalog listing differs from {file}"
             );
         }
         assert!(
@@ -180,6 +183,23 @@ fn broken_fixtures_report_the_exact_class_and_fixed_fixtures_verify() {
         assert_eq!(before.len(), after.len(), "{slug}: removed or added atoms");
         for (old, new) in before.iter().zip(&after) {
             assert_eq!(old.name, new.name, "{slug}: atom replaced");
+            assert_eq!(
+                old.return_type, new.return_type,
+                "{slug}: changed return type"
+            );
+            assert_eq!(old.params.len(), new.params.len(), "{slug}: changed arity");
+            for (before, after) in old.params.iter().zip(&new.params) {
+                assert_eq!(before.name, after.name, "{slug}: changed parameter name");
+                assert_eq!(
+                    before.type_ref, after.type_ref,
+                    "{slug}: changed parameter type"
+                );
+                assert_eq!(
+                    (before.consume, before.is_ref, before.is_ref_mut),
+                    (after.consume, after.is_ref, after.is_ref_mut),
+                    "{slug}: changed parameter ownership"
+                );
+            }
             assert_eq!(
                 new.trust_level,
                 TrustLevel::Verified,
