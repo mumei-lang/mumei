@@ -78,6 +78,11 @@ pub(crate) fn structured_feedback_for_error(
     if let Some(evidence) = evidence {
         feedback.outcome_class = classify_outcome(evidence);
     }
+    if feedback.outcome_class == OutcomeClass::Unknown
+        && error.verdict() == Some(verification::VerdictKind::Rejected)
+    {
+        feedback.outcome_class = classify_outcome(OutcomeEvidence::Rejected);
+    }
     feedback.raw_reason.get_or_insert(error_text);
     feedback
 }

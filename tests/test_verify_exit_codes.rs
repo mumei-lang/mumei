@@ -101,6 +101,30 @@ fn assert_exit(output: &Output, expected: i32) {
 }
 
 #[test]
+fn confirmed_body_violations_without_a_specific_failure_type_are_refuted() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source, diagnostic) in [
+        (
+            "array.mm",
+            "atom bad() -> i64 ensures: result >= 0; body: { let a = [1, 2, 3]; a[3] };",
+            "Out-of-Bounds",
+        ),
+        (
+            "refinement.mm",
+            "type Pos = i64 where v > 0; atom bad() -> Pos ensures: true; body: 0;",
+            "refinement is not satisfied",
+        ),
+    ] {
+        write(dir.path(), name, source);
+        let output = verify(dir.path(), &["--json", name]);
+        assert_exit(&output, EXIT_REJECTED);
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(payload["outcome_class"], "refuted", "{payload:#}");
+        assert!(payload["raw_reason"].as_str().unwrap().contains(diagnostic));
+    }
+}
+
+#[test]
 fn verified_program_exits_zero() {
     let dir = temp_dir("verified");
     write(&dir, "ok.mm", VERIFIED_SRC);

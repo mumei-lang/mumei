@@ -24,6 +24,7 @@ pub enum OutcomeClass {
 #[derive(Debug, Clone, Copy)]
 pub enum OutcomeEvidence<'a> {
     Passed,
+    Rejected,
     EncodingError,
     UnsupportedFragment,
     Vacuous,
@@ -38,6 +39,7 @@ pub fn classify_outcome(evidence: OutcomeEvidence<'_>) -> OutcomeClass {
     use OutcomeClass as Class;
     match evidence {
         OutcomeEvidence::Passed => Class::Passed,
+        OutcomeEvidence::Rejected => Class::Refuted,
         OutcomeEvidence::EncodingError => Class::EncodingError,
         OutcomeEvidence::UnsupportedFragment => Class::UnsupportedFragment,
         OutcomeEvidence::Vacuous => Class::Vacuous,
