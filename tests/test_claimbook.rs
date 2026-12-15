@@ -243,6 +243,26 @@ fn trust_inventory_loads_adjacent_evidence_for_the_resolved_module() {
 }
 
 #[test]
+fn trust_inventory_accepts_an_imported_certificate_with_a_dot_relative_source() {
+    let dir = tempfile::tempdir().unwrap();
+    write_source(
+        dir.path(),
+        "dep.mm",
+        "trusted atom boundary() -> i64 body: { 0 }",
+    );
+    write_source(dir.path(), "main.mm", "import \"dep\" as d;\n");
+    let verify = run_in(dir.path(), &["verify", "./dep.mm", "--proof-cert"]);
+    assert!(verify.status.success(), "{verify:?}");
+    let sidecar = json_report(&dir.path().join("dep.proof.json"));
+    assert_eq!(sidecar["file"], "./dep.mm");
+
+    let output = claims(dir.path(), Path::new("main.mm"), &["--trust-inventory"]);
+    assert!(output.status.success(), "{output:?}");
+    let inventory = json_report(&dir.path().join("trust-inventory.json"));
+    assert_eq!(inventory["by_module"]["dep.mm"]["trusted_atom"], 1);
+}
+
+#[test]
 fn trust_inventory_rejects_oversized_and_invalid_imported_sidecars() {
     let dir = tempfile::tempdir().unwrap();
     write_source(dir.path(), "dep.mm", "atom boundary() -> i64 body: { 0 }");

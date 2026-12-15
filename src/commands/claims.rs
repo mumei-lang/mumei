@@ -8,7 +8,7 @@ use mumei_core::parser::Item;
 use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -73,7 +73,10 @@ fn load_imported_inventory_certificate(
     let bytes = super::input::read_regular(&path, MAX_IMPORTED_CERTIFICATE_BYTES).map_err(error)?;
     let certificate: proof_cert::ProofCertificate =
         serde_json::from_slice(&bytes).map_err(|_| error("invalid certificate JSON"))?;
-    let source = Path::new(&certificate.file);
+    let source: PathBuf = Path::new(&certificate.file)
+        .components()
+        .filter(|component| *component != Component::CurDir)
+        .collect();
     if source.as_os_str().is_empty() || !module.ends_with(source) {
         return Err(error("certificate identifies a different module"));
     }
