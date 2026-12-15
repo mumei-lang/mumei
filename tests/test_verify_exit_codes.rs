@@ -565,6 +565,20 @@ fn json_run_status_matches_exit_code_in_both_atom_orders() {
                     "{name}/{other}"
                 );
             }
+            if *exit == EXIT_INCONCLUSIVE && *other == "refuted" {
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(case.join("report.json")).unwrap())
+                        .unwrap();
+                assert!(report["counterexample"].is_object(), "{name}/{other}");
+                assert_eq!(
+                    payload["counterexample"], report["counterexample"],
+                    "{name}/{other}"
+                );
+                assert_eq!(
+                    payload["failure_type"], "postcondition_violated",
+                    "{name}/{other}"
+                );
+            }
             if *other == "budget" {
                 let report: serde_json::Value =
                     serde_json::from_slice(&std::fs::read(case.join("report.json")).unwrap())

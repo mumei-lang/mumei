@@ -2990,8 +2990,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         // report.json only reflects the last atom. Keep the legacy JSON shape
         // for homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
-            || (failed > 0 && unverifiable > 0)
-            || (solver_inconclusive > 0 && outcome == VerifyOutcome::Rejected);
+            || (failed > 0 && unverifiable > 0);
         let run_status = match outcome {
             VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
             other => other.json_status(),
@@ -3013,8 +3012,20 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .iter()
             .chain(failure_diagnostics.iter())
             .collect();
-        if !report_path.exists() || mixed_results || outcome_beyond_atom_results {
-            // No report.json produced, or the module has mixed results — emit a summary JSON status
+        let report_content =
+            (!mixed_results && !outcome_beyond_atom_results && report_path.exists())
+                .then(|| std::fs::read_to_string(&report_path));
+        let report = report_content
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok());
+        let last_report_is_inconclusive = outcome == VerifyOutcome::Rejected
+            && report
+                .as_ref()
+                .and_then(|report| report["atom"].as_str())
+                .and_then(|atom| cert_results.get(atom))
+                .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result));
+        if report_content.is_none() || last_report_is_inconclusive {
             let mut payload = serde_json::json!({
                 "status": run_status,
                 "z3_version": verification::linked_z3_version_string(),
@@ -3076,9 +3087,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 ),
             }
         } else {
-            match std::fs::read_to_string(&report_path) {
-                Ok(content) => match serde_json::from_str::<serde_json::Value>(&content) {
-                    Ok(mut payload) => {
+            match report_content {
+                Some(Ok(content)) => match report {
+                    Some(mut payload) => {
                         if let Some(notes) = payload["diagnostics"].as_array_mut() {
                             notes.retain(|note| {
                                 !note.as_str().is_some_and(|message| {
@@ -3150,12 +3161,13 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             Err(_) => println!("{}", content),
                         }
                     }
-                    Err(_) => println!("{}", content),
+                    None => println!("{}", content),
                 },
-                Err(e) => {
+                Some(Err(e)) => {
                     eprintln!("Failed to read report.json: {}", e);
                     return VerifyOutcome::InternalError;
                 }
+                None => unreachable!(),
             }
         }
         return outcome;
