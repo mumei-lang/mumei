@@ -61,8 +61,8 @@ pub use imports::{
     resolve_imports, resolve_imports_with_full_options,
     resolve_imports_with_full_options_and_persistence,
     resolve_imports_with_full_options_persistence_and_source, resolve_imports_with_options,
-    resolve_path, resolve_prelude, resolve_prelude_with_persistence, IMPORT_ALIAS_METADATA_KEY,
-    PRELUDE_METADATA_KEY,
+    resolve_path, resolve_prelude, resolve_prelude_with_options, resolve_prelude_with_persistence,
+    IMPORT_ALIAS_METADATA_KEY, PRELUDE_METADATA_KEY,
 };
 pub use metrics::{emit_escalation_bundle, LeanEscalationMetrics};
 pub use proof_store::{ProofStore, StoreLookup};

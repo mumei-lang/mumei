@@ -107,6 +107,216 @@ fn verified_program_exits_zero() {
     assert_exit(&verify(&dir, &["ok.mm"]), EXIT_VERIFIED);
 }
 
+const UNPROVEN_DEPENDENCY: &str = r#"
+atom dep(x: i64) -> i64
+ensures: result == x + 1;
+body: x;
+"#;
+
+const DEPENDENT_ATOM: &str = r#"
+atom caller(x: i64) -> i64
+ensures: result == x + 1;
+body: dep(x);
+"#;
+
+mod std_proof_support;
+
+#[test]
+fn sorted_map_verifies_with_a_bounded_array_certificate() {
+    let (proof, bundle) = std_proof_support::bundle_for("container/bounded_array");
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std/container/sorted_map.mm");
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(proof.path())
+        .env("MUMEI_PROOF_BUNDLE", bundle)
+        .args(["verify", "--json"])
+        .arg(source)
+        .output()
+        .expect("verify sorted_map with its import certificate");
+    assert_exit(&output, EXIT_VERIFIED);
+}
+
+#[test]
+fn uncertified_import_cannot_make_a_caller_successful() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "caller.mm",
+        &format!("import \"dep\";\n{DEPENDENT_ATOM}"),
+    );
+    assert_exit(&verify(dir, &["dep.mm"]), EXIT_REJECTED);
+
+    for _ in 0..2 {
+        let output = verify(dir, &["--json", "caller.mm"]);
+        assert_exit(&output, EXIT_INCONCLUSIVE);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["status"], "unverifiable");
+        assert_eq!(json["exit_code"], EXIT_INCONCLUSIVE);
+        assert!(json["diagnostics"].to_string().contains("dep"));
+    }
+
+    write(
+        dir,
+        "unused.mm",
+        &format!("import \"dep\";\n{VERIFIED_SRC}"),
+    );
+    assert_exit(&verify(dir, &["unused.mm"]), EXIT_VERIFIED);
+}
+
+#[test]
+fn uncertified_prelude_contract_is_not_accepted_even_in_strict_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("std")).unwrap();
+    write(dir, "std/prelude.mm", UNPROVEN_DEPENDENCY);
+    write(dir, "caller.mm", DEPENDENT_ATOM);
+    let output = verify(dir, &["--json", "caller.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "unverifiable");
+    assert!(json["diagnostics"].to_string().contains("dep"));
+
+    let strict = verify(dir, &["--strict-imports", "--json", "caller.mm"]);
+    assert_exit(&strict, EXIT_INPUT_ERROR);
+    let json: serde_json::Value = serde_json::from_slice(&strict.stdout).unwrap();
+    assert_eq!(json["status"], "input_error");
+    assert!(json["diagnostics"].to_string().contains("prelude"));
+
+    write(dir, "unused.mm", VERIFIED_SRC);
+    assert_exit(
+        &verify(dir, &["--strict-imports", "unused.mm"]),
+        EXIT_VERIFIED,
+    );
+}
+
+#[test]
+fn rejection_takes_precedence_over_uncertified_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("std")).unwrap();
+    write(dir, "std/prelude.mm", UNPROVEN_DEPENDENCY);
+    for (body, ensures, exit, status) in [
+        ("dep()", "result == x + 1", EXIT_REJECTED, "failed"),
+        ("dep(x)", "result != x + 1", EXIT_REJECTED, "failed"),
+        (
+            "if x > 0 { dep(x) }",
+            "result == x + 1",
+            EXIT_INPUT_ERROR,
+            "input_error",
+        ),
+    ] {
+        write(
+            dir,
+            "caller.mm",
+            &format!("atom caller(x: i64) -> i64\nensures: {ensures};\nbody: {body};\n"),
+        );
+        for args in [
+            vec!["--json", "caller.mm"],
+            vec!["--strict-imports", "--json", "caller.mm"],
+        ] {
+            let output = verify(dir, &args);
+            assert_exit(&output, exit);
+            let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(json["status"], status);
+            assert_eq!(json["exit_code"], exit);
+            assert!(!json["diagnostics"].to_string().contains("unproven_import"));
+        }
+    }
+}
+
+#[test]
+fn uncertified_aliased_import_is_reported_by_transitive_callers() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "caller.mm",
+        r#"
+import "dep" as lib;
+atom intermediate(x: i64) -> i64
+ensures: result == x + 1;
+body: lib.dep(x);
+
+atom downstream(x: i64) -> i64
+ensures: result == x + 1;
+body: intermediate(x);
+
+atom unrelated(x: i64) -> i64
+ensures: result == x;
+body: x;
+"#,
+    );
+    let output = verify(dir, &["--json", "caller.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "unverifiable");
+    assert_eq!(json["unverifiable"], 2);
+    assert_eq!(json["verified"], 1);
+    for name in ["intermediate", "downstream"] {
+        assert!(json["diagnostics"].as_array().unwrap().iter().any(|d| {
+            d["atom"] == name
+                && d["code"] == "unproven_import"
+                && d["message"].as_str().unwrap().contains("lib::dep")
+        }));
+    }
+}
+
+#[test]
+fn removed_prelude_certificate_is_not_hidden_by_a_warm_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("std")).unwrap();
+    write(
+        dir,
+        "std/prelude.mm",
+        &UNPROVEN_DEPENDENCY.replace("body: x;", "body: x + 1;"),
+    );
+    assert_exit(
+        &verify(
+            dir,
+            &[
+                "--proof-cert",
+                "--output",
+                "std/.proof-cert.json",
+                "std/prelude.mm",
+            ],
+        ),
+        EXIT_VERIFIED,
+    );
+    write(dir, "caller.mm", DEPENDENT_ATOM);
+    assert_exit(
+        &verify(dir, &["--strict-imports", "caller.mm"]),
+        EXIT_VERIFIED,
+    );
+    std::fs::remove_file(dir.join("std/.proof-cert.json")).unwrap();
+    assert_exit(&verify(dir, &["caller.mm"]), EXIT_INCONCLUSIVE);
+}
+
+#[test]
+fn uncertified_import_cannot_be_hidden_behind_an_atom_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "caller.mm",
+        r#"
+import "dep";
+atom caller(x: i64) -> i64
+ensures: result == result;
+body: { let cb = atom_ref(dep); call(cb, x) };
+"#,
+    );
+    let output = verify(dir, &["--json", "caller.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "unverifiable");
+    assert_eq!(json["diagnostics"][0]["code"], "unproven_import");
+}
+
 #[test]
 fn counterexample_rejection_keeps_exit_code_one() {
     let dir = temp_dir("rejected");

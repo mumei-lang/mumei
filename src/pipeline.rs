@@ -145,9 +145,16 @@ pub(crate) fn try_load_and_prepare_with_full_options_and_persistence(
     let input_path = Path::new(input);
     let base_dir = input_path.parent().unwrap_or(Path::new("."));
 
-    if let Err(e) =
-        resolver::resolve_prelude_with_persistence(base_dir, &mut module_env, persist_cache)
-    {
+    if let Err(e) = resolver::resolve_prelude_with_options(
+        base_dir,
+        &mut module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+    ) {
+        if strict_imports {
+            return Err(format!("Prelude resolution failed (strict mode): {e}"));
+        }
         eprintln!("  ⚠️  Prelude load warning: {}", e);
     }
 
@@ -416,7 +423,10 @@ pub(crate) fn merge_module_env(
 ) {
     target.types.extend(source.types);
     target.structs.extend(source.structs);
-    target.atoms.extend(source.atoms);
+    for atom in source.atoms.values() {
+        target.register_atom(atom);
+    }
+    target.unproven_imports.extend(source.unproven_imports);
     target.extern_blocks.extend(source.extern_blocks);
     target.enums.extend(source.enums);
     target.traits.extend(source.traits);

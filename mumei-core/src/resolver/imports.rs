@@ -138,6 +138,16 @@ pub fn resolve_prelude_with_persistence(
     module_env: &mut ModuleEnv,
     persist_cache: bool,
 ) -> MumeiResult<()> {
+    resolve_prelude_with_options(base_dir, module_env, persist_cache, false, false)
+}
+
+pub fn resolve_prelude_with_options(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+) -> MumeiResult<()> {
     // prelude のパスを解決（見つからなければスキップ）
     let prelude_path = match resolve_path("std/prelude", base_dir) {
         Ok(path) => path,
@@ -160,7 +170,11 @@ pub fn resolve_prelude_with_persistence(
     let prelude_base_dir = prelude_path.parent().unwrap_or(Path::new("."));
     let cache_path = prelude_base_dir.join(".mumei_cache");
     let mut cache = load_cache(&cache_path);
-    let mut ctx = ResolverContext::new();
+    let mut ctx = ResolverContext {
+        strict_imports,
+        allow_lean_verified,
+        ..ResolverContext::new()
+    };
     ctx.loading.insert(prelude_path.clone());
     resolve_imports_recursive(
         &prelude_items,
@@ -176,11 +190,28 @@ pub fn resolve_prelude_with_persistence(
 
     // prelude の定義を ModuleEnv に登録（alias なし = グローバルスコープ）
     register_imported_items_with_source(&prelude_items, None, module_env, prelude_path.to_str());
+    let cert_results = verify_import_certificate(
+        prelude_base_dir,
+        &prelude_path,
+        &prelude_items,
+        allow_lean_verified,
+        module_env,
+        strict_imports,
+    );
 
     // prelude の atom を検証済みとしてマークし、cross-file 解析から
     // 除外するための prelude マーカーを刻む
     let mark_prelude = |module_env: &mut ModuleEnv, name: &str| {
         module_env.mark_verified(name);
+        if !cert_results
+            .as_ref()
+            .is_some_and(|results| check_cert_for_atom(results, name, strict_imports))
+        {
+            module_env.unproven_imports.insert(
+                name.to_string(),
+                crate::verification::UnprovenImport::Prelude,
+            );
+        }
         if let Some(registered) = module_env.atoms.get_mut(name) {
             registered
                 .spec_metadata
@@ -207,6 +238,20 @@ pub fn resolve_prelude_with_persistence(
 /// P5-C: Check if an atom passed certificate verification for a given module.
 /// Returns true if the atom is "proven" or "trusted" according to the certificate.
 pub(crate) type CertificateResults = HashMap<String, CertificateAtomCheck>;
+
+fn record_import_contract(
+    module_env: &mut ModuleEnv,
+    results: Option<&CertificateResults>,
+    name: &str,
+    registered_name: &str,
+) {
+    if !results.is_some_and(|results| check_cert_for_atom(results, name, false)) {
+        module_env.unproven_imports.insert(
+            registered_name.to_string(),
+            crate::verification::UnprovenImport::Dependency,
+        );
+    }
+}
 
 pub(crate) fn check_cert_for_atom(
     cert_results: &CertificateResults,
@@ -527,6 +572,15 @@ pub(crate) fn mark_dependency_atoms_with_cert(
     for item in items {
         match item {
             Item::Atom(atom) => {
+                record_import_contract(module_env, cert_results.as_ref(), &atom.name, &atom.name);
+                for alias in std::iter::once(dep_name).chain(additional_aliases.iter().copied()) {
+                    record_import_contract(
+                        module_env,
+                        cert_results.as_ref(),
+                        &atom.name,
+                        &format!("{alias}::{}", atom.name),
+                    );
+                }
                 let should_verify = match cert_results {
                     Some(results) => check_cert_for_atom(results, &atom.name, strict_imports),
                     None => true, // No cert = legacy behavior (only reachable when !strict_imports)
@@ -573,6 +627,21 @@ pub(crate) fn mark_dependency_atoms_with_cert(
             Item::ImplBlock(ib) => {
                 for method in &ib.methods {
                     let qualified = format!("{}::{}", ib.struct_name, method.name);
+                    record_import_contract(
+                        module_env,
+                        cert_results.as_ref(),
+                        &qualified,
+                        &qualified,
+                    );
+                    for alias in std::iter::once(dep_name).chain(additional_aliases.iter().copied())
+                    {
+                        record_import_contract(
+                            module_env,
+                            cert_results.as_ref(),
+                            &qualified,
+                            &format!("{alias}::{qualified}"),
+                        );
+                    }
                     let should_verify = match cert_results {
                         Some(results) => check_cert_for_atom(results, &qualified, strict_imports),
                         None => true,
@@ -735,6 +804,20 @@ pub(crate) fn resolve_imports_recursive(
             for imported_item in &imported_items {
                 match imported_item {
                     Item::Atom(atom) => {
+                        record_import_contract(
+                            module_env,
+                            cert_results.as_ref(),
+                            &atom.name,
+                            &atom.name,
+                        );
+                        if let Some(prefix) = alias_prefix {
+                            record_import_contract(
+                                module_env,
+                                cert_results.as_ref(),
+                                &atom.name,
+                                &format!("{prefix}::{}", atom.name),
+                            );
+                        }
                         let should_verify = match &cert_results {
                             Some(results) => {
                                 check_cert_for_atom(results, &atom.name, ctx.strict_imports)
@@ -799,6 +882,20 @@ pub(crate) fn resolve_imports_recursive(
                     Item::ImplBlock(ib) => {
                         for method in &ib.methods {
                             let qualified_name = format!("{}::{}", ib.struct_name, method.name);
+                            record_import_contract(
+                                module_env,
+                                cert_results.as_ref(),
+                                &qualified_name,
+                                &qualified_name,
+                            );
+                            if let Some(prefix) = alias_prefix {
+                                record_import_contract(
+                                    module_env,
+                                    cert_results.as_ref(),
+                                    &qualified_name,
+                                    &format!("{prefix}::{qualified_name}"),
+                                );
+                            }
                             let should_verify = match &cert_results {
                                 Some(results) => check_cert_for_atom(
                                     results,

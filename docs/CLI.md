@@ -140,6 +140,13 @@ When an unsupported contract clause is skipped during proof, its atom is
 `unverifiable` rather than successful, in both the default and strict profiles.
 The JSON includes `skipped_clauses` (count) and `skipped_clause_details`
 (entries containing the atom and a diagnostic with the clause and reason).
+If an atom would pass but depends on an import without accepted certificate
+evidence, it is `unverifiable` (exit `3`), with an `unproven_import`
+diagnostic naming the dependency. This is not a skipped contract clause and
+does not replace a syntax, type, or proof rejection. With `--strict-imports`,
+ordinary imports require accepted evidence at load time; an otherwise passing
+caller that uses an uncertified implicit prelude atom gets an input error
+(exit `4`). Loading an unused implicit prelude does not require a certificate.
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory
