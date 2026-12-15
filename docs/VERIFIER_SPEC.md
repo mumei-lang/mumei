@@ -518,6 +518,18 @@ returns `3 / unverifiable` with one requires skip per file and the reason in
 | Shared proof store hit | [`ProofStore::lookup` and `read_valid_entry`](../mumei-core/src/resolver/proof_store.rs) check key inputs, permissions, digest, verified result and zero skipped clauses. Invalid or missing entries fall back to Z3. The CLI does not write trusted, unverified or Lean-candidate atoms to this store. | [`identical_modules_reuse_proof_and_certificate_provenance` and `invalid_records_warn_and_fall_back_to_z3`](../tests/proof_store_cli.rs), [`proof_store_does_not_record_partial_verification`](../mumei-core/src/resolver/proof_store.rs) |
 | Import backed by an accepted certificate | [`verify_import_certificate` and `check_cert_for_atom`](../mumei-core/src/resolver/imports.rs) gate the resolver's verified marker; [`verify_single_atom_inner`](../src/commands/verify.rs) skips re-verifying an already marked atom. This reuses the accepted evidence, not an import source-hash match. If the certificate records trust, only that trust is carried forward (see §5); no new proof is produced. | [`strict_import_keeps_resource_free_module_certificate_proven`](../tests/test_cert_dependency_freshness.rs), [`test_mark_dependency_atoms_with_cert_unverified`](../mumei-core/src/resolver.rs) |
 
+### Bounded cross-file session analysis
+
+[`analyze_session_protocols`](../mumei-core/src/cross_spec/session_types.rs)
+skips effects whose cross-file protocol exceeds the state or role limit.
+[`cmd_verify`](../src/commands/verify.rs) reports those effects, bounds and
+reasons in `session_analysis_skips` in both the main JSON and `cross_spec.json`.
+The main JSON also includes a warning, and the run is `inconclusive` (exit `3`)
+unless another check determines a stronger outcome. This is not a skipped
+atom contract clause. Verifier policy 74 makes this outcome inconclusive
+instead of successful. See
+[`oversized_protocol_is_inconclusive_in_primary_json`](../tests/test_session_types.rs).
+
 ### Other boundaries where exit 0 remains possible
 
 These are **not** #1781 clause skips or positive proof reuse. They can produce
@@ -527,7 +539,6 @@ a successful process result without proving the specific skipped obligation.
 |---|---|
 | Explicit trust or opt-out | [`write_body_skip_report`](../mumei-core/src/verification/executor.rs) reports when the body (and any cover) is bypassed for `trusted`, or when an `unverified` atom has trivial requires/ensures and no cover. The per-atom status is `trusted` or `unverified` with exit `0`, including on a project-cache hit. Unchecked trusted covers remain visible in main JSON when a later atom supplies the report ([`cached_trust_boundaries_keep_their_report_status_and_cover_warning`](../tests/test_cover_clauses.rs)). Shared-store exclusion and nontrivial covers are covered by [`failed_and_trusted_atoms_are_not_written` and `unverified_trivial_contract_is_neither_written_nor_reused`](../tests/proof_store_cli.rs) and [`unverified_atoms_do_not_skip_cover_checks`](../tests/test_cover_clauses.rs). Explicit `assume` is separate: the assumed clause is identified in certificate evidence (rule T1; [`certificate_records_assumed_clauses`](../tests/test_clause_trust_modes.rs)). |
 | Cover query ran but returned Unknown | [Phase 7](../mumei-core/src/verification/executor.rs) reports `cover_results[].status: unknown` and a warning, but no unsupported clause skip. A cold probe with a nonlinear integer reachability query (positive `x,y,z`, `x³ + y³ == z³`) returned `0 / success` with the warning and no witness. No dedicated regression test for this exact solver-Unknown route was identified; [`unreachable_cover_fails_with_structured_failure_type`](../tests/test_cover_clauses.rs) covers the distinct Unsat route. |
-| Cross-spec session analysis limits | [`analyze_session_protocols`](../mumei-core/src/cross_spec/session_types.rs) can omit an oversized protocol. [`cmd_verify`](../src/commands/verify.rs) does not fail on that omission: the human-readable run warns, while a JSON run can return `0 / success` without the warning in the main payload. The reason remains in `cross_spec.json`. [`oversized_protocol_is_reported_as_skipped`](../tests/test_session_types.rs) checks the human-readable run and side report; a JSON run of the same fixture was also checked manually. |
 
 Other conservative or advisory fallbacks are not evidence of a checked
 obligation either. Ineligible recursive contract instantiation uses an

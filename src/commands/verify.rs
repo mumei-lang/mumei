@@ -197,21 +197,20 @@ impl VerifyOutcome {
     /// `solver_inconclusive` is the subset of those whose Z3 result was
     /// `unknown` / `timeout` / `resource_limit` / `spurious_candidate` rather
     /// than a confirmed counterexample.
-    /// `open_escalations` counts Lean escalation candidates Z3 left
-    /// inconclusive that the bridge did not discharge as `lean_verified`; an
-    /// open obligation is not a verdict either way.
+    /// `incomplete_module_checks` covers unresolved Lean escalations and
+    /// skipped cross-file session checks.
     fn from_counts(
         failed: usize,
         solver_inconclusive: usize,
         unverifiable: usize,
-        open_escalations: usize,
+        incomplete_module_checks: bool,
         infra_errors: usize,
     ) -> Self {
         if infra_errors > 0 {
             Self::InternalError
         } else if failed > solver_inconclusive {
             Self::Rejected
-        } else if failed > 0 || unverifiable > 0 || open_escalations > 0 {
+        } else if failed > 0 || unverifiable > 0 || incomplete_module_checks {
             Self::Inconclusive
         } else {
             Self::Verified
@@ -2184,6 +2183,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let mut verification_reuse = std::collections::HashMap::new();
     let mut lean_escalation_metrics_json: Option<serde_json::Value> = None;
     let mut proof_graph_cross_spec: Option<cross_spec::CrossSpecResult> = None;
+    let mut session_analysis_skips = Vec::new();
     let mut lean_verified_atoms: Vec<String> = Vec::new();
 
     if emit_contract_manifest {
@@ -2484,12 +2484,21 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         cross_spec_result.summary.global_invariant_conflict_count
                     );
                 }
-                // Skipped effects are fail-open, so they are surfaced as
-                // warnings instead of silently passing.
-                if !quiet_output {
-                    for skip in &cross_spec_result.session_analysis_skips {
+                session_analysis_skips = cross_spec_result.session_analysis_skips;
+                for skip in &session_analysis_skips {
+                    if !quiet_output {
                         eprintln!("Warning: session protocol not checked: {}", skip.message);
                     }
+                    diagnostics.push(verification::Diagnostic {
+                        code: "session_analysis_skipped".into(),
+                        severity: "warning".into(),
+                        atom: String::new(),
+                        message: skip.message.clone(),
+                        failure_type: None,
+                        violation_type: None,
+                        tags: Vec::new(),
+                        escalation_reason: None,
+                    });
                 }
                 // Session protocol violations are syntactically decided from
                 // effect_pre/effect_post contracts, so they are hard errors.
@@ -2855,7 +2864,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     if emit_loss_vector {
-        let payload = loss_vector_payload(&loss_vectors, failed, unverifiable);
+        let payload = loss_vector_payload(
+            &loss_vectors,
+            failed,
+            unverifiable,
+            !session_analysis_skips.is_empty(),
+        );
         match serde_json::to_string_pretty(&payload) {
             Ok(serialized) => {
                 if let Some(output) = cert_output {
@@ -2888,11 +2902,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 && !lean_verified_atoms.iter().any(|a| a == *name)
         })
         .count();
+    let incomplete_module_checks = open_escalations > 0 || !session_analysis_skips.is_empty();
     let mut outcome = VerifyOutcome::from_counts(
         failed,
         solver_inconclusive,
         unverifiable,
-        open_escalations,
+        incomplete_module_checks,
         infra_errors,
     );
     if outcome == VerifyOutcome::Inconclusive
@@ -2925,7 +2940,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         failed,
                         solver_inconclusive,
                         unverifiable,
-                        open_escalations,
+                        incomplete_module_checks,
                         infra_errors,
                     );
                 }
@@ -2971,6 +2986,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
         // so those runs always report the aggregate summary instead.
         let outcome_beyond_atom_results = infra_errors > 0
+            || !session_analysis_skips.is_empty()
             || outcome == VerifyOutcome::InputError
             || failure_diagnostics
                 .iter()
@@ -3005,6 +3021,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "inferred_invariants": &inferred_invariants,
                 "outcome_class": outcome.feedback_class(&structured_feedbacks),
             });
+            if !session_analysis_skips.is_empty() {
+                payload["session_analysis_skips"] = serde_json::json!(session_analysis_skips);
+            }
             if let [feedback] = structured_feedbacks.as_slice() {
                 if let Some(reason) = &feedback.raw_reason {
                     payload["raw_reason"] = serde_json::json!(reason);
@@ -3130,6 +3149,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "⚠️  Verification: {} passed, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
                 verified, unverifiable, skipped, escalated
             );
+        } else if !session_analysis_skips.is_empty() {
+            eprintln!(
+                "⚠️  Verification inconclusive: {} cross-file session protocol(s) not checked (exit {})",
+                session_analysis_skips.len(), EXIT_INCONCLUSIVE
+            );
         } else if open_escalations > 0 {
             eprintln!(
                 "⚠️  Verification inconclusive: {} passed, {} skipped (cached), {} of {} Lean escalation candidate(s) still open (exit {})",
@@ -3236,6 +3260,7 @@ fn loss_vector_payload(
     loss_vectors: &[serde_json::Value],
     failed: usize,
     unverifiable: usize,
+    session_analysis_skipped: bool,
 ) -> serde_json::Value {
     if let Some(first) = loss_vectors.first() {
         first.clone()
@@ -3247,13 +3272,17 @@ fn loss_vector_payload(
             "reconstruction_loss": null,
             "feedback_instruction": "Verification failed before a counterexample loss vector could be produced."
         })
-    } else if unverifiable > 0 {
+    } else if unverifiable > 0 || session_analysis_skipped {
         serde_json::json!({
             "status": "verification_unverifiable",
             "error_type": null,
             "location": null,
             "reconstruction_loss": null,
-            "feedback_instruction": "Verification was unverifiable before a counterexample loss vector could be produced."
+            "feedback_instruction": if session_analysis_skipped {
+                "Verification was inconclusive because cross-file session analysis exceeded its limits."
+            } else {
+                "Verification was unverifiable before a counterexample loss vector could be produced."
+            }
         })
     } else {
         serde_json::json!({
