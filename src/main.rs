@@ -135,10 +135,16 @@ fn run(cli: Cli) {
             candidate,
             baseline,
             json,
+            format,
             enable_vacuity_check,
         }) => {
+            let format = if json {
+                cli::ErosionFormat::Json
+            } else {
+                format
+            };
             let exit_code =
-                commands::erosion::cmd_erosion(&candidate, &baseline, json, enable_vacuity_check);
+                commands::erosion::cmd_erosion(&candidate, &baseline, format, enable_vacuity_check);
             if exit_code != 0 {
                 std::process::exit(exit_code);
             }

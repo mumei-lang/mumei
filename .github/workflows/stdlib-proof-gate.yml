@@ -8,6 +8,7 @@ on:
       - 'src/**'
       - 'scripts/generate_stdlib_metrics.py'
       - 'scripts/bundle_std_certs.py'
+      - 'scripts/generate_std_certs.py'
       - 'scripts/check_proof_bundle_drift.py'
       - 'scripts/verify_packaged_certs.py'
       - 'scripts/std_proof_baseline.json'
@@ -26,6 +27,7 @@ on:
       - 'src/**'
       - 'scripts/generate_stdlib_metrics.py'
       - 'scripts/bundle_std_certs.py'
+      - 'scripts/generate_std_certs.py'
       - 'scripts/check_proof_bundle_drift.py'
       - 'scripts/verify_packaged_certs.py'
       - 'scripts/std_proof_baseline.json'
@@ -74,20 +76,11 @@ jobs:
         run: python3 -m pip install --quiet pytest pyyaml
       - name: Build mumei (release)
         run: cargo build --release
-      - name: Generate per-module certificates
+      - name: Generate per-module certificates and proof bundle
         run: |
-          set -u
-          mkdir -p std/certs
-          find std -type f -name '*.mm' -print0 | while IFS= read -r -d '' f; do
-            rel="${f#std/}"
-            stem="${rel%.mm}"
-            outdir="std/certs/$(dirname "$stem")"
-            mkdir -p "$outdir"
-            out="std/certs/${stem}.proof.json"
-            echo "Generating cert for $f -> $out"
-            ./target/release/mumei verify --proof-cert --output "$out" "$f" \
-              || echo "::warning::verify failed for $f (continuing)"
-          done
+          python3 scripts/generate_std_certs.py --mumei-bin ./target/release/mumei \
+            --certs-dir std/certs --bundle std-proof-bundle.json
+          echo "MUMEI_PROOF_BUNDLE=$PWD/std-proof-bundle.json" >> "$GITHUB_ENV"
       - name: Gate on certificate validity (mumei verify-cert --strict)
         run: python3 scripts/verify_packaged_certs.py . --mumei-bin ./target/release/mumei --baseline scripts/std_proof_baseline.json
       - name: Require approvals for new std trust boundaries
@@ -101,7 +94,8 @@ jobs:
             exit 1
           fi
           if [[ -n "$BASE_SHA" ]]; then
-            git cat-file -e "$BASE_SHA^{commit}"
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+              || git fetch --no-tags --depth=1 origin "$BASE_SHA"
             if git cat-file -e "$BASE_SHA:$baseline" 2>/dev/null; then
               base_inventory=$(mktemp)
               trap 'rm -f "$base_inventory"' EXIT
@@ -110,8 +104,6 @@ jobs:
             fi
           fi
           python3 scripts/check_std_trust.py --mumei-bin ./target/release/mumei --baseline "$baseline"
-      - name: Bundle std/ proof certificates
-        run: python3 scripts/bundle_std_certs.py --certs-dir std/certs --output std-proof-bundle.json
       - name: Check committed stdlib metrics
         run: python3 scripts/generate_stdlib_metrics.py --check --mumei-bin ./target/release/mumei
       - name: Check proof bundle drift

@@ -860,6 +860,7 @@ struct VerifyContext<'a> {
     warn_fragment: bool,
     warn_untyped_arrays: bool,
     strict_array_types: bool,
+    strict_imports: bool,
     diagnostics: &'a mut Vec<verification::Diagnostic>,
     failure_diagnostics: &'a mut Vec<verification::Diagnostic>,
     loss_vectors: &'a mut Vec<serde_json::Value>,
@@ -1019,6 +1020,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Ok(()) => true,
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     };
+    let unproven_imports = verification::unproven_import_dependencies(atom, ctx.module_env);
     // An atom that uses `&`/`|`/`^`/`<<`/`>>`, or opts in with
     // `semantics: bitvec;`, is verified with the `BV(64)` encoding even without
     // `--bitvec-i64`: the `Int` encoding cannot express its contract. Every
@@ -1087,7 +1089,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         ctx.verification_cache.remove(name);
         return;
     }
-    if ctx.module_env.is_verified(name) {
+    if unproven_imports.is_empty() && ctx.module_env.is_verified(name) {
         ctx.verification_reuse
             .insert(name.to_string(), proof_cert::VerificationReuse::Import);
         if !ctx.quiet_output {
@@ -1139,13 +1141,15 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| entry.reusable_for(&proof_hash))
+        .filter(|entry| unproven_imports.is_empty() && entry.reusable_for(&proof_hash))
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
-        if matches!(
-            atom.trust_level,
-            parser::TrustLevel::Trusted | parser::TrustLevel::Unverified
-        ) || promote_outside_fragment
+        if !unproven_imports.is_empty()
+            || matches!(
+                atom.trust_level,
+                parser::TrustLevel::Trusted | parser::TrustLevel::Unverified
+            )
+            || promote_outside_fragment
         {
             return None;
         }
@@ -1257,6 +1261,45 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         atom_verification_config,
     ) {
         Ok((inferred, cover_results)) => {
+            if !unproven_imports.is_empty() {
+                let strict_prelude = ctx.strict_imports
+                    && unproven_imports
+                        .values()
+                        .any(|kind| *kind == verification::UnprovenImport::Prelude);
+                let dependencies = unproven_imports.into_keys().collect::<Vec<_>>().join(", ");
+                let (code, severity, message) = if strict_prelude {
+                    (
+                        "unproven_prelude",
+                        "error",
+                        format!("Strict imports: unproven prelude contract(s): {dependencies}"),
+                    )
+                } else {
+                    (
+                        "unproven_import",
+                        "warning",
+                        format!("Unverifiable: unproven import contract(s): {dependencies}"),
+                    )
+                };
+                if !ctx.quiet_output {
+                    eprintln!("  ⚠️  '{name}': {message}");
+                }
+                *ctx.unverifiable += 1;
+                ctx.failure_diagnostics.push(verification::Diagnostic {
+                    code: code.into(),
+                    severity: severity.into(),
+                    atom: name.into(),
+                    message,
+                    failure_type: Some(code.into()),
+                    violation_type: None,
+                    tags: vec!["unverifiable".into()],
+                    escalation_reason: None,
+                });
+                ctx.cert_results
+                    .insert(name.into(), ("skipped".into(), "unverifiable".into()));
+                ctx.verification_cache.remove(name);
+                let _ = std::fs::remove_file(ctx.output_dir.join("report.json"));
+                return;
+            }
             if !inferred.is_empty() {
                 if !ctx.quiet_output {
                     for item in &inferred {
@@ -2017,7 +2060,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         .ok()
         .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
-        match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
+        match try_load_and_prepare_for_verify(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
             Err(e) => {
                 eprintln!("  ❌ {e}");
@@ -2295,6 +2338,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     warn_fragment,
                     warn_untyped_arrays,
                     strict_array_types,
+                    strict_imports,
                     diagnostics: &mut diagnostics,
                     failure_diagnostics: &mut failure_diagnostics,
                     loss_vectors: &mut loss_vectors,
@@ -2335,6 +2379,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         warn_fragment,
                         warn_untyped_arrays,
                         strict_array_types,
+                        strict_imports,
                         diagnostics: &mut diagnostics,
                         failure_diagnostics: &mut failure_diagnostics,
                         loss_vectors: &mut loss_vectors,
@@ -2829,6 +2874,13 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         open_escalations,
         infra_errors,
     );
+    if outcome == VerifyOutcome::Inconclusive
+        && failure_diagnostics
+            .iter()
+            .any(|d| d.code == "unproven_prelude")
+    {
+        outcome = VerifyOutcome::InputError;
+    }
     if write_sarif {
         if let Some(sarif) = sarif {
             let path = output_dir.join("report.sarif");
@@ -2898,6 +2950,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
         // so those runs always report the aggregate summary instead.
         let outcome_beyond_atom_results = infra_errors > 0
+            || outcome == VerifyOutcome::InputError
+            || failure_diagnostics
+                .iter()
+                .any(|d| matches!(d.code.as_str(), "unproven_import" | "unproven_prelude"))
             || (outcome == VerifyOutcome::Inconclusive && failed == 0 && unverifiable == 0);
         // `diagnostics` carries advisory warnings; failure diagnostics carry the
         // reason each atom was rejected. Both surface under `diagnostics`, while

@@ -1,6 +1,6 @@
 use crate::parser::{self, Item};
 use crate::proof_cert::{self, CertificateAtomCheck};
-use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
+use crate::verification::{ModuleEnv, MumeiError, MumeiResult, UnprovenImport};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ pub(crate) struct ResolverContext {
     loaded: HashMap<PathBuf, Vec<Item>>,
     /// P5-C: When true, missing/invalid certificates cause hard errors instead of warnings
     pub(crate) strict_imports: bool,
+    defer_prelude_import_checks: bool,
     /// PR 2: When true, certificates carrying `z3_check_result == "lean_verified"`
     /// (emitted by mumei-lean) are accepted as `"proven"`. Default `false`
     /// preserves the strict Z3-only contract.
@@ -26,7 +27,28 @@ impl ResolverContext {
             loading: HashSet::new(),
             loaded: HashMap::new(),
             strict_imports: false,
+            defer_prelude_import_checks: false,
             allow_lean_verified: false,
+        }
+    }
+
+    fn record_import_contract(
+        &self,
+        module_env: &mut ModuleEnv,
+        results: Option<&CertificateResults>,
+        name: &str,
+        registered_name: &str,
+    ) {
+        if self.defer_prelude_import_checks {
+            if !results
+                .is_some_and(|results| check_cert_for_atom(results, name, self.strict_imports))
+            {
+                module_env
+                    .unproven_imports
+                    .insert(registered_name.to_string(), UnprovenImport::Prelude);
+            }
+        } else {
+            record_import_contract(module_env, results, name, registered_name);
         }
     }
 }
@@ -138,6 +160,51 @@ pub fn resolve_prelude_with_persistence(
     module_env: &mut ModuleEnv,
     persist_cache: bool,
 ) -> MumeiResult<()> {
+    resolve_prelude_with_options(base_dir, module_env, persist_cache, false, false)
+}
+
+pub fn resolve_prelude_with_options(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+) -> MumeiResult<()> {
+    resolve_prelude_inner(
+        base_dir,
+        module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+        false,
+    )
+}
+
+pub fn resolve_prelude_for_verify(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+) -> MumeiResult<()> {
+    resolve_prelude_inner(
+        base_dir,
+        module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+        true,
+    )
+}
+
+fn resolve_prelude_inner(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+    defer_prelude_import_checks: bool,
+) -> MumeiResult<()> {
     // prelude のパスを解決（見つからなければスキップ）
     let prelude_path = match resolve_path("std/prelude", base_dir) {
         Ok(path) => path,
@@ -160,7 +227,12 @@ pub fn resolve_prelude_with_persistence(
     let prelude_base_dir = prelude_path.parent().unwrap_or(Path::new("."));
     let cache_path = prelude_base_dir.join(".mumei_cache");
     let mut cache = load_cache(&cache_path);
-    let mut ctx = ResolverContext::new();
+    let mut ctx = ResolverContext {
+        strict_imports,
+        allow_lean_verified,
+        defer_prelude_import_checks,
+        ..ResolverContext::new()
+    };
     ctx.loading.insert(prelude_path.clone());
     resolve_imports_recursive(
         &prelude_items,
@@ -176,11 +248,28 @@ pub fn resolve_prelude_with_persistence(
 
     // prelude の定義を ModuleEnv に登録（alias なし = グローバルスコープ）
     register_imported_items_with_source(&prelude_items, None, module_env, prelude_path.to_str());
+    let cert_results = verify_import_certificate(
+        prelude_base_dir,
+        &prelude_path,
+        &prelude_items,
+        allow_lean_verified,
+        module_env,
+        strict_imports,
+    );
 
     // prelude の atom を検証済みとしてマークし、cross-file 解析から
     // 除外するための prelude マーカーを刻む
     let mark_prelude = |module_env: &mut ModuleEnv, name: &str| {
         module_env.mark_verified(name);
+        if !cert_results
+            .as_ref()
+            .is_some_and(|results| check_cert_for_atom(results, name, strict_imports))
+        {
+            module_env.unproven_imports.insert(
+                name.to_string(),
+                crate::verification::UnprovenImport::Prelude,
+            );
+        }
         if let Some(registered) = module_env.atoms.get_mut(name) {
             registered
                 .spec_metadata
@@ -207,6 +296,20 @@ pub fn resolve_prelude_with_persistence(
 /// P5-C: Check if an atom passed certificate verification for a given module.
 /// Returns true if the atom is "proven" or "trusted" according to the certificate.
 pub(crate) type CertificateResults = HashMap<String, CertificateAtomCheck>;
+
+fn record_import_contract(
+    module_env: &mut ModuleEnv,
+    results: Option<&CertificateResults>,
+    name: &str,
+    registered_name: &str,
+) {
+    if !results.is_some_and(|results| check_cert_for_atom(results, name, false)) {
+        module_env.unproven_imports.insert(
+            registered_name.to_string(),
+            crate::verification::UnprovenImport::Dependency,
+        );
+    }
+}
 
 pub(crate) fn check_cert_for_atom(
     cert_results: &CertificateResults,
@@ -527,6 +630,15 @@ pub(crate) fn mark_dependency_atoms_with_cert(
     for item in items {
         match item {
             Item::Atom(atom) => {
+                record_import_contract(module_env, cert_results.as_ref(), &atom.name, &atom.name);
+                for alias in std::iter::once(dep_name).chain(additional_aliases.iter().copied()) {
+                    record_import_contract(
+                        module_env,
+                        cert_results.as_ref(),
+                        &atom.name,
+                        &format!("{alias}::{}", atom.name),
+                    );
+                }
                 let should_verify = match cert_results {
                     Some(results) => check_cert_for_atom(results, &atom.name, strict_imports),
                     None => true, // No cert = legacy behavior (only reachable when !strict_imports)
@@ -573,6 +685,21 @@ pub(crate) fn mark_dependency_atoms_with_cert(
             Item::ImplBlock(ib) => {
                 for method in &ib.methods {
                     let qualified = format!("{}::{}", ib.struct_name, method.name);
+                    record_import_contract(
+                        module_env,
+                        cert_results.as_ref(),
+                        &qualified,
+                        &qualified,
+                    );
+                    for alias in std::iter::once(dep_name).chain(additional_aliases.iter().copied())
+                    {
+                        record_import_contract(
+                            module_env,
+                            cert_results.as_ref(),
+                            &qualified,
+                            &format!("{alias}::{qualified}"),
+                        );
+                    }
                     let should_verify = match cert_results {
                         Some(results) => check_cert_for_atom(results, &qualified, strict_imports),
                         None => true,
@@ -719,7 +846,8 @@ pub(crate) fn resolve_imports_recursive(
             );
 
             // P5-C: In strict mode, missing certificates are hard errors
-            if ctx.strict_imports && cert_results.is_none() {
+            let reject_unproven = ctx.strict_imports && !ctx.defer_prelude_import_checks;
+            if reject_unproven && cert_results.is_none() {
                 return Err(MumeiError::verification(format!(
                     "Strict imports: imported module '{}' has no proof certificate. \
                      Provide a .proof-cert.json or proof_certificate.json in the module directory.",
@@ -735,13 +863,28 @@ pub(crate) fn resolve_imports_recursive(
             for imported_item in &imported_items {
                 match imported_item {
                     Item::Atom(atom) => {
+                        ctx.record_import_contract(
+                            module_env,
+                            cert_results.as_ref(),
+                            &atom.name,
+                            &atom.name,
+                        );
+                        if let Some(prefix) = alias_prefix {
+                            ctx.record_import_contract(
+                                module_env,
+                                cert_results.as_ref(),
+                                &atom.name,
+                                &format!("{prefix}::{}", atom.name),
+                            );
+                        }
                         let should_verify = match &cert_results {
                             Some(results) => {
                                 check_cert_for_atom(results, &atom.name, ctx.strict_imports)
                             }
                             None => true, // No cert = legacy behavior, trust imported atoms
                         };
-                        if should_verify {
+                        if should_verify || (ctx.strict_imports && ctx.defer_prelude_import_checks)
+                        {
                             module_env.mark_verified(&atom.name);
                             verified_atoms.push(atom.name.clone());
                             if let Some(prefix) = alias_prefix {
@@ -750,7 +893,7 @@ pub(crate) fn resolve_imports_recursive(
                                 verified_atoms.push(fqn);
                             }
                         } else {
-                            if ctx.strict_imports {
+                            if reject_unproven {
                                 return Err(MumeiError::verification(format!(
                                     "Strict imports: import '{}': atom '{}' {}",
                                     resolved_path.display(),
@@ -799,6 +942,20 @@ pub(crate) fn resolve_imports_recursive(
                     Item::ImplBlock(ib) => {
                         for method in &ib.methods {
                             let qualified_name = format!("{}::{}", ib.struct_name, method.name);
+                            ctx.record_import_contract(
+                                module_env,
+                                cert_results.as_ref(),
+                                &qualified_name,
+                                &qualified_name,
+                            );
+                            if let Some(prefix) = alias_prefix {
+                                ctx.record_import_contract(
+                                    module_env,
+                                    cert_results.as_ref(),
+                                    &qualified_name,
+                                    &format!("{prefix}::{qualified_name}"),
+                                );
+                            }
                             let should_verify = match &cert_results {
                                 Some(results) => check_cert_for_atom(
                                     results,
@@ -807,7 +964,9 @@ pub(crate) fn resolve_imports_recursive(
                                 ),
                                 None => true,
                             };
-                            if should_verify {
+                            if should_verify
+                                || (ctx.strict_imports && ctx.defer_prelude_import_checks)
+                            {
                                 module_env.mark_verified(&qualified_name);
                                 verified_atoms.push(qualified_name.clone());
                                 if let Some(prefix) = alias_prefix {
@@ -817,7 +976,7 @@ pub(crate) fn resolve_imports_recursive(
                                     verified_atoms.push(fqn);
                                 }
                             } else {
-                                if ctx.strict_imports {
+                                if reject_unproven {
                                     return Err(MumeiError::verification(format!(
                                         "Strict imports: import '{}': method '{}' {}",
                                         resolved_path.display(),

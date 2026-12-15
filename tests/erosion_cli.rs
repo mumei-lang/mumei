@@ -48,6 +48,35 @@ fn run_json(dir: &Path) -> (Output, Value) {
     run_json_with_flags(dir, &[])
 }
 
+fn assert_inconclusive_guidance(dir: &Path, atom: &Value, code: &str) {
+    assert_eq!(atom["status"], "inconclusive");
+    assert_eq!(atom["reason_code"], code);
+    let next_check = atom["next_check"].as_str().expect("next_check");
+    assert!(!next_check.is_empty());
+    let findings = atom["findings"].as_array().expect("findings");
+    assert_eq!(findings[0]["reason_code"], code);
+    assert_eq!(findings[0]["next_check"], next_check);
+    for finding in findings
+        .iter()
+        .filter(|finding| finding["status"] == "inconclusive")
+    {
+        assert_eq!(finding["reason_code"], code);
+        assert_eq!(finding["next_check"], next_check);
+    }
+
+    let text = run(
+        dir,
+        &["erosion", "candidate.mm", "--baseline", "baseline.mm"],
+    );
+    assert_eq!(text.status.code(), Some(1));
+    let stdout = String::from_utf8(text.stdout).expect("text output");
+    assert!(
+        stdout.contains(&format!("inconclusive [{code}]")),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&format!("next: {next_check}")), "{stdout}");
+}
+
 fn run_json_with_flags(dir: &Path, flags: &[&str]) -> (Output, Value) {
     let mut args = vec![
         "erosion",
@@ -66,6 +95,98 @@ fn run_json_with_flags(dir: &Path, flags: &[&str]) -> (Output, Value) {
         )
     });
     (output, report)
+}
+
+fn run_format(dir: &Path, flags: &[&str]) -> Output {
+    let mut args = vec!["erosion", "candidate.mm", "--baseline", "baseline.mm"];
+    args.extend_from_slice(flags);
+    run(dir, &args)
+}
+
+#[test]
+fn output_formats_preserve_text_and_json_and_reject_invalid_formats() {
+    let dir = TestDir::new("output-format");
+    let source = "atom f(x: i64) -> i64 ensures: result == x; body: x;";
+    write_pair(dir.path(), source, source);
+
+    for (legacy, explicit) in [
+        (&[][..], &["--format", "text"][..]),
+        (&["--json"][..], &["--format", "json"][..]),
+        (&["--json"][..], &["--format", "markdown", "--json"][..]),
+    ] {
+        let legacy = run_format(dir.path(), legacy);
+        let explicit = run_format(dir.path(), explicit);
+        assert_eq!(legacy.status.code(), Some(0));
+        assert_eq!(explicit.status.code(), Some(0));
+        assert_eq!(legacy.stdout, explicit.stdout);
+    }
+
+    let invalid = run_format(dir.path(), &["--format", "html"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid value 'html'"));
+}
+
+#[test]
+fn markdown_renders_all_findings_and_added_atoms_on_failure() {
+    let dir = TestDir::new("markdown-fail");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 effects: [File]; ensures: result >= 0; decreases: n; body: n;
+         atom g(n: i64) -> i64 body: n;
+         atom h(n: i64) -> i64 ensures: result == n; body: n;",
+        "trusted atom f(n: i64) -> i64 effects: [File, Network]; body: n;
+         atom g(n: i64) -> i64 ensures: false; body: n;
+         atom h(n: i64) -> i64 ensures check: result == n; body: n;
+         atom added() -> i64 body: 0;",
+    );
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "## Contract erosion: FAIL",
+        "**Baseline:** baseline.mm",
+        "**Candidate:** candidate.mm",
+        "**Checked:** 3 · **Eroded:** 3 · **Added:** 1",
+        "| Atom | Status | Detail | Next Check / Counterexample |",
+        "| f | **trust_added** |",
+        "| f | **effects_widened** |",
+        "| f | **decreases_removed** |",
+        "| f | **post_weakened** |",
+        "**Counterexample:** n =",
+        "| g | **ensures_unsat** |",
+        "| h | **inconclusive** (caller_ensures_changed) |",
+        "Check which ensures clauses callers can rely on after the mode change.",
+        "### Added atoms\n\n- added\n",
+    ] {
+        assert!(text.contains(line), "missing {line:?}\n{text}");
+    }
+}
+
+#[test]
+fn markdown_renders_passing_reports_and_preserves_input_error_exit() {
+    let dir = TestDir::new("markdown-pass");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 ensures: result == n; body: n;
+         atom g(n: i64) -> i64 ensures: result >= n; body: n;",
+        "atom f(n: i64) -> i64 ensures: result == n; body: n;
+         atom g(n: i64) -> i64 ensures: result > n; body: n + 1;",
+    );
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("## Contract erosion: PASS\n"));
+    assert!(text.contains("**Checked:** 2 · **Eroded:** 0 · **Added:** 0"));
+    assert!(text.contains("| f | preserved |"));
+    assert!(text.contains("| g | strengthened |"));
+    assert!(!text.contains("### Added atoms"));
+
+    std::fs::remove_file(dir.path().join("baseline.mm")).unwrap();
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("erosion input error:"));
 }
 
 #[test]
@@ -493,6 +614,12 @@ fn effect_contract_changes_are_inconclusive_and_unchanged_contracts_shortcut() {
     let (unchanged_output, unchanged_report) = run_json(dir.path());
     assert_eq!(unchanged_output.status.code(), Some(0));
     assert_eq!(unchanged_report["atoms"][0]["status"], "preserved");
+    for field in ["reason_code", "next_check"] {
+        assert!(unchanged_report["atoms"][0].get(field).is_none());
+        assert!(unchanged_report["atoms"][0]["findings"][0]
+            .get(field)
+            .is_none());
+    }
     assert_eq!(
         unchanged_report["atoms"][0]["detail"],
         "contract text unchanged"
@@ -513,6 +640,11 @@ fn effect_contract_changes_are_inconclusive_and_unchanged_contracts_shortcut() {
     let (changed_output, changed_report) = run_json(dir.path());
     assert_eq!(changed_output.status.code(), Some(1));
     assert_eq!(changed_report["atoms"][0]["status"], "inconclusive");
+    assert_inconclusive_guidance(
+        dir.path(),
+        &changed_report["atoms"][0],
+        "effect_state_changed",
+    );
     assert_eq!(
         changed_report["atoms"][0]["detail"],
         "effect contracts differ: effect_post"
@@ -539,6 +671,7 @@ fn clause_mode_changes_are_inconclusive_in_both_directions() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(report["atoms"][0]["status"], "inconclusive");
         assert_eq!(report["atoms"][0]["detail"], "clause modes differ");
+        assert_inconclusive_guidance(dir.path(), &report["atoms"][0], "clause_mode_changed");
     }
 }
 
@@ -559,6 +692,11 @@ fn callback_contract_changes_fail_and_unchanged_body_edits_pass() {
     let (changed_output, changed_report) = run_json(dir.path());
     assert_eq!(changed_output.status.code(), Some(1));
     assert_eq!(changed_report["atoms"][0]["status"], "inconclusive");
+    assert_inconclusive_guidance(
+        dir.path(),
+        &changed_report["atoms"][0],
+        "callback_contract_changed",
+    );
     assert_eq!(
         changed_report["atoms"][0]["detail"],
         "callback contract differs: fn_contract_requires"
@@ -583,6 +721,43 @@ fn callback_contract_changes_fail_and_unchanged_body_edits_pass() {
         body_only_report["atoms"][0]["detail"],
         "contract text unchanged"
     );
+}
+
+#[test]
+fn refinement_inconclusive_reasons_are_reported() {
+    let dir = TestDir::new("inconclusive-reasons");
+    for (baseline, candidate, code) in [
+        (
+            "atom f(n: i64) -> i64 requires: forall(i, 0, n, i >= 0); body: 0;",
+            "atom f(n: i64) -> i64 requires: forall(i, 0, n, i >= 0) && forall(j, 0, n, j >= 0); body: 0;",
+            "quantifier_diff",
+        ),
+        (
+            "atom f(x: i64) -> i64 ensures: result >= x; body: x;",
+            "atom f(x: i64) -> i64 ensures check: result >= x; body: x;",
+            "caller_ensures_changed",
+        ),
+        (
+            "atom f(x: i64) -> i64 requires: unknown_predicate(x); body: x;",
+            "atom f(x: i64) -> i64 body: x;",
+            "unsupported_clause",
+        ),
+        (
+            "atom f(x: i64) -> i64 requires: x + 1; body: x;",
+            "atom f(x: i64) -> i64 body: x;",
+            "unsupported_clause",
+        ),
+        (
+            "atom f(x: Bad) -> i64 requires: x >= 0; body: x;",
+            "type Bad = i64 where unknown_predicate(v); atom f(x: Bad) -> i64 body: x;",
+            "parameter_contract_lowering",
+        ),
+    ] {
+        write_pair(dir.path(), baseline, candidate);
+        let (output, report) = run_json(dir.path());
+        assert_eq!(output.status.code(), Some(1));
+        assert_inconclusive_guidance(dir.path(), &report["atoms"][0], code);
+    }
 }
 
 #[test]

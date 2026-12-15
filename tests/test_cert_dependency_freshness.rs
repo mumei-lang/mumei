@@ -484,9 +484,14 @@ fn stale_transitive_contract_is_rejected_and_claimbook_marks_drift() {
 
     let non_strict_import = fixture.verify(&c_source, &[]);
     let non_strict_text = output_text(&non_strict_import);
-    assert_success(
-        &non_strict_import,
-        "non-strict import with changed dependencies",
+    assert_eq!(
+        non_strict_import.status.code(),
+        Some(3),
+        "{non_strict_text}"
+    );
+    assert!(
+        non_strict_text.contains("unproven import contract"),
+        "{non_strict_text}"
     );
     assert!(
         non_strict_text.lines().any(|line| {
@@ -1470,6 +1475,13 @@ fn package_name_alias_does_not_override_declared_dependency_name() {
          body: x + 1;\n",
     )
     .expect("write selected dependency source");
+    assert_success(
+        &fixture.certify(
+            &selected_dir.join("src/main.mm"),
+            &selected_dir.join(".proof-cert.json"),
+        ),
+        "certify the selected dependency",
+    );
 
     let consumer = fixture.root.join("consumer");
     std::fs::create_dir_all(consumer.join("src")).expect("create consumer directory");
@@ -1523,6 +1535,10 @@ fn duplicate_package_names_do_not_register_an_ambiguous_alias() {
          body: x;\n",
     )
     .expect("write x dependency source");
+    assert_success(
+        &fixture.certify(&x_dir.join("src/main.mm"), &x_dir.join(".proof-cert.json")),
+        "certify dependency x",
+    );
     std::fs::write(
         y_dir.join("src/main.mm"),
         "atom f(x: i64) -> i64\n\
@@ -1749,6 +1765,10 @@ fn imported_trait_method_constraint_change_invalidates_certificate_and_cache() {
     )
     .expect("write trait method caller");
 
+    assert_success(
+        &fixture.certify(&b_source, &fixture.root.join(".proof-cert.json")),
+        "certify the trait dependency",
+    );
     assert_success(
         &fixture.certify(&a_source, &certificate),
         "certify trait method caller",

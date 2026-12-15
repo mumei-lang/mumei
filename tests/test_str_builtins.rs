@@ -2,6 +2,8 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod std_proof_support;
+
 static REPORT_DIR_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // Unique report dir for verify runs at the shared repo-root cwd: a
@@ -35,6 +37,11 @@ fn mumei_verify_uncached_with_args(file: &str, args: &[&str]) -> (bool, String) 
     let dst = dir.join("main.mm");
     fs::copy(&src, &dst).expect("copy fixture");
     let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    let proof = (file == "tests/test_str_builtins_list_shadow.mm")
+        .then(|| std_proof_support::bundle_for("list"));
+    if let Some((_, bundle)) = &proof {
+        command.env("MUMEI_PROOF_BUNDLE", bundle);
+    }
     command.arg("verify");
     command.args(args);
     command.arg(&dst);

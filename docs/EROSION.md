@@ -22,12 +22,20 @@ cache or report files.
 ## Usage
 
 ```bash
-mumei erosion candidate.mm --baseline baseline.mm --json
+mumei erosion candidate.mm --baseline baseline.mm
+mumei erosion candidate.mm --baseline baseline.mm --format json
+mumei erosion candidate.mm --baseline baseline.mm --format markdown > erosion.md
 ```
 
-Without `--json`, the command prints a short human summary, every eroded
-finding, and the names of newly added atoms. JSON mode writes the complete
-report to standard output.
+The default, `--format text`, prints a short summary, every eroded finding,
+and the names of newly added atoms. `--format json` writes the complete
+report to standard output; the existing `--json` flag is equivalent and
+takes precedence over `--format` if both are given.
+
+`--format markdown` writes a self-contained PR review comment to standard
+output. It shows the gate result, one row per finding (including passing
+findings), next checks and counterexamples when available, and the added
+atoms. It does not post to a PR or change the command's exit status.
 
 Use `--enable-vacuity-check` to also run mutation-based vacuity checks on
 matched candidate atoms, excluding `trusted` and unmonomorphized generic
@@ -35,6 +43,25 @@ bodies. A surviving mutant fails the gate. Unsatisfiable contracts are
 checked with or without this flag. A pass is not a proof of implementation
 correctness or of non-vacuity (for example, an atom may have no mutations to
 test).
+
+## GitHub Actions example
+
+Copy [the contract erosion workflow template](../templates/github-actions/contract-erosion.yml)
+to `.github/workflows/contract-erosion.yml`. Set `CONTRACT_FILE` to a
+repository-relative `.mm` file that exists on the base branch, and pin
+`MUMEI_VERSION` to an available release with Markdown support (v0.7.6 or later).
+For multiple files, add a comparison job per path or use a job matrix.
+
+The template compares the file at the exact PR head and base commits, runs
+mutation-based vacuity checks, and appends the Markdown to the Actions job
+summary before returning the erosion command's exit code. A failure stays
+red even though the report is published. It runs on `pull_request` with
+read-only repository access and does not build Mumei from the PR or post a
+comment. To gate merging, make the erosion job a required status check.
+Because `pull_request` uses the PR branch's workflow file, also protect
+`.github/workflows/` with required code-owner reviews (via `CODEOWNERS`) or a
+repository ruleset. Otherwise a PR author could edit the workflow to bypass
+the check.
 
 ## Statuses
 
@@ -78,6 +105,28 @@ Positive effects may be narrowed to a sub-effect or to a leaf included by a
 composite effect. Effect parameters must still match. When no hierarchy can be
 resolved, effect names require an exact match. Adding a negative (forbidden)
 effect is narrowing; dropping a baseline negative effect is erosion.
+
+## Inconclusive reasons
+
+Every new `inconclusive` finding includes a stable `reason_code` and a
+human-readable `next_check`. Text output shows the code in brackets and the
+guidance after `next:`. The code is for automation; use the detail and guidance
+when deciding what to inspect.
+
+| `reason_code` | When emitted |
+|---|---|
+| `quantifier_diff` | The extracted quantified clauses differ. |
+| `clause_mode_changed` | Clause modes differ, other than the caller-ensures case below. |
+| `caller_ensures_changed` | A mode edit changes the guarantees visible to callers even though the ensures text is unchanged. |
+| `callback_contract_changed` | A callback's requires or ensures contract changed. |
+| `effect_state_changed` | An `effect_pre` or `effect_post` contract changed. |
+| `parameter_contract_lowering` | A parameter type refinement or struct invariant could not be encoded. |
+| `unsupported_clause` | An implication clause was skipped or could not be encoded. |
+| `solver_unknown` | Z3 returned unknown, including when the solver timed out. |
+
+`refined` still means forward refinement succeeded but the reverse check was
+inconclusive. Its detail explains the reverse check; it does not include the
+two structured fields and is not an erosion status.
 
 ## Exit codes
 
@@ -135,7 +184,8 @@ above apply to `atoms[].status`, `atoms[].findings[].status`, and the keys of
 ```
 
 `atoms` follow baseline source order. Each atom's top-level `status`,
-`detail`, and optional `counterexample` mirror its first eroded finding, or
+`detail`, and optional `counterexample`, `reason_code`, and `next_check`
+mirror its first eroded finding, or
 the refinement finding when no check found erosion. Each finding includes
 `counterexample` only when available; atoms likewise omit unavailable
 `matched_candidate`. `added` is sorted. `totals.eroded` counts atoms, not
