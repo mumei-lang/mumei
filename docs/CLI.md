@@ -188,7 +188,7 @@ of `--strict`. The command exits 0 otherwise.
 ```bash
 mumei claims <input.mm> [--cert <path>] [--format json|md|both]
   [--out-dir <directory>] [--controls] [--max-mutants <N>]
-  [--observations <harvest.json>]
+  [--observations <harvest.json>] [--trust-inventory]
   [--require-discriminating] [--require-complete] [--require-grade <G0..G5>]
 ```
 
@@ -210,6 +210,9 @@ Controls do not affect grades or freshness. Without `--controls`, JSON and
 Markdown output are unchanged. Equivalent mutants beyond the generator's
 small syntactic filter can still survive and require human judgment; see
 [Contract controls](CONTROLS.md) and the [Claim Book guide](CLAIMBOOK.md).
+
+`--trust-inventory` adds a module-level trust boundary summary and reports
+transitively dependent atoms. See [Trust Inventory](CLAIMBOOK.md#trust-inventory).
 
 ## `mumei erosion`
 

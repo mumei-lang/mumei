@@ -12,6 +12,7 @@ mumei claims src/main.mm --require-grade G1
 mumei claims src/main.mm --observations build/test-harvest.json
 mumei claims src/main.mm --controls --max-mutants 16
 mumei claims src/main.mm --require-discriminating
+mumei claims src/main.mm --trust-inventory --out-dir build/claims
 mumei claims src/main.mm --require-grade G4 --require-complete
 ```
 
@@ -37,6 +38,36 @@ kind, and reason. With the flag, JSON adds each claim's
 table. Without the flag, these fields and Markdown additions are omitted.
 
 `mumei claims` does not write the resolver cache, though manifest dependencies that have not been fetched yet may still be fetched into the dependency store.
+
+## Trust Inventory
+
+`--trust-inventory` adds a per-module counts table to stdout and
+`CLAIMBOOK.md` (in Markdown formats). The Markdown report also lists each
+boundary and the atoms that transitively depend on it. JSON formats attach
+`trust_inventory` to the Claim Book and write the same object separately as
+`trust-inventory.json` (`mumei.trust-inventory/v1`).
+
+The inventory covers the input and its resolved imports, using paths relative
+to the working directory where possible. It uses the selected certificate for
+the input and adjacent `<module>.proof.json` files, when present, for imports.
+Imported sidecars must name the corresponding module and be regular files
+no larger than 32 MiB. A missing sidecar is allowed; an invalid one is an error.
+It counts one entry per declaring atom and distinct boundary: trusted atoms,
+assumed clauses, extern/FFI functions, verification skips, and Lean kernel
+axioms. Evidence for concrete generic instances is grouped under the source
+declaration. The `assume` column is zero: Mumei supports clause-level assumption
+modes, not an inline `assume(...)` construct. Source declarations are included
+even without a certificate, and current source determines which assumed
+clauses are present. Missing certificate evidence is not itself a skip.
+
+Use `mumei verify --proof-cert` to capture reasons for skipped clauses
+(`skipped_clause_details`); older certificates without details report
+`unverifiable` or an unclassified skip. The inventory also reports
+`unverified` atoms whose bodies the verifier skips because both contracts
+are trivial and there are no cover clauses. Proof-store, project-cache, and import
+reuse are listed separately as `non_trust_skips`, not counted as trust
+additions. Inventory is reporting only: it does not change proof results,
+grades, or reuse decisions.
 
 ## Negative controls
 

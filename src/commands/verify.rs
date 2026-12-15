@@ -835,6 +835,7 @@ struct VerifyContext<'a> {
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
     proof_store: Option<&'a resolver::ProofStore>,
     reused_atoms: &'a mut std::collections::HashSet<String>,
+    verification_reuse: &'a mut std::collections::HashMap<String, proof_cert::VerificationReuse>,
     verification_config: &'a verification::VerificationConfig,
     output_dir: &'a Path,
     source: &'a str,
@@ -1061,6 +1062,8 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         return;
     }
     if unproven_imports.is_empty() && ctx.module_env.is_verified(name) {
+        ctx.verification_reuse
+            .insert(name.to_string(), proof_cert::VerificationReuse::Import);
         if !ctx.quiet_output {
             println!("  ⚖️  '{}': skipped (imported, contract-trusted)", name);
         }
@@ -1140,6 +1143,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     });
     if let Some(cached_entry) = cached_entry {
+        if !ctx.reused_atoms.contains(name) {
+            ctx.verification_reuse.insert(
+                name.to_string(),
+                proof_cert::VerificationReuse::ProjectCache,
+            );
+        }
         if !ctx.quiet_output {
             if ctx.reused_atoms.contains(name) {
                 println!("  ⚖️  '{}': skipped (reused from proof store) ⏩", name);
@@ -1388,7 +1397,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 if !ctx.quiet_output {
                     println!("  ⚖️  '{}': unverifiable ⚠️", name);
                 }
-                "unverifiable"
+                proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
                 if !ctx.quiet_output {
                     if z3_result == "unknown" {
@@ -2062,6 +2071,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let mut cert_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
     let mut reused_from_store = std::collections::HashSet::new();
+    let mut verification_reuse = std::collections::HashMap::new();
     let mut lean_escalation_metrics_json: Option<serde_json::Value> = None;
     let mut proof_graph_cross_spec: Option<cross_spec::CrossSpecResult> = None;
     let mut lean_verified_atoms: Vec<String> = Vec::new();
@@ -2216,6 +2226,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     verification_cache: &mut verification_cache,
                     proof_store: proof_store.as_ref(),
                     reused_atoms: &mut reused_from_store,
+                    verification_reuse: &mut verification_reuse,
                     verification_config: &verification_config,
                     output_dir: atom_report_dir,
                     source: &source,
@@ -2256,6 +2267,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         verification_cache: &mut verification_cache,
                         proof_store: proof_store.as_ref(),
                         reused_atoms: &mut reused_from_store,
+                        verification_reuse: &mut verification_reuse,
                         verification_config: &verification_config,
                         output_dir: atom_report_dir,
                         source: &source,
@@ -2446,8 +2458,23 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 atom.encoding = proof_cert::ProofEncoding::Bv64;
             }
         }
+        let mut details_by_atom = std::collections::HashMap::<_, Vec<_>>::new();
+        for detail in &skipped_clause_details {
+            if let (Some(atom), Some(message)) =
+                (detail["atom"].as_str(), detail["message"].as_str())
+            {
+                details_by_atom
+                    .entry(atom)
+                    .or_default()
+                    .push(message.to_owned());
+            }
+        }
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_from_store.contains(&atom.name);
+            atom.verification_reuse = verification_reuse.get(&atom.name).copied();
+            atom.skipped_clause_details = details_by_atom
+                .remove(atom.name.as_str())
+                .unwrap_or_default();
         }
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = proof_certificate_path(input, cert_output);

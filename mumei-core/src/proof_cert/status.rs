@@ -39,15 +39,18 @@ pub const TRUSTED: &str = "trusted";
 pub const ESCALATION_CANDIDATE: &str = "escalation_candidate";
 /// `status`: solver returned unknown; the atom awaits Lean escalation.
 pub const UNKNOWN: &str = "unknown";
+/// `status`: the verifier could not translate an obligation.
+pub const UNVERIFIABLE: &str = "unverifiable";
 
 /// All accepted `status` values, in schema order.
-pub const VERIFICATION_STATUSES: [&str; 6] = [
+pub const VERIFICATION_STATUSES: [&str; 7] = [
     VERIFIED,
     FAILED,
     SKIPPED,
     TRUSTED,
     ESCALATION_CANDIDATE,
     UNKNOWN,
+    UNVERIFIABLE,
 ];
 
 /// `verify_certificate` result: source content differs from the certificate.
