@@ -1033,6 +1033,10 @@ def validate_logic(
             response_parts.insert(
                 0, "Verification passed: no logical flaws detected."
             )
+        elif result.returncode == 3:
+            response_parts.insert(
+                0, "Verification inconclusive: no verification verdict was reached."
+            )
         elif report_file.exists():
             response_parts.insert(
                 0, "Verification failed: logical flaw detected."
@@ -1046,10 +1050,12 @@ def validate_logic(
                 "Verification could not complete: tooling error "
                 "(see stderr; no report was produced).",
             )
-            if result.stderr:
-                response_parts.append(
-                    f"\n### Error Details\n```\n{result.stderr}\n```"
-                )
+        if result.stderr and (
+            result.returncode == 3 or (result.returncode != 0 and not report_file.exists())
+        ):
+            response_parts.append(
+                f"\n### Error Details\n```\n{result.stderr}\n```"
+            )
 
         return "\n".join(response_parts)
 

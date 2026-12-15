@@ -491,6 +491,112 @@ fn counterexample_rejection_keeps_exit_code_one() {
 }
 
 #[test]
+fn json_run_status_matches_exit_code_in_both_atom_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = format!(
+        "atom deep_arith(x: i64) -> i64 requires: x >= 0 && x < 1000; ensures: result >= x; body: {{ {}x{} }};",
+        "(".repeat(500),
+        " + 1)".repeat(500)
+    );
+    let atoms = [
+        ("pass", VERIFIED_SRC.replace("inc", "good"), EXIT_VERIFIED, "passed"),
+        ("refuted", REJECTED_SRC.to_string(), EXIT_REJECTED, "refuted"),
+        ("budget", budget, EXIT_INCONCLUSIVE, "resource_limit"),
+        ("timeout", UNKNOWN_SRC.to_string(), EXIT_INCONCLUSIVE, "timeout"),
+        (
+            "finite",
+            "atom ff_zero_eq_zero(p: i64) -> i64 requires: p > 0; ensures: ff_eq(result, 0, p); body: ff_zero(p);".to_string(),
+            EXIT_INCONCLUSIVE,
+            "unsupported_fragment",
+        ),
+        (
+            "encoding",
+            "atom missing(x: Int) -> Int { ensures: result == absent; body: { x } }".to_string(),
+            EXIT_REJECTED,
+            "encoding_error",
+        ),
+    ];
+    for (i, (name, source, exit, class)) in atoms.iter().enumerate() {
+        for (j, (other, other_source, other_exit, other_class)) in atoms.iter().enumerate() {
+            let case = dir.path().join(format!("{name}-{other}"));
+            std::fs::create_dir(&case).unwrap();
+            let source = if i == j {
+                source.clone()
+            } else {
+                format!("{source}\n{other_source}")
+            };
+            write(&case, "case.mm", &source);
+            let output = verify(&case, &["--json", "--report-dir", ".", "case.mm"]);
+            let expected_exit = if [*exit, *other_exit].contains(&EXIT_REJECTED) {
+                EXIT_REJECTED
+            } else {
+                (*exit).max(*other_exit)
+            };
+            assert_exit(&output, expected_exit);
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let expected_status = match expected_exit {
+                EXIT_VERIFIED => "success",
+                EXIT_REJECTED => "failed",
+                EXIT_INCONCLUSIVE => "inconclusive",
+                _ => unreachable!(),
+            };
+            assert_eq!(payload["status"], expected_status, "{name}/{other}");
+            assert_eq!(payload["exit_code"], expected_exit, "{name}/{other}");
+            if i == j {
+                assert_eq!(payload["outcome_class"], *class, "{name}");
+            } else {
+                let feedbacks = payload["atom_feedback"]
+                    .as_array()
+                    .or_else(|| payload["structured_feedback"].as_array())
+                    .expect("mixed atoms retain per-atom feedback");
+                let classes: Vec<_> = [*class, *other_class]
+                    .into_iter()
+                    .filter(|class| *class != "passed")
+                    .collect();
+                assert_eq!(feedbacks.len(), classes.len(), "{name}/{other}");
+                for (entry, class) in feedbacks.iter().zip(classes) {
+                    assert_eq!(entry["outcome_class"], class, "{name}/{other}");
+                    assert_eq!(entry["status"], "verification_failed", "{name}/{other}");
+                }
+            }
+            if expected_exit == EXIT_INCONCLUSIVE {
+                assert_ne!(
+                    payload["failure_type"], "postcondition_violated",
+                    "{name}/{other}"
+                );
+            }
+            if *exit == EXIT_INCONCLUSIVE && *other == "refuted" {
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(case.join("report.json")).unwrap())
+                        .unwrap();
+                assert!(report["counterexample"].is_object(), "{name}/{other}");
+                assert_eq!(
+                    payload["counterexample"], report["counterexample"],
+                    "{name}/{other}"
+                );
+                assert_eq!(
+                    payload["failure_type"], "postcondition_violated",
+                    "{name}/{other}"
+                );
+            }
+            if *other == "budget" {
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(case.join("report.json")).unwrap())
+                        .unwrap();
+                assert_eq!(report["status"], "failed");
+                assert_eq!(report["failure_type"], "constraint_budget_exceeded");
+                if expected_exit == EXIT_REJECTED {
+                    assert_ne!(
+                        payload["failure_type"], "constraint_budget_exceeded",
+                        "{name}/{other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn solver_unknown_without_counterexample_is_inconclusive() {
     let dir = temp_dir("inconclusive");
     write(&dir, "unknown.mm", UNKNOWN_SRC);
