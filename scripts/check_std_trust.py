@@ -33,7 +33,7 @@ def main() -> int:
             relative = module.relative_to(ROOT)
             cert = args.certs_dir.resolve() / module.relative_to(ROOT / "std").with_suffix(".proof.json")
             if not cert.is_file():
-                print(f"Std trust gate: missing certificate for {relative}", file=sys.stderr)
+                print(f"Std trust gate: missing certificate for {ascii(str(relative))}", file=sys.stderr)
                 return 1
             command = [
                 str(args.mumei_bin.resolve()), "claims", str(relative), "--cert", str(cert),
@@ -48,10 +48,12 @@ def main() -> int:
                 ])
             result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
             if result.returncode:
-                print(f"Std trust gate: rejected {relative}", file=sys.stderr)
-                claim_output = result.stdout.partition("Trust Gate:")[2]
-                if claim_output:
-                    print(f"Trust Gate:{claim_output}", file=sys.stderr, end="")
+                print(f"Std trust gate: rejected {ascii(str(relative))}", file=sys.stderr)
+                lines = result.stdout.split("\n")
+                for index, line in enumerate(lines):
+                    if line.startswith("Trust Gate: "):
+                        print("\n".join(lines[index:]), file=sys.stderr, end="")
+                        break
                 return 1
             if args.snapshot:
                 inventory = json.loads((out_dir / "trust-inventory.json").read_text(encoding="utf-8"))

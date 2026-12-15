@@ -13,6 +13,9 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+const CLAIMBOOK_JSON: &str = "claimbook.json";
+const TRUST_INVENTORY_JSON: &str = "trust-inventory.json";
+const CLAIMBOOK_MARKDOWN: &str = "CLAIMBOOK.md";
 
 pub(crate) struct ClaimsOptions<'a> {
     pub(crate) cert_arg: Option<&'a str>,
@@ -89,6 +92,23 @@ fn load_imported_inventory_certificate(
     Ok(Some(certificate))
 }
 
+fn same_existing_file(input: &Path, output: &Path) -> bool {
+    let (Ok(input), Ok(output)) = (input.canonicalize(), output.canonicalize()) else {
+        return false;
+    };
+    if input == output {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(input), Ok(output)) = (input.metadata(), output.metadata()) {
+            return input.dev() == output.dev() && input.ino() == output.ino();
+        }
+    }
+    false
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
@@ -106,6 +126,28 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         require_grade,
         require_evidence_acceptance,
     } = options;
+    let output_dir = Path::new(out_dir);
+    let write_json = matches!(format, "json" | "both");
+    let write_markdown = matches!(format, "md" | "both");
+    if let Some(baseline) = trust_baseline {
+        let artifacts = [
+            (write_json, CLAIMBOOK_JSON),
+            (write_json, TRUST_INVENTORY_JSON),
+            (write_markdown, CLAIMBOOK_MARKDOWN),
+        ];
+        for (flag, path) in [
+            ("--trust-baseline", Some(baseline)),
+            ("--trust-approvals", trust_approvals),
+        ] {
+            let Some(path) = path else { continue };
+            for (enabled, artifact) in artifacts {
+                if enabled && same_existing_file(Path::new(path), &output_dir.join(artifact)) {
+                    eprintln!("❌ {flag} must not refer to the {artifact} output");
+                    std::process::exit(super::verify::EXIT_INPUT_ERROR);
+                }
+            }
+        }
+    }
     let cert_path = cert_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| super::verify::proof_certificate_path(input, None));
@@ -176,7 +218,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             });
         if let Some(path) = trust_baseline {
             let read = |label, path| {
-                super::input::read_regular(Path::new(path), MAX_TRUST_GATE_INPUT_BYTES)
+                super::input::read_regular_no_symlinks(Path::new(path), MAX_TRUST_GATE_INPUT_BYTES)
                     .unwrap_or_else(|error| {
                         eprintln!("Trust Gate: rejected (could not read {label}: {error})");
                         std::process::exit(super::verify::EXIT_REJECTED);
@@ -223,7 +265,6 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             });
         attach_controls(&mut book, &report.atoms);
     }
-    let output_dir = Path::new(out_dir);
     if let Err(error) = fs::create_dir_all(output_dir) {
         eprintln!(
             "❌ Could not create output directory '{}': {error}",
@@ -232,8 +273,8 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
     }
 
-    if format == "json" || format == "both" {
-        let path = output_dir.join("claimbook.json");
+    if write_json {
+        let path = output_dir.join(CLAIMBOOK_JSON);
         let json = match serde_json::to_string_pretty(&book) {
             Ok(json) => json,
             Err(error) => {
@@ -246,7 +287,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
         }
         if let Some(inventory) = &book.trust_inventory {
-            let path = output_dir.join("trust-inventory.json");
+            let path = output_dir.join(TRUST_INVENTORY_JSON);
             let result = serde_json::to_vec_pretty(inventory)
                 .map_err(std::io::Error::other)
                 .and_then(|json| fs::write(&path, json));
@@ -256,8 +297,8 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             }
         }
     }
-    if format == "md" || format == "both" {
-        let path = output_dir.join("CLAIMBOOK.md");
+    if write_markdown {
+        let path = output_dir.join(CLAIMBOOK_MARKDOWN);
         if let Err(error) = fs::write(&path, render_markdown(&book)) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);

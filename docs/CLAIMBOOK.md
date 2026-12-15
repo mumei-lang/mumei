@@ -83,9 +83,11 @@ mumei claims src/main.mm --trust-baseline audit/trust-baseline.json \
 `--trust-baseline` implies `--trust-inventory`. The gate rejects additions that
 lack an exact matching approval (exit 1). Removed or unchanged boundaries
 pass, and changes to dependent atoms, counts, and non-trust reuse do not
-trigger the gate. Both input files must be regular, non-symlink files no
-larger than 32 MiB. An invalid supplied file rejects the gate. Omit
-`--trust-approvals` if you have no approvals.
+trigger the gate. Both input files must be regular files no larger than
+32 MiB, addressed without symlinked files or directories. An invalid
+supplied file rejects the gate. Omit `--trust-approvals` if you have no
+approvals. Keep the reviewed files
+separate from the output artifacts; a collision is an input error (exit 4).
 
 Approval files follow [`mumei.trust-approvals/v1`](../schema/trust-approvals.schema.json):
 
@@ -104,8 +106,9 @@ Approval files follow [`mumei.trust-approvals/v1`](../schema/trust-approvals.sch
 }
 ```
 
-Copy `module`, `kind`, `atom`, and `detail` exactly from the inventory entry;
-when the entry has no detail, omit it or use `null`. `reason`, `approver`, and
+Copy `module`, `kind`, `atom`, and `detail` from the inventory entry;
+matching is exact except for a leading `./` on the module path.
+When the entry has no detail, omit it or use `null`. `reason`, `approver`, and
 `revisit_trigger` must contain non-whitespace characters. The gate checks
 that the record exists; code review must validate who approved it and why.
 The `trust_gate` object in `claimbook.json`, stdout, and `CLAIMBOOK.md` report
@@ -120,7 +123,7 @@ repository with a committed baseline and a step that builds `mumei`:
 - uses: actions/checkout@v7
   with:
     fetch-depth: 2
-# Build mumei and generate the current proof certificate before this step.
+# Build mumei and generate reports/main.proof.json before this step.
 - name: Gate new trust boundaries
   if: github.event_name == 'pull_request'
   env:
@@ -130,7 +133,8 @@ repository with a committed baseline and a step that builds `mumei`:
     baseline=$(mktemp)
     trap 'rm -f "$baseline"' EXIT
     git show "$BASE_SHA:audit/trust-baseline.json" > "$baseline"
-    ./target/release/mumei claims src/main.mm --trust-baseline "$baseline" \
+    ./target/release/mumei claims src/main.mm --cert reports/main.proof.json \
+      --trust-baseline "$baseline" \
       --trust-approvals audit/trust-approvals.json --out-dir reports
 ```
 

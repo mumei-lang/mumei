@@ -96,6 +96,10 @@ jobs:
         run: |
           set -euo pipefail
           baseline=scripts/std_trust_baseline.json
+          if [[ ! -f "$baseline" || -L "$baseline" ]]; then
+            echo "Std trust gate: the checkout must retain its regular baseline file" >&2
+            exit 1
+          fi
           if [[ -n "$BASE_SHA" ]]; then
             git cat-file -e "$BASE_SHA^{commit}"
             if git cat-file -e "$BASE_SHA:$baseline" 2>/dev/null; then

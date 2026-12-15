@@ -2,6 +2,7 @@ use super::trust_inventory::{markdown_cell, TrustInventory, TrustKind, TRUST_INV
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::path::{Component, Path};
 
 const APPROVALS_SCHEMA: &str = "mumei.trust-approvals/v1";
 
@@ -49,12 +50,21 @@ pub struct TrustGate {
     added: Vec<Addition>,
 }
 
+fn module_key(module: &str) -> String {
+    let mut components = Path::new(module).components();
+    if components.next() == Some(Component::CurDir) && !components.as_path().as_os_str().is_empty()
+    {
+        return components.as_path().to_string_lossy().into_owned();
+    }
+    module.to_owned()
+}
+
 fn boundaries(inventory: &TrustInventory) -> BTreeSet<Boundary> {
     inventory
         .entries
         .iter()
         .map(|entry| Boundary {
-            module: entry.owner.module.clone(),
+            module: module_key(&entry.owner.module),
             kind: entry.kind,
             atom: entry.owner.atom.clone(),
             detail: entry.detail.clone(),
@@ -94,7 +104,7 @@ impl TrustGate {
                     return Err("trust approval has a blank required field");
                 }
                 approved.insert(Boundary {
-                    module: record.module,
+                    module: module_key(&record.module),
                     kind: record.kind,
                     atom: record.atom,
                     detail: record.detail,

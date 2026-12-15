@@ -33,7 +33,7 @@ def test_trust_approvals_schema_accepts_empty_and_populated_documents():
 
 
 @pytest.mark.parametrize("field", ["reason", "approver", "revisit_trigger"])
-@pytest.mark.parametrize("value", [None, "", " \t\n "])
+@pytest.mark.parametrize("value", [None, "", " \t\n ", "\u0085\u202f"])
 def test_trust_approvals_schema_rejects_missing_or_blank_metadata(field, value):
     document = approval_document()
     if value is None:
@@ -42,3 +42,9 @@ def test_trust_approvals_schema_rejects_missing_or_blank_metadata(field, value):
         document["approvals"][0][field] = value
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(document, SCHEMA)
+
+
+def test_trust_approvals_schema_accepts_rust_non_whitespace():
+    document = approval_document()
+    document["approvals"][0]["reason"] = "\u001c"
+    jsonschema.validate(document, SCHEMA)
