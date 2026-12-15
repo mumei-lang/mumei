@@ -1,6 +1,6 @@
 use crate::parser::{self, Item};
 use crate::proof_cert::{self, CertificateAtomCheck};
-use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
+use crate::verification::{ModuleEnv, MumeiError, MumeiResult, UnprovenImport};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ pub(crate) struct ResolverContext {
     loaded: HashMap<PathBuf, Vec<Item>>,
     /// P5-C: When true, missing/invalid certificates cause hard errors instead of warnings
     pub(crate) strict_imports: bool,
+    defer_prelude_import_checks: bool,
     /// PR 2: When true, certificates carrying `z3_check_result == "lean_verified"`
     /// (emitted by mumei-lean) are accepted as `"proven"`. Default `false`
     /// preserves the strict Z3-only contract.
@@ -26,7 +27,28 @@ impl ResolverContext {
             loading: HashSet::new(),
             loaded: HashMap::new(),
             strict_imports: false,
+            defer_prelude_import_checks: false,
             allow_lean_verified: false,
+        }
+    }
+
+    fn record_import_contract(
+        &self,
+        module_env: &mut ModuleEnv,
+        results: Option<&CertificateResults>,
+        name: &str,
+        registered_name: &str,
+    ) {
+        if self.defer_prelude_import_checks {
+            if !results
+                .is_some_and(|results| check_cert_for_atom(results, name, self.strict_imports))
+            {
+                module_env
+                    .unproven_imports
+                    .insert(registered_name.to_string(), UnprovenImport::Prelude);
+            }
+        } else {
+            record_import_contract(module_env, results, name, registered_name);
         }
     }
 }
@@ -148,6 +170,41 @@ pub fn resolve_prelude_with_options(
     strict_imports: bool,
     allow_lean_verified: bool,
 ) -> MumeiResult<()> {
+    resolve_prelude_inner(
+        base_dir,
+        module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+        false,
+    )
+}
+
+pub fn resolve_prelude_for_verify(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+) -> MumeiResult<()> {
+    resolve_prelude_inner(
+        base_dir,
+        module_env,
+        persist_cache,
+        strict_imports,
+        allow_lean_verified,
+        true,
+    )
+}
+
+fn resolve_prelude_inner(
+    base_dir: &Path,
+    module_env: &mut ModuleEnv,
+    persist_cache: bool,
+    strict_imports: bool,
+    allow_lean_verified: bool,
+    defer_prelude_import_checks: bool,
+) -> MumeiResult<()> {
     // prelude のパスを解決（見つからなければスキップ）
     let prelude_path = match resolve_path("std/prelude", base_dir) {
         Ok(path) => path,
@@ -173,6 +230,7 @@ pub fn resolve_prelude_with_options(
     let mut ctx = ResolverContext {
         strict_imports,
         allow_lean_verified,
+        defer_prelude_import_checks,
         ..ResolverContext::new()
     };
     ctx.loading.insert(prelude_path.clone());
@@ -788,7 +846,8 @@ pub(crate) fn resolve_imports_recursive(
             );
 
             // P5-C: In strict mode, missing certificates are hard errors
-            if ctx.strict_imports && cert_results.is_none() {
+            let reject_unproven = ctx.strict_imports && !ctx.defer_prelude_import_checks;
+            if reject_unproven && cert_results.is_none() {
                 return Err(MumeiError::verification(format!(
                     "Strict imports: imported module '{}' has no proof certificate. \
                      Provide a .proof-cert.json or proof_certificate.json in the module directory.",
@@ -804,14 +863,14 @@ pub(crate) fn resolve_imports_recursive(
             for imported_item in &imported_items {
                 match imported_item {
                     Item::Atom(atom) => {
-                        record_import_contract(
+                        ctx.record_import_contract(
                             module_env,
                             cert_results.as_ref(),
                             &atom.name,
                             &atom.name,
                         );
                         if let Some(prefix) = alias_prefix {
-                            record_import_contract(
+                            ctx.record_import_contract(
                                 module_env,
                                 cert_results.as_ref(),
                                 &atom.name,
@@ -824,7 +883,8 @@ pub(crate) fn resolve_imports_recursive(
                             }
                             None => true, // No cert = legacy behavior, trust imported atoms
                         };
-                        if should_verify {
+                        if should_verify || (ctx.strict_imports && ctx.defer_prelude_import_checks)
+                        {
                             module_env.mark_verified(&atom.name);
                             verified_atoms.push(atom.name.clone());
                             if let Some(prefix) = alias_prefix {
@@ -833,7 +893,7 @@ pub(crate) fn resolve_imports_recursive(
                                 verified_atoms.push(fqn);
                             }
                         } else {
-                            if ctx.strict_imports {
+                            if reject_unproven {
                                 return Err(MumeiError::verification(format!(
                                     "Strict imports: import '{}': atom '{}' {}",
                                     resolved_path.display(),
@@ -882,14 +942,14 @@ pub(crate) fn resolve_imports_recursive(
                     Item::ImplBlock(ib) => {
                         for method in &ib.methods {
                             let qualified_name = format!("{}::{}", ib.struct_name, method.name);
-                            record_import_contract(
+                            ctx.record_import_contract(
                                 module_env,
                                 cert_results.as_ref(),
                                 &qualified_name,
                                 &qualified_name,
                             );
                             if let Some(prefix) = alias_prefix {
-                                record_import_contract(
+                                ctx.record_import_contract(
                                     module_env,
                                     cert_results.as_ref(),
                                     &qualified_name,
@@ -904,7 +964,9 @@ pub(crate) fn resolve_imports_recursive(
                                 ),
                                 None => true,
                             };
-                            if should_verify {
+                            if should_verify
+                                || (ctx.strict_imports && ctx.defer_prelude_import_checks)
+                            {
                                 module_env.mark_verified(&qualified_name);
                                 verified_atoms.push(qualified_name.clone());
                                 if let Some(prefix) = alias_prefix {
@@ -914,7 +976,7 @@ pub(crate) fn resolve_imports_recursive(
                                     verified_atoms.push(fqn);
                                 }
                             } else {
-                                if ctx.strict_imports {
+                                if reject_unproven {
                                     return Err(MumeiError::verification(format!(
                                         "Strict imports: import '{}': method '{}' {}",
                                         resolved_path.display(),

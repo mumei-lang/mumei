@@ -226,6 +226,55 @@ fn uncertified_prelude_contract_is_not_accepted_even_in_strict_mode() {
 }
 
 #[test]
+fn strict_prelude_import_certificate_is_required_only_when_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("std")).unwrap();
+    write(dir, "std/local.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "std/prelude.mm",
+        "import \"local\";\natom from_prelude(x: i64) -> i64\nensures: result == x + 1;\nbody: dep(x);\n",
+    );
+    write(dir, "unused.mm", VERIFIED_SRC);
+    assert_exit(
+        &verify(dir, &["--strict-imports", "unused.mm"]),
+        EXIT_VERIFIED,
+    );
+
+    for callee in ["dep", "from_prelude"] {
+        write(
+            dir,
+            "used.mm",
+            &DEPENDENT_ATOM.replace("dep(x)", &format!("{callee}(x)")),
+        );
+        let output = verify(dir, &["--strict-imports", "--json", "used.mm"]);
+        assert_exit(&output, EXIT_INPUT_ERROR);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["status"], "input_error");
+        assert_eq!(json["diagnostics"][0]["code"], "unproven_prelude");
+        assert!(json["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(callee));
+    }
+
+    write(
+        dir,
+        "explicit.mm",
+        &format!("import \"std/local\";\n{VERIFIED_SRC}"),
+    );
+    let output = verify(dir, &["--strict-imports", "--json", "explicit.mm"]);
+    assert_exit(&output, EXIT_INPUT_ERROR);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["diagnostics"][0]["code"], "input_error");
+    assert!(json["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no proof certificate"));
+}
+
+#[test]
 fn rejection_takes_precedence_over_uncertified_contracts() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();

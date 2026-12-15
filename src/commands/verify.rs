@@ -1970,7 +1970,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         .ok()
         .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
-        match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
+        match try_load_and_prepare_for_verify(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
             Err(e) => {
                 eprintln!("  ❌ {e}");
