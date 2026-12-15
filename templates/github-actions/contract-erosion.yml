@@ -43,9 +43,9 @@ jobs:
           report="$(mktemp "$RUNNER_TEMP/erosion.XXXXXX.md")"
           status=0
           mumei erosion "$CONTRACT_FILE" --baseline "$baseline" --format markdown --enable-vacuity-check > "$report" || status=$?
-          if [[ -s "$report" ]]; then
+          if [[ ( "$status" == 0 || "$status" == 1 ) && -s "$report" ]]; then
             cat "$report" >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '## Contract erosion: no report (exit %s)\n\nSee the check log for the input or tool error.\n' "$status" >> "$GITHUB_STEP_SUMMARY"
+            printf '## Contract erosion: report could not be generated (exit %s)\n\nSee the check log for the input or tool error.\n' "$status" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
