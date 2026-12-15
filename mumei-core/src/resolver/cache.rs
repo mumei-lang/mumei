@@ -162,7 +162,8 @@ use std::path::Path;
 /// exact syntactic decomposition of `base + 8*index + displacement`, so no
 /// previously successful verdict can become invalid — but verdicts can
 /// change, so the policy version bumps per the maintainer rule.
-pub const VERIFIER_POLICY_VERSION: u32 = 68;
+/// Version 69 rejects partial proofs with skipped contract clauses.
+pub const VERIFIER_POLICY_VERSION: u32 = 69;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -366,7 +367,8 @@ pub struct VerificationCacheEntry {
 
 impl VerificationCacheEntry {
     pub fn reusable_for(&self, proof_hash: &str) -> bool {
-        self.proof_hash == proof_hash
+        self.skipped_clauses == 0
+            && self.proof_hash == proof_hash
             && self.z3_version == crate::verification::linked_z3_version_string()
     }
 }
@@ -3483,7 +3485,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c0780a2f13aee7d44d867a0990b944c2bf234d71c418a532c942b42767e0a21c"
+            "26ba21b1b7c3d91422f8832e72ed296410f42a0b1889635cfef5c38a29b9db5c"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3515,7 +3517,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_68() {
+    fn effect_free_proof_hash_matches_policy_version_69() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3524,7 +3526,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "664420b1ab11c4c0e62e8ac36bc12420f8b360e5fb4f008faddb6a4e1a6b6168"
+            "864a0de741b8cb0dc9704242e1a98df2928f2c719d9d5a0e1bcd2fe9c5a9cb24"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

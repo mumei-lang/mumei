@@ -97,7 +97,7 @@ body: if x < 0 { 0 - x } else { x };
 }
 
 #[test]
-fn bitwise_cover_without_bitvec_mode_is_unknown() {
+fn bitwise_cover_without_bitvec_mode_is_unverifiable() {
     let (dir, output, report, text) = verify_source(
         "bitwise_cover",
         r#"
@@ -109,7 +109,8 @@ body: x;
 "#,
     );
 
-    assert!(output.status.success(), "{text}");
+    assert_eq!(output.status.code(), Some(3), "{text}");
+    assert_eq!(report["status"], "unverifiable");
     assert_eq!(report["cover_results"][0]["status"], "unknown");
     assert!(
         text.contains("semantics: bitvec")
@@ -210,7 +211,9 @@ body: bw(x);
 "#,
     );
 
-    assert!(output.status.success(), "{text}");
+    assert_eq!(output.status.code(), Some(3), "{text}");
+    assert!(text.contains("'bw': unverifiable"), "{text}");
+    assert!(text.contains("'caller': verified"), "{text}");
 
     std::fs::remove_dir_all(dir).expect("remove fixture directory");
 }
@@ -428,7 +431,7 @@ body: x;
 }
 
 #[test]
-fn tuple_result_cover_is_reported_unknown() {
+fn tuple_result_cover_is_unverifiable() {
     let (dir, output, report, text) = verify_source(
         "tuple_cover_result",
         r#"
@@ -439,14 +442,15 @@ body: x + y;
 "#,
     );
 
-    assert!(output.status.success(), "{text}");
+    assert_eq!(output.status.code(), Some(3), "{text}");
+    assert_eq!(report["status"], "unverifiable");
     assert_eq!(report["cover_results"][0]["status"], "unknown");
     assert!(report["diagnostics"]
         .as_array()
         .expect("diagnostics array")
         .iter()
         .any(|diagnostic| diagnostic.as_str().is_some_and(|text| {
-            text == "warning: reachability of cover clause \"impossible\" is unknown because tuple result components are not linked to the body"
+            text.contains("cover clause 'result._0 == 999': tuple result components are not linked to the body")
         })));
 
     std::fs::remove_dir_all(dir).expect("remove fixture directory");
