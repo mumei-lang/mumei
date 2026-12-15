@@ -1,21 +1,31 @@
 use crate::charter;
+use crate::hir::lower_atom_to_hir_with_env;
+use crate::mir::lower_hir_to_mir_with_env;
 use crate::parser::{Atom, Effect, Item, TrustLevel};
 use crate::verification::contract_view::{contract_view, ContractView};
-use crate::verification::ModuleEnv;
+use crate::verification::{check_spec_satisfiability, check_spec_vacuity_for_hir, ModuleEnv};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const REPORT_SCHEMA: &str = "mumei.erosion-report/v1";
 
-const ERODED_STATUSES: [&str; 7] = [
+const ERODED_STATUSES: &[&str] = &[
     "pre_weakened",
     "post_weakened",
     "missing",
     "signature_mismatch",
     "trust_added",
     "effects_widened",
+    "requires_unsat",
+    "ensures_unsat",
+    "vacuous",
     "inconclusive",
 ];
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ErosionOptions {
+    pub enable_vacuity_check: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ErosionAtomReport {
@@ -26,6 +36,12 @@ pub struct ErosionAtomReport {
     pub counterexample: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_candidate: Option<String>,
+}
+
+impl ErosionAtomReport {
+    pub fn is_eroded(&self) -> bool {
+        ERODED_STATUSES.contains(&self.status.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,6 +70,26 @@ pub fn compare_contracts(
     generic_candidate: &[Item],
     module_env: &ModuleEnv,
 ) -> ErosionReport {
+    compare_contracts_with_options(
+        baseline_path,
+        candidate_path,
+        baseline,
+        candidate,
+        generic_candidate,
+        module_env,
+        &ErosionOptions::default(),
+    )
+}
+
+pub fn compare_contracts_with_options(
+    baseline_path: &str,
+    candidate_path: &str,
+    baseline: &[Item],
+    candidate: &[Item],
+    generic_candidate: &[Item],
+    module_env: &ModuleEnv,
+    options: &ErosionOptions,
+) -> ErosionReport {
     let baseline_atoms = charter::implementation_atoms(baseline);
     let mut candidate_atoms = charter::implementation_atoms(candidate);
     let mut candidate_names: HashSet<String> = candidate_atoms
@@ -80,16 +116,13 @@ pub fn compare_contracts(
 
     let atoms: Vec<ErosionAtomReport> = baseline_atoms
         .iter()
-        .map(|baseline_atom| compare_atom(baseline_atom, &candidate_atoms, module_env))
+        .map(|baseline_atom| compare_atom(baseline_atom, &candidate_atoms, module_env, options))
         .collect();
     let mut by_status = BTreeMap::new();
     for atom in &atoms {
         *by_status.entry(atom.status.clone()).or_insert(0) += 1;
     }
-    let eroded = atoms
-        .iter()
-        .filter(|atom| ERODED_STATUSES.contains(&atom.status.as_str()))
-        .count();
+    let eroded = atoms.iter().filter(|atom| atom.is_eroded()).count();
 
     ErosionReport {
         schema: REPORT_SCHEMA.to_string(),
@@ -110,6 +143,7 @@ fn compare_atom(
     baseline: &charter::NamedAtom<'_>,
     candidate_atoms: &[charter::NamedAtom<'_>],
     module_env: &ModuleEnv,
+    options: &ErosionOptions,
 ) -> ErosionAtomReport {
     let candidate = match charter::match_implementation_atom(&baseline.name, candidate_atoms) {
         Ok(Some(candidate)) => candidate,
@@ -164,6 +198,10 @@ fn compare_atom(
             None,
             matched_candidate,
         );
+    }
+
+    if let Err((status, detail)) = check_candidate_health(candidate.atom, module_env, options) {
+        return atom_result(&baseline.name, status, &detail, None, matched_candidate);
     }
 
     if contract_text_unchanged(baseline.atom, candidate.atom) {
@@ -221,6 +259,35 @@ fn compare_atom(
             matched_candidate,
         ),
     }
+}
+
+fn check_candidate_health(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    options: &ErosionOptions,
+) -> Result<(), (&'static str, String)> {
+    if let Err(error) = check_spec_satisfiability(atom, module_env) {
+        let status = match error.kind.as_str() {
+            "requires_unsat" => Some("requires_unsat"),
+            "ensures_unsat" | "ensures_conflict" => Some("ensures_unsat"),
+            _ => None,
+        };
+        if let Some(status) = status {
+            return Err((
+                status,
+                format!("candidate spec health: {}: {}", error.kind, error.message),
+            ));
+        }
+    }
+
+    if options.enable_vacuity_check && atom.trust_level != TrustLevel::Trusted {
+        let hir = lower_atom_to_hir_with_env(atom, Some(module_env));
+        let mir = lower_hir_to_mir_with_env(&hir, Some(module_env));
+        if let Err(error) = check_spec_vacuity_for_hir(atom, &hir, &mir, module_env, 10, 10_000) {
+            return Err(("vacuous", error.reason));
+        }
+    }
+    Ok(())
 }
 
 fn atom_result(
@@ -393,7 +460,7 @@ fn normalize_whitespace(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::compare_contracts;
+    use super::{compare_contracts, compare_contracts_with_options, ErosionOptions};
     use crate::parser;
     use crate::verification::ModuleEnv;
 
@@ -428,6 +495,53 @@ mod tests {
             .expect("atom report")
             .status
             .as_str()
+    }
+
+    #[test]
+    fn unsatisfiable_candidate_contracts_fail_before_refinement_or_preservation() {
+        let baseline = "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: x;";
+        for (requires, ensures, status) in [
+            ("x >= 0", "false", "ensures_unsat"),
+            ("false", "result >= 0", "requires_unsat"),
+            ("x >= 0", "x < 0", "ensures_unsat"),
+            ("x >= 0", "result >= 0 && result < 0", "ensures_unsat"),
+        ] {
+            let candidate =
+                format!("atom f(x: i64) -> i64 requires: {requires}; ensures: {ensures}; body: x;");
+            for baseline in [baseline, &candidate] {
+                let report = compare(baseline, &candidate);
+                assert_eq!(report.status, "fail");
+                assert_eq!(atom_status(&report, "f"), status);
+                assert_eq!(report.totals.eroded, 1);
+                assert_eq!(report.totals.by_status[status], 1);
+            }
+        }
+    }
+
+    #[test]
+    fn opt_in_vacuity_checks_preserved_contracts() {
+        let baseline = "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;";
+        let candidate = "atom f(x: i64) -> i64 requires: true; ensures: true; body: x + 1;";
+        let default_report = compare(baseline, candidate);
+        assert_eq!(default_report.status, "pass");
+        assert_eq!(atom_status(&default_report, "f"), "preserved");
+
+        let baseline = parse(baseline);
+        let candidate = parse(candidate);
+        let report = compare_contracts_with_options(
+            "baseline.mm",
+            "candidate.mm",
+            &baseline,
+            &candidate,
+            &candidate,
+            &ModuleEnv::new(),
+            &ErosionOptions {
+                enable_vacuity_check: true,
+            },
+        );
+        assert_eq!(report.status, "fail");
+        assert_eq!(atom_status(&report, "f"), "vacuous");
+        assert!(report.atoms[0].detail.contains("surviving mutants"));
     }
 
     #[test]
