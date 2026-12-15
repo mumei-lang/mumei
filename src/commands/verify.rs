@@ -1078,9 +1078,16 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         );
         *ctx.escalated += 1;
         if ctx.emit_structured_feedback || ctx.json_output {
-            let mut feedback = structured_feedback_for_passed_atom(atom);
+            let mut feedback = StructuredFeedback::verification_failed(
+                None,
+                Location::from_span(&atom.span),
+                None,
+                None,
+            );
             feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
             feedback.raw_reason = Some("Finite-field semantics require the Lean bridge.".into());
+            feedback.feedback_instruction =
+                "Verify this obligation with the Lean bridge; Z3 did not prove it.".into();
             ctx.structured_feedbacks.push(feedback);
         }
         ctx.verification_cache.remove(name);

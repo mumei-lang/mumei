@@ -445,6 +445,43 @@ fn verify_json_summarizes_distinct_rejection_classes() {
 }
 
 #[test]
+fn finite_field_feedback_reports_an_unproved_obligation() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("finite_field.mm");
+    let feedback_path = dir.path().join("feedback.json");
+    std::fs::write(
+        &input,
+        "atom ff_zero_eq_zero(p: i64) -> i64 requires: p > 0; \
+         ensures: ff_eq(result, 0, p); body: ff_zero(p);",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args([
+            "verify",
+            "--json",
+            "--emit",
+            "structured-feedback",
+            "--output",
+        ])
+        .arg(&feedback_path)
+        .arg(input)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let payload: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let feedback: Value = serde_json::from_slice(&std::fs::read(feedback_path).unwrap()).unwrap();
+    assert_eq!(out.status.code(), Some(3), "{payload:#}");
+    assert_eq!(payload["outcome_class"], "unsupported_fragment");
+    assert_eq!(feedback["status"], "verification_failed");
+    assert_eq!(feedback["outcome_class"], payload["outcome_class"]);
+    assert_eq!(feedback["raw_reason"], payload["raw_reason"]);
+    assert!(feedback["feedback_instruction"]
+        .as_str()
+        .unwrap()
+        .contains("Verify this obligation with the Lean bridge"));
+}
+
+#[test]
 fn verify_emit_structured_feedback_stdout_for_success() {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
