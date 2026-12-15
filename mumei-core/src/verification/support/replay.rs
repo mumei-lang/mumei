@@ -631,9 +631,7 @@ fn save_replayability_report(output_dir: &Path, violation: &ReplayViolation) {
         },
         "reason": reason,
     });
-    report["structured_feedback"] = json!(
-        crate::structured_feedback::StructuredFeedback::from_report(&report)
-    );
+    crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(
         output_dir.join("report.json"),

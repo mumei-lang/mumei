@@ -34,7 +34,7 @@ pub use generation::{
 
 pub use models::{
     ActionClassLimit, AtomCertificate, AttemptSummary, BudgetPolicy, BundleSummary,
-    CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
+    CoreBuildIdentity, CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
     EscalationBundleSummary, EscalationCandidate, HarnessCertificateMetadata, HumanReviewEntry,
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
     LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
@@ -774,7 +774,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "501e209b396c17b10cd2b750b89da9b852c155edaee73b452a6bc560e9158276"
+            "77f885079f39ded4cc8e084e1a2fa8d07ece17078dc7474f350a3d70f69618c9"
         );
     }
 

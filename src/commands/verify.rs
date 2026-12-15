@@ -7,7 +7,9 @@ use mumei_core::{
     cross_spec, manifest, mir, mir_analysis, parser, proof_cert, proof_graph,
     reconstruction_loss::ReconstructionLoss,
     resolver,
-    structured_feedback::{Location, StructuredFeedback},
+    structured_feedback::{
+        classify_outcome, Location, OutcomeClass, OutcomeEvidence, StructuredFeedback,
+    },
     verification,
 };
 use std::cell::RefCell;
@@ -176,6 +178,15 @@ impl VerifyOutcome {
         }
     }
 
+    fn feedback_class(self, feedbacks: &[StructuredFeedback]) -> OutcomeClass {
+        match self {
+            Self::Verified => OutcomeClass::Passed,
+            Self::InputError => OutcomeClass::EncodingError,
+            Self::InternalError => OutcomeClass::Unknown,
+            Self::Rejected | Self::Inconclusive => summary_outcome_class(feedbacks),
+        }
+    }
+
     /// Exit code for a whole-directory run: a single input error or crash
     /// dominates, otherwise a rejection dominates an inconclusive result.
     pub(crate) fn combine(self, other: Self) -> Self {
@@ -237,6 +248,8 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
             "exit_code": outcome.exit_code(),
             "diagnostics": [diagnostic],
             "warnings": [],
+            "outcome_class": outcome.feedback_class(&[]),
+            "raw_reason": message,
         });
         println!(
             "{}",
@@ -850,7 +863,7 @@ struct VerifyContext<'a> {
     diagnostics: &'a mut Vec<verification::Diagnostic>,
     failure_diagnostics: &'a mut Vec<verification::Diagnostic>,
     loss_vectors: &'a mut Vec<serde_json::Value>,
-    structured_feedbacks: &'a mut Vec<StructuredFeedback>,
+    structured_feedbacks: &'a mut Vec<VerifyFeedback>,
     reconstruction_losses: &'a mut std::collections::HashMap<String, ReconstructionLoss>,
     inferred_invariants: &'a mut std::collections::HashMap<
         String,
@@ -961,6 +974,7 @@ fn write_cached_atom_report(
         "diagnostics": [],
         "skipped_clauses": 0,
     });
+    StructuredFeedback::attach_to_report(&mut report);
     if !cover_results.is_empty() {
         report["cover_results"] = serde_json::json!(cover_results);
     }
@@ -1050,12 +1064,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         if let Some(diagnostic) =
             collect_untyped_array_access_diagnostic(atom, ctx.strict_array_types, ctx.json_output)
         {
-            ctx.diagnostics.push(diagnostic);
             if ctx.strict_array_types {
                 *ctx.failed += 1;
                 ctx.verification_cache.remove(name);
+                if ctx.emit_structured_feedback || ctx.json_output {
+                    let mut feedback = StructuredFeedback::verification_failed(
+                        None,
+                        Location::from_span(&atom.span),
+                        None,
+                        None,
+                    );
+                    feedback.outcome_class = OutcomeClass::EncodingError;
+                    feedback.raw_reason = Some(diagnostic.message.clone());
+                    ctx.structured_feedbacks.push(feedback.into());
+                }
+                ctx.diagnostics.push(diagnostic);
                 return;
             }
+            ctx.diagnostics.push(diagnostic);
         }
     }
     let promote_outside_fragment = ctx.emit_lean_artifacts && has_fragment_warning;
@@ -1071,9 +1097,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ("unknown".to_string(), "unknown".to_string()),
         );
         *ctx.escalated += 1;
-        if ctx.emit_structured_feedback {
-            ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+        if ctx.emit_structured_feedback || ctx.json_output {
+            ctx.structured_feedbacks.push(VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: Location::from_span(&atom.span),
+            });
         }
         ctx.verification_cache.remove(name);
         return;
@@ -1086,7 +1114,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
         if promote_outside_fragment {
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
@@ -1210,7 +1238,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         verification::phase_artifacts::record_cached_atom(&atom.span.file, name);
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
         write_cached_atom_report(ctx.output_dir, atom, &cached_entry.cover_results);
         collect_unchecked_trusted_cover(atom, ctx);
@@ -1330,7 +1358,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             }
             if ctx.emit_structured_feedback {
                 ctx.structured_feedbacks
-                    .push(structured_feedback_for_passed_atom(atom));
+                    .push(structured_feedback_for_passed_atom(atom).into());
             }
             ctx.verification_cache.insert(
                 name.to_string(),
@@ -1383,11 +1411,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 None
             };
             let reconstruction_loss = reconstruction_loss_from_error(&e, &atom.ensures);
-            if !ctx.quiet_output {
-                let resolved = resolve_source_for_span(ctx.source, &atom.span);
-                let e = e.with_source(&resolved, &atom.span);
-                eprintln!("{:?}", miette::Report::new(e));
-            }
             let is_unverifiable =
                 !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
             let z3_result = if is_unverifiable || is_type_error || is_encoding_error {
@@ -1504,24 +1527,36 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             });
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            if ctx.emit_structured_feedback {
-                ctx.structured_feedbacks
-                    .push(structured_feedback_from_report_file(
-                        ctx.output_dir,
-                        atom,
-                        if is_encoding_error {
-                            Some(verification::FAILURE_ENCODING_ERROR)
-                        } else {
-                            infer_failure_type_from_error_text(&error_text)
-                        },
-                    ));
-            }
-            if report_cleared {
-                if let Some(report) = read_atom_report(ctx.output_dir, name) {
-                    if let Some(details) = report["skipped_clause_details"].as_array() {
-                        ctx.skipped_clause_details.extend(details.iter().cloned());
-                    }
+            let report = report_cleared
+                .then(|| read_atom_report(ctx.output_dir, name))
+                .flatten();
+            let feedback = structured_feedback_for_error(
+                report.as_ref(),
+                &atom.span,
+                if is_encoding_error {
+                    Some(verification::FAILURE_ENCODING_ERROR)
+                } else {
+                    infer_failure_type_from_error_text(&error_text)
+                },
+                &e,
+            );
+            if let Some(mut report) = report {
+                feedback.attach_outcome(&mut report);
+                if let Some(envelope) = report.get_mut("structured_feedback") {
+                    feedback.attach_outcome(envelope);
                 }
+                let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
+                if let Some(details) = report["skipped_clause_details"].as_array() {
+                    ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+            }
+            if ctx.emit_structured_feedback || ctx.json_output {
+                ctx.structured_feedbacks.push(feedback.into());
+            }
+            if !ctx.quiet_output {
+                let resolved = resolve_source_for_span(ctx.source, &atom.span);
+                let e = e.with_source(&resolved, &atom.span);
+                eprintln!("{:?}", miette::Report::new(e));
             }
             ctx.verification_cache.remove(name);
         }
@@ -1550,6 +1585,44 @@ struct LeanBridgeApplyStats {
     newly_proven: usize,
     lean_verified_atoms: Vec<String>,
     axiom_rejected_atoms: Vec<(String, Option<Vec<String>>)>,
+}
+
+enum VerifyFeedback {
+    Ready(Box<StructuredFeedback>),
+    FiniteField {
+        name: String,
+        location: Option<Location>,
+    },
+}
+
+impl From<StructuredFeedback> for VerifyFeedback {
+    fn from(feedback: StructuredFeedback) -> Self {
+        Self::Ready(Box::new(feedback))
+    }
+}
+
+impl VerifyFeedback {
+    fn finalize(self, lean_verified_atoms: &[String]) -> StructuredFeedback {
+        match self {
+            Self::Ready(feedback) => *feedback,
+            Self::FiniteField { name, location } if lean_verified_atoms.contains(&name) => {
+                StructuredFeedback {
+                    location,
+                    ..StructuredFeedback::verification_passed()
+                }
+            }
+            Self::FiniteField { location, .. } => {
+                let mut feedback =
+                    StructuredFeedback::verification_failed(None, location, None, None);
+                feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
+                feedback.raw_reason =
+                    Some("Finite-field semantics require the Lean bridge.".into());
+                feedback.feedback_instruction =
+                    "Verify this obligation with the Lean bridge; Z3 did not prove it.".into();
+                feedback
+            }
+        }
+    }
 }
 
 fn format_count_map(map: &std::collections::BTreeMap<String, usize>) -> String {
@@ -1935,12 +2008,29 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let structured_feedback_stdout = emit_structured_feedback && cert_output.is_none();
     let loss_vector_stdout = emit_loss_vector && cert_output.is_none();
     let quiet_output = json_output || structured_feedback_stdout || loss_vector_stdout;
+    let emit_early_outcome = |outcome: VerifyOutcome, message: &str| {
+        if emit_structured_feedback {
+            let mut feedback = StructuredFeedback::verification_failed(None, None, None, None);
+            feedback.outcome_class = outcome.feedback_class(&[]);
+            feedback.raw_reason = Some(message.to_string());
+            if let Ok(payload) = feedback.to_json() {
+                if let Some(output) = cert_output {
+                    if let Err(err) = std::fs::write(output, payload) {
+                        eprintln!("❌ Failed to write structured feedback: {err}");
+                    }
+                } else if !json_output {
+                    println!("{payload}");
+                }
+            }
+        }
+        early_outcome(outcome, message, json_output)
+    };
     if let Err(message) = z3_availability() {
         eprintln!("{message}");
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InternalError, &message, json_output);
+        return emit_early_outcome(VerifyOutcome::InternalError, &message);
     }
     let (build_cfg, proof_cfg) = if let Some((_, ref m)) = manifest_config {
         (m.build.clone(), m.proof.clone())
@@ -1996,7 +2086,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 if discard_stale_report_on_early_exit {
                     discard_stale_report(report_dir);
                 }
-                return early_outcome(VerifyOutcome::InputError, &e, json_output);
+                return emit_early_outcome(VerifyOutcome::InputError, &e);
             }
         };
     if let Err(e) = load_cross_spec_files(
@@ -2012,7 +2102,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InputError, &e, json_output);
+        return emit_early_outcome(VerifyOutcome::InputError, &e);
     }
 
     let output_dir = match report_dir {
@@ -2081,7 +2171,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         Vec<verification::invariant_inference::InferredInvariant>,
     > = std::collections::HashMap::new();
     let mut loss_vectors: Vec<serde_json::Value> = Vec::new();
-    let mut structured_feedbacks: Vec<StructuredFeedback> = Vec::new();
+    let mut structured_feedbacks = Vec::new();
     let mut diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let mut failure_diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let emit_lean_artifacts = escalate_lean || emit_escalation_bundle || emit_escalation_metrics;
@@ -2220,15 +2310,25 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
+                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
                         if let Some(sarif) = sarif {
-                            let report =
-                                read_fresh_impl_report(atom_report_dir, &label, started_at);
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
                                 &error_message,
                                 z3_result,
                                 report.as_ref(),
                                 &impl_def.span,
+                            );
+                        }
+                        if emit_structured_feedback || json_output {
+                            structured_feedbacks.push(
+                                structured_feedback_for_error(
+                                    report.as_ref(),
+                                    &impl_def.span,
+                                    None,
+                                    &e,
+                                )
+                                .into(),
                             );
                         }
                         if !quiet_output {
@@ -2505,6 +2605,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 .remove(atom.name.as_str())
                 .unwrap_or_default();
         }
+        super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = proof_certificate_path(input, cert_output);
 
@@ -2728,6 +2829,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let structured_feedbacks: Vec<_> = structured_feedbacks
+        .into_iter()
+        .map(|feedback| feedback.finalize(&lean_verified_atoms))
+        .collect();
     if emit_structured_feedback {
         let payload = structured_feedback_payload(
             &structured_feedbacks,
@@ -2872,10 +2977,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             })
         });
         let report_path = atom_report_dir.join("report.json");
-        // When the module contains a mix of passing and failing/unverifiable atoms,
-        // report.json only reflects the last atom. Emitting a per-atom report in that
-        // case would hide failures and report a spurious success. Fall back to the
-        // summary payload so the JSON status matches the exit code.
+        // report.json only reflects the last atom. Keep the legacy JSON shape
+        // for homogeneous statuses, even if the normalized classes differ.
         let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
             || (failed > 0 && unverifiable > 0);
         let skipped_clauses = skipped_clause_details.len();
@@ -2916,9 +3019,18 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "diagnostics": &merged_diagnostics,
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
+                "outcome_class": outcome.feedback_class(&structured_feedbacks),
             });
             if !session_analysis_skips.is_empty() {
                 payload["session_analysis_skips"] = serde_json::json!(session_analysis_skips);
+            }
+            if let [feedback] = structured_feedbacks.as_slice() {
+                if let Some(reason) = &feedback.raw_reason {
+                    payload["raw_reason"] = serde_json::json!(reason);
+                }
+            }
+            if !structured_feedbacks.is_empty() {
+                payload["structured_feedback"] = serde_json::json!(&structured_feedbacks);
             }
             if let Some(metrics) = &query_cache_metrics {
                 payload["query_cache"] = metrics.clone();
@@ -2974,6 +3086,21 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             &diagnostics,
                             &loop_suggestions,
                         );
+                        if payload.get("outcome_class").is_none() {
+                            StructuredFeedback::from_report(&payload).attach_outcome(&mut payload);
+                        }
+                        if structured_feedbacks.first().is_some_and(|first| {
+                            structured_feedbacks
+                                .iter()
+                                .any(|entry| entry.outcome_class != first.outcome_class)
+                        }) {
+                            payload["outcome_class"] =
+                                serde_json::json!(outcome.feedback_class(&structured_feedbacks));
+                            if let Some(report) = payload.as_object_mut() {
+                                report.remove("raw_reason");
+                            }
+                            payload["atom_feedback"] = serde_json::json!(&structured_feedbacks);
+                        }
                         payload["z3_version"] =
                             serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);
@@ -3562,6 +3689,8 @@ impl S {
             artifact_paths: None,
             budget_policy_fingerprint: None,
             verifier_policy_version: 0,
+            core_build_identity: None,
+            std_tree_digest: None,
         }
     }
 
@@ -3637,6 +3766,21 @@ impl S {
         assert_eq!(cert.atoms[0].z3_check_result, "lean_verified");
         assert_eq!(stats.lean_verified, 1);
         assert!(stats.axiom_rejected_atoms.is_empty());
+        for (name, class) in [
+            ("atom", OutcomeClass::Passed),
+            ("other", OutcomeClass::UnsupportedFragment),
+        ] {
+            let feedback = VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: None,
+            }
+            .finalize(&stats.lean_verified_atoms);
+            assert_eq!(feedback.outcome_class, class);
+            assert_eq!(
+                feedback.status == "verification_passed",
+                class == OutcomeClass::Passed
+            );
+        }
     }
 
     #[test]

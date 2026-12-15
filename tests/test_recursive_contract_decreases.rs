@@ -2205,6 +2205,12 @@ fn test_call_under_quantifier_is_unverifiable() {
     let stderr = String::from_utf8_lossy(&case.output.stderr);
     let stdout = String::from_utf8_lossy(&case.output.stdout);
     let report = format!("{:?}", case.report);
+    let normalized = case.report.as_ref().expect("quantifier report");
+    assert_eq!(normalized["outcome_class"], "unsupported_fragment");
+    assert_eq!(
+        normalized["structured_feedback"]["raw_reason"],
+        normalized["reason"]
+    );
     assert!(
         stdout.contains("Unsupported call under quantifier")
             || stderr.contains("Unsupported call under quantifier")

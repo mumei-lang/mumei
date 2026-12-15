@@ -2842,6 +2842,8 @@ fn verify_inner_impl(
                 solver.push();
                 solver.assert(&pred_bool.not());
                 let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let unknown_reason = (holds_check == SatResult::Unknown)
+                    .then(|| solver.get_reason_unknown().unwrap_or_default());
                 solver.pop(1);
                 if holds_check == SatResult::Sat {
                     return Err(MumeiError::verification_at(
@@ -2854,7 +2856,7 @@ fn verify_inner_impl(
                     ))
                     .with_verdict(VerdictKind::Rejected));
                 }
-                if holds_check == SatResult::Unknown {
+                if let Some(reason) = unknown_reason {
                     return Err(MumeiError::verification_at(
                         format!(
                             "Return type '{}' refinement could not be decided.",
@@ -2862,7 +2864,8 @@ fn verify_inner_impl(
                         ),
                         atom.span.clone(),
                     )
-                    .with_verdict(VerdictKind::Inconclusive));
+                    .with_verdict(VerdictKind::Inconclusive)
+                    .with_solver_unknown_reason(reason, effective_timeout > 0));
                 }
             }
         }
@@ -2923,6 +2926,8 @@ fn verify_inner_impl(
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();
                     let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let unknown_reason = (ensures_check == SatResult::Unknown)
+                        .then(|| solver.get_reason_unknown().unwrap_or_default());
                     let mut ensures_retry_result = None;
                     if ensures_check == SatResult::Unknown {
                         let tracked_literals = vc.tracked_literals.borrow();
@@ -3432,7 +3437,11 @@ fn verify_inner_impl(
                         };
                         let message = append_unknown_fallback_note(message, ensures_retry_result);
                         let mut err = MumeiError::verification_at(message, atom.span.clone())
-                            .with_verdict(VerdictKind::Inconclusive);
+                            .with_verdict(VerdictKind::Inconclusive)
+                            .with_solver_unknown_reason(
+                                unknown_reason.unwrap_or_default(),
+                                effective_timeout > 0,
+                            );
                         if let Some(help) = property_based_help {
                             err = err.with_help(help);
                         }
@@ -3619,6 +3628,8 @@ fn verify_inner_impl(
     let profiler_final_check_start = profiler_checkpoint(&vc);
     let assertions = solver.get_assertions();
     let mut final_check = crate::verification::phase_artifacts::check_uncached(&solver);
+    let unknown_reason = (final_check == SatResult::Unknown)
+        .then(|| solver.get_reason_unknown().unwrap_or_default());
     let mut final_retry_result = None;
     if final_check == SatResult::Unknown {
         let tracked_literals = vc.tracked_literals.borrow();
@@ -3753,7 +3764,8 @@ fn verify_inner_impl(
         };
         let message = append_unknown_fallback_note(message, final_retry_result);
         let mut err = MumeiError::verification_at(message, atom.span.clone())
-            .with_verdict(VerdictKind::Inconclusive);
+            .with_verdict(VerdictKind::Inconclusive)
+            .with_solver_unknown_reason(unknown_reason.unwrap_or_default(), effective_timeout > 0);
         if let Some(help) = property_based_help {
             err = err.with_help(help);
         }
@@ -4589,7 +4601,7 @@ pub(crate) fn save_visualizer_report(
             report["type_definition_locations"] = json!(type_locations);
         }
     }
-    report["structured_feedback"] = json!(StructuredFeedback::from_report(&report));
+    StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(output_dir.join("report.json"), report.to_string());
 }

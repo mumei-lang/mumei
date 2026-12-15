@@ -526,7 +526,8 @@ skips effects whose cross-file protocol exceeds the state or role limit.
 reasons in `session_analysis_skips` in both the main JSON and `cross_spec.json`.
 The main JSON also includes a warning, and the run is `inconclusive` (exit `3`)
 unless another check determines a stronger outcome. This is not a skipped
-atom contract clause. See
+atom contract clause. Verifier policy 74 makes this outcome inconclusive
+instead of successful. See
 [`oversized_protocol_is_inconclusive_in_primary_json`](../tests/test_session_types.rs).
 
 ### Other boundaries where exit 0 remains possible

@@ -133,4 +133,6 @@ fn very_deep_arithmetic_fails_with_diagnostic_not_crash() {
         Some("constraint_budget_exceeded"),
         "depth-500 input should fail through the budget guard, got: {stdout}"
     );
+    assert_eq!(payload["outcome_class"], "resource_limit");
+    assert_eq!(payload["raw_reason"], payload["reason"]);
 }

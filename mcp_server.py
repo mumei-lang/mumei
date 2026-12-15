@@ -627,6 +627,9 @@ def _build_machine_readable(report: dict, feedback: dict) -> "dict | None":
         "failure_type": failure_type,
         "atom": report.get("atom", ""),
     }
+    for field in ("outcome_class", "raw_reason"):
+        if field in report:
+            result[field] = report[field]
 
     span = report.get("span", {})
     if span:
@@ -683,9 +686,12 @@ def _structured_feedback_from_report(report_json: str) -> dict:
     try:
         report = json.loads(report_json)
     except (json.JSONDecodeError, TypeError):
+        report = None
+    if not isinstance(report, dict):
         return {
             "status": "verification_failed",
             "error_type": None,
+            "outcome_class": "unknown",
             "location": None,
             "reconstruction_loss": None,
             "feedback_instruction": "Verification failed. Review the verifier report and repair the atom.",
@@ -721,6 +727,10 @@ def _structured_feedback_from_report(report_json: str) -> dict:
     return {
         "status": "verification_passed" if passed else "verification_failed",
         "error_type": None if passed else failure_type,
+        "outcome_class": report.get("outcome_class", "passed" if passed else "unknown"),
+        **({"raw_reason": reason} if isinstance(
+            reason := report.get("raw_reason", report.get("reason")), str
+        ) else {}),
         "location": location,
         "reconstruction_loss": reconstruction_loss,
         "feedback_instruction": (
@@ -947,9 +957,11 @@ def validate_logic(
     with _temp_source_input(source_code) as (tmp_path, source_path):
         # Run mumei verify with --report-dir to write report.json directly
         # into the per-request temp directory (concurrent-safe).
+        feedback_path = tmp_path / "structured_feedback.json"
         result = subprocess.run(
             ["cargo", "run", "--", "verify",
              "--report-dir", str(tmp_path),
+             "--emit", "structured-feedback", "--output", str(feedback_path),
              str(source_path)],
             cwd=REPO_ROOT,
             capture_output=True,
@@ -977,7 +989,7 @@ def validate_logic(
             sf_section = _format_semantic_feedback(report_data)
             if sf_section:
                 response_parts.append(sf_section)
-            else:
+            elif result.returncode == 0:
                 # Even on success, include a semantic_feedback status for AI agents
                 response_parts.append(
                     '### Semantic Feedback\n'
@@ -987,17 +999,24 @@ def validate_logic(
             ef_section = _format_effect_feedback(report_data)
             if ef_section:
                 response_parts.append(ef_section)
-            structured_feedback = _structured_feedback_from_report(report_data)
-            response_parts.append(
-                "### Structured Feedback\n```json\n"
-                + json.dumps(structured_feedback, indent=2)
-                + "\n```"
-            )
         else:
             # No report file — still include semantic feedback status
             response_parts.append(
                 '### Semantic Feedback\n'
                 '```json\n{"status": "no_report_available"}\n```'
+            )
+
+        if feedback_path.exists():
+            feedback_data = feedback_path.read_text(encoding="utf-8")
+            response_parts.append(
+                f"### Structured Feedback\n```json\n{feedback_data}\n```"
+            )
+        elif report_file.exists():
+            structured_feedback = _structured_feedback_from_report(report_data)
+            response_parts.append(
+                "### Structured Feedback\n```json\n"
+                + json.dumps(structured_feedback, indent=2)
+                + "\n```"
             )
 
         # Extract Z3 counter-example info from stderr
@@ -1075,6 +1094,7 @@ def get_structured_feedback(source_code: str) -> str:
             {
                 "status": "verification_failed",
                 "error_type": None,
+                "outcome_class": "unknown",
                 "location": None,
                 "reconstruction_loss": None,
                 "feedback_instruction": (

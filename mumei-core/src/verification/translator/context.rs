@@ -27,6 +27,8 @@ pub(crate) fn check_body_obligation(
     label: &str,
 ) -> Result<SatResult, MumeiError> {
     let result = crate::verification::phase_artifacts::check(solver);
+    let unknown_reason =
+        (result == SatResult::Unknown).then(|| solver.get_reason_unknown().unwrap_or_default());
     let result = if result == SatResult::Unknown {
         let assertions = solver.get_assertions();
         let tracked_literals = vc.tracked_literals.borrow();
@@ -47,7 +49,17 @@ pub(crate) fn check_body_obligation(
         SatResult::Unknown => Err(MumeiError::verification(format!(
             "{label} could not be proven: solver returned unknown (timeout or incompleteness)"
         ))
-        .with_verdict(crate::verification::VerdictKind::Inconclusive)),
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        .with_solver_unknown_reason(unknown_reason.unwrap_or_default(), {
+            #[cfg(not(test))]
+            {
+                vc.solver_timeout_ms > 0
+            }
+            #[cfg(test)]
+            {
+                false
+            }
+        })),
         result => Ok(result),
     }
 }

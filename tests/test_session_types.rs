@@ -126,6 +126,7 @@ fn oversized_protocol_is_inconclusive_in_primary_json() {
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], "inconclusive", "{report:#}");
+    assert_eq!(report["outcome_class"], "unknown", "{report:#}");
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(report["exit_code"], 3);
     let cross_spec: Value =

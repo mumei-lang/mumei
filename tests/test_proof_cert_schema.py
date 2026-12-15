@@ -77,6 +77,28 @@ def test_unknown_status_is_rejected():
         jsonschema.validate(instance, schema)
 
 
+@pytest.mark.parametrize(
+    ("identity", "digest", "valid"),
+    [
+        ({"build_profile": "release", "git_commit": "a" * 40, "target_triple": "x86_64-unknown-linux-gnu"}, "b" * 64, True),
+        ({"build_profile": "debug"}, None, True),
+        ({}, "b" * 64, False),
+        ({"build_profile": "release", "git_commit": "not-a-sha"}, "b" * 64, False),
+        ({"build_profile": "debug"}, "not-a-digest", False),
+        ({"build_profile": "debug", "git_commit": "a" * 64}, "b" * 64, True),
+        ({"build_profile": "debug", "git_commit": "a" * 40 + "\n"}, "b" * 64, False),
+        ({"build_profile": "debug"}, "b" * 64 + "\n", False),
+    ],
+    ids=["recorded", "partially-unrecorded", "no-profile", "bad-commit", "bad-digest",
+         "sha256-commit", "commit-trailing-newline", "digest-trailing-newline"],
+)
+def test_build_identity_and_std_digest_schema(identity, digest, valid):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance.update(core_build_identity=identity, std_tree_digest=digest)
+    validator = jsonschema.Draft202012Validator(_load_schema())
+    assert validator.is_valid(instance) is valid
+
+
 def test_escalation_candidate_atom_is_accepted():
     """An unknown-but-escalated atom (z3 'skipped'/'unknown' + status
     'escalation_candidate') is valid output and must conform."""

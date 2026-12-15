@@ -1,5 +1,6 @@
 use mumei_core::proof_cert::{
-    refresh_certificate_integrity, EscalationReason, LeanResultMetadata, ProofCertificate,
+    check_certificate_hash, refresh_certificate_integrity, CertificateHashCheck, EscalationReason,
+    LeanResultMetadata, ProofCertificate,
 };
 use mumei_core::verification;
 use std::path::{Path, PathBuf};
@@ -511,6 +512,95 @@ fn generated_certificate_records_current_verifier_policy_version() {
         mumei_core::resolver::VERIFIER_POLICY_VERSION,
         "generated certificates must record the producing verifier policy version"
     );
+}
+
+#[test]
+fn generated_source_certificate_records_identity_and_integrity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let output = dir.path().join("source.proof.json");
+    let std = dir.path().join("std");
+    std::fs::write(&source, SOURCE).unwrap();
+    let generate = || {
+        certify(&source, &output);
+        serde_json::from_slice::<ProofCertificate>(&std::fs::read(&output).unwrap()).unwrap()
+    };
+    let fallback = generate().std_tree_digest.unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let std_file = std.join("sample.mm");
+    std::fs::write(&std_file, SOURCE).unwrap();
+    assert_eq!(
+        generate().std_tree_digest.as_deref(),
+        Some(fallback.as_str())
+    );
+    std::fs::write(std.join("prelude.mm"), "// Local prelude").unwrap();
+    let original = generate();
+    let identity = original.core_build_identity.as_ref().unwrap();
+    assert!(!identity.build_profile.is_empty());
+    assert!(identity
+        .target_triple
+        .as_ref()
+        .is_some_and(|triple| !triple.is_empty()));
+    if let Some(commit) = &identity.git_commit {
+        assert!(matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    let digest = original.std_tree_digest.as_ref().unwrap();
+    assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(digest, &fallback);
+    assert_eq!(
+        check_certificate_hash(&original),
+        CertificateHashCheck::Match
+    );
+    assert_eq!(generate().std_tree_digest, original.std_tree_digest);
+    std::fs::write(std_file, DRIFTED_SOURCE).unwrap();
+    assert_ne!(generate().std_tree_digest, original.std_tree_digest);
+
+    let mut bad_identity = original.clone();
+    bad_identity
+        .core_build_identity
+        .as_mut()
+        .unwrap()
+        .build_profile = "other".to_owned();
+    let mut bad_tree = original;
+    bad_tree.std_tree_digest = Some("0".repeat(64));
+    for cert in [bad_identity, bad_tree] {
+        assert!(matches!(
+            check_certificate_hash(&cert),
+            CertificateHashCheck::Mismatch { .. }
+        ));
+        std::fs::write(&output, serde_json::to_vec(&cert).unwrap()).unwrap();
+        let result = verify_cert(&output, &source, false, false);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("certificate_hash"));
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn source_certificate_leaves_symlinked_prelude_tree_unrecorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let output = dir.path().join("source.proof.json");
+    let std = dir.path().join("std");
+    std::fs::write(&source, SOURCE).unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let prelude = dir.path().join("prelude.mm");
+    std::fs::write(&prelude, "// Symlink target").unwrap();
+    std::os::unix::fs::symlink(prelude, std.join("prelude.mm")).unwrap();
+    certify(&source, &output);
+    let cert: ProofCertificate = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    assert!(cert.std_tree_digest.is_none());
+}
+
+#[test]
+fn legacy_source_certificate_keeps_original_hash() {
+    let path = Path::new("tests/fixtures/proof-cert/legacy_policy_70.proof-cert.json");
+    let cert: ProofCertificate = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(cert.core_build_identity.is_none());
+    assert!(cert.std_tree_digest.is_none());
+    assert_eq!(check_certificate_hash(&cert), CertificateHashCheck::Match);
+    let output = verify_cert(path, Path::new(&cert.file), false, true);
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

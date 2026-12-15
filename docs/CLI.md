@@ -153,6 +153,8 @@ When a cross-file session protocol exceeds the state or role limit, the main
 JSON lists the unchecked effects and exceeded bounds in `session_analysis_skips`
 and reports `session_analysis_skipped` warnings. The run is `inconclusive`
 (exit `3`) unless another check determines a stronger outcome.
+For this inconclusive case, `--emit loss-vector` reports
+`verification_unverifiable` rather than `verification_passed`.
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory

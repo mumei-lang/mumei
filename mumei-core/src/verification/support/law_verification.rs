@@ -443,6 +443,7 @@ pub fn verify_impl_with_options(
                     solver.assert(&law_bool.not());
                     let law_check = crate::verification::phase_artifacts::check(&solver);
                     if law_check == SatResult::Unknown {
+                        let reason = solver.get_reason_unknown().unwrap_or_default();
                         solver.pop(1);
                         return Err(MumeiError::verification_at(
                             format!(
@@ -451,7 +452,8 @@ pub fn verify_impl_with_options(
                                 law_name, trait_def.span, law_expr, substituted
                             ),
                             impl_def.span.clone(),
-                        ));
+                        )
+                        .with_solver_unknown_reason(reason, true));
                     }
                     if law_check == SatResult::Sat {
                         // 反例（Counter-example）を Z3 model から取得

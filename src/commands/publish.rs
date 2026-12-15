@@ -235,7 +235,7 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
         let impl_refs: Vec<&parser::Atom> = impl_atoms.iter().collect();
         cert_atoms.extend(impl_refs);
 
-        let cert = proof_cert::generate_certificate(
+        let mut cert = proof_cert::generate_certificate(
             entry,
             &cert_atoms,
             &verification_results,
@@ -249,6 +249,8 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
                 budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
             }),
         );
+        super::source_cert_identity::record(&mut cert, entry);
+        proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = pkg_dir.join("proof_certificate.json");
         match proof_cert::save_certificate(&cert, &cert_path) {
             Ok(()) => {
