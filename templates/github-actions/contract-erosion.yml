@@ -1,0 +1,51 @@
+name: Contract erosion
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  erosion:
+    runs-on: ubuntu-24.04
+    env:
+      CONTRACT_FILE: contracts/api.mm
+      MUMEI_VERSION: v0.7.6
+    steps:
+      - name: Install released Mumei
+        shell: bash
+        run: |
+          installer="$RUNNER_TEMP/install-mumei.sh"
+          curl -fsSL "https://raw.githubusercontent.com/mumei-lang/mumei/$MUMEI_VERSION/scripts/install.sh" -o "$installer"
+          bash "$installer" --version "$MUMEI_VERSION"
+          echo "$HOME/.mumei/bin" >> "$GITHUB_PATH"
+          echo "MUMEI_STD_PATH=$HOME/.mumei/std" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Compare contracts and publish the review summary
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The checkout fetched the PR merge commit and both parents.
+          git checkout --detach "$HEAD_SHA"
+          baseline="$(mktemp "$RUNNER_TEMP/baseline.XXXXXX.mm")"
+          if ! git show "$BASE_SHA:$CONTRACT_FILE" > "$baseline"; then
+            printf '## Contract erosion: baseline unavailable\n\nCheck the configured contract path on the PR base.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          report="$(mktemp "$RUNNER_TEMP/erosion.XXXXXX.md")"
+          status=0
+          mumei erosion "$CONTRACT_FILE" --baseline "$baseline" --format markdown --enable-vacuity-check > "$report" || status=$?
+          if [[ -s "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '## Contract erosion: no report (exit %s)\n\nSee the check log for the input or tool error.\n' "$status" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"

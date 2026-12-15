@@ -97,6 +97,98 @@ fn run_json_with_flags(dir: &Path, flags: &[&str]) -> (Output, Value) {
     (output, report)
 }
 
+fn run_format(dir: &Path, flags: &[&str]) -> Output {
+    let mut args = vec!["erosion", "candidate.mm", "--baseline", "baseline.mm"];
+    args.extend_from_slice(flags);
+    run(dir, &args)
+}
+
+#[test]
+fn output_formats_preserve_text_and_json_and_reject_invalid_formats() {
+    let dir = TestDir::new("output-format");
+    let source = "atom f(x: i64) -> i64 ensures: result == x; body: x;";
+    write_pair(dir.path(), source, source);
+
+    for (legacy, explicit) in [
+        (&[][..], &["--format", "text"][..]),
+        (&["--json"][..], &["--format", "json"][..]),
+        (&["--json"][..], &["--format", "markdown", "--json"][..]),
+    ] {
+        let legacy = run_format(dir.path(), legacy);
+        let explicit = run_format(dir.path(), explicit);
+        assert_eq!(legacy.status.code(), Some(0));
+        assert_eq!(explicit.status.code(), Some(0));
+        assert_eq!(legacy.stdout, explicit.stdout);
+    }
+
+    let invalid = run_format(dir.path(), &["--format", "html"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid value 'html'"));
+}
+
+#[test]
+fn markdown_renders_all_findings_and_added_atoms_on_failure() {
+    let dir = TestDir::new("markdown-fail");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 effects: [File]; ensures: result >= 0; decreases: n; body: n;
+         atom g(n: i64) -> i64 body: n;
+         atom h(n: i64) -> i64 ensures: result == n; body: n;",
+        "trusted atom f(n: i64) -> i64 effects: [File, Network]; body: n;
+         atom g(n: i64) -> i64 ensures: false; body: n;
+         atom h(n: i64) -> i64 ensures check: result == n; body: n;
+         atom added() -> i64 body: 0;",
+    );
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "## Contract erosion: FAIL",
+        "**Baseline:** baseline.mm",
+        "**Candidate:** candidate.mm",
+        "**Checked:** 3 · **Eroded:** 3 · **Added:** 1",
+        "| Atom | Status | Detail | Next Check / Counterexample |",
+        "| f | **trust_added** |",
+        "| f | **effects_widened** |",
+        "| f | **decreases_removed** |",
+        "| f | **post_weakened** |",
+        "**Counterexample:** n =",
+        "| g | **ensures_unsat** |",
+        "| h | **inconclusive** (caller_ensures_changed) |",
+        "Check which ensures clauses callers can rely on after the mode change.",
+        "### Added atoms\n\n- added\n",
+    ] {
+        assert!(text.contains(line), "missing {line:?}\n{text}");
+    }
+}
+
+#[test]
+fn markdown_renders_passing_reports_and_preserves_input_error_exit() {
+    let dir = TestDir::new("markdown-pass");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 ensures: result == n; body: n;
+         atom g(n: i64) -> i64 ensures: result >= n; body: n;",
+        "atom f(n: i64) -> i64 ensures: result == n; body: n;
+         atom g(n: i64) -> i64 ensures: result > n; body: n + 1;",
+    );
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("## Contract erosion: PASS\n"));
+    assert!(text.contains("**Checked:** 2 · **Eroded:** 0 · **Added:** 0"));
+    assert!(text.contains("| f | preserved |"));
+    assert!(text.contains("| g | strengthened |"));
+    assert!(!text.contains("### Added atoms"));
+
+    std::fs::remove_file(dir.path().join("baseline.mm")).unwrap();
+    let output = run_format(dir.path(), &["--format", "markdown"]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("erosion input error:"));
+}
+
 #[test]
 fn identical_contract_shortcuts_without_writing_cache_or_report() {
     let dir = TestDir::new("identical");
