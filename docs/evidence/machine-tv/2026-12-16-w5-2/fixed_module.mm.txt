@@ -1,0 +1,25 @@
+atom overtime_minutes(daily: [i64], n: i64, threshold: i64) -> i64
+    requires: len(daily) == n && n >= 1 && n <= 4
+        && threshold >= -1000 && threshold <= 1000
+        && daily[0] >= -1000 && daily[0] <= 1000
+        && (n < 2 || (daily[1] >= -1000 && daily[1] <= 1000))
+        && (n < 3 || (daily[2] >= -1000 && daily[2] <= 1000))
+        && (n < 4 || (daily[3] >= -1000 && daily[3] <= 1000));
+    ensures: result >= 0 && result == sum(k, 0, n, if daily[k] > threshold { daily[k] - threshold } else { 0 });
+    body: {
+        let extra = 0;
+        let i = 0;
+        while i < n
+        invariant: i >= 0 && i <= n && extra >= 0 && extra == sum(k, 0, i, if daily[k] > threshold { daily[k] - threshold } else { 0 })
+        decreases: n - i
+        {
+            extra = extra + (if daily[i] > threshold { daily[i] - threshold } else { 0 });
+            i = i + 1;
+        };
+        extra
+    }
+
+atom main() -> i64
+    requires: true;
+    ensures: result == 0;
+    body: 0;

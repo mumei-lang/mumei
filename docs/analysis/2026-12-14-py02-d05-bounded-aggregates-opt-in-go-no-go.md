@@ -4,6 +4,9 @@
 
 This closes the opt-in measurement and decision record for [#1752](https://github.com/mumei-lang/mumei/issues/1752) across the merged implementation PRs ([#1756](https://github.com/mumei-lang/mumei/pull/1756), [#1758](https://github.com/mumei-lang/mumei/pull/1758), [#1761](https://github.com/mumei-lang/mumei/pull/1761), [#1762](https://github.com/mumei-lang/mumei/pull/1762)). Defaultization remains a separate human decision. This record changes no default policy, approval boundary, version, or tag: `VERIFIER_POLICY_VERSION = 68` and default `CompositeV29` admission remain unchanged, `auto_provisional` is not `human_approved`, and the caller-memory store-lift lane ([#1746](https://github.com/mumei-lang/mumei/issues/1746)) remains separate and mutually exclusive.
 
+The [W5-2 follow-up](2026-12-16-w5-2-bounded-sum-ir-machine-composition.md)
+records one no-go trial for IR-to-machine composition without changing admission.
+
 ## Same-slice environment
 
 - Built `develop` at `fce17fd876cd340e18a1c74f1034ed471e42457e` (the squash of [#1762](https://github.com/mumei-lang/mumei/pull/1762)) with `cargo build --bin mumei`.
