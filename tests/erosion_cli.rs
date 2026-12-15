@@ -155,6 +155,108 @@ fn statuses_map_to_the_expected_cli_exit_codes() {
 }
 
 #[test]
+fn removed_and_changed_decreases_fail_but_unchanged_measure_passes() {
+    let dir = TestDir::new("decreases");
+    let baseline = "atom f(n: i64) -> i64 decreases: n; body: n;";
+    for (measure, status, exit) in [
+        ("", "decreases_removed", 1),
+        ("decreases: n + 1;", "decreases_relaxed", 1),
+        ("decreases: n;", "preserved", 0),
+    ] {
+        write_pair(
+            dir.path(),
+            baseline,
+            &format!("atom f(n: i64) -> i64 {measure} body: n;"),
+        );
+        let (output, report) = run_json(dir.path());
+        let atom = &report["atoms"][0];
+        assert_eq!(output.status.code(), Some(exit), "{measure}");
+        assert_eq!(atom["status"], status);
+        assert_eq!(atom["findings"][0]["status"], status);
+        if status == "decreases_relaxed" {
+            assert!(atom["detail"]
+                .as_str()
+                .unwrap()
+                .contains("baseline `n`, candidate `n + 1`"));
+        }
+    }
+}
+
+#[test]
+fn reports_all_erosion_findings_and_added_atoms_in_json_and_text() {
+    let dir = TestDir::new("all-findings");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 effects: [File]; ensures: result >= 0; decreases: n; body: n;",
+        "trusted atom f(n: i64) -> i64 effects: [File, Network]; body: n;
+         atom z() -> i64 body: 0;
+         atom a() -> i64 body: 0;",
+    );
+    let (output, report) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    let atom = &report["atoms"][0];
+    let expected = [
+        "trust_added",
+        "effects_widened",
+        "decreases_removed",
+        "post_weakened",
+    ];
+    let findings = atom["findings"].as_array().unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| f["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(atom["status"], expected[0]);
+    assert_eq!(atom["detail"], findings[0]["detail"]);
+    assert!(atom.get("counterexample").is_none());
+    assert!(findings[0].get("counterexample").is_none());
+    assert!(findings[3]["counterexample"].is_object());
+    assert_eq!(report["added"], serde_json::json!(["a", "z"]));
+    assert_eq!(
+        report["totals"]["by_status"],
+        serde_json::json!({"trust_added": 1})
+    );
+    assert_eq!(report["totals"]["eroded"], 1);
+
+    let human = run(
+        dir.path(),
+        &["erosion", "candidate.mm", "--baseline", "baseline.mm"],
+    );
+    assert_eq!(human.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    for status in expected {
+        assert!(stdout.contains(&format!("f: {status}")), "{stdout}");
+    }
+    assert!(stdout.contains("Added atoms: a, z"));
+}
+
+#[test]
+fn trust_escalation_does_not_hide_spec_health() {
+    let dir = TestDir::new("trust-and-unsat");
+    write_pair(
+        dir.path(),
+        "atom f(n: i64) -> i64 body: n;",
+        "trusted atom f(n: i64) -> i64 ensures: false; body: n;",
+    );
+    let (output, report) = run_json(dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    let findings = report["atoms"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings[0]["status"], "trust_added");
+    assert_eq!(findings[1]["status"], "ensures_unsat");
+    let human = run(
+        dir.path(),
+        &["erosion", "candidate.mm", "--baseline", "baseline.mm"],
+    );
+    assert_eq!(human.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("f: trust_added"));
+    assert!(stdout.contains("f: ensures_unsat"));
+}
+
+#[test]
 fn unsatisfiable_candidate_contracts_fail_the_gate() {
     let dir = TestDir::new("spec-health");
     let baseline = "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= 0; body: x;";

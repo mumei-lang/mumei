@@ -70,8 +70,13 @@ pub(crate) fn cmd_erosion(
             report.totals.eroded,
             report.added.len()
         );
-        for atom in report.atoms.iter().filter(|atom| atom.is_eroded()) {
-            println!("  {}: {} ({})", atom.name, atom.status, atom.detail);
+        for atom in &report.atoms {
+            for finding in atom.findings.iter().filter(|finding| finding.is_eroded()) {
+                println!("  {}: {} ({})", atom.name, finding.status, finding.detail);
+            }
+        }
+        if !report.added.is_empty() {
+            println!("  Added atoms: {}", report.added.join(", "));
         }
     }
 
