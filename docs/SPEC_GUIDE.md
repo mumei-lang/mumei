@@ -9,6 +9,112 @@ keywords: "mumei specification guide, Z3 decidable fragment, formal methods, pro
 
 This guide describes the P8-D decidable specification fragment that Mumei expects Z3 to verify reliably. Stay inside these patterns for first-pass verification; use Lean escalation for specifications that intentionally need stronger reasoning.
 
+## Contract patterns
+
+These complete examples can be copied into a `.mm` file. Run
+`mumei verify <path> --json` on the linked sources to check the stated
+contracts under the default verifier model. Success applies to the modeled
+obligations below, not to native execution or production acceptance.
+
+### Bounds: clamp an input to a range
+
+When out-of-range inputs are valid, handle them in the body rather than
+excluding them with `requires`. Z3 checks that the result lies in `[0, 100]`,
+is unchanged inside that interval (including its endpoints), and is the
+nearest endpoint outside it. A range-only postcondition would let a constant
+implementation pass.
+
+Source: [`bounds.mm`](../examples/contract_patterns/bounds.mm)
+
+```mumei
+atom clamp_percent(x: i64) -> i64
+requires: true;
+ensures: result >= 0 && result <= 100
+    && (x < 0 => result == 0)
+    && (0 <= x && x <= 100 => result == x)
+    && (x > 100 => result == 100);
+body: if x < 0 { 0 } else { if x > 100 { 100 } else { x } };
+```
+
+### Arrays: tie the index to the actual array length
+
+Put the bounds in `requires` so callers must establish them before calling
+the atom; an empty array has no valid index. Z3 checks the access and that the
+result equals the selected element for valid indices. This is not a runtime
+check or a fallback value for invalid indices.
+
+Source: [`array.mm`](../examples/contract_patterns/array.mm)
+
+```mumei
+atom read_at(values: [i64], i: i64) -> i64
+requires: 0 <= i && i < len(values);
+ensures: result == values[i];
+body: values[i];
+```
+
+### Aggregation: specify the accumulator as a prefix fold
+
+Relate the accumulator to the prefix processed so far. The loop invariant
+starts with the empty sum, is preserved on each step, and yields the full
+prefix sum at exit when `i == n`. Z3 checks that relation, the indexed read,
+and the decreasing measure `n - i`. The result for `n == 0` is zero. This
+uses the default mathematical integer model; it does not prove that the
+total fits in a machine `i64`.
+
+Source: [`aggregation.mm`](../examples/contract_patterns/aggregation.mm)
+
+```mumei
+atom sum_prefix(values: [i64], n: i64) -> i64
+requires: 0 <= n && n <= len(values);
+ensures: result == sum(k, 0, n, values[k]);
+body: {
+    let acc = 0;
+    let i = 0;
+    while i < n
+    invariant: 0 <= i && i <= n && acc == sum(k, 0, i, values[k])
+    decreases: n - i
+    {
+        acc = acc + values[i];
+        i = i + 1;
+    };
+    acc
+};
+```
+
+### Effects: cover the effects of callees
+
+Keep pure computation in an atom with `effects: []`. At an effectful call,
+the verifier's static effect check requires the caller's declaration to
+cover the callee's effects. Prefer the specific effect when possible;
+declaring a parent also covers its children, so `Log` covers `AuditLog` here.
+Z3 checks the Boolean return contracts separately. This example models
+effect declarations and call containment; it does not write or verify a log.
+
+Source: [`effect.mm`](../examples/contract_patterns/effect.mm)
+
+```mumei
+effect Log;
+effect AuditLog parent: Log;
+
+atom is_nonzero(x: i64) -> bool
+effects: [];
+requires: true;
+ensures: result == (x != 0);
+body: x != 0;
+
+atom audit_value(x: i64) -> bool
+effects: [AuditLog];
+requires: true;
+ensures: result == (x != 0);
+body: is_nonzero(x);
+
+atom process_value(x: i64) -> bool
+effects: [Log];
+requires: true;
+ensures: result == (x != 0);
+body: audit_value(x);
+```
+
 ## Optional clause labels
 
 `requires` and `ensures` clauses may have an optional quoted label before the
