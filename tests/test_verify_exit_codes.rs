@@ -478,6 +478,148 @@ body: { acquire counter { 1 } };
 }
 
 #[test]
+fn uncertified_import_in_type_associated_clauses_is_not_hidden() {
+    for (tag, source, atom) in [
+        (
+            "struct_invariant",
+            r#"import "dep";
+struct Box { x: i64, invariant: dep(self.x) > self.x }
+atom use_box(b: Box) -> i64
+ensures: result == result;
+body: b.x;
+"#,
+            "use_box",
+        ),
+        (
+            "nested_struct_invariant",
+            r#"import "dep";
+struct Inner { x: i64, invariant: dep(self.x) > self.x }
+struct Outer { inner: Inner }
+atom use_outer(o: Outer) -> i64
+ensures: result == result;
+body: o.inner.x;
+"#,
+            "use_outer",
+        ),
+        (
+            "struct_field_constraint",
+            r#"import "dep";
+struct Box { x: i64 where dep(v) > v }
+atom use_box(b: Box) -> i64
+ensures: result == result;
+body: b.x;
+"#,
+            "use_box",
+        ),
+        (
+            "struct_literal_invariant",
+            r#"import "dep";
+struct Box { x: i64, invariant: dep(self.x) == dep(self.x) }
+atom use_literal(x: i64) -> i64
+ensures: result == x;
+body: { let b = Box { x: x }; b.x };
+"#,
+            "use_literal",
+        ),
+        (
+            "refined_type_constraint",
+            r#"import "dep";
+type DepPositive = i64 where dep(v) > v;
+atom use_refined(x: DepPositive) -> i64
+ensures: result == result;
+body: x;
+"#,
+            "use_refined",
+        ),
+        (
+            "enum_payload_refined_type",
+            r#"import "dep";
+type DepPositive = i64 where dep(v) > v;
+enum Boxed { Empty, Full(v: DepPositive) }
+atom use_enum(e: Boxed) -> i64
+ensures: result == result;
+body: match e {
+    Boxed::Empty => 0,
+    Boxed::Full(v) => v
+};
+"#,
+            "use_enum",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+        write(dir, "caller.mm", source);
+        let output = verify(dir, &["--json", "caller.mm"]);
+        assert_exit(&output, EXIT_INCONCLUSIVE);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["status"], "unverifiable", "{tag}: {json:#}");
+        assert!(
+            json["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic["atom"] == atom && diagnostic["code"] == "unproven_import"
+                }),
+            "{tag}: missing unproven_import for {atom}\n{json:#}"
+        );
+    }
+}
+
+#[test]
+fn default_generated_proof_certificate_is_accepted_for_an_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(
+        dir,
+        "dep.mm",
+        &UNPROVEN_DEPENDENCY.replace("body: x;", "body: x + 1;"),
+    );
+    assert_exit(&verify(dir, &["--proof-cert", "dep.mm"]), EXIT_VERIFIED);
+    assert!(dir.join("dep.proof.json").exists());
+    assert!(!dir.join(".proof-cert.json").exists());
+    assert!(!dir.join("proof_certificate.json").exists());
+    write(
+        dir,
+        "caller.mm",
+        &format!("import \"dep\";\n{DEPENDENT_ATOM}"),
+    );
+    for args in [
+        vec!["--json", "caller.mm"],
+        vec!["--strict-imports", "--json", "caller.mm"],
+    ] {
+        let output = verify(dir, &args);
+        assert_exit(&output, EXIT_VERIFIED);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["status"], "success");
+    }
+}
+
+#[test]
+fn malformed_directory_certificate_still_shadows_a_default_source_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(
+        dir,
+        "dep.mm",
+        &UNPROVEN_DEPENDENCY.replace("body: x;", "body: x + 1;"),
+    );
+    assert_exit(&verify(dir, &["--proof-cert", "dep.mm"]), EXIT_VERIFIED);
+    write(
+        dir,
+        "caller.mm",
+        &format!("import \"dep\";\n{DEPENDENT_ATOM}"),
+    );
+    assert_exit(&verify(dir, &["caller.mm"]), EXIT_VERIFIED);
+
+    write(dir, ".proof-cert.json", "not a certificate");
+    let output = verify(dir, &["--json", "caller.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    assert!(combined_output(&output).contains("could not be parsed"));
+}
+
+#[test]
 fn sibling_imports_find_their_own_local_certificates() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
@@ -1196,4 +1338,42 @@ fn unparsable_source_is_an_input_error() {
     let dir = temp_dir("comment_only");
     write(&dir, "comment.mm", "// nothing to verify yet\n");
     assert_exit(&verify(&dir, &["comment.mm"]), EXIT_VERIFIED);
+}
+
+#[test]
+fn effect_constraint_dsl_names_are_not_imported_atom_dependencies() {
+    for (name, capability_decl, param, perform) in [
+        ("effect", "", "path: Str", "perform Safe.read(path);"),
+        (
+            "capability",
+            "type Cap = capability Safe(path: Str) where starts_with(path, \"/tmp/\");",
+            "cap: Cap, path: Str",
+            "perform cap.read(path);",
+        ),
+    ] {
+        let dir = temp_dir(&format!("effect_constraint_namespace_{name}"));
+        write(
+            &dir,
+            "dep.mm",
+            "atom starts_with(path: Str, prefix: Str) -> bool\nensures: result == true;\nbody: true;\n",
+        );
+        write(
+            &dir,
+            "caller.mm",
+            &format!(
+                "import \"dep\";\n\
+                 effect Safe(path: Str) where starts_with(path, \"/tmp/\");\n\
+                 {capability_decl}\n\
+                 atom use_effect({param}) -> i64\n\
+                 effects: [Safe(path)];\n\
+                 ensures: result == result;\n\
+                 body: {{\n\
+                     {perform}\n\
+                     1\n\
+                 }};\n"
+            ),
+        );
+        let output = verify(&dir, &["caller.mm"]);
+        assert_exit(&output, EXIT_VERIFIED);
+    }
 }

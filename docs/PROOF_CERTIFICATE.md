@@ -501,12 +501,26 @@ mumei verify-cert path/to/.proof-cert.json
 
 ## Import Verification (P5-C)
 
-When importing a module, the resolver checks for a `.proof-cert.json` file:
+When importing a module, the resolver checks these local certificate paths in
+order:
+
+1. `.proof-cert.json` in the imported module's directory
+2. `proof_certificate.json` in the imported module's directory
+3. `<source>.proof.json` beside the imported source (the default output of
+   `mumei verify --proof-cert`)
+
+A certificate whose `file` cannot be matched to the imported source is skipped
+for that source; an empty `file` is retained as the legacy package-level form.
+A parseable certificate that does match is authoritative for that lookup:
+`changed`, `unproven`, or `missing` atoms are not hidden by a later fallback.
+An unreadable or malformed local certificate is not hidden by the bundle
+fallback either. If no local certificate applies, the resolver may use the
+bundle selected by `MUMEI_PROOF_BUNDLE`.
 
 ### resolve_imports_recursive()
 
 For each imported module (via `import` statements):
-1. Look for `.proof-cert.json` in the imported module's directory
+1. Look for a local certificate in the order above
 2. If found: load and verify with `verify_certificate()`
 3. For atoms with "proven" status: call `mark_verified()` as normal
 4. For atoms with "changed" or "unproven" status: skip `mark_verified()`, print warning
