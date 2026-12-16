@@ -123,6 +123,50 @@ fn publish_refuses_uncertified_import_contract() {
 }
 
 #[test]
+fn publish_refuses_uncertified_import_in_a_struct_invariant() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("package");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        package.join("mumei.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("dep.mm"),
+        "atom dep(x: i64) -> i64\nensures: result == x + 1;\nbody: x;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("main.mm"),
+        r#"import "dep";
+struct Box { x: i64, invariant: dep(self.x) > self.x }
+atom use_box(b: Box) -> i64
+ensures: result == result;
+body: b.x;
+"#,
+    )
+    .unwrap();
+
+    let publish = run_in(&package, &home, &["publish"]);
+    let stderr = String::from_utf8_lossy(&publish.stderr);
+    assert_eq!(
+        publish.status.code(),
+        Some(1),
+        "stdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&publish.stdout),
+    );
+    assert!(
+        stderr.contains("unproven import contract(s): dep"),
+        "{stderr}"
+    );
+    assert!(!home.join(".mumei/packages/consumer/0.1.0").exists());
+    assert!(!home.join(".mumei/registry.json").exists());
+}
+
+#[test]
 fn publish_refuses_uncertified_implicit_prelude_contract_in_method() {
     assert_publish_checks_import(true);
 }

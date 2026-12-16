@@ -2,11 +2,21 @@ use super::models::{EscalationBundle, HumanReviewQueue, ProofBundle, ProofCertif
 use super::validation::validate_certificate_translator_versions;
 use std::path::Path;
 
+fn parse_error(path: &Path, artifact: &str, error: &serde_json::Error) -> String {
+    // serde data errors can quote the offending input. Certificates are local
+    // trust-boundary artifacts, so report position without echoing content.
+    format!(
+        "Failed to parse {artifact} {}: invalid JSON or schema at line {}, column {}",
+        path.display(),
+        error.line(),
+        error.column()
+    )
+}
+
 pub(crate) fn load_certificate_unvalidated(path: &Path) -> Result<ProofCertificate, String> {
     let contents = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
-    serde_json::from_str(&contents)
-        .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))
+    serde_json::from_str(&contents).map_err(|e| parse_error(path, "certificate", &e))
 }
 
 /// Load a proof certificate from a JSON file.
@@ -40,8 +50,7 @@ pub fn save_human_review_queue(queue: &HumanReviewQueue, path: &Path) -> Result<
 pub fn load_bundle(path: &Path) -> Result<ProofBundle, String> {
     let contents = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read bundle {}: {}", path.display(), e))?;
-    serde_json::from_str(&contents)
-        .map_err(|e| format!("Failed to parse bundle {}: {}", path.display(), e))
+    serde_json::from_str(&contents).map_err(|e| parse_error(path, "bundle", &e))
 }
 
 /// Derive the canonical bundle module key from a source file path.

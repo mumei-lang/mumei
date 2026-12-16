@@ -174,7 +174,11 @@ use std::path::Path;
 /// Version 76 prevents publishing proofs that depend on uncertified imports.
 /// Version 77 fixes sibling certificate lookup and excludes skipped bodies and shadowed calls from import dependencies.
 /// Version 78 makes verify inconclusive when a temporal merge probe exceeds its budget.
-pub const VERIFIER_POLICY_VERSION: u32 = 78;
+/// Version 79 fails closed on uncertified imports referenced through
+/// type-associated logical clauses and
+/// accepts source-sibling `.proof.json` certificates written by the default
+/// `--proof-cert` output path.
+pub const VERIFIER_POLICY_VERSION: u32 = 79;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3496,7 +3500,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "f956efcc3852604ad691c8a1437f1f7391e5fe3d435c439a0c2867cd95fe4d90"
+            "ba3e1d80f15d2bb65970d7104f269f604729afe2d3abd96084778b4f46103769"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3527,7 +3531,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_78() {
+    fn effect_free_proof_hash_matches_policy_version_79() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3536,7 +3540,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "e04b93443a072e8aa288fe4194b47ce70f3003bbb377a1960606d39ef35ab2a9"
+            "c0f6fb9af46f101342572ac74254008706ccd0d001a977646f6f586812317e06"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
