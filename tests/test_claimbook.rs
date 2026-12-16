@@ -228,10 +228,9 @@ fn trust_inventory_loads_adjacent_evidence_for_the_resolved_module() {
     assert!(output.status.success(), "{output:?}");
     let inventory = json_report(&dir.path().join("trust-inventory.json"));
     assert_eq!(inventory["by_module"]["dep.mm"]["skip"], 1);
-    assert_eq!(
-        inventory["non_trust_skips"],
-        json!([{"module": "dep.mm", "atom": "boundary", "reason": "import"}])
-    );
+    // A skipped certificate is skip evidence, not successful import reuse:
+    // source-adjacent `.proof.json` certificates do not mark the atom proven.
+    assert_eq!(inventory["non_trust_skips"], json!([]));
 
     certificate["file"] = json!("../FAKE_PRIVATE_PATH/dep.mm");
     std::fs::write(&sidecar, serde_json::to_vec(&certificate).unwrap()).unwrap();

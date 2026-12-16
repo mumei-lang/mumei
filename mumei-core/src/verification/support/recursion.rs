@@ -1,5 +1,6 @@
 use super::super::module_env::*;
 use super::super::types::Diagnostic;
+use crate::ast::TypeRef;
 use crate::lowering::{lower, LoweredType};
 use crate::parser::*;
 use std::cell::RefCell;
@@ -63,7 +64,121 @@ pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
 
 struct ImportDependencyWalk<'a> {
     env: &'a ModuleEnv,
+    atom: &'a Atom,
     visited_resources: RefCell<HashSet<String>>,
+    visited_types: RefCell<HashSet<String>>,
+}
+
+/// Call edges hidden in the specification attached to a type: refined-type
+/// predicates, struct field `where` clauses, and struct invariants reached
+/// through the type structure. These clauses are assumed or discharged when
+/// the type is used even though they do not appear in the atom's own
+/// `requires`/`ensures` text.
+fn type_dependency_edges(type_name: &str, walk: &ImportDependencyWalk<'_>) -> Vec<String> {
+    let mut edges = Vec::new();
+    collect_type_dependency_edges(type_name, walk, &mut edges);
+    edges
+}
+
+fn collect_dependency_clause_edges(
+    text: &str,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    if text.trim().is_empty() || text.trim() == "true" {
+        return;
+    }
+    edges.extend(collect_edges_expr(
+        &parse_expression(text),
+        Some(walk),
+        None,
+    ));
+}
+
+fn collect_type_ref_dependency_edges(
+    type_ref: &TypeRef,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    if !matches!(type_ref.name.as_str(), "[]" | "tuple") && !type_ref.is_fn_type() {
+        collect_type_dependency_edges(&type_ref.name, walk, edges);
+    }
+    for argument in &type_ref.type_args {
+        collect_type_ref_dependency_edges(argument, walk, edges);
+    }
+}
+
+fn collect_type_dependency_edges(
+    type_name: &str,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    let type_name = type_name.trim();
+    if type_name.is_empty()
+        || !walk
+            .visited_types
+            .borrow_mut()
+            .insert(type_name.to_string())
+    {
+        return;
+    }
+    if let Some(element_type) = array_element_type(type_name) {
+        collect_type_dependency_edges(element_type, walk, edges);
+        return;
+    }
+    if let Ok(chain) = walk.env.refined_chain(type_name) {
+        for refined in chain {
+            collect_dependency_clause_edges(&refined.predicate_raw, walk, edges);
+        }
+    }
+    let resolved = walk.env.resolve_base_type(type_name);
+    let candidates = if resolved == type_name {
+        vec![type_name]
+    } else {
+        vec![type_name, resolved.as_str()]
+    };
+    for candidate in candidates {
+        if let Some(sdef) = walk.env.get_struct(candidate) {
+            collect_struct_dependency_edges(sdef, walk, edges);
+        }
+        if let Some(edef) = walk.env.get_enum(candidate) {
+            for variant in &edef.variants {
+                for field_type in &variant.field_types {
+                    collect_type_ref_dependency_edges(field_type, walk, edges);
+                }
+            }
+        }
+    }
+}
+
+fn collect_struct_dependency_edges(
+    sdef: &StructDef,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    for invariant in &sdef.invariants {
+        collect_dependency_clause_edges(invariant, walk, edges);
+    }
+    for field in &sdef.fields {
+        if let Some(constraint) = &field.constraint {
+            collect_dependency_clause_edges(constraint, walk, edges);
+        }
+        let field_type = parse_type_ref(&field.type_name);
+        collect_type_ref_dependency_edges(&field_type, walk, edges);
+    }
+}
+
+fn collect_effect_dependency_edges(
+    effect_name: &str,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    let Some(definition) = walk.env.get_effect(effect_name) else {
+        return;
+    };
+    if let Some(constraint) = &definition.constraint {
+        collect_dependency_clause_edges(constraint, walk, edges);
+    }
 }
 
 fn collect_edges_expr(
@@ -119,7 +234,22 @@ fn collect_edges_expr(
                 }
             }
         }
-        Expr::Perform { args, .. } => {
+        Expr::Perform { effect, args, .. } => {
+            if let Some(walk) = dependencies {
+                collect_effect_dependency_edges(effect, walk, &mut edges);
+                for capability in walk
+                    .atom
+                    .params
+                    .iter()
+                    .filter_map(|param| param.type_ref.as_ref()?.capability.as_ref())
+                {
+                    if capability.effect == *effect {
+                        if let Some(constraint) = &capability.constraint {
+                            collect_dependency_clause_edges(constraint, walk, &mut edges);
+                        }
+                    }
+                }
+            }
             for arg in args {
                 edges.extend(expr_edges(arg));
             }
@@ -137,7 +267,10 @@ fn collect_edges_expr(
                 edges.extend(expr_edges(e));
             }
         }
-        Expr::StructInit { fields, .. } => {
+        Expr::StructInit { type_name, fields } => {
+            if let Some(walk) = dependencies {
+                edges.extend(type_dependency_edges(type_name, walk));
+            }
             for (_, v) in fields {
                 edges.extend(expr_edges(v));
             }
@@ -312,7 +445,9 @@ pub fn unproven_import_dependencies(
     fn edges(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
         let walk = ImportDependencyWalk {
             env: module_env,
+            atom,
             visited_resources: RefCell::default(),
+            visited_types: RefCell::default(),
         };
         let resolve = |name: String| resolve_edge_name(module_env, &name);
         let mut edges = Vec::new();
@@ -323,6 +458,19 @@ pub fn unproven_import_dependencies(
                     .filter_map(resolve),
             );
         }
+        let mut type_edges = Vec::new();
+        for param in &atom.params {
+            if let Some(type_ref) = &param.type_ref {
+                collect_type_ref_dependency_edges(type_ref, &walk, &mut type_edges);
+            } else if let Some(type_name) = param.type_name.as_deref() {
+                type_edges.extend(type_dependency_edges(type_name, &walk));
+            }
+        }
+        if let Some(return_type) = atom.return_type.as_deref() {
+            let return_type = parse_type_ref(return_type);
+            collect_type_ref_dependency_edges(&return_type, &walk, &mut type_edges);
+        }
+        edges.extend(type_edges.into_iter().filter_map(resolve));
         let additional = contract_clause_texts(atom).into_iter().chain(
             atom.invariant
                 .iter()

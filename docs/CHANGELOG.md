@@ -20,6 +20,16 @@
   a stronger outcome applies. Top-level JSON status now describes the whole
   run consistently with `exit_code`. Verifier policy 78 invalidates cached
   results produced under earlier policies. (#1800, #1801, #1804, #1806, #1812)
+- **Import certificate trust completeness**: uncertified import dependencies
+  hidden in refined-type constraints, struct field constraints, struct
+  invariants, enum payload types, capability constraints, and effect
+  constraints now make the dependent atom `unverifiable` instead of
+  successful. The import resolver also accepts the default
+  `<source>.proof.json` written by `mumei verify --proof-cert` after the
+  established directory-level certificate paths. Malformed certificate parse
+  diagnostics report the error position without echoing artifact content.
+  Verifier policy 79 invalidates cached results produced under earlier
+  policies. (#1815)
 - **Structured diagnostics**: name-resolution and encoding failures are now
   classified as `encoding_error` instead of postcondition violations.
   Structured feedback adds a normalized `outcome_class` field and a

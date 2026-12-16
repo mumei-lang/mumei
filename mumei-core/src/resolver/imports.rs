@@ -460,12 +460,14 @@ pub(crate) fn log_lean_verified_acceptance(
 
 /// P5-C: Attempt to verify a proof certificate for an imported module directory.
 /// Returns a map of atom_name -> status ("proven", "trusted", "changed", "unproven", "missing").
-/// Returns None if no certificate exists.
+/// Returns None if no certificate exists or a local certificate cannot be parsed.
 ///
 /// Search order:
 ///   1. `module_dir/.proof-cert.json`
 ///   2. `module_dir/proof_certificate.json`
-///   3. SI-5 Phase 3-C fallback: the bundle JSON referenced by the
+///   3. `<source>.proof.json` beside the imported source (the default output
+///      of `mumei verify --proof-cert`)
+///   4. SI-5 Phase 3-C fallback: the bundle JSON referenced by the
 ///      `MUMEI_PROOF_BUNDLE` environment variable. The bundle is produced
 ///      by `scripts/bundle_std_certs.py` and distributed via
 ///      `homebrew-mumei`, so downstream projects can verify `std/*`
@@ -495,10 +497,13 @@ pub(crate) fn verify_import_certificate(
     let mut qualified_methods: Vec<parser::Atom> = Vec::new();
     let atom_refs = collect_atom_refs_with_methods(&attributed_items, &mut qualified_methods);
 
-    // 1. & 2. Local certificate in the module directory.
+    // Preserve the established directory-level precedence, then fall back to
+    // source-specific siblings. `<source>.proof.json` is the default path
+    // written by `mumei verify --proof-cert`.
     let cert_candidates = [
         module_dir.join(".proof-cert.json"),
         module_dir.join("proof_certificate.json"),
+        source_file.with_extension("proof.json"),
     ];
     for cert_path in cert_candidates.iter().filter(|p| p.exists()) {
         match proof_cert::load_certificate_unvalidated(cert_path) {
@@ -552,7 +557,7 @@ pub(crate) fn verify_import_certificate(
         }
     }
 
-    // 3. SI-5 Phase 3-C: MUMEI_PROOF_BUNDLE fallback.
+    // 4. SI-5 Phase 3-C: MUMEI_PROOF_BUNDLE fallback.
     if let Ok(bundle_path_str) = std::env::var("MUMEI_PROOF_BUNDLE") {
         let bundle_path = Path::new(&bundle_path_str);
         if bundle_path.exists() {
@@ -623,7 +628,7 @@ pub(crate) fn mark_dependency_atoms_with_cert(
     if strict_imports && cert_results.is_none() {
         return Err(MumeiError::verification(format!(
             "Strict imports: dependency '{}' has no proof certificate. \
-             Provide a .proof-cert.json or proof_certificate.json in the package root.",
+             Provide a source-specific .proof.json or a package .proof-cert.json/proof_certificate.json.",
             dep_name
         )));
     }
@@ -851,7 +856,7 @@ pub(crate) fn resolve_imports_recursive(
             if reject_unproven && cert_results.is_none() {
                 return Err(MumeiError::verification(format!(
                     "Strict imports: imported module '{}' has no proof certificate. \
-                     Provide a .proof-cert.json or proof_certificate.json in the module directory.",
+                     Provide a source-specific .proof.json or a module .proof-cert.json/proof_certificate.json.",
                     resolved_path.display()
                 )));
             }
