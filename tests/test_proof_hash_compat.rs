@@ -87,6 +87,15 @@ fn proof_hashes_match_current_policy_golden() {
             .expect("copy source fixture");
     }
 
+    let dependency = fixture.run_verify(
+        &fixture.root.join("proof_hash_compat_lib.mm"),
+        &fixture.root.join(".proof-cert.json"),
+    );
+    assert!(
+        dependency.status.success(),
+        "dependency certificate generation failed\n{}",
+        output_text(&dependency)
+    );
     let certificate = fixture.root.join("cert.json");
     let output = fixture.run_verify(&fixture.root.join("proof_hash_compat.mm"), &certificate);
     assert!(

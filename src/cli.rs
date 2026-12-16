@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
@@ -18,6 +18,13 @@ pub(crate) struct Cli {
     /// Output base name (for .ll)
     #[arg(short, long, default_value = "katana")]
     pub(crate) output: String,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ErosionFormat {
+    Text,
+    Json,
+    Markdown,
 }
 
 #[derive(Subcommand)]
@@ -256,9 +263,15 @@ pub(crate) enum Command {
         /// Baseline .mm file
         #[arg(long, value_name = "FILE")]
         baseline: String,
-        /// Print the erosion report as JSON
+        /// Print the erosion report as JSON (overrides --format)
         #[arg(long)]
         json: bool,
+        /// Output format for the erosion report
+        #[arg(long, value_enum, default_value = "text")]
+        format: ErosionFormat,
+        /// Check candidate specifications for vacuity via mutation testing
+        #[arg(long)]
+        enable_vacuity_check: bool,
     },
     /// Generate a new Mumei project template
     Init {
@@ -358,6 +371,12 @@ pub(crate) enum Command {
         /// Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime
         #[arg(long, help_heading = "Certificate verification")]
         require_z3_match: bool,
+        /// Require recorded toolchain values to match the expected pins in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        toolchain_pin: Option<std::path::PathBuf>,
+        /// Print the recorded toolchain and pin verification result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Summarize atom evidence and its freshness in a Claim Book
     Claims {
@@ -372,12 +391,24 @@ pub(crate) enum Command {
         /// Output format: json, md, or both
         #[arg(long, default_value = "both", value_parser = ["json", "md", "both"])]
         format: String,
-        /// Directory for claimbook.json and CLAIMBOOK.md (default: current directory)
+        /// Directory for Claim Book artifacts (default: current directory)
         #[arg(long, default_value = ".")]
         out_dir: String,
+        /// Inventory trust boundaries by module and list their dependent atoms
+        #[arg(long)]
+        trust_inventory: bool,
+        /// Require approval for additions to this trust inventory baseline (implies --trust-inventory)
+        #[arg(long, value_name = "PATH")]
+        trust_baseline: Option<String>,
+        /// Approval records for added trust boundaries (requires --trust-baseline)
+        #[arg(long, value_name = "PATH", requires = "trust_baseline")]
+        trust_approvals: Option<String>,
         /// Attach observations from a mumei.test-harvest/v1 file
         #[arg(long)]
         observations: Option<String>,
+        /// Reference a native chain coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
         /// Attach negative-control results to claims
         #[arg(long)]
         controls: bool,
@@ -808,8 +839,34 @@ pub(crate) struct ObjectDescriptorOutputArgs {
     pub(crate) signature_output: Option<String>,
 }
 
+#[derive(clap::Args)]
+pub(crate) struct ChainCoverageArgs {
+    pub(crate) bundle: String,
+    pub(crate) source: String,
+    /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+    #[arg(long)]
+    pub(crate) expected_build_id: String,
+    /// Pinned recheck-llvm JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) llvm_evidence: Vec<String>,
+    /// Pinned recheck-machine-tv JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) machine_evidence: Vec<String>,
+    /// Pinned accept-object JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) acceptance_evidence: Vec<String>,
+    /// Admit an existing opt-in bounded-aggregate bundle; does not run Machine-TV
+    #[arg(long)]
+    pub(crate) enable_bounded_aggregates: bool,
+    /// Admit an existing experimental single-writable-loan bundle
+    #[arg(long, conflicts_with = "enable_bounded_aggregates")]
+    pub(crate) caller_memory_store_lift: bool,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum NativeBundleCommand {
+    /// Summarize existing per-atom coverage of a pinned native bundle without running additional checks
+    ChainCoverage(ChainCoverageArgs),
     /// Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor
     AcceptEvidence {
         bundle: String,
@@ -929,6 +986,9 @@ pub(crate) enum NativeBundleCommand {
         /// Check snapshot identities for the experimental single writable loan profile
         #[arg(long)]
         caller_memory_store_lift: bool,
+        /// Reference a chain coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
         /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
         #[arg(long)]
         enable_bounded_aggregates: bool,

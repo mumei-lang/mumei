@@ -489,6 +489,11 @@ fn a_fresh_lean_verified_sibling_certificate_backfills_imported_atoms() {
     );
     let cert = project.lib_cert();
     assert_eq!(cert["atoms"][0]["z3_check_result"], "lean_verified");
+    std::fs::copy(
+        project.dir.join("lib.proof.json"),
+        project.dir.join(".proof-cert.json"),
+    )
+    .expect("make Lean evidence available to import resolution as well as graph backfill");
 
     // Without the Lean opt-in the consumer's proof graph leaves the
     // lean_verified import null: the same policy `verify_import_certificate`

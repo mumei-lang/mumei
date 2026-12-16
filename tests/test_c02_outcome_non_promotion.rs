@@ -199,17 +199,18 @@ fn skipped_ensures_produces_unverifiable_unproven_certificate() {
 }
 
 #[test]
-fn skipped_requires_keeps_checked_proof_proven() {
+fn skipped_requires_produces_unverifiable_unproven_certificate() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let source = source_file(dir.path(), SKIPPED_REQUIRES_SRC);
     let cert_path = dir.path().join("main.proof-cert.json");
 
     let verify = certify(dir.path(), &source, &cert_path, &["--json"]);
-    assert_exit(&verify, 0);
+    assert_exit(&verify, 3);
     let report = parse_json(&verify, "partial-requires verify");
+    assert_eq!(report["status"], "unverifiable");
     assert_eq!(report["partial"], true);
-    assert_certificate_result(&read_certificate(&cert_path), "verified", "unsat");
-    verify_cert_both_modes(dir.path(), &cert_path, &source, true);
+    assert_certificate_result(&read_certificate(&cert_path), "unverifiable", "skipped");
+    verify_cert_both_modes(dir.path(), &cert_path, &source, false);
 }
 
 #[test]

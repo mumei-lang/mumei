@@ -135,8 +135,16 @@ fn run(cli: Cli) {
             candidate,
             baseline,
             json,
+            format,
+            enable_vacuity_check,
         }) => {
-            let exit_code = commands::erosion::cmd_erosion(&candidate, &baseline, json);
+            let format = if json {
+                cli::ErosionFormat::Json
+            } else {
+                format
+            };
+            let exit_code =
+                commands::erosion::cmd_erosion(&candidate, &baseline, format, enable_vacuity_check);
             if exit_code != 0 {
                 std::process::exit(exit_code);
             }
@@ -195,12 +203,16 @@ fn run(cli: Cli) {
             allow_lean_verified,
             strict,
             require_z3_match,
+            toolchain_pin,
+            json,
         }) => commands::verify_cert::cmd_verify_cert(
             &cert,
             &input,
             allow_lean_verified,
             strict,
             require_z3_match,
+            toolchain_pin.as_deref(),
+            json,
         ),
         Some(Command::ProofStore { command }) => commands::proof_store::cmd_proof_store(command),
         Some(Command::ExecutionLog { command }) => {
@@ -212,7 +224,11 @@ fn run(cli: Cli) {
             allow_lean_verified,
             format,
             out_dir,
+            trust_inventory,
+            trust_baseline,
+            trust_approvals,
             observations,
+            chain_coverage,
             controls,
             max_mutants,
             require_discriminating,
@@ -226,7 +242,11 @@ fn run(cli: Cli) {
                 allow_lean_verified,
                 format: &format,
                 out_dir: &out_dir,
+                trust_inventory,
+                trust_baseline: trust_baseline.as_deref(),
+                trust_approvals: trust_approvals.as_deref(),
                 observations: observations.as_deref(),
+                chain_coverage: &chain_coverage,
                 controls_enabled: controls,
                 max_mutants,
                 require_discriminating,

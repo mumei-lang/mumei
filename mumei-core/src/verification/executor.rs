@@ -55,6 +55,63 @@ pub fn clause_label_for_atom<'a>(
     clause_label_for(atom, kind, conjunct)
 }
 
+pub fn unchecked_trusted_cover_warning(atom: &crate::parser::Atom) -> Option<String> {
+    (atom.trust_level == TrustLevel::Trusted && !atom.covers.is_empty()).then(|| {
+        format!(
+            "warning: cover clauses in trusted atom `{}` were not checked because body verification is skipped",
+            atom.name
+        )
+    })
+}
+
+pub fn write_body_skip_report(
+    atom: &crate::parser::Atom,
+    output_dir: &Path,
+    diagnostics: &[String],
+) -> bool {
+    let (status, reason) = match atom.trust_level {
+        TrustLevel::Trusted => (
+            "trusted",
+            "Trusted: body verification skipped, contract assumed correct.",
+        ),
+        TrustLevel::Unverified => {
+            eprintln!(
+                "  ⚠️  Warning: atom '{}' is marked as 'unverified'. \
+                       Verification results may be incomplete.",
+                atom.name
+            );
+            if atom.ensures.trim() != "true"
+                || atom.requires.trim() != "true"
+                || !atom.covers.is_empty()
+            {
+                return false;
+            }
+            ("unverified", "Unverified: no contract to verify.")
+        }
+        TrustLevel::Verified => return false,
+    };
+    let mut diagnostics = diagnostics.to_vec();
+    diagnostics.extend(unchecked_trusted_cover_warning(atom));
+    save_visualizer_report(
+        output_dir,
+        status,
+        &atom.name,
+        "N/A",
+        "N/A",
+        reason,
+        None,
+        "",
+        None,
+        Some(&atom.span),
+        None,
+        None,
+        None,
+        Some(&diagnostics),
+        None,
+    );
+    true
+}
+
 /// mumei.toml の [proof]/[build] 設定を反映した verify
 /// timeout_ms: Z3 ソルバのタイムアウト（ミリ秒）
 /// global_max_unroll: BMC のグローバル展開深度
@@ -662,7 +719,10 @@ fn lower_clause_with_skip<'a>(
             }
             // Termination errors carry a counterexample that the generic
             // rewrap below would drop; propagate them unchanged.
-            Err(err) if format!("{err}").contains("Termination measure violation") => {
+            Err(err)
+                if err.is_encoding_error()
+                    || format!("{err}").contains("Termination measure violation") =>
+            {
                 return Err(err);
             }
             Err(err) => {
@@ -673,7 +733,7 @@ fn lower_clause_with_skip<'a>(
             }
         };
     let Some(clause_bool) = clause_z3.as_bool() else {
-        return Err(MumeiError::verification_at(
+        return Err(MumeiError::encoding_error(
             format!("{} clause '{}' must lower to boolean", label, trimmed),
             atom.atom.span.clone(),
         ));
@@ -689,6 +749,28 @@ pub(crate) fn verify_inner(
 ) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
+    if let Err(err) = &result {
+        if err.is_encoding_error() {
+            let atom = &hir_atom.atom;
+            save_visualizer_report(
+                output_dir,
+                "failed",
+                &atom.name,
+                "N/A",
+                "N/A",
+                &err.to_string(),
+                None,
+                FAILURE_ENCODING_ERROR,
+                Some(&json!({ "failure_type": FAILURE_ENCODING_ERROR })),
+                Some(&atom.span),
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+    }
     super::phase_artifacts::finish_atom(&result);
     result
 }
@@ -803,6 +885,15 @@ fn verify_inner_impl(
         phase_start.elapsed(),
     );
 
+    if atom.trust_level == TrustLevel::Verified
+        || (atom.trust_level == TrustLevel::Unverified
+            && (atom.requires.trim() != "true"
+                || atom.ensures.trim() != "true"
+                || !atom.covers.is_empty()))
+    {
+        check_clause_names(atom, module_env)?;
+    }
+
     // Phase 0a: 仕様健全性チェック（proof attempt 前の requires/ensures/refinement SAT）
     let phase_start = std::time::Instant::now();
     if let Err(err) = check_spec_satisfiability_with_timeout(
@@ -813,6 +904,12 @@ fn verify_inner_impl(
         bitvec_i64_global,
         timeout_ms,
     ) {
+        if matches!(
+            err.kind.as_str(),
+            FAILURE_ENCODING_ERROR | "spec_not_boolean" | "spec_lowering_failed"
+        ) {
+            return Err(MumeiError::encoding_error(err.message, err.span));
+        }
         let diagnostic = format!("{}: {}", err.kind, err.message);
         // Surface the requires-region SAT witness captured during spec
         // validation, when one exists. The witness is scaffolding evidence for
@@ -879,71 +976,8 @@ fn verify_inner_impl(
     }
 
     // Phase 0: 信頼レベルチェック（Trust Boundary）
-    match &atom.trust_level {
-        TrustLevel::Trusted => {
-            // trusted atom: body の検証をスキップし、契約（requires/ensures）のみ信頼する。
-            // 呼び出し元は契約に基づいて Compositional Verification を行う。
-            if !atom.covers.is_empty() {
-                diagnostics.push(format!(
-                    "warning: cover clauses in trusted atom `{}` were not checked because body verification is skipped",
-                    atom.name
-                ));
-            }
-            save_visualizer_report(
-                output_dir,
-                "trusted",
-                &atom.name,
-                "N/A",
-                "N/A",
-                "Trusted: body verification skipped, contract assumed correct.",
-                None,
-                "",
-                None,
-                Some(&atom.span),
-                None,
-                None,
-                None,
-                Some(&diagnostics),
-                None,
-            );
-            return Ok((Vec::new(), Vec::new()));
-        }
-        TrustLevel::Unverified => {
-            // unverified atom: 警告を出すが、検証は続行する。
-            // ensures が non-trivial な場合のみ検証を試みる。
-            eprintln!(
-                "  ⚠️  Warning: atom '{}' is marked as 'unverified'. \
-                       Verification results may be incomplete.",
-                atom.name
-            );
-            if atom.ensures.trim() == "true"
-                && atom.requires.trim() == "true"
-                && atom.covers.is_empty()
-            {
-                // 契約が trivial な場合、検証する意味がないのでスキップ
-                save_visualizer_report(
-                    output_dir,
-                    "unverified",
-                    &atom.name,
-                    "N/A",
-                    "N/A",
-                    "Unverified: no contract to verify.",
-                    None,
-                    "",
-                    None,
-                    Some(&atom.span),
-                    None,
-                    None,
-                    None,
-                    Some(&diagnostics),
-                    None,
-                );
-                return Ok((Vec::new(), Vec::new()));
-            }
-        }
-        TrustLevel::Verified => {
-            // 通常の検証フロー
-        }
+    if write_body_skip_report(atom, output_dir, &diagnostics) {
+        return Ok((Vec::new(), Vec::new()));
     }
 
     #[cfg(feature = "otel")]
@@ -1119,68 +1153,16 @@ fn verify_inner_impl(
     let phase_start = std::time::Instant::now();
     let mut mir_body = crate::mir::lower_hir_to_mir_with_env(hir_atom, Some(module_env));
     if !mir_body.unbound_names.is_empty() {
-        return Err(MumeiError::verification(format!(
-            "unresolved variable(s) in body: {} — every name must be a parameter, \
-             a `let`/`assign` binding, or a match-arm binding",
-            mir_body.unbound_names.join(", ")
-        )));
+        return Err(MumeiError::encoding_error(
+            format!(
+                "unresolved variable(s) in body: {} — every name must be a parameter, \
+                 a `let`/`assign` binding, or a match-arm binding",
+                mir_body.unbound_names.join(", ")
+            ),
+            atom.span.clone(),
+        ));
     }
 
-    // Clause-scope counterpart of the body check: requires/ensures/invariant
-    // must not reference undeclared names. A phantom name in `requires` makes
-    // the precondition trivially satisfiable (vacuous verify); in `ensures` it
-    // produces a spurious postcondition failure — both hide real typos.
-    for (clause_name, clause_src, allow_result) in [
-        ("requires", hir_atom.atom.requires.as_str(), false),
-        ("ensures", hir_atom.atom.ensures.as_str(), true),
-        (
-            "invariant",
-            hir_atom.atom.invariant.as_deref().unwrap_or(""),
-            false,
-        ),
-    ] {
-        if clause_src.trim().is_empty() || clause_src.trim() == "true" {
-            continue;
-        }
-        let clause_expr = crate::parser::parse_expression(clause_src);
-        let bad = clause_unbound_names(&clause_expr, &hir_atom.atom, module_env, allow_result);
-        if !bad.is_empty() {
-            return Err(MumeiError::verification(format!(
-                "unresolved name(s) in {clause_name}: {} — every name must be a parameter, \
-                 `result`, a quantifier binder, or a match-arm binding",
-                bad.join(", ")
-            )));
-        }
-    }
-    // `forall <var> in [start, end]: <condition>` constraints declared at atom
-    // level — `var` is bound inside condition, everything else resolves against
-    // the same allowed set.
-    for q in &hir_atom.atom.forall_constraints {
-        for src in [&q.start, &q.end] {
-            if src.trim().is_empty() {
-                continue;
-            }
-            let e = crate::parser::parse_expression(src);
-            let bad = clause_unbound_names(&e, &hir_atom.atom, module_env, false);
-            if !bad.is_empty() {
-                return Err(MumeiError::verification(format!(
-                    "unresolved name(s) in forall bound: {} — every name must be a parameter",
-                    bad.join(", ")
-                )));
-            }
-        }
-        let e = crate::parser::parse_expression(&q.condition);
-        let mut bad = clause_unbound_names(&e, &hir_atom.atom, module_env, false);
-        bad.retain(|n| n != &q.var);
-        if !bad.is_empty() {
-            return Err(MumeiError::verification(format!(
-                "unresolved name(s) in forall condition: {} — every name must be a parameter \
-                 or the bound variable '{}'",
-                bad.join(", "),
-                q.var
-            )));
-        }
-    }
     let move_conflict_locals: Vec<(crate::mir::Local, crate::mir::BasicBlockId)> = Vec::new();
     if mir_body.check_analysis_budget().is_ok() {
         // Insert drops before move analysis so a local consumed on one branch
@@ -1300,6 +1282,7 @@ fn verify_inner_impl(
     // Build state machines from effect_defs and run forward dataflow analysis
     // on the MIR to verify that perform operations occur in valid states.
     let phase_start = std::time::Instant::now();
+    let mut skipped_temporal_merges = Vec::new();
     {
         let mut state_machines: std::collections::HashMap<
             String,
@@ -1462,14 +1445,15 @@ fn verify_inner_impl(
                                         }
                                     }
                                 } else {
-                                    // Budget exceeded — fall back to warning.
-                                    eprintln!(
-                                        "  \u{26a0}\u{fe0f}  Temporal effect warning: '{}' has conflicting states \
-                                         at merge point (block {}): '{}' vs '{}'. \
-                                         Constraint budget exceeded, Z3 probe skipped.",
-                                        v.effect, v.block_id,
-                                        v.expected_state, v.actual_state
+                                    let message = format!(
+                                        "{TEMPORAL_MERGE_BUDGET_MESSAGE}: effect '{}' at block {}: \
+                                         '{}' vs '{}'. Z3 probe skipped (MIR complexity {}, threshold {}).",
+                                        v.effect, v.block_id, v.expected_state, v.actual_state,
+                                        mir_body.complexity(), DEFAULT_CONSTRAINT_BUDGET,
                                     );
+                                    eprintln!("  ⚠️  {message}");
+                                    diagnostics.push(format!("warning: {message}"));
+                                    skipped_temporal_merges.push(message);
                                 }
                             } else {
                                 // Unknown state name — fall back to warning.
@@ -1841,7 +1825,7 @@ fn verify_inner_impl(
                             |env| expr_to_z3(&vc, &measure_ast, env, None),
                         )?;
                     if measure.as_int().is_none() && measure.as_bv().is_none() {
-                        return Err(MumeiError::verification_at(
+                        return Err(MumeiError::encoding_error(
                             format!(
                                 "decreases clause of '{}' must be an integer expression",
                                 atom.name
@@ -1891,7 +1875,8 @@ fn verify_inner_impl(
                      to every member of the cycle",
                         missing.join(", ")
                     ),
-                    RecursiveSccEligibility::Unsupported(reason) => format!(
+                    RecursiveSccEligibility::InvalidDecreases(reason)
+                    | RecursiveSccEligibility::Unsupported(reason) => format!(
                         "the shape is unsupported for congruent recursive contracts: {reason}. \
                      Restructure the recursion or see docs/ADT_STRUCTURAL_RECURSION_DESIGN.md \
                      for the structural-recursion direction"
@@ -1902,17 +1887,24 @@ fn verify_inner_impl(
                             .to_string()
                     }
                 };
-                return Err(MumeiError::verification_at(
-                    format!(
-                        "atom '{}' is on a recursive call cycle ({}) but {detail}. \
+                let message = format!(
+                    "atom '{}' is on a recursive call cycle ({}) but {detail}. \
                      Recursion without termination evidence cannot be verified: a \
                      cycle-internal call never produces a value, so it cannot evidence \
                      any postcondition.",
-                        atom.name,
-                        scc.members.join(", ")
-                    ),
-                    atom.span.clone(),
-                ));
+                    atom.name,
+                    scc.members.join(", ")
+                );
+                return Err(
+                    if matches!(
+                        scc.eligibility,
+                        RecursiveSccEligibility::InvalidDecreases(_)
+                    ) {
+                        MumeiError::encoding_error(message, atom.span.clone())
+                    } else {
+                        MumeiError::verification_at(message, atom.span.clone())
+                    },
+                );
             }
         }
     }
@@ -2614,11 +2606,29 @@ fn verify_inner_impl(
     };
     let body_result = match body_lowered {
         Ok(val) => val,
+        Err(e) if e.is_encoding_error() => return Err(e),
         Err(e) => {
             // Body evaluation errors (e.g., division by zero, out-of-bounds) propagate
             // before reaching the postcondition check. Write a failure report so the
             // MCP self-healing flow does not read a stale report.json from a prior run.
             let err_str = format!("{}", e);
+            let (e, err_str) = if !skipped_temporal_merges.is_empty()
+                && e.verdict() == Some(VerdictKind::Inconclusive)
+                && z3_result_from_error_message(&err_str) == Some("resource_limit")
+            {
+                let e = MumeiError::verification_at(
+                    format!(
+                        "{} Body verification also stopped: {err_str}",
+                        skipped_temporal_merges.join(" ")
+                    ),
+                    atom.span.clone(),
+                )
+                .with_verdict(VerdictKind::Inconclusive);
+                let err_str = e.to_string();
+                (e, err_str)
+            } else {
+                (e, err_str)
+            };
             let mut body_extra_fields = None;
             // If this is an effect mismatch violation, save a structured report
             if err_str.contains("Effect violation: 'perform ") {
@@ -2851,6 +2861,8 @@ fn verify_inner_impl(
                 solver.push();
                 solver.assert(&pred_bool.not());
                 let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let unknown_reason = (holds_check == SatResult::Unknown)
+                    .then(|| solver.get_reason_unknown().unwrap_or_default());
                 solver.pop(1);
                 if holds_check == SatResult::Sat {
                     return Err(MumeiError::verification_at(
@@ -2863,7 +2875,7 @@ fn verify_inner_impl(
                     ))
                     .with_verdict(VerdictKind::Rejected));
                 }
-                if holds_check == SatResult::Unknown {
+                if let Some(reason) = unknown_reason {
                     return Err(MumeiError::verification_at(
                         format!(
                             "Return type '{}' refinement could not be decided.",
@@ -2871,7 +2883,8 @@ fn verify_inner_impl(
                         ),
                         atom.span.clone(),
                     )
-                    .with_verdict(VerdictKind::Inconclusive));
+                    .with_verdict(VerdictKind::Inconclusive)
+                    .with_solver_unknown_reason(reason, effective_timeout > 0));
                 }
             }
         }
@@ -2932,6 +2945,8 @@ fn verify_inner_impl(
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();
                     let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let unknown_reason = (ensures_check == SatResult::Unknown)
+                        .then(|| solver.get_reason_unknown().unwrap_or_default());
                     let mut ensures_retry_result = None;
                     if ensures_check == SatResult::Unknown {
                         let tracked_literals = vc.tracked_literals.borrow();
@@ -3441,7 +3456,11 @@ fn verify_inner_impl(
                         };
                         let message = append_unknown_fallback_note(message, ensures_retry_result);
                         let mut err = MumeiError::verification_at(message, atom.span.clone())
-                            .with_verdict(VerdictKind::Inconclusive);
+                            .with_verdict(VerdictKind::Inconclusive)
+                            .with_solver_unknown_reason(
+                                unknown_reason.unwrap_or_default(),
+                                effective_timeout > 0,
+                            );
                         if let Some(help) = property_based_help {
                             err = err.with_help(help);
                         }
@@ -3628,6 +3647,8 @@ fn verify_inner_impl(
     let profiler_final_check_start = profiler_checkpoint(&vc);
     let assertions = solver.get_assertions();
     let mut final_check = crate::verification::phase_artifacts::check_uncached(&solver);
+    let unknown_reason = (final_check == SatResult::Unknown)
+        .then(|| solver.get_reason_unknown().unwrap_or_default());
     let mut final_retry_result = None;
     if final_check == SatResult::Unknown {
         let tracked_literals = vc.tracked_literals.borrow();
@@ -3762,7 +3783,8 @@ fn verify_inner_impl(
         };
         let message = append_unknown_fallback_note(message, final_retry_result);
         let mut err = MumeiError::verification_at(message, atom.span.clone())
-            .with_verdict(VerdictKind::Inconclusive);
+            .with_verdict(VerdictKind::Inconclusive)
+            .with_solver_unknown_reason(unknown_reason.unwrap_or_default(), effective_timeout > 0);
         if let Some(help) = property_based_help {
             err = err.with_help(help);
         }
@@ -3777,6 +3799,7 @@ fn verify_inner_impl(
     let cover_phase_start = std::time::Instant::now();
     let mut cover_results = Vec::with_capacity(atom.covers.len());
     let mut cover_failure = None;
+    let mut cover_unknown = None;
     if !atom.covers.is_empty() {
         if tuple_component_types(atom.return_type.as_deref()).is_none() {
             wire_array_slots(
@@ -3798,9 +3821,14 @@ fn verify_inner_impl(
                     "result",
                 )
             {
-                diagnostics.push(format!(
-                    "warning: reachability of cover clause {cover_name:?} is unknown because tuple result components are not linked to the body"
-                ));
+                push_skip_warning(
+                    &mut diagnostics,
+                    unsupported_clause_warning(
+                        "cover",
+                        &cover.clause,
+                        &"tuple result components are not linked to the body",
+                    ),
+                );
                 cover_results.push(json!({
                     "clause": cover.clause,
                     "label": cover.label,
@@ -3811,8 +3839,8 @@ fn verify_inner_impl(
             }
 
             if !vc.bitvec_i64 && expr_has_bitwise_op(&parse_expression(&cover.clause)) {
-                diagnostics.push(format!(
-                    "warning: reachability of cover clause {cover_name:?} is unknown because it uses bitwise operators but the atom is verified with the Int encoding; add `semantics: bitvec;` to check it"
+                push_skip_warning(&mut diagnostics, unsupported_clause_warning(
+                    "cover", &cover.clause, &"bitwise operators require bit-vector encoding; add `semantics: bitvec;` to check it",
                 ));
                 cover_results.push(json!({
                     "clause": cover.clause,
@@ -3842,7 +3870,15 @@ fn verify_inner_impl(
                 ) {
                     Ok(ClauseLoweringOutcome::Trivial) => {}
                     Ok(ClauseLoweringOutcome::Lowered(req_bool)) => solver.assert(&req_bool),
-                    Ok(ClauseLoweringOutcome::Skipped) | Err(_) => {
+                    Ok(ClauseLoweringOutcome::Skipped) => {
+                        check_requires_skipped = true;
+                        break;
+                    }
+                    Err(err) => {
+                        push_skip_warning(
+                            &mut diagnostics,
+                            unsupported_clause_warning("requires check", &mode.clause, &err),
+                        );
                         check_requires_skipped = true;
                         break;
                     }
@@ -3906,6 +3942,8 @@ fn verify_inner_impl(
                 solver.assert(obligation);
             }
             let cover_check = crate::verification::phase_artifacts::check(&solver);
+            let cover_unknown_reason = (cover_check == SatResult::Unknown)
+                .then(|| solver.get_reason_unknown().unwrap_or_default());
             let raised_witness = if cover_check == SatResult::Sat {
                 solver.get_model().map(|model| {
                     let mut witness_env = pre_body_env.clone();
@@ -3960,13 +3998,21 @@ fn verify_inner_impl(
                     break;
                 }
                 SatResult::Unknown => {
-                    diagnostics.push(format!(
-                        "warning: Z3 returned unknown while checking cover clause {cover_name:?}"
-                    ));
+                    let message = format!("{COVER_SOLVER_UNKNOWN_MESSAGE} {cover_name:?}");
+                    diagnostics.push(format!("warning: {message}"));
+                    cover_unknown.get_or_insert_with(|| {
+                        MumeiError::verification_at(message, atom.span.clone())
+                            .with_verdict(VerdictKind::Inconclusive)
+                            .with_solver_unknown_reason(
+                                cover_unknown_reason.unwrap_or_default(),
+                                effective_timeout > 0,
+                            )
+                    });
                     cover_results.push(json!({
                         "clause": cover.clause,
                         "label": cover.label,
                         "status": "unknown",
+                        "solver_result": "unknown",
                         "witness": serde_json::Value::Null,
                     }));
                 }
@@ -4013,27 +4059,60 @@ fn verify_inner_impl(
     // Print metrics summary (always for now; future: gate behind --verbose)
     metrics.print_summary();
 
-    let mut success_extra_fields = ensures_outcome_summary(context_reachability, &ensures_outcomes);
+    let mut extra_fields = ensures_outcome_summary(context_reachability, &ensures_outcomes);
     if !atom.covers.is_empty() {
-        success_extra_fields["cover_results"] = json!(cover_results);
+        extra_fields["cover_results"] = json!(cover_results);
     }
+    let skipped_clauses = diagnostics
+        .iter()
+        .any(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX));
+    let temporal_merge_error = (!skipped_temporal_merges.is_empty()).then(|| {
+        MumeiError::verification_at(skipped_temporal_merges.join(" "), atom.span.clone())
+            .with_verdict(VerdictKind::Inconclusive)
+    });
+    let (status, reason, failure_type) = if skipped_clauses {
+        (
+            "unverifiable",
+            UNVERIFIABLE_ERROR_PREFIX.to_string(),
+            "unverifiable",
+        )
+    } else if let Some(err) = &cover_unknown {
+        ("inconclusive", err.to_string(), COVER_SOLVER_UNKNOWN)
+    } else if let Some(err) = &temporal_merge_error {
+        (
+            "inconclusive",
+            err.to_string(),
+            "constraint_budget_exceeded",
+        )
+    } else {
+        ("success", "Verified safe.".to_string(), "")
+    };
     save_visualizer_report(
         output_dir,
-        "success",
+        status,
         &atom.name,
         "N/A",
         "N/A",
-        "Verified safe.",
+        &reason,
         None,
-        "",
+        failure_type,
         None,
         Some(&atom.span),
         None,
         None,
         None,
         Some(&diagnostics),
-        Some(&success_extra_fields),
+        Some(&extra_fields),
     );
+    if skipped_clauses {
+        return Err(
+            MumeiError::verification_at(UNVERIFIABLE_ERROR_PREFIX, atom.span.clone())
+                .with_help(diagnostics.join("\n")),
+        );
+    }
+    if let Some(err) = cover_unknown.or(temporal_merge_error) {
+        return Err(err);
+    }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();
     Ok((inferred_invariants, cover_results))
 }
@@ -4143,11 +4222,44 @@ fn check_resource_initial_state<'a>(
 /// neither by the allowed set (params, `result`, literals, type/atom names)
 /// nor by an inner binder (`forall`/`exists`/`sum`-style quantifier variables,
 /// match-arm patterns, lambda params, clause-local `let`s).
+fn check_clause_names(atom: &Atom, module_env: &ModuleEnv) -> MumeiResult<()> {
+    for (name, source, binder) in [
+        ("requires", atom.requires.as_str(), None),
+        ("ensures", atom.ensures.as_str(), Some("result")),
+        ("invariant", atom.invariant.as_deref().unwrap_or(""), None),
+    ]
+    .into_iter()
+    .chain(atom.forall_constraints.iter().flat_map(|q| {
+        [
+            ("forall bound", q.start.as_str(), None),
+            ("forall bound", q.end.as_str(), None),
+            (
+                "forall condition",
+                q.condition.as_str(),
+                Some(q.var.as_str()),
+            ),
+        ]
+    })) {
+        if source.trim().is_empty() || source.trim() == "true" {
+            continue;
+        }
+        let expr = parse_expression(source);
+        let bad = clause_unbound_names(&expr, atom, module_env, binder);
+        if !bad.is_empty() {
+            return Err(MumeiError::encoding_error(
+                format!("unresolved name(s) in {name}: {}", bad.join(", ")),
+                atom.span.clone(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn clause_unbound_names(
     expr: &crate::parser::Expr,
     atom: &crate::parser::Atom,
     module_env: &crate::verification::ModuleEnv,
-    allow_result: bool,
+    binder: Option<&str>,
 ) -> Vec<String> {
     use std::collections::BTreeSet;
     let mut allowed: BTreeSet<String> = BTreeSet::new();
@@ -4158,8 +4270,8 @@ fn clause_unbound_names(
     allowed.extend(atom.type_params.iter().cloned());
     allowed.insert("true".to_string());
     allowed.insert("false".to_string());
-    if allow_result {
-        allowed.insert("result".to_string());
+    if let Some(name) = binder {
+        allowed.insert(name.to_string());
     }
     // Enum/struct/atom names appear as bare leaves in `Shape::Point`-style
     // field access and `atom_ref(name)` arguments.
@@ -4472,17 +4584,18 @@ pub(crate) fn save_visualizer_report(
             report[key.as_str()] = value.clone();
         }
     }
-    let skipped_clauses = diagnostics
-        .map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry.starts_with(super::spec_validation::SKIPPED_CLAUSE_PREFIX))
-                .count()
-        })
-        .unwrap_or(0);
-    report["skipped_clauses"] = json!(skipped_clauses);
-    if skipped_clauses > 0 {
+    let skipped_clauses: Vec<_> = diagnostics
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX))
+        .collect();
+    report["skipped_clauses"] = json!(skipped_clauses.len());
+    if !skipped_clauses.is_empty() {
         report["partial"] = json!(true);
+        report["skipped_clause_details"] = json!(skipped_clauses
+            .iter()
+            .map(|message| json!({ "atom": name, "message": message }))
+            .collect::<Vec<_>>());
     }
     if let Some(task_id) = orchestration_task_id_from_env() {
         report["task_id"] = json!(task_id);
@@ -4534,7 +4647,7 @@ pub(crate) fn save_visualizer_report(
             report["type_definition_locations"] = json!(type_locations);
         }
     }
-    report["structured_feedback"] = json!(StructuredFeedback::from_report(&report));
+    StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(output_dir.join("report.json"), report.to_string());
 }

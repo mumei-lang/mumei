@@ -1,7 +1,9 @@
 use super::super::module_env::*;
 use super::super::types::Diagnostic;
+use crate::ast::TypeRef;
 use crate::lowering::{lower, LoweredType};
 use crate::parser::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 // =============================================================================
@@ -31,6 +33,7 @@ pub enum RecursiveSccEligibility {
     Eligible,
     /// SCC members (sorted) that do not declare a `decreases` clause.
     NeedsDecreases(Vec<String>),
+    InvalidDecreases(String),
     /// First non-decreases reason the SCC is not eligible.
     Unsupported(String),
 }
@@ -56,68 +59,191 @@ impl RecursiveScc {
 /// A bare `atom_ref(f)` without a call is not an edge, and `call(var, ..)`
 /// through a non-atom_ref callee is not one either.
 pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
+    collect_edges_expr(expr, None, None)
+}
+
+struct ImportDependencyWalk<'a> {
+    env: &'a ModuleEnv,
+    visited_resources: RefCell<HashSet<String>>,
+    visited_types: RefCell<HashSet<String>>,
+}
+
+/// Call edges hidden in the specification attached to a type: refined-type
+/// predicates, struct field `where` clauses, and struct invariants reached
+/// through the type structure. These clauses are assumed or discharged when
+/// the type is used even though they do not appear in the atom's own
+/// `requires`/`ensures` text.
+fn type_dependency_edges(type_name: &str, walk: &ImportDependencyWalk<'_>) -> Vec<String> {
     let mut edges = Vec::new();
-    match expr {
-        Expr::Call(name, args) => {
-            edges.push(name.clone());
-            for arg in args {
-                edges.extend(collect_call_edges_expr(arg));
+    collect_type_dependency_edges(type_name, walk, &mut edges);
+    edges
+}
+
+fn collect_dependency_clause_edges(
+    text: &str,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    if text.trim().is_empty() || text.trim() == "true" {
+        return;
+    }
+    edges.extend(collect_edges_expr(
+        &parse_expression(text),
+        Some(walk),
+        None,
+    ));
+}
+
+fn collect_type_ref_dependency_edges(
+    type_ref: &TypeRef,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    if !matches!(type_ref.name.as_str(), "[]" | "tuple") && !type_ref.is_fn_type() {
+        collect_type_dependency_edges(&type_ref.name, walk, edges);
+    }
+    for argument in &type_ref.type_args {
+        collect_type_ref_dependency_edges(argument, walk, edges);
+    }
+}
+
+fn collect_type_dependency_edges(
+    type_name: &str,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    let type_name = type_name.trim();
+    if type_name.is_empty()
+        || !walk
+            .visited_types
+            .borrow_mut()
+            .insert(type_name.to_string())
+    {
+        return;
+    }
+    if let Some(element_type) = array_element_type(type_name) {
+        collect_type_dependency_edges(element_type, walk, edges);
+        return;
+    }
+    if let Ok(chain) = walk.env.refined_chain(type_name) {
+        for refined in chain {
+            collect_dependency_clause_edges(&refined.predicate_raw, walk, edges);
+        }
+    }
+    let resolved = walk.env.resolve_base_type(type_name);
+    let candidates = if resolved == type_name {
+        vec![type_name]
+    } else {
+        vec![type_name, resolved.as_str()]
+    };
+    for candidate in candidates {
+        if let Some(sdef) = walk.env.get_struct(candidate) {
+            collect_struct_dependency_edges(sdef, walk, edges);
+        }
+        if let Some(edef) = walk.env.get_enum(candidate) {
+            for variant in &edef.variants {
+                for field_type in &variant.field_types {
+                    collect_type_ref_dependency_edges(field_type, walk, edges);
+                }
             }
         }
-        Expr::CallRef { callee, args } => {
-            if let Expr::AtomRef { name } = callee.as_ref() {
+    }
+}
+
+fn collect_struct_dependency_edges(
+    sdef: &StructDef,
+    walk: &ImportDependencyWalk<'_>,
+    edges: &mut Vec<String>,
+) {
+    for invariant in &sdef.invariants {
+        collect_dependency_clause_edges(invariant, walk, edges);
+    }
+    for field in &sdef.fields {
+        if let Some(constraint) = &field.constraint {
+            collect_dependency_clause_edges(constraint, walk, edges);
+        }
+        let field_type = parse_type_ref(&field.type_name);
+        collect_type_ref_dependency_edges(&field_type, walk, edges);
+    }
+}
+
+fn collect_edges_expr(
+    expr: &Expr,
+    dependencies: Option<&ImportDependencyWalk<'_>>,
+    local_lambdas: Option<&HashSet<String>>,
+) -> Vec<String> {
+    let mut edges = Vec::new();
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies, local_lambdas);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
+    match expr {
+        Expr::Call(name, args) => {
+            if !local_lambdas.is_some_and(|bindings| bindings.contains(name)) {
                 edges.push(name.clone());
             }
             for arg in args {
-                edges.extend(collect_call_edges_expr(arg));
+                edges.extend(expr_edges(arg));
             }
         }
+        Expr::CallRef { callee, args } => {
+            if dependencies.is_some() {
+                edges.extend(expr_edges(callee));
+            } else if let Expr::AtomRef { name } = callee.as_ref() {
+                edges.push(name.clone());
+            }
+            for arg in args {
+                edges.extend(expr_edges(arg));
+            }
+        }
+        Expr::AtomRef { name } if dependencies.is_some() => edges.push(name.clone()),
         Expr::IfThenElse {
             cond,
             then_branch,
             else_branch,
         } => {
-            edges.extend(collect_call_edges_expr(cond));
-            edges.extend(collect_call_edges_stmt(then_branch));
-            edges.extend(collect_call_edges_stmt(else_branch));
+            edges.extend(expr_edges(cond));
+            edges.extend(stmt_edges(then_branch));
+            edges.extend(stmt_edges(else_branch));
         }
-        Expr::Block(stmt) => edges.extend(collect_call_edges_stmt(stmt)),
+        Expr::Block(stmt) => edges.extend(stmt_edges(stmt)),
         Expr::BinaryOp(l, _, r) => {
-            edges.extend(collect_call_edges_expr(l));
-            edges.extend(collect_call_edges_expr(r));
+            edges.extend(expr_edges(l));
+            edges.extend(expr_edges(r));
         }
-        Expr::Async { body } => edges.extend(collect_call_edges_stmt(body)),
-        Expr::Await { expr } => edges.extend(collect_call_edges_expr(expr)),
+        Expr::Async { body } => edges.extend(stmt_edges(body)),
+        Expr::Await { expr } | Expr::Paren(expr) => edges.extend(expr_edges(expr)),
         Expr::Match { target, arms } => {
-            edges.extend(collect_call_edges_expr(target));
+            edges.extend(expr_edges(target));
             for arm in arms {
-                edges.extend(collect_call_edges_stmt(&arm.body));
+                edges.extend(stmt_edges(&arm.body));
                 if let Some(guard) = &arm.guard {
-                    edges.extend(collect_call_edges_expr(guard));
+                    edges.extend(expr_edges(guard));
                 }
             }
         }
         Expr::Perform { args, .. } => {
             for arg in args {
-                edges.extend(collect_call_edges_expr(arg));
+                edges.extend(expr_edges(arg));
             }
         }
-        Expr::Lambda { body, .. } => edges.extend(collect_call_edges_stmt(body)),
+        Expr::Lambda { body, .. } => edges.extend(stmt_edges(body)),
         Expr::ChanSend { channel, value } => {
-            edges.extend(collect_call_edges_expr(channel));
-            edges.extend(collect_call_edges_expr(value));
+            edges.extend(expr_edges(channel));
+            edges.extend(expr_edges(value));
         }
-        Expr::ChanRecv { channel } => edges.extend(collect_call_edges_expr(channel)),
-        Expr::FieldAccess(inner, _) => edges.extend(collect_call_edges_expr(inner)),
-        Expr::ArrayAccess(_, idx) => edges.extend(collect_call_edges_expr(idx)),
+        Expr::ChanRecv { channel } => edges.extend(expr_edges(channel)),
+        Expr::FieldAccess(inner, _) => edges.extend(expr_edges(inner)),
+        Expr::ArrayAccess(_, idx) => edges.extend(expr_edges(idx)),
         Expr::ArrayLit(elements) => {
             for e in elements {
-                edges.extend(collect_call_edges_expr(e));
+                edges.extend(expr_edges(e));
             }
         }
-        Expr::StructInit { fields, .. } => {
+        Expr::StructInit { type_name, fields } => {
+            if let Some(walk) = dependencies {
+                edges.extend(type_dependency_edges(type_name, walk));
+            }
             for (_, v) in fields {
-                edges.extend(collect_call_edges_expr(v));
+                edges.extend(expr_edges(v));
             }
         }
         _ => {}
@@ -126,33 +252,108 @@ pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
 }
 
 pub(crate) fn collect_call_edges_stmt(stmt: &Stmt) -> Vec<String> {
+    collect_edges_stmt(stmt, None)
+}
+
+// Carry definite bindings only through straight-line expressions whose
+// evaluation cannot replace the lambda bindings (including in a callee
+// contract). Ambiguous calls are still counted as possible atom calls.
+fn preserves_lambda_bindings(expr: &Expr, bindings: &HashSet<String>) -> bool {
+    let preserves = |expr: &Expr| preserves_lambda_bindings(expr, bindings);
+    match expr {
+        Expr::Number(_)
+        | Expr::Float(_)
+        | Expr::StringLit(_)
+        | Expr::Variable(_)
+        | Expr::AtomRef { .. }
+        | Expr::Lambda { .. } => true,
+        Expr::BinaryOp(left, _, right) => preserves(left) && preserves(right),
+        Expr::Paren(inner) => preserves(inner),
+        Expr::Call(name, args) => bindings.contains(name) && args.iter().all(preserves),
+        _ => false,
+    }
+}
+
+fn collect_edges_stmt(stmt: &Stmt, dependencies: Option<&ImportDependencyWalk<'_>>) -> Vec<String> {
     let mut edges = Vec::new();
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies, None);
+    let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
     match stmt {
         Stmt::Block(stmts, _) => {
+            let mut bindings = HashSet::new();
             for s in stmts {
-                edges.extend(collect_call_edges_stmt(s));
+                if let Some(walk) = dependencies {
+                    let (expr, target) = match s {
+                        Stmt::Let { var, value, .. } | Stmt::Assign { var, value, .. }
+                            if !var.contains('.') =>
+                        {
+                            (Some(value.as_ref()), Some(var))
+                        }
+                        Stmt::Expr(expr, _) => (Some(expr), None),
+                        _ => (None, None),
+                    };
+                    if let Some(expr) =
+                        expr.filter(|expr| preserves_lambda_bindings(expr, &bindings))
+                    {
+                        edges.extend(collect_edges_expr(expr, Some(walk), Some(&bindings)));
+                        if let Some(target) = target {
+                            if matches!(expr, Expr::Lambda { .. })
+                                || matches!(expr, Expr::Variable(src) if bindings.contains(src))
+                            {
+                                bindings.insert(target.clone());
+                            } else {
+                                bindings.remove(target);
+                            }
+                        }
+                        continue;
+                    }
+                    bindings.clear();
+                }
+                edges.extend(stmt_edges(s));
             }
         }
         Stmt::Let { value, .. } | Stmt::Assign { value, .. } => {
-            edges.extend(collect_call_edges_expr(value));
+            edges.extend(expr_edges(value));
         }
         Stmt::ArrayStore { index, value, .. } => {
-            edges.extend(collect_call_edges_expr(index));
-            edges.extend(collect_call_edges_expr(value));
+            edges.extend(expr_edges(index));
+            edges.extend(expr_edges(value));
         }
-        Stmt::While { cond, body, .. } => {
-            edges.extend(collect_call_edges_expr(cond));
-            edges.extend(collect_call_edges_stmt(body));
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            edges.extend(expr_edges(cond));
+            if dependencies.is_some() {
+                edges.extend(expr_edges(invariant));
+                if let Some(measure) = decreases {
+                    edges.extend(expr_edges(measure));
+                }
+            }
+            edges.extend(stmt_edges(body));
         }
-        Stmt::Acquire { body, .. } | Stmt::Task { body, .. } => {
-            edges.extend(collect_call_edges_stmt(body));
+        Stmt::Acquire { resource, body, .. } => {
+            if let Some(invariant) = dependencies
+                .filter(|walk| walk.visited_resources.borrow_mut().insert(resource.clone()))
+                .and_then(|walk| walk.env.get_resource(resource))
+                .and_then(|definition| definition.invariant.as_ref())
+            {
+                edges.extend(expr_edges(invariant));
+            }
+            edges.extend(stmt_edges(body));
+        }
+        Stmt::Task { body, .. } => {
+            edges.extend(stmt_edges(body));
         }
         Stmt::TaskGroup { children, .. } => {
             for child in children {
-                edges.extend(collect_call_edges_stmt(child));
+                edges.extend(stmt_edges(child));
             }
         }
-        Stmt::Expr(e, _) => edges.extend(collect_call_edges_expr(e)),
+        Stmt::Expr(e, _) => edges.extend(expr_edges(e)),
         Stmt::Cancel { .. } => {}
     }
     edges
@@ -201,6 +402,83 @@ fn all_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
         }
     }
     edges
+}
+
+pub fn unproven_import_dependencies(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+) -> std::collections::BTreeMap<String, crate::verification::UnprovenImport> {
+    let mut imports = std::collections::BTreeMap::new();
+    if module_env.unproven_imports.is_empty() {
+        return imports;
+    }
+
+    fn edges(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
+        let walk = ImportDependencyWalk {
+            env: module_env,
+            visited_resources: RefCell::default(),
+            visited_types: RefCell::default(),
+        };
+        let resolve = |name: String| resolve_edge_name(module_env, &name);
+        let mut edges = Vec::new();
+        if atom.trust_level != TrustLevel::Trusted {
+            edges.extend(
+                collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(&walk))
+                    .into_iter()
+                    .filter_map(resolve),
+            );
+        }
+        let mut type_edges = Vec::new();
+        for param in &atom.params {
+            if let Some(type_ref) = &param.type_ref {
+                collect_type_ref_dependency_edges(type_ref, &walk, &mut type_edges);
+            } else if let Some(type_name) = param.type_name.as_deref() {
+                type_edges.extend(type_dependency_edges(type_name, &walk));
+            }
+        }
+        if let Some(return_type) = atom.return_type.as_deref() {
+            let return_type = parse_type_ref(return_type);
+            collect_type_ref_dependency_edges(&return_type, &walk, &mut type_edges);
+        }
+        edges.extend(type_edges.into_iter().filter_map(resolve));
+        let additional = contract_clause_texts(atom).into_iter().chain(
+            atom.invariant
+                .iter()
+                .chain(&atom.decreases)
+                .chain(atom.covers.iter().map(|cover| &cover.clause))
+                .chain(atom.params.iter().flat_map(|param| {
+                    param
+                        .fn_contract_requires
+                        .iter()
+                        .chain(&param.fn_contract_ensures)
+                }))
+                .map(String::as_str),
+        );
+        for clause in additional {
+            edges.extend(
+                collect_edges_expr(&parse_expression(clause), Some(&walk), None)
+                    .into_iter()
+                    .filter_map(resolve),
+            );
+        }
+        edges
+    }
+
+    let mut pending = edges(atom, module_env);
+    let mut seen = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if let Some(origin) = module_env.unproven_imports.get(&name) {
+            imports.insert(name, *origin);
+        } else if !module_env.is_verified(&name) {
+            if let Some(callee) = module_env.get_atom(&name) {
+                pending.extend(edges(callee, module_env));
+            }
+        }
+    }
+    imports
 }
 
 /// Resolve an edge name the way call lowering does: `module_env.get_atom(name)`
@@ -840,9 +1118,6 @@ fn measure_is_valid(module_env: &ModuleEnv, atom: &Atom) -> Result<(), String> {
 
 /// First non-decreases eligibility failure for `member`, or None.
 fn member_unsupported_reason(module_env: &ModuleEnv, member: &Atom) -> Option<String> {
-    if let Err(reason) = measure_is_valid(module_env, member) {
-        return Some(reason);
-    }
     if !member.effects.is_empty() {
         return Some(format!("atom '{}' declares effects", member.name));
     }
@@ -1030,12 +1305,15 @@ pub fn recursive_scc(module_env: &ModuleEnv, atom_name: &str) -> Option<Recursiv
     // make it verifiable, and the fail-closed soundness gate for missing
     // measures must not reject recursion the congruent machinery could
     // never handle anyway.
-    let unsupported_reason = scc.iter().find_map(|m| {
+    let ineligible = scc.iter().find_map(|m| {
         let atom = module_env.get_atom(m)?;
-        member_unsupported_reason(module_env, atom)
+        if let Err(reason) = measure_is_valid(module_env, atom) {
+            return Some(RecursiveSccEligibility::InvalidDecreases(reason));
+        }
+        member_unsupported_reason(module_env, atom).map(RecursiveSccEligibility::Unsupported)
     });
-    let eligibility = if let Some(reason) = unsupported_reason {
-        RecursiveSccEligibility::Unsupported(reason)
+    let eligibility = if let Some(ineligible) = ineligible {
+        ineligible
     } else if !missing.is_empty() {
         RecursiveSccEligibility::NeedsDecreases(missing)
     } else {
@@ -1355,7 +1633,8 @@ pub fn recursive_contract_hint_diagnostic(
             "recursive_contract_needs_decreases",
             format!("SCC members missing `decreases`: {}", missing.join(", ")),
         ),
-        RecursiveSccEligibility::Unsupported(reason) => {
+        RecursiveSccEligibility::InvalidDecreases(reason)
+        | RecursiveSccEligibility::Unsupported(reason) => {
             ("recursive_contract_unsupported", reason.clone())
         }
     };

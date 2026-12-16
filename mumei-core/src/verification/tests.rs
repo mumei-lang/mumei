@@ -733,13 +733,14 @@ fn test_contract_division_under_a_quantifier_still_checks_the_range() {
 
 #[test]
 fn test_skipped_clause_drops_its_division_checks() {
-    verify_i64_div(
+    let err = verify_i64_div(
         "req_skipped_div",
         "a / b > 0 || no_such_fn(a)",
         "true",
         "{ 0 }",
     )
-    .unwrap_or_else(|e| panic!("{e}"));
+    .unwrap_err();
+    assert!(is_unverifiable_error_message(&err.to_string()), "{err}");
 }
 
 #[test]
@@ -1171,7 +1172,7 @@ fn test_executor_skips_nested_comparison_chain_clause_instead_of_reinterpreting_
 }
 
 #[test]
-fn test_executor_marks_success_with_skipped_requires_partial() {
+fn test_executor_marks_skipped_requires_unverifiable() {
     let atom = test_atom(
         "identity_with_unsupported_requires",
         vec![test_param("x", Some("i64"))],
@@ -1194,13 +1195,19 @@ fn test_executor_marks_success_with_skipped_requires_partial() {
     ));
     std::fs::create_dir_all(&output_dir).unwrap();
 
-    verify(&hir, &output_dir, &module_env).unwrap();
+    let error = verify(&hir, &output_dir, &module_env).unwrap_err();
+    assert!(is_unverifiable_error_message(&error.to_string()));
 
     let report = std::fs::read_to_string(output_dir.join("report.json")).unwrap();
     let report_json: serde_json::Value = serde_json::from_str(&report).unwrap();
-    assert_eq!(report_json["status"], "success");
+    assert_eq!(report_json["status"], "unverifiable");
     assert!(report_json["skipped_clauses"].as_u64().unwrap_or(0) >= 1);
     assert_eq!(report_json["partial"], true);
+    assert_eq!(report_json["skipped_clause_details"][0]["atom"], atom.name);
+    assert!(report_json["skipped_clause_details"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("requires clause 'is_hex_digit(x)': Verification Error: Unknown function"));
 }
 
 // ---- constraint_to_natural_language tests ----

@@ -76,10 +76,24 @@ struct LockEvaluation {
 enum ImplicationResult {
     Proven,
     Counterexample(BTreeMap<String, String>),
-    Inconclusive(String),
+    Inconclusive(RefinementReason, String),
 }
 
-pub(crate) type RefinementFailure = (String, String, Option<BTreeMap<String, String>>);
+pub(crate) enum RefinementReason {
+    QuantifierDiff,
+    ParameterContractLowering,
+    UnsupportedClause,
+    SolverUnknown,
+}
+
+pub(crate) enum RefinementFailure {
+    Counterexample {
+        status: &'static str,
+        detail: &'static str,
+        counterexample: BTreeMap<String, String>,
+    },
+    Inconclusive(RefinementReason, String),
+}
 
 pub fn write_lock(root: &Path, charter_paths: &[String], lock_path: &Path) -> Result<(), String> {
     if charter_paths.is_empty() {
@@ -653,13 +667,20 @@ pub(crate) fn check_atom(
             "implementation refines the charter contract",
             None,
         ),
-        Err((status, detail, counterexample)) => atom_report(
+        Err(RefinementFailure::Counterexample {
+            status,
+            detail,
+            counterexample,
+        }) => atom_report(
             charter_path,
             &charter.name,
-            &status,
-            &detail,
-            counterexample,
+            status,
+            detail,
+            Some(counterexample),
         ),
+        Err(RefinementFailure::Inconclusive(_, detail)) => {
+            atom_report(charter_path, &charter.name, "inconclusive", &detail, None)
+        }
     };
     (report, matched_implementation)
 }
@@ -789,16 +810,49 @@ pub(crate) fn check_refinement(
     implementation: &Atom,
     module_env: &ModuleEnv,
 ) -> Result<(), RefinementFailure> {
+    check_refinement_quantifiers(charter, implementation)?;
+    check_pre_refinement(charter, implementation, module_env)?;
+    check_post_refinement(charter, implementation, module_env)
+}
+
+pub(crate) fn check_refinement_all(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Vec<RefinementFailure> {
+    if let Err(failure) = check_refinement_quantifiers(charter, implementation) {
+        return vec![failure];
+    }
+
+    [
+        check_pre_refinement(charter, implementation, module_env),
+        check_post_refinement(charter, implementation, module_env),
+    ]
+    .into_iter()
+    .filter_map(Result::err)
+    .collect()
+}
+
+fn check_refinement_quantifiers(
+    charter: &Atom,
+    implementation: &Atom,
+) -> Result<(), RefinementFailure> {
     if (!charter.forall_constraints.is_empty() || !implementation.forall_constraints.is_empty())
         && normalized_forall_constraints(charter) != normalized_forall_constraints(implementation)
     {
-        return Err((
-            "inconclusive".to_string(),
+        return Err(RefinementFailure::Inconclusive(
+            RefinementReason::QuantifierDiff,
             "quantified clauses differ".to_string(),
-            None,
         ));
     }
+    Ok(())
+}
 
+fn check_pre_refinement(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Result<(), RefinementFailure> {
     match check_implication(
         charter,
         implementation,
@@ -807,19 +861,25 @@ pub(crate) fn check_refinement(
         &implementation.requires,
         "pre",
     ) {
-        ImplicationResult::Proven => {}
+        ImplicationResult::Proven => Ok(()),
         ImplicationResult::Counterexample(counterexample) => {
-            return Err((
-                "pre_weakened".to_string(),
-                "implementation requires more than the charter".to_string(),
-                Some(counterexample),
-            ))
+            Err(RefinementFailure::Counterexample {
+                status: "pre_weakened",
+                detail: "implementation requires more than the charter",
+                counterexample,
+            })
         }
-        ImplicationResult::Inconclusive(detail) => {
-            return Err(("inconclusive".to_string(), detail, None))
+        ImplicationResult::Inconclusive(reason, detail) => {
+            Err(RefinementFailure::Inconclusive(reason, detail))
         }
     }
+}
 
+fn check_post_refinement(
+    charter: &Atom,
+    implementation: &Atom,
+    module_env: &ModuleEnv,
+) -> Result<(), RefinementFailure> {
     let public_ensures = contract_view(implementation, ContractView::CallerEnsures);
     let post_antecedent = if charter.requires.trim().is_empty() {
         public_ensures
@@ -837,12 +897,16 @@ pub(crate) fn check_refinement(
         "post",
     ) {
         ImplicationResult::Proven => Ok(()),
-        ImplicationResult::Counterexample(counterexample) => Err((
-            "post_weakened".to_string(),
-            "implementation ensures do not establish the charter postcondition".to_string(),
-            Some(counterexample),
-        )),
-        ImplicationResult::Inconclusive(detail) => Err(("inconclusive".to_string(), detail, None)),
+        ImplicationResult::Counterexample(counterexample) => {
+            Err(RefinementFailure::Counterexample {
+                status: "post_weakened",
+                detail: "implementation ensures do not establish the charter postcondition",
+                counterexample,
+            })
+        }
+        ImplicationResult::Inconclusive(reason, detail) => {
+            Err(RefinementFailure::Inconclusive(reason, detail))
+        }
     }
 }
 
@@ -875,7 +939,10 @@ fn check_implication(
     let vc = validation_ctx(&context, module_env, charter, false, bitvec_i64, false);
     let mut env = seed_env(&vc, charter);
     if let Err(error) = assert_parameter_refinements(&vc, &solver, charter, module_env, &mut env) {
-        return ImplicationResult::Inconclusive(error.to_string());
+        return ImplicationResult::Inconclusive(
+            RefinementReason::ParameterContractLowering,
+            error.to_string(),
+        );
     }
 
     for (clause, negated) in [(antecedent, false), (consequent, true)] {
@@ -887,9 +954,17 @@ fn check_implication(
         match lowered {
             Ok(ClauseLoweringOutcome::Applied) => {}
             Ok(ClauseLoweringOutcome::Skipped(warning)) => {
-                return ImplicationResult::Inconclusive(warning)
+                return ImplicationResult::Inconclusive(
+                    RefinementReason::UnsupportedClause,
+                    warning,
+                )
             }
-            Err(error) => return ImplicationResult::Inconclusive(error.to_string()),
+            Err(error) => {
+                return ImplicationResult::Inconclusive(
+                    RefinementReason::UnsupportedClause,
+                    error.to_string(),
+                )
+            }
         }
     }
 
@@ -913,12 +988,15 @@ fn check_implication(
             }
             ImplicationResult::Counterexample(counterexample)
         }
-        SatResult::Unknown => ImplicationResult::Inconclusive(format!(
-            "Z3 could not decide the {label} refinement: {}",
-            solver
-                .get_reason_unknown()
-                .unwrap_or_else(|| "unknown reason".to_string())
-        )),
+        SatResult::Unknown => ImplicationResult::Inconclusive(
+            RefinementReason::SolverUnknown,
+            format!(
+                "Z3 could not decide the {label} refinement: {}",
+                solver
+                    .get_reason_unknown()
+                    .unwrap_or_else(|| "unknown reason".to_string())
+            ),
+        ),
     }
 }
 

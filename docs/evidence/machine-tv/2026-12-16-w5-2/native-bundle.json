@@ -1,0 +1,99 @@
+{
+  "schema": "mumei.native-module-bundle/v2",
+  "profile": "mumei.native-pure-i64-module-linux-x86_64/v31",
+  "scope": "identity_consistency_only/no_authenticity_or_artifact_semantic_proof",
+  "system_scope": "system_crt_libraries_environment_and_tool_execution_not_attested",
+  "source": {
+    "source_sha256": "0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e",
+    "source_profile": "mumei.pure-i64-composite/v30",
+    "atoms": {
+      "main": {
+        "atom_content_hash": "e2fed2c964567903b3a45131ba8e1192d7df559c9a4cd87c739a7162003ebd28",
+        "specification_sha256": "0647a625a556e4b77cc58406f9a9091694ca56f7f2e38d2fc9ec0eb7058f10d3",
+        "implementation_sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+        "hir_sha256": "09407f9e87de90a49f55259a0d3c75ba4d945df116ba953e52ab22a9e60d8166",
+        "mir_sha256": "e163056e2c12f6e440a7ff35405c7562ec14468a152cfe8f7588eff7a95866c1",
+        "translator_ir_sha256": "f5b683e0704fe7c8ae23f82ce5ecb5b30786c9cd8247dd0651ac797d71c12c3e"
+      },
+      "overtime_minutes": {
+        "atom_content_hash": "55b72dc94faeba7f21384ea9ed2ce5b81bcbcc9bb20d07575d9fad0062a26711",
+        "specification_sha256": "3f3e821bdea8e14e876c9498a47dd9b5bffa0a09ea1b0e71298ad42df3cf1e4f",
+        "implementation_sha256": "30a3cb78567ecce409f6922e4ce3052f2a47b1f1daa52acab1ba46f9b971318c",
+        "hir_sha256": "9a969403c0284634b44734edf4c2fe52039991c24cba8641e4553609c9316ca4",
+        "mir_sha256": "1f21ed30bf4e6c01516094d52fb0ee2f6729e987b2086cde335e4afa11803078",
+        "translator_ir_sha256": "f84c87ed7743bebcf6e494f28aeace9014e125b06938838b5acd28dc7acfe0b2"
+      }
+    },
+    "hir_encoding": "mumei.hir-body.debug/v0",
+    "mir_encoding": "mumei.mir-body.json/v0",
+    "translator_version": "mumei-lean-translator-ir-v2",
+    "bridge_lemma_hash": "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136",
+    "compiler_version": "0.7.5",
+    "source_dependencies_sha256": "1cd01ba71ee4c1d1daaec175e474d677d39c2b4af3f8b0d633cf91ed44a92e9a"
+  },
+  "object_build": {
+    "target_triple": "x86_64-pc-linux-gnu",
+    "data_layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128",
+    "llvm_version": "17.0.6"
+  },
+  "link_build": {
+    "driver": "cc",
+    "driver_version": "11.4.0",
+    "driver_target": "x86_64-linux-gnu",
+    "linker": "gnu-ld",
+    "linker_version": "2.38",
+    "runtime_source_sha256": "5a3cea391fe6ecc73b350c1a5f722aa681a896c70906643c26a75da42d104ddd",
+    "canonical_arguments_sha256": "2a67bd06512c5358268a04baf5992bde9bd012b99c2ec66a8b1130a58c8ce8d7",
+    "expected_exit_status": 0,
+    "expected_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "expected_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "observation_envelope": {
+      "environment": "empty",
+      "working_directory": "executable_directory"
+    }
+  },
+  "settings": {
+    "llvm_optimization": "default",
+    "cpu": "generic",
+    "features": "",
+    "relocation": "pic",
+    "code_model": "default",
+    "link_optimization": "O2",
+    "link_libraries": [
+      "m",
+      "pthread",
+      "dl",
+      "z3"
+    ],
+    "runtime": "system-crt+embedded-mumei-runtime-c",
+    "entry_abi": "C-main-i32-from-i64",
+    "project_config": "not-loaded/fixed-profile",
+    "proof_cache": "disabled/fresh-z3",
+    "solver_timeout_ms": 10000
+  },
+  "files": {
+    "llvm_ir": {
+      "sha256": "b0537545668dc81c285c192bd2bcf69a1c72d1f65d521e459919358c97a8ebd7",
+      "bytes": 3611
+    },
+    "object": {
+      "sha256": "4c7a436eddc7d09762ca3a90a64d537e0336b23ad70afedb2baa565827151dbd",
+      "bytes": 1344
+    },
+    "certificate": {
+      "sha256": "0d1037a97011f78a8ed55741a1a542e72dbdb925aca98844b3910bb4661711de",
+      "bytes": 6956
+    },
+    "executable": {
+      "sha256": "507001242470e16298eebe7453daa5d05c426170a6f476493b5bcd24a1b37366",
+      "bytes": 18520
+    }
+  },
+  "leaf_widths": {
+    "main": [],
+    "overtime_minutes": [
+      64,
+      64
+    ]
+  }
+}

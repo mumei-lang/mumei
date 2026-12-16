@@ -229,6 +229,15 @@ fn unreachable_context_remains_contradiction_and_classifies_ensures_as_vacuous()
     assert_eq!(visualizer_report["reason"], "Logic contradiction.");
     assert_eq!(visualizer_report["failure_type"], "invariant_violated");
     assert_eq!(visualizer_report["context_reachability"], "unreachable");
+    assert_eq!(visualizer_report["outcome_class"], "vacuous");
+    assert_eq!(
+        visualizer_report["structured_feedback"]["outcome_class"],
+        "vacuous"
+    );
+    assert_eq!(
+        visualizer_report["structured_feedback"]["raw_reason"],
+        visualizer_report["reason"]
+    );
     assert_eq!(
         visualizer_report["ensures_outcomes"][0]["outcome"],
         "vacuous"

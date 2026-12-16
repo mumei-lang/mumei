@@ -49,6 +49,46 @@ version, is warned about without changing the default exit status.
 `--require-z3-match` makes either condition fail after the normal verification
 results are printed; it is separate from `--strict`.
 
+### Toolchain pins
+
+`mumei verify-cert <certificate> <input> --toolchain-pin <PATH>` checks the
+toolchain values **recorded in the certificate** against the expected values in
+a [`mumei.toolchain-pin/v1` file](../schema/toolchain-pin.schema.json). For
+example:
+
+```json
+{
+  "schema": "mumei.toolchain-pin/v1",
+  "z3_version": "4.14.1",
+  "core_build_profile": "release"
+}
+```
+
+Supply at least one of `mumei_version`, `z3_version`,
+`verifier_policy_version`, `core_git_commit`, `core_build_profile`,
+`core_target_triple`, or `std_tree_digest`. Omitted fields are not checked.
+Each supplied field must match exactly. Whitespace-only strings are invalid
+pins and are treated as unrecorded in certificates. An unrecorded value
+(including policy version `0`) never matches. Write the expected policy
+version as a whole number without a decimal point or exponent. A pin file
+must be a JSON object in a regular file no larger than 64 KiB, with no
+symlinks in its path. Unknown schemas and fields are rejected.
+Pin values are reported in mismatch diagnostics; do not put credentials in
+pin files.
+
+The command lists observed values separately from the pin result. With
+`--json`, unrecorded values are `null` and `pin_verification.status` is
+`unchecked`, `matched`, `mismatch`, or `invalid`. Mismatches list each
+`field`, `expected`, and `observed` value. A mismatch or invalid file makes the
+command exit 1; a match does not override any other verification failure.
+Without a pin file, the report is observational only. If the certificate
+cannot be loaded, `observed_toolchain` is `null` and pin verification is
+`unchecked` with an error.
+
+Pin verification checks recorded-vs-expected consistency. It does not
+authenticate a publisher, compare against the running toolchain (see
+`--require-z3-match` for the runtime Z3 check), or change proof reuse.
+
 ## Roadmap authority and vocabulary
 
 `docs/CROSS_PROJECT_ROADMAP.md` is the single top-level roadmap for cross-repository harness work. This certificate spec is the mumei-side contract surface for that roadmap and uses these canonical fields without aliases: `harness_contract`, `intent_fidelity`, `artifact_paths`, `budget_policy_fingerprint`, and `lean_verified`. Cross-spec and no-`.mm` review artifacts use the same names as mumei-agent: `contract_consistency[]` maps to `missing_constraints[]`, `global_invariant_conflicts[]` maps to `divergences[]`, `circular_dependencies[]` maps to `drift_issues[]`, and Lean escalation remains limited to Z3 `unknown` / timeout / resource-limit obligations that cannot be closed automatically.
@@ -95,6 +135,28 @@ A proof certificate (`.proof-cert.json`) is a JSON file containing cryptographic
 | `intent_fidelity` | `Option<IntentFidelityMetadata>` | Natural-language intent traceability metadata for harness review gates |
 | `artifact_paths` | `Option<Vec<String>>` | Generated artifacts that a harness should collect or compare |
 | `budget_policy_fingerprint` | `Option<String>` | Fingerprint of the harness retry/budget policy used for this certificate |
+| `core_build_identity` | `Option<CoreBuildIdentity>` | Recorded Core Git HEAD (when available), Cargo build profile, and target triple (when available) |
+| `std_tree_digest` | `Option<String>` | Lowercase SHA-256 of the observed standard-library tree |
+
+Source certificates from `verify --proof-cert`, `build --emit proof-cert`,
+and `publish` record this metadata when available. The std digest uses the
+tree selected by Core's automatic prelude lookup: it searches for
+`std/prelude.mm` beside the input, the executable, the working directory,
+or the runtime Cargo manifest directory, then for `prelude.mm` under
+`MUMEI_STD_PATH`, then in the build workspace's `std/`. A directory without
+a prelude does not shadow a later candidate. The digest describes one tree,
+not the full per-import resolution trace. The digest starts with the bytes
+`mumei.std-tree/v1\0` and then, in bytewise order of slash-separated relative
+UTF-8 paths, appends each `.mm` path and its raw contents, each preceded by an
+8-byte big-endian length. Unavailable or unsupported trees
+(including symlinks or a read exceeding 32 MiB per file, 256 MiB total, or
+100,000 directory entries) leave the digest unrecorded; no paths or file
+contents are added to the metadata.
+
+Both fields are covered by `certificate_hash` when present. Older certificates
+without them retain their original hash encoding. These fields record observations,
+not a comparison against an expected pin or proof of publisher authenticity.
+The Git commit identifies HEAD, not any uncommitted changes in the build checkout.
 
 The `All verified:` line from `mumei verify-cert` reports whether the stored
 claim is supported by the current re-check and integrity result; it is not a
@@ -199,8 +261,10 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 |---|---|---|
 | `name` | `String` | Atom name |
 | `content_hash` | `String` | SHA-256 hash of the atom's proof-relevant source. Algorithm selected by top-level `version`: `"1.0"` = name + `requires` + `ensures` + body (legacy); `"1.1"` = content-hash v2 — additionally type params / `where` bounds, every parameter (name, type, `&`/`&mut`, HOF contract), return type, `forall` constraints, `invariant`, consumed params, resources, `async`, trust level, `max_unroll`, effects, effect pre/post and `spec_metadata` (e.g. `semantics: bitvec`). Excluded because they are not proof obligations: `span`, `trace_id`, and the load-attribution keys `spec_metadata.source_file` / `spec_metadata.import_alias`. Consumers (mumei-lean, mumei-agent) treat it as opaque and copy it verbatim |
-| `status` | `String` | Per-atom state: `"verified"`, `"trusted"`, `"failed"`, `"skipped"`, `"escalation_candidate"`, or `"unknown"`. A trusted entry records `z3_check_result: "skipped"` because its body was not checked. |
+| `status` | `String` | Per-atom state: `"verified"`, `"trusted"`, `"failed"`, `"skipped"`, `"escalation_candidate"`, `"unknown"`, or `"unverifiable"`. A trusted entry records `z3_check_result: "skipped"` because its body was not checked. |
 | `reused_from_store` | `bool` | Optional provenance flag, omitted unless this verified Z3 proof was reused from the local proof store. |
+| `verification_reuse` | `String` | Optional provenance from `verify`: `"project_cache"` or `"import"`. These skips are not trust additions. |
+| `skipped_clause_details` | `Vec<String>` | Optional diagnostics from the verifier's skipped-clause report. Omitted when no skipped clause was reported. |
 | `proof_hash` | `String` | Dependency-aware hash from `compute_proof_hash()` — includes transitive callee signatures |
 | `dependencies` | `Vec<String>` | Direct callee atom names from `ModuleEnv.dependency_graph` |
 | `dependency_hashes` | `Option<BTreeMap<String, String>>` | Per-atom hashes for resolved transitive atom contracts, referenced effect definitions, and signature-referenced refined types / structs / enums. New certificates store a map (including an empty map); absent maps in legacy certificates cannot establish dependency freshness. |
@@ -437,12 +501,26 @@ mumei verify-cert path/to/.proof-cert.json
 
 ## Import Verification (P5-C)
 
-When importing a module, the resolver checks for a `.proof-cert.json` file:
+When importing a module, the resolver checks these local certificate paths in
+order:
+
+1. `.proof-cert.json` in the imported module's directory
+2. `proof_certificate.json` in the imported module's directory
+3. `<source>.proof.json` beside the imported source (the default output of
+   `mumei verify --proof-cert`)
+
+A certificate whose `file` cannot be matched to the imported source is skipped
+for that source; an empty `file` is retained as the legacy package-level form.
+A parseable certificate that does match is authoritative for that lookup:
+`changed`, `unproven`, or `missing` atoms are not hidden by a later fallback.
+An unreadable or malformed local certificate is not hidden by the bundle
+fallback either. If no local certificate applies, the resolver may use the
+bundle selected by `MUMEI_PROOF_BUNDLE`.
 
 ### resolve_imports_recursive()
 
 For each imported module (via `import` statements):
-1. Look for `.proof-cert.json` in the imported module's directory
+1. Look for a local certificate in the order above
 2. If found: load and verify with `verify_certificate()`
 3. For atoms with "proven" status: call `mark_verified()` as normal
 4. For atoms with "changed" or "unproven" status: skip `mark_verified()`, print warning

@@ -214,7 +214,7 @@ fn struct_valued_enum_payload_negatives_are_attributed_per_atom() {
         ),
         (
             "bad_unknown_field",
-            Some("Postcondition (ensures) is not satisfied"),
+            Some("Struct 'P' has no field named 'missing'"),
         ),
         (
             "bad_positional_payload",
@@ -252,6 +252,9 @@ fn struct_valued_enum_payload_negatives_are_attributed_per_atom() {
             1,
             "expected exactly one failure for atom '{atom}':\n{payload:#}"
         );
+        if atom == "bad_unknown_field" {
+            assert_eq!(atom_errors[0]["failure_type"], "encoding_error");
+        }
         if let Some(expected_message) = expected_message {
             assert!(
                 atom_errors[0]["message"]

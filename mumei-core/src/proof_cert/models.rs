@@ -63,6 +63,33 @@ pub struct ProofCertificate {
     /// this field (legacy; treated as unknown, never as a match).
     #[serde(default)]
     pub verifier_policy_version: u32,
+    /// Observed build metadata of the Core producing this source certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_build_identity: Option<CoreBuildIdentity>,
+    /// Observed SHA-256 digest of the source certificate's standard-library tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub std_tree_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreBuildIdentity {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_commit: Option<String>,
+    pub build_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_triple: Option<String>,
+}
+
+impl CoreBuildIdentity {
+    pub fn current() -> Self {
+        Self {
+            git_commit: Some(env!("MUMEI_CORE_GIT_COMMIT"))
+                .filter(|commit| !commit.is_empty())
+                .map(str::to_owned),
+            build_profile: env!("MUMEI_CORE_BUILD_PROFILE").to_owned(),
+            target_triple: option_env!("MUMEI_CORE_BUILD_TARGET").map(str::to_owned),
+        }
+    }
 }
 
 /// A single `forall`/`exists` quantifier constraint as serialized into an
@@ -82,6 +109,13 @@ pub struct QuantifierConstraint {
     pub condition: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationReuse {
+    ProjectCache,
+    Import,
+}
+
 /// Per-atom verification certificate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AtomCertificate {
@@ -91,12 +125,21 @@ pub struct AtomCertificate {
     /// "unknown", "skipped", "lean_verified", "timeout", "resource_limit",
     /// or "spurious_candidate"
     pub z3_check_result: String,
+    /// The undecided query was an executed cover, not the postcondition.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cover_solver_unknown: bool,
     /// SHA-256 hash of the atom's source text (requires + ensures + body)
     pub content_hash: String,
-    /// Verification status: "verified", "failed", "skipped", "trusted"
+    /// Per-atom verification status, as listed in `status::VERIFICATION_STATUSES`.
     pub status: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reused_from_store: bool,
+    /// Why this run did not repeat an otherwise available proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_reuse: Option<VerificationReuse>,
+    /// Clause diagnostics from the verifier's `skipped_clause_details` report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_clause_details: Vec<String>,
     /// Pre-proof specification validation and traceability result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_validation_result: Option<verification::SpecValidationResult>,

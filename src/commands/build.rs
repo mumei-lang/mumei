@@ -629,10 +629,13 @@ pub(crate) fn cmd_build(
                                 }
                                 Err(e) => {
                                     let error_text = format!("{e}");
-                                    let z3_result =
+                                    let z3_result = if e.is_encoding_error() {
+                                        "skipped"
+                                    } else {
                                         verification::z3_result_from_error_message(&error_text)
                                             .unwrap_or("sat")
-                                            .to_string();
+                                    }
+                                    .to_string();
                                     let classification =
                                         verification::classify_atom_for_lean_escalation(
                                             &qualified_method,
@@ -878,10 +881,13 @@ pub(crate) fn cmd_build(
                             }
                             Err(e) => {
                                 let error_text = format!("{e}");
-                                let z3_result =
+                                let z3_result = if e.is_encoding_error() {
+                                    "skipped"
+                                } else {
                                     verification::z3_result_from_error_message(&error_text)
                                         .unwrap_or("sat")
-                                        .to_string();
+                                }
+                                .to_string();
                                 let classification =
                                     verification::classify_atom_for_lean_escalation(
                                         atom,
@@ -1159,6 +1165,7 @@ pub(crate) fn cmd_build(
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_store_atoms.contains(&atom.name);
         }
+        super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
 
         let cert_path = output_dir.join(format!("{}.proof-cert.json", file_stem));

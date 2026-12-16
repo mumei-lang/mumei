@@ -11,6 +11,7 @@ mod generation;
 mod models;
 mod review;
 pub mod status;
+mod toolchain_pin;
 mod validation;
 
 /// Native-bundle certificates carry this fixed value; it is not a generation time.
@@ -34,15 +35,16 @@ pub use generation::{
 
 pub use models::{
     ActionClassLimit, AtomCertificate, AttemptSummary, BudgetPolicy, BundleSummary,
-    CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
+    CoreBuildIdentity, CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
     EscalationBundleSummary, EscalationCandidate, HarnessCertificateMetadata, HumanReviewEntry,
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
     LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
     SelfCorrectionMetadata, SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata,
-    UnusedHypothesisMetadata, ESCALATION_BUNDLE_SCHEMA_VERSION,
+    UnusedHypothesisMetadata, VerificationReuse, ESCALATION_BUNDLE_SCHEMA_VERSION,
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
+pub use toolchain_pin::{ObservedToolchain, ToolchainPin, ToolchainPinMismatch};
 
 pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
     let original_timestamp = std::mem::replace(
@@ -774,7 +776,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "b838c0b9c2475185f42b6ef1615ad428f412f64e17cf4fa96db6b4eed872a089"
+            "648798e583ba457573070b0ffff01b0894a4d775170816c35644998312ec62e6"
         );
     }
 

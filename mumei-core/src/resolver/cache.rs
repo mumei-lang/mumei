@@ -162,7 +162,23 @@ use std::path::Path;
 /// exact syntactic decomposition of `base + 8*index + displacement`, so no
 /// previously successful verdict can become invalid — but verdicts can
 /// change, so the policy version bumps per the maintainer rule.
-pub const VERIFIER_POLICY_VERSION: u32 = 68;
+/// Version 69 rejects partial proofs with skipped contract clauses.
+/// Version 70 rejects unresolved fields on known structs instead of lowering
+/// them to fresh solver symbols, which could produce spurious proofs.
+/// Version 71 rejects reuse of a proof that depends on an uncertified import.
+/// Version 72 preserves trusted and unverified verdicts on cache reuse.
+/// Version 73 records Core build identity and the observed std tree in source
+/// certificates; the format rollout invalidates proof reuse across the bump.
+/// Version 74 makes verify inconclusive when cross-file session analysis exceeds its bounds.
+/// Version 75 makes verify inconclusive when an executed cover query returns Unknown.
+/// Version 76 prevents publishing proofs that depend on uncertified imports.
+/// Version 77 fixes sibling certificate lookup and excludes skipped bodies and shadowed calls from import dependencies.
+/// Version 78 makes verify inconclusive when a temporal merge probe exceeds its budget.
+/// Version 79 fails closed on uncertified imports referenced through
+/// type-associated logical clauses and
+/// accepts source-sibling `.proof.json` certificates written by the default
+/// `--proof-cert` output path.
+pub const VERIFIER_POLICY_VERSION: u32 = 79;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -366,7 +382,8 @@ pub struct VerificationCacheEntry {
 
 impl VerificationCacheEntry {
     pub fn reusable_for(&self, proof_hash: &str) -> bool {
-        self.proof_hash == proof_hash
+        self.skipped_clauses == 0
+            && self.proof_hash == proof_hash
             && self.z3_version == crate::verification::linked_z3_version_string()
     }
 }
@@ -3483,7 +3500,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c0780a2f13aee7d44d867a0990b944c2bf234d71c418a532c942b42767e0a21c"
+            "ba3e1d80f15d2bb65970d7104f269f604729afe2d3abd96084778b4f46103769"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3495,7 +3512,6 @@ body: { p.a };\n";
         assert_ne!(baseline, changed);
     }
 
-    #[test]
     #[test]
     fn policy_version_bump_invalidates_proof_hash() {
         // Issue #1544 pin: bumping VERIFIER_POLICY_VERSION must change every
@@ -3515,7 +3531,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_68() {
+    fn effect_free_proof_hash_matches_policy_version_79() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3524,7 +3540,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "664420b1ab11c4c0e62e8ac36bc12420f8b360e5fb4f008faddb6a4e1a6b6168"
+            "c0f6fb9af46f101342572ac74254008706ccd0d001a977646f6f586812317e06"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

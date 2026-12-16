@@ -12,6 +12,7 @@ mumei claims src/main.mm --require-grade G1
 mumei claims src/main.mm --observations build/test-harvest.json
 mumei claims src/main.mm --controls --max-mutants 16
 mumei claims src/main.mm --require-discriminating
+mumei claims src/main.mm --trust-inventory --out-dir build/claims
 mumei claims src/main.mm --require-grade G4 --require-complete
 ```
 
@@ -37,6 +38,112 @@ kind, and reason. With the flag, JSON adds each claim's
 table. Without the flag, these fields and Markdown additions are omitted.
 
 `mumei claims` does not write the resolver cache, though manifest dependencies that have not been fetched yet may still be fetched into the dependency store.
+
+## Trust Inventory
+
+`--trust-inventory` adds a per-module counts table to stdout and
+`CLAIMBOOK.md` (in Markdown formats). The Markdown report also lists each
+boundary and the atoms that transitively depend on it. JSON formats attach
+`trust_inventory` to the Claim Book and write the same object separately as
+`trust-inventory.json` (`mumei.trust-inventory/v1`).
+
+The inventory covers the input and its resolved imports, using paths relative
+to the working directory where possible. It uses the selected certificate for
+the input and adjacent `<module>.proof.json` files, when present, for imports.
+Imported sidecars must name the corresponding module and be regular files
+no larger than 32 MiB. A missing sidecar is allowed; an invalid one is an error.
+It counts one entry per declaring atom and distinct boundary: trusted atoms,
+assumed clauses, extern/FFI functions, verification skips, and Lean kernel
+axioms. Evidence for concrete generic instances is grouped under the source
+declaration. The `assume` column is zero: Mumei supports clause-level assumption
+modes, not an inline `assume(...)` construct. Source declarations are included
+even without a certificate, and current source determines which assumed
+clauses are present. Missing certificate evidence is not itself a skip.
+
+Use `mumei verify --proof-cert` to capture reasons for skipped clauses
+(`skipped_clause_details`); older certificates without details report
+`unverifiable` or an unclassified skip. The inventory also reports
+`unverified` atoms whose bodies the verifier skips because both contracts
+are trivial and there are no cover clauses. Proof-store, project-cache, and import
+reuse are listed separately as `non_trust_skips`, not counted as trust
+additions. Inventory is reporting only: it does not change proof results,
+grades, or reuse decisions.
+
+### Approval gate
+
+Save a reviewed `trust-inventory.json` as your baseline, and run the gate from
+the same working directory used to create it:
+
+```sh
+mumei claims src/main.mm --trust-inventory --format json --out-dir reports
+mumei claims src/main.mm --trust-baseline audit/trust-baseline.json \
+  --trust-approvals audit/trust-approvals.json --out-dir reports
+```
+
+`--trust-baseline` implies `--trust-inventory`. The gate rejects additions that
+lack an exact matching approval (exit 1). Removed or unchanged boundaries
+pass, and changes to dependent atoms, counts, and non-trust reuse do not
+trigger the gate. Both input files must be regular files no larger than
+32 MiB, addressed without symlinked files or directories. An invalid
+supplied file rejects the gate. Omit `--trust-approvals` if you have no
+approvals. Keep the reviewed files
+separate from the output artifacts; a collision is an input error (exit 4).
+
+Approval files follow [`mumei.trust-approvals/v1`](../schema/trust-approvals.schema.json):
+
+```json
+{
+  "schema": "mumei.trust-approvals/v1",
+  "approvals": [{
+    "module": "src/main.mm",
+    "kind": "assumed_clause",
+    "atom": "read_counter",
+    "detail": "requires: counter >= 0",
+    "reason": "The device guarantees a nonnegative counter",
+    "approver": "Verification maintainer",
+    "revisit_trigger": "When the device contract can be verified"
+  }]
+}
+```
+
+Copy `module`, `kind`, `atom`, and `detail` from the inventory entry;
+matching is exact except for a leading `./` on the module path.
+When the entry has no detail, omit it or use `null`. `reason`, `approver`, and
+`revisit_trigger` must contain non-whitespace characters. The gate checks
+that the record exists; code review must validate who approved it and why.
+The `trust_gate` object in `claimbook.json`, stdout, and `CLAIMBOOK.md` report
+additions, whether each was approved, and unchanged/removed counts. They do
+not copy approval metadata. Approvals never change claim grades or proof status.
+
+In GitHub Actions, compare against the **base branch's** reviewed baseline
+so changing the baseline in the PR cannot authorize an addition. For a
+repository with a committed baseline and a step that builds `mumei`:
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 2
+# Build mumei and generate reports/main.proof.json before this step.
+- name: Gate new trust boundaries
+  if: github.event_name == 'pull_request'
+  env:
+    BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  run: |
+    set -euo pipefail
+    baseline=$(mktemp)
+    trap 'rm -f "$baseline"' EXIT
+    git show "$BASE_SHA:audit/trust-baseline.json" > "$baseline"
+    ./target/release/mumei claims src/main.mm --cert reports/main.proof.json \
+      --trust-baseline "$baseline" \
+      --trust-approvals audit/trust-approvals.json --out-dir reports
+```
+
+The `stdlib-proof-gate` job runs [`check_std_trust.py`](../scripts/check_std_trust.py)
+on every `std/` module using its generated certificate. Record approved
+additions in [`std_trust_approvals.json`](../scripts/std_trust_approvals.json).
+Maintainers can regenerate the reviewed baseline with
+`python3 scripts/check_std_trust.py --mumei-bin ./target/release/mumei --snapshot`
+after generating the per-module certificates under `std/certs/`.
 
 ## Negative controls
 
@@ -198,6 +305,15 @@ with:
   certificates: src/main.proof.json
   require-grade: G5
 ```
+
+## Native chain coverage
+
+`mumei claims source.mm --chain-coverage coverage.json <trusted-sha256>`
+adds a reference to an existing [native chain coverage matrix](VERIFICATION_NATIVE.md#per-atom-chain-coverage)
+in the JSON and Markdown reports. The file digest and source binding must
+match, including every explicitly imported source in a multifile bundle.
+The reference does not affect claim grades, evidence acceptance or
+the trusted base, and the Claim Book does not run any of the native checks.
 
 ## JSON
 

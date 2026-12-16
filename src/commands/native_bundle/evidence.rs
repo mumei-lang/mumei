@@ -70,6 +70,15 @@ pub(super) enum ConsumerEvidence {
     Multifile(NativeMultifileConsumerEvidence),
 }
 
+impl ConsumerEvidence {
+    pub(super) fn coverage_inputs(&self) -> (&str, &[Evidence]) {
+        match self {
+            Self::Single(report) => (&report.build_id, &report.evidence),
+            Self::Module(report) | Self::Multifile(report) => (&report.build_id, &report.evidence),
+        }
+    }
+}
+
 pub(super) fn decode(bytes: &[u8]) -> Result<ConsumerEvidence, BundleError> {
     let schema = serde_json::from_slice::<serde_json::Value>(bytes)
         .map_err(|_| BundleError("invalid native evidence representation"))?
