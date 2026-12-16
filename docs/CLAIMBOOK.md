@@ -306,6 +306,15 @@ with:
   require-grade: G5
 ```
 
+## Native chain coverage
+
+`mumei claims source.mm --chain-coverage coverage.json <trusted-sha256>`
+adds a reference to an existing [native chain coverage matrix](VERIFICATION_NATIVE.md#per-atom-chain-coverage)
+in the JSON and Markdown reports. The file digest and source binding must
+match, including every explicitly imported source in a multifile bundle.
+The reference does not affect claim grades, evidence acceptance or
+the trusted base, and the Claim Book does not run any of the native checks.
+
 ## JSON
 
 The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:

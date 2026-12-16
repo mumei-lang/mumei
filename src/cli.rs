@@ -406,6 +406,9 @@ pub(crate) enum Command {
         /// Attach observations from a mumei.test-harvest/v1 file
         #[arg(long)]
         observations: Option<String>,
+        /// Reference a native chain coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
         /// Attach negative-control results to claims
         #[arg(long)]
         controls: bool,
@@ -836,8 +839,34 @@ pub(crate) struct ObjectDescriptorOutputArgs {
     pub(crate) signature_output: Option<String>,
 }
 
+#[derive(clap::Args)]
+pub(crate) struct ChainCoverageArgs {
+    pub(crate) bundle: String,
+    pub(crate) source: String,
+    /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+    #[arg(long)]
+    pub(crate) expected_build_id: String,
+    /// Pinned recheck-llvm JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) llvm_evidence: Vec<String>,
+    /// Pinned recheck-machine-tv JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) machine_evidence: Vec<String>,
+    /// Pinned accept-object JSON evidence, if available
+    #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+    pub(crate) acceptance_evidence: Vec<String>,
+    /// Admit an existing opt-in bounded-aggregate bundle; does not run Machine-TV
+    #[arg(long)]
+    pub(crate) enable_bounded_aggregates: bool,
+    /// Admit an existing experimental single-writable-loan bundle
+    #[arg(long, conflicts_with = "enable_bounded_aggregates")]
+    pub(crate) caller_memory_store_lift: bool,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum NativeBundleCommand {
+    /// Summarize existing per-atom coverage of a pinned native bundle without running additional checks
+    ChainCoverage(ChainCoverageArgs),
     /// Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor
     AcceptEvidence {
         bundle: String,
@@ -957,6 +986,9 @@ pub(crate) enum NativeBundleCommand {
         /// Check snapshot identities for the experimental single writable loan profile
         #[arg(long)]
         caller_memory_store_lift: bool,
+        /// Reference a chain coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
         /// Opt into the experimental CompositeV30 bounded sum aggregate profile (v31); also enabled by MUMEI_ENABLE_BOUNDED_AGGREGATES=1
         #[arg(long)]
         enable_bounded_aggregates: bool,
