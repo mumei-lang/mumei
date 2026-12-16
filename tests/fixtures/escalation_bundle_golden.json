@@ -27,7 +27,7 @@
       "z3_result_class": "unknown",
       "status": "escalation_candidate",
       "content_hash": "b2453fc8f7232e99ddb714b5d5d7a278fa01577cc0f57f33d8ebf8bfd1d0d32f",
-      "proof_hash": "50ccc8256faafddf05b91b77eca731e19f364451f3c74c3c497e5bc2c8b37d74",
+      "proof_hash": "773683b7c1f954a016117724e4b4149f128dc953943b9e7f21932a4c7ef48f79",
       "dependencies": [],
       "effects": [],
       "requires": "x > 0 && y > 0 && z > 0",

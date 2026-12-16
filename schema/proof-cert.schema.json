@@ -99,6 +99,10 @@
       "properties": {
         "name": { "type": "string" },
         "z3_check_result": { "$ref": "#/$defs/z3CheckResult" },
+        "cover_solver_unknown": {
+          "type": "boolean",
+          "description": "The undecided query was an executed cover, not the postcondition."
+        },
         "content_hash": {
           "type": "string",
           "description": "SHA-256 over the atom's proof-relevant source. Algorithm is selected by the top-level `version`: 1.0 = name + requires + ensures + body; 1.1 = full signature and spec metadata (content-hash v2). Opaque to consumers other than mumei; compare only for equality."

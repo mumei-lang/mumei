@@ -367,9 +367,15 @@ pub fn generate_certificate_with_reconstruction_losses(
                 .cloned();
             let self_correction_metadata = self_correction_metadata_from_env(&atom.name);
 
+            let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             AtomCertificate {
                 name: atom.name.clone(),
-                z3_check_result: z3_result,
+                z3_check_result: if cover_solver_unknown {
+                    status::Z3_UNKNOWN.into()
+                } else {
+                    z3_result
+                },
+                cover_solver_unknown,
                 content_hash,
                 status,
                 reused_from_store: false,

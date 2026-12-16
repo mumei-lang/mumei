@@ -1425,6 +1425,10 @@ pub fn classify_z3_result(result: &str) -> &'static str {
     }
 }
 
+pub(crate) const COVER_SOLVER_UNKNOWN_MESSAGE: &str =
+    "Z3 returned unknown while checking cover clause";
+pub const COVER_SOLVER_UNKNOWN: &str = "cover_solver_unknown";
+
 /// Recovers the Z3 result class from a verifier error message.
 ///
 /// Only multi-word phrases the verifier itself writes are matched. Error
@@ -1433,7 +1437,14 @@ pub fn classify_z3_result(result: &str) -> &'static str {
 /// `timeout` into an inconclusive result.
 pub fn z3_result_from_error_message(message: &str) -> Option<&'static str> {
     let normalized = message.to_ascii_lowercase();
-    if normalized.contains("z3 returned unknown") || normalized.contains("solver returned unknown")
+    if message
+        .strip_prefix("Verification Error: ")
+        .unwrap_or(message)
+        .starts_with(COVER_SOLVER_UNKNOWN_MESSAGE)
+    {
+        Some(COVER_SOLVER_UNKNOWN)
+    } else if normalized.contains("z3 returned unknown")
+        || normalized.contains("solver returned unknown")
     {
         Some("unknown")
     } else if normalized.contains("z3 nlsat timeout") {
@@ -1481,7 +1492,8 @@ pub fn classify_atom_for_lean_escalation(
     let normalized_status = status.to_ascii_lowercase();
 
     let mut reason = None;
-    if normalized_result.contains("partial_translation")
+    if normalized_result == COVER_SOLVER_UNKNOWN
+        || normalized_result.contains("partial_translation")
         || normalized_status.contains("partial_translation")
         || normalized_result.contains("requires_unsat")
         || normalized_status.contains("requires_unsat")

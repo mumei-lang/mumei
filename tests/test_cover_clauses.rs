@@ -97,6 +97,104 @@ body: if x < 0 { 0 - x } else { x };
 }
 
 #[test]
+fn executed_cover_unknown_is_inconclusive_in_primary_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = dir.path().join("cover_unknown.mm");
+    std::fs::write(
+        &fixture,
+        r#"
+atom fermat_cover(x: i64, y: i64, z: i64) -> i64
+requires: x > 0 && y > 0 && z > 0;
+ensures: result == x;
+cover "fermat": x*x*x + y*y*y == z*z*z;
+body: x;
+
+atom following(x: i64) -> i64
+ensures: result == x;
+body: x;
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args(["verify", "--json", "--solver-timeout", "200"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "inconclusive", "{report:#}");
+    assert_eq!(output.status.code(), Some(3), "{report:#}");
+    assert_eq!(report["exit_code"], 3);
+    assert!(report.get("skipped_clause_details").is_none(), "{report:#}");
+    let warning = report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["code"] == "cover_solver_unknown")
+        .expect("executed cover should produce an Unknown warning");
+    assert_eq!(warning["atom"], "fermat_cover");
+    assert!(warning["message"].as_str().unwrap().contains("fermat"));
+
+    let source = std::fs::read_to_string(&fixture).unwrap();
+    std::fs::write(&fixture, source.split("atom following").next().unwrap()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args([
+            "verify",
+            "--json",
+            "--solver-timeout",
+            "200",
+            "--emit",
+            "escalation-bundle",
+        ])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{report:#}");
+    assert_eq!(report["status"], "inconclusive", "{report:#}");
+    assert_eq!(report["cover_results"][0]["status"], "unknown");
+    assert_eq!(report["cover_results"][0]["solver_result"], "unknown");
+    assert!(report["cover_results"][0]["witness"].is_null());
+    let bundle: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(fixture.with_extension("escalation-bundle.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bundle["summary"]["candidate_count"], 0, "{bundle:#}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args([
+            "verify",
+            "--solver-timeout",
+            "200",
+            "--proof-cert",
+            "--emit",
+            "human-review-queue",
+        ])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let queue: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("human_review_queue.json")).unwrap())
+            .unwrap();
+    let entry = &queue["atoms"][0];
+    assert_eq!(entry["name"], "fermat_cover", "{queue:#}");
+    assert_eq!(entry["reason"], "cover_solver_unknown", "{queue:#}");
+    let action = entry["suggested_action"].as_str().unwrap();
+    assert!(action.contains("--solver-timeout"), "{action}");
+    assert!(!action.to_lowercase().contains("lean"), "{action}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Consider running mumei-lean"));
+
+    let cert: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.with_extension("proof.json")).unwrap())
+            .unwrap();
+    assert_eq!(cert["atoms"][0]["z3_check_result"], "unknown");
+    assert_eq!(cert["atoms"][0]["cover_solver_unknown"], true);
+}
+
+#[test]
 fn bitwise_cover_without_bitvec_mode_is_unverifiable() {
     let (dir, output, report, text) = verify_source(
         "bitwise_cover",

@@ -125,6 +125,9 @@ pub struct AtomCertificate {
     /// "unknown", "skipped", "lean_verified", "timeout", "resource_limit",
     /// or "spurious_candidate"
     pub z3_check_result: String,
+    /// The undecided query was an executed cover, not the postcondition.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cover_solver_unknown: bool,
     /// SHA-256 hash of the atom's source text (requires + ensures + body)
     pub content_hash: String,
     /// Per-atom verification status, as listed in `status::VERIFICATION_STATUSES`.

@@ -3780,6 +3780,7 @@ fn verify_inner_impl(
     let cover_phase_start = std::time::Instant::now();
     let mut cover_results = Vec::with_capacity(atom.covers.len());
     let mut cover_failure = None;
+    let mut cover_unknown = None;
     if !atom.covers.is_empty() {
         if tuple_component_types(atom.return_type.as_deref()).is_none() {
             wire_array_slots(
@@ -3922,6 +3923,8 @@ fn verify_inner_impl(
                 solver.assert(obligation);
             }
             let cover_check = crate::verification::phase_artifacts::check(&solver);
+            let cover_unknown_reason = (cover_check == SatResult::Unknown)
+                .then(|| solver.get_reason_unknown().unwrap_or_default());
             let raised_witness = if cover_check == SatResult::Sat {
                 solver.get_model().map(|model| {
                     let mut witness_env = pre_body_env.clone();
@@ -3976,13 +3979,21 @@ fn verify_inner_impl(
                     break;
                 }
                 SatResult::Unknown => {
-                    diagnostics.push(format!(
-                        "warning: Z3 returned unknown while checking cover clause {cover_name:?}"
-                    ));
+                    let message = format!("{COVER_SOLVER_UNKNOWN_MESSAGE} {cover_name:?}");
+                    diagnostics.push(format!("warning: {message}"));
+                    cover_unknown.get_or_insert_with(|| {
+                        MumeiError::verification_at(message, atom.span.clone())
+                            .with_verdict(VerdictKind::Inconclusive)
+                            .with_solver_unknown_reason(
+                                cover_unknown_reason.unwrap_or_default(),
+                                effective_timeout > 0,
+                            )
+                    });
                     cover_results.push(json!({
                         "clause": cover.clause,
                         "label": cover.label,
                         "status": "unknown",
+                        "solver_result": "unknown",
                         "witness": serde_json::Value::Null,
                     }));
                 }
@@ -4029,43 +4040,49 @@ fn verify_inner_impl(
     // Print metrics summary (always for now; future: gate behind --verbose)
     metrics.print_summary();
 
-    let mut success_extra_fields = ensures_outcome_summary(context_reachability, &ensures_outcomes);
+    let mut extra_fields = ensures_outcome_summary(context_reachability, &ensures_outcomes);
     if !atom.covers.is_empty() {
-        success_extra_fields["cover_results"] = json!(cover_results);
+        extra_fields["cover_results"] = json!(cover_results);
     }
     let skipped_clauses = diagnostics
         .iter()
         .any(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX));
+    let (status, reason, failure_type) = if skipped_clauses {
+        (
+            "unverifiable",
+            UNVERIFIABLE_ERROR_PREFIX.to_string(),
+            "unverifiable",
+        )
+    } else if let Some(err) = &cover_unknown {
+        ("inconclusive", err.to_string(), COVER_SOLVER_UNKNOWN)
+    } else {
+        ("success", "Verified safe.".to_string(), "")
+    };
     save_visualizer_report(
         output_dir,
-        if skipped_clauses {
-            "unverifiable"
-        } else {
-            "success"
-        },
+        status,
         &atom.name,
         "N/A",
         "N/A",
-        if skipped_clauses {
-            UNVERIFIABLE_ERROR_PREFIX
-        } else {
-            "Verified safe."
-        },
+        &reason,
         None,
-        if skipped_clauses { "unverifiable" } else { "" },
+        failure_type,
         None,
         Some(&atom.span),
         None,
         None,
         None,
         Some(&diagnostics),
-        Some(&success_extra_fields),
+        Some(&extra_fields),
     );
     if skipped_clauses {
         return Err(
             MumeiError::verification_at(UNVERIFIABLE_ERROR_PREFIX, atom.span.clone())
                 .with_help(diagnostics.join("\n")),
         );
+    }
+    if let Some(err) = cover_unknown {
+        return Err(err);
     }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();
     Ok((inferred_invariants, cover_results))
