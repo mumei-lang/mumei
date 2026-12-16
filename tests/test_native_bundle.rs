@@ -1310,7 +1310,43 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         row["machine_lift"]["evidence"]["entry"],
         "__mumei_user_main"
     );
+    assert_eq!(row["machine_lift"]["evidence"]["kind"], "machine_tv");
     assert_eq!(row["hir_mir"]["status"], "unchecked");
+
+    let (_, machine_path, _) = &evidence[1];
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(machine_path).unwrap()).unwrap();
+    let legacy_report = legacy.as_object_mut().unwrap();
+    legacy_report.remove("solver_policy");
+    legacy_report.remove("z3_version");
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    let legacy_digest = native_bundle::sha256(&legacy_bytes);
+    let legacy_path = root.path().join("legacy-machine.json");
+    fs::write(&legacy_path, legacy_bytes).unwrap();
+    let mut legacy_args = base.to_vec();
+    legacy_args.extend([
+        "--machine-evidence",
+        legacy_path.to_str().unwrap(),
+        &legacy_digest,
+    ]);
+    let legacy_only = read_json(cli(&legacy_args));
+    assert_eq!(
+        legacy_only["atoms"]["main"]["machine_lift"]["status"],
+        "unchecked"
+    );
+    let (flag, path, digest) = &evidence[2];
+    legacy_args.extend([flag, path.to_str().unwrap(), digest]);
+    let combined = read_json(cli(&legacy_args));
+    let combined_row = &combined["atoms"]["main"];
+    assert_eq!(combined_row["machine_lift"]["status"], "verified");
+    assert_eq!(
+        combined_row["machine_lift"]["evidence"],
+        combined_row["native_acceptance"]["evidence"]
+    );
+    assert_eq!(
+        combined_row["independent_semantics"]["evidence"]["sha256"],
+        legacy_digest
+    );
 
     let matrix_path = matrix_path.to_str().unwrap();
     let pin = ["--chain-coverage", matrix_path, &matrix_digest];

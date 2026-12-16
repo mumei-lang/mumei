@@ -3402,7 +3402,8 @@ reported inconclusive result, distinct from `unchecked` (no positive scoped
 evidence, including missing or partial checks; see the reason).
 `not_applicable` denotes an explicit profile exclusion. The native wrapper
 is not a source atom and does not get a row. Legacy reports without solver
-admission do not establish a verified machine cell.
+admission do not establish a verified machine cell on their own or
+downgrade scoped equivalence established by pinned object acceptance.
 
 The coverage artifact is a sidecar, not a build input: its digest is
 referenced separately to avoid changing the bundle's identity. A

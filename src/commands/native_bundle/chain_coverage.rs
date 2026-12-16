@@ -463,7 +463,7 @@ fn build_matrix(
                     "accepted within the descriptor's object scope",
                 )?
                 .recorded("object_acceptance", digest, symbol);
-                if machine.is_none() {
+                if row.machine_lift.status != Status::Verified {
                     row.machine_lift =
                         report_cell(report, Status::Verified, "equivalent_within_profile")?
                             .recorded("object_acceptance", digest, symbol);
