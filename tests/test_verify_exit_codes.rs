@@ -478,6 +478,101 @@ body: { acquire counter { 1 } };
 }
 
 #[test]
+fn sibling_imports_find_their_own_local_certificates() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(
+        dir,
+        "a.mm",
+        "atom a() -> i64 ensures: result == 2; body: 2;",
+    );
+    write(
+        dir,
+        "b.mm",
+        "atom b() -> i64 ensures: result == 3; body: 3;",
+    );
+    for (source, cert) in [
+        ("a.mm", ".proof-cert.json"),
+        ("b.mm", "proof_certificate.json"),
+    ] {
+        assert_exit(
+            &verify(dir, &["--proof-cert", "--output", cert, source]),
+            EXIT_VERIFIED,
+        );
+    }
+    write(
+        dir,
+        "caller.mm",
+        r#"import "a"; import "b";
+atom caller() -> i64 ensures: result == 5; body: a() + b();"#,
+    );
+    assert_exit(&verify(dir, &["caller.mm"]), EXIT_VERIFIED);
+    write(dir, ".proof-cert.json", "not a certificate");
+    let output = verify(dir, &["--json", "caller.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    assert!(combined_output(&output).contains("could not be parsed"));
+}
+
+#[test]
+fn trusted_body_does_not_create_an_unproven_import_dependency() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    write(
+        dir,
+        "body.mm",
+        r#"import "dep";
+trusted atom caller(x: i64) -> i64 ensures: result == x; body: dep(x);"#,
+    );
+    write(
+        dir,
+        "contract.mm",
+        r#"import "dep";
+trusted atom caller(x: i64) -> i64 ensures: result == dep(x); body: x;"#,
+    );
+    let output = verify(dir, &["--json", "body.mm"]);
+    assert_exit(&output, EXIT_VERIFIED);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "trusted");
+    let output = verify(dir, &["--json", "contract.mm"]);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    assert!(combined_output(&output).contains("unproven_import"));
+}
+
+#[test]
+fn local_lambda_shadows_an_import_without_hiding_real_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    for (file, body, expected) in [
+        ("shadow.mm", "let dep = |a| a + 1\n dep(x)", EXIT_VERIFIED),
+        (
+            "lambda_body.mm",
+            "let dep = |a| dep(a)\n dep(x)",
+            EXIT_INCONCLUSIVE,
+        ),
+        (
+            "rebound.mm",
+            "let dep = |a| a + 1\n dep = 0\n dep(x)",
+            EXIT_INCONCLUSIVE,
+        ),
+    ] {
+        write(
+            dir,
+            file,
+            &format!(
+                "import \"dep\";\natom caller(x: i64) -> i64 ensures: result == x + 1; body: {{ {body} }};"
+            ),
+        );
+        let output = verify(dir, &["--json", file]);
+        assert_exit(&output, expected);
+        if expected == EXIT_INCONCLUSIVE {
+            assert!(combined_output(&output).contains("unproven_import"));
+        }
+    }
+}
+
+#[test]
 fn counterexample_rejection_keeps_exit_code_one() {
     let dir = temp_dir("rejected");
     write(&dir, "bad.mm", REJECTED_SRC);
