@@ -1,11 +1,70 @@
-### Unreleased (v0.7.6)
+### v0.7.6 release
 
-- **Parser**: the checked parser now reports a parse error when a `//` line
-  comment swallows a clause's terminating `;`, instead of absorbing the next
-  clause. (#1777)
-- **Contract patterns**: the [Spec Guide](SPEC_GUIDE.md#contract-patterns)
-  now covers bounds, arrays, aggregation, and effects, with verified `.mm`
-  examples and tests that keep the snippets in sync with their sources. (#1778)
+- **Parser fail-closed behavior**: the checked parser now reports a parse
+  error when a `//` line comment swallows a clause's terminating `;`, instead
+  of absorbing the next clause. (#1777)
+- **Verification honesty**: unsupported contract clauses that are skipped
+  during proof now make their atom `unverifiable` rather than successful, in
+  both default and strict profiles. In default mode, atoms that would pass
+  only by relying on an import or implicit prelude contract without accepted
+  certificate evidence are also `unverifiable`; strict import checking rejects
+  them as input errors instead. `mumei publish` aborts when a proof relies on
+  such a dependency. Shared import dependency resolution was corrected so
+  these checks follow the actual dependency closure. (#1781, #1794, #1809,
+  #1811)
+- **No silent success on unchecked obligations**: project-cache reuse now
+  preserves `trusted` and `unverified` verdicts and unchecked-cover warnings.
+  Cross-file session protocols beyond their analysis bounds, executed `cover`
+  queries that return solver Unknown, and temporal effect merge probes skipped
+  at their complexity budget now make the run `inconclusive` (exit `3`) unless
+  a stronger outcome applies. Top-level JSON status now describes the whole
+  run consistently with `exit_code`. Verifier policy 78 invalidates cached
+  results produced under earlier policies. (#1800, #1801, #1804, #1806, #1812)
+- **Structured diagnostics**: name-resolution and encoding failures are now
+  classified as `encoding_error` instead of postcondition violations.
+  Structured feedback adds a normalized `outcome_class` field and a
+  `raw_reason` field across the CLI, MCP, and related producers, without
+  replacing the existing status fields. The new [diagnostic fix
+  catalog](DIAGNOSTIC_FIX_CATALOG.md) provides verified broken/fixed examples
+  by outcome class. (#1786, #1791, #1805)
+- **Contract erosion as a review surface**: `mumei erosion` now checks
+  candidate specification health (`requires_unsat`, `ensures_unsat`, and
+  opt-in mutation-based vacuity), classifies removed termination measures and
+  measure changes that cannot be shown to be non-weakening, reports independent
+  findings for an atom instead of stopping at the first mismatch, and attaches
+  stable `reason_code`/`next_check` fields to inconclusive findings.
+  `--format markdown` emits a self-contained PR review report, and the GitHub
+  Actions template compares exact base/head revisions. Reports bind the
+  SHA-256 digests of the exact baseline and candidate input bytes. (#1790,
+  #1792, #1795, #1796, #1802)
+- **Trust-boundary inventory and approval gate**: the `--trust-inventory`
+  option on `mumei claims` summarizes trusted atoms, assumed clauses,
+  extern/FFI functions, verification skips, and Lean kernel axioms by module,
+  including transitively dependent atoms. `--trust-baseline` and
+  `--trust-approvals` reject additions that lack an exact reviewed approval
+  record; the standard library gate uses the same mechanism. Approvals do not
+  change proof status or claim grades. (#1789, #1793)
+- **Evidence toolchain binding**: source proof certificates can record the
+  Core build identity and the SHA-256 digest of the observed standard-library
+  tree. `mumei verify-cert --toolchain-pin` compares the fields specified in
+  an expected pin file exactly against the recorded values. This is
+  recorded-vs-expected consistency checking, not publisher authentication.
+  (#1797, #1803)
+- **Source-to-machine evidence visibility**: the `chain-coverage` subcommand
+  of `mumei native-bundle` produces a per-atom matrix over pinned source
+  certificates, compiler-local HIR/MIR fingerprints, LLVM-TV, Machine-TV,
+  independent-semantics, and native-acceptance evidence. It summarizes
+  existing pinned reports without running additional checks; a verified cell
+  means only that cell's scoped claim. Claim Books can reference the matrix by
+  digest. The one-shot bounded-sum IR-to-machine composition experiment was
+  recorded as no-go, so that composition is not enabled. (#1807, #1808)
+- **Contract patterns and verifier documentation**: the
+  [Spec Guide](SPEC_GUIDE.md#contract-patterns) now covers bounds, arrays,
+  aggregation, and effects, with verified `.mm` examples and synchronization
+  tests. The verifier specification documents skip, trust, and proof-reuse
+  behavior. (#1778, #1787)
+- **Version and installation examples**: aligned the released crates and
+  version-pinned install examples with `v0.7.6`.
 
 ### v0.7.5 release
 
