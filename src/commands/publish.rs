@@ -6,6 +6,29 @@ use mumei_core::{manifest, parser, proof_cert, registry, verification};
 use std::fs;
 use std::path::Path;
 
+fn verify_atom_for_publish(
+    atom: &parser::Atom,
+    output_dir: &Path,
+    module_env: &verification::ModuleEnv,
+) -> verification::MumeiResult<()> {
+    let unproven = verification::unproven_import_dependencies(atom, module_env);
+    if unproven.is_empty() && module_env.is_verified(&atom.name) {
+        return Ok(());
+    }
+    let hir_atom = lower_atom_to_hir_with_env(atom, Some(module_env));
+    verification::verify(&hir_atom, output_dir, module_env)?;
+    if !unproven.is_empty() {
+        let dependencies = unproven.into_keys().collect::<Vec<_>>().join(", ");
+        let _ = fs::remove_file(output_dir.join("report.json"));
+        return Err(verification::MumeiError::verification_at(
+            format!("Unverifiable: unproven import contract(s): {dependencies}"),
+            atom.span.clone(),
+        ));
+    }
+    println!("  ⚖️  '{}': verified ✅", atom.name);
+    Ok(())
+}
+
 pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
     println!("📦 Mumei publish: publishing to local registry...");
 
@@ -51,8 +74,9 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
 
     for item in &items {
         match item {
-            Item::Atom(atom) => {
-                if module_env.is_verified(&atom.name) {
+            Item::Atom(atom) => match verify_atom_for_publish(atom, output_dir, &module_env) {
+                Ok(_) => {
+                    module_env.mark_verified(&atom.name);
                     atom_count += 1;
                     let result = if atom.trust_level == parser::TrustLevel::Trusted {
                         (
@@ -66,62 +90,23 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
                         )
                     };
                     verification_results.insert(atom.name.clone(), result);
-                    continue;
                 }
-                let hir_atom = lower_atom_to_hir_with_env(atom, Some(&module_env));
-                match verification::verify(&hir_atom, output_dir, &module_env) {
-                    Ok(_) => {
-                        println!("  ⚖️  '{}': verified ✅", atom.name);
-                        module_env.mark_verified(&atom.name);
-                        atom_count += 1;
-                        let result = if atom.trust_level == parser::TrustLevel::Trusted {
-                            (
-                                proof_cert::status::Z3_SKIPPED.to_string(),
-                                proof_cert::status::TRUSTED.to_string(),
-                            )
-                        } else {
-                            (
-                                proof_cert::status::Z3_UNSAT.to_string(),
-                                proof_cert::status::VERIFIED.to_string(),
-                            )
-                        };
-                        verification_results.insert(atom.name.clone(), result);
-                    }
-                    Err(e) => {
-                        let resolved = resolve_source_for_span(&source, &atom.span);
-                        let e = e.with_source(&resolved, &atom.span);
-                        eprintln!("{:?}", miette::Report::new(e));
-                        verification_results
-                            .insert(atom.name.clone(), ("sat".to_string(), "failed".to_string()));
-                        failed += 1;
-                    }
+                Err(e) => {
+                    let resolved = resolve_source_for_span(&source, &atom.span);
+                    let e = e.with_source(&resolved, &atom.span);
+                    eprintln!("{:?}", miette::Report::new(e));
+                    verification_results
+                        .insert(atom.name.clone(), ("sat".to_string(), "failed".to_string()));
+                    failed += 1;
                 }
-            }
+            },
             Item::ImplBlock(impl_block) => {
                 for method in &impl_block.methods {
                     let qualified_name = format!("{}::{}", impl_block.struct_name, method.name);
-                    if module_env.is_verified(&qualified_name) {
-                        atom_count += 1;
-                        let result = if method.trust_level == parser::TrustLevel::Trusted {
-                            (
-                                proof_cert::status::Z3_SKIPPED.to_string(),
-                                proof_cert::status::TRUSTED.to_string(),
-                            )
-                        } else {
-                            (
-                                proof_cert::status::Z3_UNSAT.to_string(),
-                                proof_cert::status::VERIFIED.to_string(),
-                            )
-                        };
-                        verification_results.insert(qualified_name.clone(), result);
-                        continue;
-                    }
                     let mut qualified_method = method.clone();
                     qualified_method.name = qualified_name.clone();
-                    let hir_atom = lower_atom_to_hir_with_env(&qualified_method, Some(&module_env));
-                    match verification::verify(&hir_atom, output_dir, &module_env) {
+                    match verify_atom_for_publish(&qualified_method, output_dir, &module_env) {
                         Ok(_) => {
-                            println!("  ⚖️  '{}': verified ✅", qualified_name);
                             module_env.mark_verified(&qualified_name);
                             atom_count += 1;
                             let result = if method.trust_level == parser::TrustLevel::Trusted {

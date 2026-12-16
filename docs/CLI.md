@@ -169,6 +169,14 @@ artifact to stdout as a second JSON document ahead of the summary. A directory
 run with `--json` prints one payload per file followed by the text summary;
 parse it line-oriented or verify files individually.
 
+## `mumei publish`
+
+Publication aborts (exit `1`) if an atom or implementation method would
+verify only by relying on a contract from an uncertified import or implicit
+prelude. The diagnostic names the dependency. Generate an accepted proof
+certificate for the dependency before retrying; merely loading an unused
+import does not block publication.
+
 ## `mumei verify-cert`
 
 `mumei verify-cert <certificate> <input>` checks certificate entries against
