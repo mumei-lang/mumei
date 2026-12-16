@@ -545,44 +545,10 @@ body: match e {
 "#,
             "use_enum",
         ),
-        (
-            "capability_type_constraint",
-            r#"import "dep";
-effect Safe(path: Str);
-type Cap = capability Safe(path: Str) where dep(path);
-atom use_cap(cap: Cap, path: Str) -> i64
-effects: [Safe(path)];
-ensures: result == result;
-body: {
-    perform cap.read(path);
-    1
-};
-"#,
-            "use_cap",
-        ),
-        (
-            "effect_constraint",
-            r#"import "dep";
-effect Safe(path: Str) where dep(path);
-atom use_effect(path: Str) -> i64
-effects: [Safe(path)];
-ensures: result == result;
-body: {
-    perform Safe.read(path);
-    1
-};
-"#,
-            "use_effect",
-        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
-        let dependency = if matches!(tag, "capability_type_constraint" | "effect_constraint") {
-            "atom dep(path: Str) -> bool\nensures: result == true;\nbody: true;\n"
-        } else {
-            UNPROVEN_DEPENDENCY
-        };
-        write(dir, "dep.mm", dependency);
+        write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
         write(dir, "caller.mm", source);
         let output = verify(dir, &["--json", "caller.mm"]);
         assert_exit(&output, EXIT_INCONCLUSIVE);
@@ -1375,39 +1341,39 @@ fn unparsable_source_is_an_input_error() {
 }
 
 #[test]
-fn recursive_effect_constraint_scan_does_not_overflow_the_stack() {
-    for (name, declarations) in [
+fn effect_constraint_dsl_names_are_not_imported_atom_dependencies() {
+    for (name, capability_decl, param, perform) in [
+        ("effect", "", "path: Str", "perform Safe.read(path);"),
         (
-            "direct",
-            "effect Safe(path: Str) where perform Safe.read(path);",
-        ),
-        (
-            "mutual",
-            "effect A(path: Str) where perform B.read(path);\n\
-             effect B(path: Str) where perform A.read(path);",
+            "capability",
+            "type Cap = capability Safe(path: Str) where starts_with(path, \"/tmp/\");",
+            "cap: Cap, path: Str",
+            "perform cap.read(path);",
         ),
     ] {
-        let dir = temp_dir(&format!("recursive_effect_{name}"));
-        let effect_name = if name == "direct" { "Safe" } else { "A" };
+        let dir = temp_dir(&format!("effect_constraint_namespace_{name}"));
         write(
             &dir,
-            "recursive.mm",
+            "dep.mm",
+            "atom starts_with(path: Str, prefix: Str) -> bool\nensures: result == true;\nbody: true;\n",
+        );
+        write(
+            &dir,
+            "caller.mm",
             &format!(
-                "{declarations}\n\
-                 atom use_effect(path: Str) -> i64\n\
-                 effects: [{effect_name}(path)];\n\
+                "import \"dep\";\n\
+                 effect Safe(path: Str) where starts_with(path, \"/tmp/\");\n\
+                 {capability_decl}\n\
+                 atom use_effect({param}) -> i64\n\
+                 effects: [Safe(path)];\n\
                  ensures: result == result;\n\
                  body: {{\n\
-                     perform {effect_name}.read(path);\n\
+                     {perform}\n\
                      1\n\
                  }};\n"
             ),
         );
-        let output = verify(&dir, &["recursive.mm"]);
-        assert!(
-            output.status.code().is_some(),
-            "recursive constraint scan terminated abnormally: {}",
-            combined_output(&output)
-        );
+        let output = verify(&dir, &["caller.mm"]);
+        assert_exit(&output, EXIT_VERIFIED);
     }
 }

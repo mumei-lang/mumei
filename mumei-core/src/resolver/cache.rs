@@ -175,7 +175,7 @@ use std::path::Path;
 /// Version 77 fixes sibling certificate lookup and excludes skipped bodies and shadowed calls from import dependencies.
 /// Version 78 makes verify inconclusive when a temporal merge probe exceeds its budget.
 /// Version 79 fails closed on uncertified imports referenced through
-/// type-associated, performed-effect, or capability-constraint clauses and
+/// type-associated logical clauses and
 /// accepts source-sibling `.proof.json` certificates written by the default
 /// `--proof-cert` output path.
 pub const VERIFIER_POLICY_VERSION: u32 = 79;

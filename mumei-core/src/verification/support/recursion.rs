@@ -64,10 +64,8 @@ pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
 
 struct ImportDependencyWalk<'a> {
     env: &'a ModuleEnv,
-    atom: &'a Atom,
     visited_resources: RefCell<HashSet<String>>,
     visited_types: RefCell<HashSet<String>>,
-    visited_effects: RefCell<HashSet<String>>,
 }
 
 /// Call edges hidden in the specification attached to a type: refined-type
@@ -169,19 +167,6 @@ fn collect_struct_dependency_edges(
     }
 }
 
-fn collect_effect_dependency_edges(
-    effect_name: &str,
-    walk: &ImportDependencyWalk<'_>,
-    edges: &mut Vec<String>,
-) {
-    let Some(definition) = walk.env.get_effect(effect_name) else {
-        return;
-    };
-    if let Some(constraint) = &definition.constraint {
-        collect_dependency_clause_edges(constraint, walk, edges);
-    }
-}
-
 fn collect_edges_expr(
     expr: &Expr,
     dependencies: Option<&ImportDependencyWalk<'_>>,
@@ -235,27 +220,7 @@ fn collect_edges_expr(
                 }
             }
         }
-        Expr::Perform { effect, args, .. } => {
-            if let Some(walk) = dependencies {
-                // Constraints are logical text, but malformed input can still
-                // mention `perform`. Mark the effect before scanning so direct
-                // or mutual effect/capability recursion cannot overflow the stack.
-                if walk.visited_effects.borrow_mut().insert(effect.clone()) {
-                    collect_effect_dependency_edges(effect, walk, &mut edges);
-                    for capability in walk
-                        .atom
-                        .params
-                        .iter()
-                        .filter_map(|param| param.type_ref.as_ref()?.capability.as_ref())
-                    {
-                        if capability.effect == *effect {
-                            if let Some(constraint) = &capability.constraint {
-                                collect_dependency_clause_edges(constraint, walk, &mut edges);
-                            }
-                        }
-                    }
-                }
-            }
+        Expr::Perform { args, .. } => {
             for arg in args {
                 edges.extend(expr_edges(arg));
             }
@@ -451,10 +416,8 @@ pub fn unproven_import_dependencies(
     fn edges(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
         let walk = ImportDependencyWalk {
             env: module_env,
-            atom,
             visited_resources: RefCell::default(),
             visited_types: RefCell::default(),
-            visited_effects: RefCell::default(),
         };
         let resolve = |name: String| resolve_edge_name(module_env, &name);
         let mut edges = Vec::new();

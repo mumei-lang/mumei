@@ -22,9 +22,8 @@
   results produced under earlier policies. (#1800, #1801, #1804, #1806, #1812)
 - **Import certificate trust completeness**: uncertified import dependencies
   hidden in refined-type constraints, struct field constraints, struct
-  invariants, enum payload types, capability constraints, and effect
-  constraints now make the dependent atom `unverifiable` instead of
-  successful. The import resolver also accepts the default
+  invariants, and enum payload types now make the dependent atom
+  `unverifiable` instead of successful. The import resolver also accepts the default
   `<source>.proof.json` written by `mumei verify --proof-cert` after the
   established directory-level certificate paths. Malformed certificate parse
   diagnostics report the error position without echoing artifact content.
