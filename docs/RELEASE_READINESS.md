@@ -26,11 +26,13 @@ release.** This checklist does not create a tag.
   build matrix without uploading a GitHub Release. Dry-run does not
   exercise the tag signature or publication gates.
 - [ ] **Final go/no-go and tag.** Record the maintainer's decision and the
-  exact commit approved for release. Record an explicit `accept` (proceed
-  with the item unresolved) or `defer` and a reason for each unresolved
-  item on the decision sheet, and an overall `go` or `defer` with a reason.
-  Only after an explicit go should the maintainer create and push the
-  annotated SSH-signed `v0.7.6` tag for that commit. Follow the
+  exact commit approved for release. Use a decision packet and sheet pinned
+  to v0.7.6; do not reuse the v0.7.5 packet, whose fixed prerequisite
+  inventory differs. Record an explicit `accept` (proceed with the item
+  unresolved) or `defer` and a reason for each unresolved item on the
+  decision sheet, and an overall `go` or `defer` with a reason. Only after
+  an explicit go should the maintainer create and push the annotated
+  SSH-signed `v0.7.6` tag for that commit. Follow the
   [release verification guide](RELEASE_VERIFICATION.md) to verify the
   published tag, archives, checksum manifest and attestations.
 
