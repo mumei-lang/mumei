@@ -1373,3 +1373,41 @@ fn unparsable_source_is_an_input_error() {
     write(&dir, "comment.mm", "// nothing to verify yet\n");
     assert_exit(&verify(&dir, &["comment.mm"]), EXIT_VERIFIED);
 }
+
+#[test]
+fn recursive_effect_constraint_scan_does_not_overflow_the_stack() {
+    for (name, declarations) in [
+        (
+            "direct",
+            "effect Safe(path: Str) where perform Safe.read(path);",
+        ),
+        (
+            "mutual",
+            "effect A(path: Str) where perform B.read(path);\n\
+             effect B(path: Str) where perform A.read(path);",
+        ),
+    ] {
+        let dir = temp_dir(&format!("recursive_effect_{name}"));
+        let effect_name = if name == "direct" { "Safe" } else { "A" };
+        write(
+            &dir,
+            "recursive.mm",
+            &format!(
+                "{declarations}\n\
+                 atom use_effect(path: Str) -> i64\n\
+                 effects: [{effect_name}(path)];\n\
+                 ensures: result == result;\n\
+                 body: {{\n\
+                     perform {effect_name}.read(path);\n\
+                     1\n\
+                 }};\n"
+            ),
+        );
+        let output = verify(&dir, &["recursive.mm"]);
+        assert!(
+            output.status.code().is_some(),
+            "recursive constraint scan terminated abnormally: {}",
+            combined_output(&output)
+        );
+    }
+}

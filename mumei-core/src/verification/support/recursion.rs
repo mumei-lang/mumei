@@ -67,6 +67,7 @@ struct ImportDependencyWalk<'a> {
     atom: &'a Atom,
     visited_resources: RefCell<HashSet<String>>,
     visited_types: RefCell<HashSet<String>>,
+    visited_effects: RefCell<HashSet<String>>,
 }
 
 /// Call edges hidden in the specification attached to a type: refined-type
@@ -236,16 +237,21 @@ fn collect_edges_expr(
         }
         Expr::Perform { effect, args, .. } => {
             if let Some(walk) = dependencies {
-                collect_effect_dependency_edges(effect, walk, &mut edges);
-                for capability in walk
-                    .atom
-                    .params
-                    .iter()
-                    .filter_map(|param| param.type_ref.as_ref()?.capability.as_ref())
-                {
-                    if capability.effect == *effect {
-                        if let Some(constraint) = &capability.constraint {
-                            collect_dependency_clause_edges(constraint, walk, &mut edges);
+                // Constraints are logical text, but malformed input can still
+                // mention `perform`. Mark the effect before scanning so direct
+                // or mutual effect/capability recursion cannot overflow the stack.
+                if walk.visited_effects.borrow_mut().insert(effect.clone()) {
+                    collect_effect_dependency_edges(effect, walk, &mut edges);
+                    for capability in walk
+                        .atom
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_ref.as_ref()?.capability.as_ref())
+                    {
+                        if capability.effect == *effect {
+                            if let Some(constraint) = &capability.constraint {
+                                collect_dependency_clause_edges(constraint, walk, &mut edges);
+                            }
                         }
                     }
                 }
@@ -448,6 +454,7 @@ pub fn unproven_import_dependencies(
             atom,
             visited_resources: RefCell::default(),
             visited_types: RefCell::default(),
+            visited_effects: RefCell::default(),
         };
         let resolve = |name: String| resolve_edge_name(module_env, &name);
         let mut edges = Vec::new();
