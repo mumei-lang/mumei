@@ -17,9 +17,9 @@
   Cross-file session protocols beyond their analysis bounds, executed `cover`
   queries that return solver Unknown, and temporal effect merge probes skipped
   at their complexity budget now make the run `inconclusive` (exit `3`) unless
-  a stronger outcome applies. Top-level JSON status is aligned with exit `3`.
-  Verifier policy 78 invalidates cached results produced under earlier
-  policies. (#1800, #1801, #1804, #1806, #1812)
+  a stronger outcome applies. Top-level JSON status now describes the whole
+  run consistently with `exit_code`. Verifier policy 78 invalidates cached
+  results produced under earlier policies. (#1800, #1801, #1804, #1806, #1812)
 - **Structured diagnostics**: name-resolution and encoding failures are now
   classified as `encoding_error` instead of postcondition violations.
   Structured feedback adds a normalized `outcome_class` field and a
