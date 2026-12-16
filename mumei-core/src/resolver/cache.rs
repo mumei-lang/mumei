@@ -171,7 +171,8 @@ use std::path::Path;
 /// certificates; the format rollout invalidates proof reuse across the bump.
 /// Version 74 makes verify inconclusive when cross-file session analysis exceeds its bounds.
 /// Version 75 makes verify inconclusive when an executed cover query returns Unknown.
-pub const VERIFIER_POLICY_VERSION: u32 = 75;
+/// Version 76 prevents publishing proofs that depend on uncertified imports.
+pub const VERIFIER_POLICY_VERSION: u32 = 76;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3493,7 +3494,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c4d455932de500fcb3c4420292dcb025005e01a40583f3d6649ef6ddab6ba018"
+            "f432a47776545d696ce0e052a45657fddef18c57619dea3594476bae3cf82338"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3524,7 +3525,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_75() {
+    fn effect_free_proof_hash_matches_policy_version_76() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3533,7 +3534,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "1dcd301c41fdcc843926af8ba820704c827575ac9ee34d43633e99f35934e1e0"
+            "2b9f80a0342b3ab4e13186b901b4fee8cce0ef5739b75c4c311ed15f7dcc4e32"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
