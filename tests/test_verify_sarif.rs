@@ -302,6 +302,45 @@ fn sarif_preserves_json_and_exit_code_and_maps_verification_findings() {
 }
 
 #[test]
+fn sarif_reports_skipped_temporal_merge_as_atom_review() {
+    let root = tempfile::tempdir().unwrap();
+    for (case, padding) in [("merge_only", 270), ("both_budgets", 1100)] {
+        let locals = (0..padding)
+            .map(|i| format!("let padding_{i} = 0;\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"
+effect File
+    states: [Closed, Open];
+    initial: Closed;
+    transition open: Closed -> Open;
+    transition close: Open -> Closed;
+atom merge(x: i64) -> i64
+    ensures: result == 0;
+    effects: [File];
+    body: {{
+        {locals}
+        perform File.open(x);
+        let branch = if x > 0 {{ perform File.close(x); 0 }} else {{ 0 }};
+        0
+    }};
+"#
+        );
+        let (output, path) = run_sarif_fixture(root.path(), case, "merge", &source);
+        assert_eq!(output.status.code(), Some(3), "{case}");
+        let doc = read_sarif(&path);
+        let results = doc["runs"][0]["results"].as_array().unwrap();
+        let finding = sarif_result(results, "merge", "constraint_budget_exceeded");
+        assert_eq!(finding["kind"], "review");
+        assert_eq!(finding["level"], "warning");
+        assert_eq!(finding["properties"]["outcome"], "inconclusive");
+        let message = finding["message"]["text"].as_str().unwrap();
+        assert!(message.contains("Z3 probe skipped"), "{message}");
+        assert_eq!(message.contains("1001 constraints"), case == "both_budgets");
+    }
+}
+
+#[test]
 fn sarif_reports_spurious_candidates_as_review_and_preserves_other_verdicts() {
     let root = temp_dir("spurious_candidate");
 
