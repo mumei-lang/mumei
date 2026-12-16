@@ -1,0 +1,133 @@
+use mumei_core::{
+    native_bundle::sha256,
+    semantic_contract::{encode_pure_i64_module, RefinedAdmission, LOOP_BOUND},
+    verification::linked_z3_version_string,
+};
+use mumei_emit_llvm::{
+    machine_tv::{self, CallRelocationKind, CallTarget},
+    translation_validation::encode_ir_function_for_comparison,
+};
+use object::{
+    Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationKind, RelocationTarget,
+    SymbolKind,
+};
+use serde_json::json;
+use std::{env, fs, path::Path, time::Instant};
+
+fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    assert_eq!(args.len(), 2, "usage: probe SOURCE BUNDLE");
+    let source = fs::read_to_string(&args[0]).unwrap();
+    let bundle = Path::new(&args[1]);
+    let ir = fs::read(bundle.join("program.ll")).unwrap();
+    let object = fs::read(bundle.join("program.o")).unwrap();
+    let z3_version = linked_z3_version_string();
+    assert_eq!(z3_version, "4.14.1.0");
+
+    let file = object::File::parse(object.as_slice()).unwrap();
+    assert_eq!(file.architecture(), object::Architecture::X86_64);
+    let member = "overtime_minutes";
+    let symbol = file
+        .symbols()
+        .find(|s| {
+            s.is_definition() && s.kind() == SymbolKind::Text && s.name().ok() == Some(member)
+        })
+        .unwrap();
+    let address = symbol.address();
+    let size = symbol.size();
+    let section = file
+        .section_by_index(symbol.section_index().unwrap())
+        .unwrap();
+    let bytes = section.data_range(address, size).unwrap().unwrap();
+    let targets = section
+        .relocations()
+        .filter(|(offset, _)| (address..address + size).contains(offset))
+        .map(|(offset, relocation)| {
+            let RelocationTarget::Symbol(target) = relocation.target() else {
+                panic!("expected a symbol relocation");
+            };
+            let relocation_kind = match relocation.flags() {
+                RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PLT32,
+                } if relocation.kind() == RelocationKind::PltRelative => {
+                    CallRelocationKind::ElfX86_64Plt32
+                }
+                RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PC32,
+                } if relocation.kind() == RelocationKind::Relative => {
+                    CallRelocationKind::ElfX86_64Pc32
+                }
+                _ => CallRelocationKind::Other,
+            };
+            (
+                offset - address,
+                CallTarget {
+                    name: file
+                        .symbol_by_index(target)
+                        .unwrap()
+                        .name()
+                        .unwrap()
+                        .to_owned(),
+                    relocation_kind,
+                    relocation_size: relocation.size(),
+                    addend: relocation.addend(),
+                },
+            )
+        })
+        .collect();
+    let instructions = machine_tv::disassemble(bytes, address).unwrap();
+
+    let mut config = z3::Config::new();
+    config.set_timeout_msec(u64::from(machine_tv::TIMEOUT_MS));
+    config.set_param_value("rlimit", &machine_tv::RESOURCE_LIMIT.to_string());
+    let context = z3::Context::new(&config);
+    let start = Instant::now();
+    let models =
+        encode_pure_i64_module(&source, &context, true, RefinedAdmission::CompositeV30).unwrap();
+    let model = models.iter().find(|m| m.function_name == member).unwrap();
+    let model_us = start.elapsed().as_micros();
+    let start = Instant::now();
+    let (returns, definedness) =
+        unsafe { encode_ir_function_for_comparison(&ir, member, model, false, &context) }.unwrap();
+    let llvm_encode_us = start.elapsed().as_micros();
+    assert!(!returns.is_empty());
+    let liftable = machine_tv::ir_object_signature_liftable(model);
+
+    let start = Instant::now();
+    let outcome = machine_tv::check_function_against_ir(
+        bytes,
+        address,
+        model,
+        &returns,
+        &definedness,
+        &targets,
+        &context,
+    );
+    let comparison_us = start.elapsed().as_micros();
+    println!(
+        "{}",
+        json!({
+            "z3_version": z3_version,
+            "member": member,
+            "source_sha256": sha256(source.as_bytes()),
+            "llvm_ir_sha256": sha256(&ir),
+            "object_sha256": sha256(&object),
+            "member_sha256": sha256(bytes),
+            "member_bytes": size,
+            "decoded_instructions": instructions.len(),
+            "member_relocations": targets.len(),
+            "signed_loop_bound": LOOP_BOUND,
+            "read_only_array_params": model.array_params.iter().flatten().count(),
+            "has_loop_bound_exits": model.loop_bound_exits.is_some(),
+            "source_model_us": model_us,
+            "llvm_encode_us": llvm_encode_us,
+            "llvm_return_edges": returns.len(),
+            "llvm_definedness_entries": definedness.len(),
+            "machine_timeout_ms_configured": machine_tv::TIMEOUT_MS,
+            "machine_rlimit_configured": machine_tv::RESOURCE_LIMIT,
+            "direct_ir_object_signature_liftable": liftable,
+            "direct_ir_object_outcome": format!("{outcome:?}"),
+            "direct_ir_object_us": comparison_us,
+        })
+    );
+}

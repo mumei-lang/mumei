@@ -150,9 +150,8 @@ mumei verify --report-dir /tmp/rd \
 Space-separated extra paths become positionals and fail with
 `error: unexpected argument`. The primary file goes last.
 
-Each violation counts as a failure, so `verify` exits nonzero. Three conditions
-silently yield "no violations" and are easy to mistake for a pass: states > 32,
-fewer than 2 roles, or fewer than 2 distinct source files. Single-file protocols
+Each violation counts as a failure, so `verify` exits nonzero. Fewer than two
+roles or distinct source files puts a protocol outside this analysis. Single-file protocols
 are intentionally not reported (that is the Temporal Effect Verifier's job), and
 so is a protocol whose peer roles are different atoms in the same file — that is
 what a verified library owning both ends looks like (`std/ownership.mm`).
@@ -171,8 +170,10 @@ failing open silently. `cross_spec.json` gains `session_analysis_skips[]`
   populated. To build one, keep states small (e.g. 3) and generate >64 atoms
   declaring `effect_pre`/`effect_post` for the same effect across two files.
 
-Skips are warnings, never failures: exit stays 0. Genuine violations remain hard
-errors. Skips are deduplicated by **unqualified** effect name, so an effect
+For `verify --json`, `session_analysis_skips[]` also appears in the primary
+JSON with a `session_analysis_skipped` warning per effect. These skips make
+verification inconclusive (exit 3); genuine violations remain hard errors.
+Skips are deduplicated by **unqualified** effect name, so an effect
 visible both as `Channel` and `protocol::Channel` warns once — but two
 differently-named effects each warn, so don't assume "one warning" in general.
 Two files that both declare `effect Channel` also collapse to one entry in the

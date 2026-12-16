@@ -7,7 +7,9 @@ use mumei_core::{
     cross_spec, manifest, mir, mir_analysis, parser, proof_cert, proof_graph,
     reconstruction_loss::ReconstructionLoss,
     resolver,
-    structured_feedback::{Location, StructuredFeedback},
+    structured_feedback::{
+        classify_outcome, Location, OutcomeClass, OutcomeEvidence, StructuredFeedback,
+    },
     verification,
 };
 use std::cell::RefCell;
@@ -176,6 +178,15 @@ impl VerifyOutcome {
         }
     }
 
+    fn feedback_class(self, feedbacks: &[StructuredFeedback]) -> OutcomeClass {
+        match self {
+            Self::Verified => OutcomeClass::Passed,
+            Self::InputError => OutcomeClass::EncodingError,
+            Self::InternalError => OutcomeClass::Unknown,
+            Self::Rejected | Self::Inconclusive => summary_outcome_class(feedbacks),
+        }
+    }
+
     /// Exit code for a whole-directory run: a single input error or crash
     /// dominates, otherwise a rejection dominates an inconclusive result.
     pub(crate) fn combine(self, other: Self) -> Self {
@@ -186,21 +197,20 @@ impl VerifyOutcome {
     /// `solver_inconclusive` is the subset of those whose Z3 result was
     /// `unknown` / `timeout` / `resource_limit` / `spurious_candidate` rather
     /// than a confirmed counterexample.
-    /// `open_escalations` counts Lean escalation candidates Z3 left
-    /// inconclusive that the bridge did not discharge as `lean_verified`; an
-    /// open obligation is not a verdict either way.
+    /// `incomplete_module_checks` covers unresolved Lean escalations and
+    /// skipped cross-file session checks.
     fn from_counts(
         failed: usize,
         solver_inconclusive: usize,
         unverifiable: usize,
-        open_escalations: usize,
+        incomplete_module_checks: bool,
         infra_errors: usize,
     ) -> Self {
         if infra_errors > 0 {
             Self::InternalError
         } else if failed > solver_inconclusive {
             Self::Rejected
-        } else if failed > 0 || unverifiable > 0 || open_escalations > 0 {
+        } else if failed > 0 || unverifiable > 0 || incomplete_module_checks {
             Self::Inconclusive
         } else {
             Self::Verified
@@ -238,6 +248,8 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
             "exit_code": outcome.exit_code(),
             "diagnostics": [diagnostic],
             "warnings": [],
+            "outcome_class": outcome.feedback_class(&[]),
+            "raw_reason": message,
         });
         println!(
             "{}",
@@ -253,7 +265,12 @@ fn early_outcome(outcome: VerifyOutcome, message: &str, json_output: bool) -> Ve
 pub(crate) fn is_solver_inconclusive(z3_result: &str) -> bool {
     matches!(
         z3_result,
-        "unknown" | "timeout" | "resource_limit" | "spurious_candidate"
+        "unknown"
+            | "timeout"
+            | "resource_limit"
+            | "spurious_candidate"
+            | verification::COVER_SOLVER_UNKNOWN
+            | verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
     )
 }
 
@@ -835,6 +852,7 @@ struct VerifyContext<'a> {
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
     proof_store: Option<&'a resolver::ProofStore>,
     reused_atoms: &'a mut std::collections::HashSet<String>,
+    verification_reuse: &'a mut std::collections::HashMap<String, proof_cert::VerificationReuse>,
     verification_config: &'a verification::VerificationConfig,
     output_dir: &'a Path,
     source: &'a str,
@@ -846,10 +864,11 @@ struct VerifyContext<'a> {
     warn_fragment: bool,
     warn_untyped_arrays: bool,
     strict_array_types: bool,
+    strict_imports: bool,
     diagnostics: &'a mut Vec<verification::Diagnostic>,
     failure_diagnostics: &'a mut Vec<verification::Diagnostic>,
     loss_vectors: &'a mut Vec<serde_json::Value>,
-    structured_feedbacks: &'a mut Vec<StructuredFeedback>,
+    structured_feedbacks: &'a mut Vec<VerifyFeedback>,
     reconstruction_losses: &'a mut std::collections::HashMap<String, ReconstructionLoss>,
     inferred_invariants: &'a mut std::collections::HashMap<
         String,
@@ -862,7 +881,7 @@ struct VerifyContext<'a> {
     unverifiable: &'a mut usize,
     solver_inconclusive: &'a mut usize,
     skipped: &'a mut usize,
-    skipped_clauses: &'a mut usize,
+    skipped_clause_details: &'a mut Vec<serde_json::Value>,
     escalated: &'a mut usize,
 }
 
@@ -880,7 +899,11 @@ fn failure_classification_for_diagnostic(
     output_dir: &Path,
     atom_name: &str,
     error_text: &str,
+    is_encoding_error: bool,
 ) -> (Option<String>, Option<String>) {
+    if is_encoding_error {
+        return (Some(verification::FAILURE_ENCODING_ERROR.to_string()), None);
+    }
     let report = std::fs::read_to_string(output_dir.join("report.json"))
         .ok()
         .and_then(|contents| serde_json::from_str::<serde_json::Value>(&contents).ok())
@@ -899,14 +922,39 @@ fn failure_classification_for_diagnostic(
 
 fn common_failed_diagnostic_field<'a>(
     diagnostics: &'a [verification::Diagnostic],
+    outcome: VerifyOutcome,
     field: impl Fn(&'a verification::Diagnostic) -> Option<&'a str>,
 ) -> Option<&'a str> {
+    if !matches!(
+        outcome,
+        VerifyOutcome::Rejected | VerifyOutcome::Inconclusive
+    ) {
+        return None;
+    }
     let mut values = diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.severity == "error")
-        .filter_map(field);
+        .filter(|diagnostic| {
+            outcome != VerifyOutcome::Rejected
+                || !diagnostic
+                    .tags
+                    .iter()
+                    .any(|tag| tag.strip_prefix("z3_").is_some_and(is_solver_inconclusive))
+        })
+        .filter_map(field)
+        .filter(|value| {
+            outcome != VerifyOutcome::Inconclusive || is_inconclusive_failure_type(value)
+        });
     let first = values.next()?;
     values.all(|value| value == first).then_some(first)
+}
+
+fn is_inconclusive_failure_type(failure_type: &str) -> bool {
+    is_solver_inconclusive(failure_type)
+        || matches!(
+            failure_type,
+            "constraint_budget_exceeded" | "unverifiable" | "unsupported_fragment"
+        )
 }
 
 fn read_fresh_impl_report(
@@ -919,30 +967,23 @@ fn read_fresh_impl_report(
     if modified < started_at {
         return None;
     }
-    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    read_atom_report(output_dir, label)
+}
+
+fn read_atom_report(output_dir: &Path, label: &str) -> Option<serde_json::Value> {
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output_dir.join("report.json")).ok()?).ok()?;
     (report["atom"].as_str() == Some(label)).then_some(report)
 }
 
-fn read_report_skipped_clauses(output_dir: &Path, atom_name: &str) -> usize {
-    std::fs::read_to_string(output_dir.join("report.json"))
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        // All atoms in a module share output_dir/report.json, and some failure
-        // paths return without writing a fresh report. Only count the report if
-        // it belongs to the current atom, otherwise we'd re-read a prior atom's
-        // count and inflate the aggregate.
-        .filter(|report| report["atom"].as_str() == Some(atom_name))
-        .and_then(|report| report["skipped_clauses"].as_u64())
-        .and_then(|count| usize::try_from(count).ok())
-        .unwrap_or(0)
-}
-
-fn write_cached_success_report(
+fn write_cached_atom_report(
     output_dir: &Path,
     atom: &parser::Atom,
-    skipped_clauses: usize,
     cover_results: &[serde_json::Value],
 ) {
+    if verification::write_body_skip_report(atom, output_dir, &[]) {
+        return;
+    }
     let mut structured = StructuredFeedback::verification_passed();
     structured.location = Location::from_span(&atom.span);
     let mut report = serde_json::json!({
@@ -961,11 +1002,9 @@ fn write_cached_success_report(
         "structured_feedback": structured,
         "suggestion": structured.feedback_instruction,
         "diagnostics": [],
-        "skipped_clauses": skipped_clauses,
+        "skipped_clauses": 0,
     });
-    if skipped_clauses > 0 {
-        report["partial"] = serde_json::json!(true);
-    }
+    StructuredFeedback::attach_to_report(&mut report);
     if !cover_results.is_empty() {
         report["cover_results"] = serde_json::json!(cover_results);
     }
@@ -974,6 +1013,21 @@ fn write_cached_success_report(
         output_dir.join("report.json"),
         serde_json::to_string(&report).unwrap_or_else(|_| report.to_string()),
     );
+}
+
+fn collect_unchecked_trusted_cover(atom: &parser::Atom, ctx: &mut VerifyContext<'_>) {
+    if let Some(message) = verification::unchecked_trusted_cover_warning(atom) {
+        ctx.diagnostics.push(verification::Diagnostic {
+            code: "trusted_cover_not_checked".to_string(),
+            severity: "warning".to_string(),
+            atom: atom.name.clone(),
+            message,
+            failure_type: None,
+            violation_type: None,
+            tags: Vec::new(),
+            escalation_reason: None,
+        });
+    }
 }
 
 fn verify_single_atom(atom: &parser::Atom, name: &str, ctx: &mut VerifyContext<'_>) {
@@ -1009,7 +1063,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     // report.json describes the most recent atom only. Atoms rejected before Z3
     // runs (type/unit errors) write none, so a file left by a previous run or a
     // previous atom must not be mistaken for this atom's result.
-    let _ = std::fs::remove_file(ctx.output_dir.join("report.json"));
+    let report_cleared = match std::fs::remove_file(ctx.output_dir.join("report.json")) {
+        Ok(()) => true,
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    };
+    let unproven_imports = verification::unproven_import_dependencies(atom, ctx.module_env);
     // An atom that uses `&`/`|`/`^`/`<<`/`>>`, or opts in with
     // `semantics: bitvec;`, is verified with the `BV(64)` encoding even without
     // `--bitvec-i64`: the `Int` encoding cannot express its contract. Every
@@ -1036,12 +1094,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         if let Some(diagnostic) =
             collect_untyped_array_access_diagnostic(atom, ctx.strict_array_types, ctx.json_output)
         {
-            ctx.diagnostics.push(diagnostic);
             if ctx.strict_array_types {
                 *ctx.failed += 1;
                 ctx.verification_cache.remove(name);
+                if ctx.emit_structured_feedback || ctx.json_output {
+                    let mut feedback = StructuredFeedback::verification_failed(
+                        None,
+                        Location::from_span(&atom.span),
+                        None,
+                        None,
+                    );
+                    feedback.outcome_class = OutcomeClass::EncodingError;
+                    feedback.raw_reason = Some(diagnostic.message.clone());
+                    ctx.structured_feedbacks.push(feedback.into());
+                }
+                ctx.diagnostics.push(diagnostic);
                 return;
             }
+            ctx.diagnostics.push(diagnostic);
         }
     }
     let promote_outside_fragment = ctx.emit_lean_artifacts && has_fragment_warning;
@@ -1057,20 +1127,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ("unknown".to_string(), "unknown".to_string()),
         );
         *ctx.escalated += 1;
-        if ctx.emit_structured_feedback {
-            ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+        if ctx.emit_structured_feedback || ctx.json_output {
+            ctx.structured_feedbacks.push(VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: Location::from_span(&atom.span),
+            });
         }
         ctx.verification_cache.remove(name);
         return;
     }
-    if ctx.module_env.is_verified(name) {
+    if unproven_imports.is_empty() && ctx.module_env.is_verified(name) {
+        ctx.verification_reuse
+            .insert(name.to_string(), proof_cert::VerificationReuse::Import);
         if !ctx.quiet_output {
             println!("  ⚖️  '{}': skipped (imported, contract-trusted)", name);
         }
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
         if promote_outside_fragment {
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
@@ -1114,13 +1188,15 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| entry.reusable_for(&proof_hash))
+        .filter(|entry| unproven_imports.is_empty() && entry.reusable_for(&proof_hash))
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
-        if matches!(
-            atom.trust_level,
-            parser::TrustLevel::Trusted | parser::TrustLevel::Unverified
-        ) || promote_outside_fragment
+        if !unproven_imports.is_empty()
+            || matches!(
+                atom.trust_level,
+                parser::TrustLevel::Trusted | parser::TrustLevel::Unverified
+            )
+            || promote_outside_fragment
         {
             return None;
         }
@@ -1142,7 +1218,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     });
     if let Some(cached_entry) = cached_entry {
-        let skipped_clauses = cached_entry.skipped_clauses;
+        if !ctx.reused_atoms.contains(name) {
+            ctx.verification_reuse.insert(
+                name.to_string(),
+                proof_cert::VerificationReuse::ProjectCache,
+            );
+        }
         if !ctx.quiet_output {
             if ctx.reused_atoms.contains(name) {
                 println!("  ⚖️  '{}': skipped (reused from proof store) ⏩", name);
@@ -1187,15 +1268,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         verification::phase_artifacts::record_cached_atom(&atom.span.file, name);
         if ctx.emit_structured_feedback {
             ctx.structured_feedbacks
-                .push(structured_feedback_for_passed_atom(atom));
+                .push(structured_feedback_for_passed_atom(atom).into());
         }
-        write_cached_success_report(
-            ctx.output_dir,
-            atom,
-            skipped_clauses,
-            &cached_entry.cover_results,
-        );
-        *ctx.skipped_clauses += skipped_clauses;
+        write_cached_atom_report(ctx.output_dir, atom, &cached_entry.cover_results);
+        collect_unchecked_trusted_cover(atom, ctx);
         *ctx.skipped += 1;
         return;
     }
@@ -1233,6 +1309,46 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         atom_verification_config,
     ) {
         Ok((inferred, cover_results)) => {
+            collect_unchecked_trusted_cover(atom, ctx);
+            if !unproven_imports.is_empty() {
+                let strict_prelude = ctx.strict_imports
+                    && unproven_imports
+                        .values()
+                        .any(|kind| *kind == verification::UnprovenImport::Prelude);
+                let dependencies = unproven_imports.into_keys().collect::<Vec<_>>().join(", ");
+                let (code, severity, message) = if strict_prelude {
+                    (
+                        "unproven_prelude",
+                        "error",
+                        format!("Strict imports: unproven prelude contract(s): {dependencies}"),
+                    )
+                } else {
+                    (
+                        "unproven_import",
+                        "warning",
+                        format!("Unverifiable: unproven import contract(s): {dependencies}"),
+                    )
+                };
+                if !ctx.quiet_output {
+                    eprintln!("  ⚠️  '{name}': {message}");
+                }
+                *ctx.unverifiable += 1;
+                ctx.failure_diagnostics.push(verification::Diagnostic {
+                    code: code.into(),
+                    severity: severity.into(),
+                    atom: name.into(),
+                    message,
+                    failure_type: Some(code.into()),
+                    violation_type: None,
+                    tags: vec!["unverifiable".into()],
+                    escalation_reason: None,
+                });
+                ctx.cert_results
+                    .insert(name.into(), ("skipped".into(), "unverifiable".into()));
+                ctx.verification_cache.remove(name);
+                let _ = std::fs::remove_file(ctx.output_dir.join("report.json"));
+                return;
+            }
             if !inferred.is_empty() {
                 if !ctx.quiet_output {
                     for item in &inferred {
@@ -1272,10 +1388,8 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             }
             if ctx.emit_structured_feedback {
                 ctx.structured_feedbacks
-                    .push(structured_feedback_for_passed_atom(atom));
+                    .push(structured_feedback_for_passed_atom(atom).into());
             }
-            let skipped_clauses = read_report_skipped_clauses(ctx.output_dir, name);
-            *ctx.skipped_clauses += skipped_clauses;
             ctx.verification_cache.insert(
                 name.to_string(),
                 resolver::VerificationCacheEntry {
@@ -1291,7 +1405,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                             .unwrap_or_default()
                             .as_secs()
                     ),
-                    skipped_clauses,
+                    skipped_clauses: 0,
                     inferred_invariants: inferred,
                     cover_results,
                 },
@@ -1315,6 +1429,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Err(e) => {
             let error_text = format!("{e}");
             let is_type_error = matches!(e, verification::MumeiError::TypeError { .. });
+            let is_encoding_error = e.is_encoding_error();
             let counterexample_model = counterexample_model_from_error(&e);
             let counterexample_value = if let verification::MumeiError::VerificationError {
                 counterexample: Some(counterexample),
@@ -1326,13 +1441,9 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 None
             };
             let reconstruction_loss = reconstruction_loss_from_error(&e, &atom.ensures);
-            if !ctx.quiet_output {
-                let resolved = resolve_source_for_span(ctx.source, &atom.span);
-                let e = e.with_source(&resolved, &atom.span);
-                eprintln!("{:?}", miette::Report::new(e));
-            }
-            let is_unverifiable = verification::is_unverifiable_error_message(&error_text);
-            let z3_result = if is_unverifiable || is_type_error {
+            let is_unverifiable =
+                !is_encoding_error && verification::is_unverifiable_error_message(&error_text);
+            let z3_result = if is_unverifiable || is_type_error || is_encoding_error {
                 "skipped".to_string()
             } else {
                 verification::z3_result_from_error_message(&error_text)
@@ -1358,7 +1469,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 if !ctx.quiet_output {
                     println!("  ⚖️  '{}': unverifiable ⚠️", name);
                 }
-                "unverifiable"
+                proof_cert::status::UNVERIFIABLE
             } else if ctx.emit_lean_artifacts && classification.should_escalate {
                 if !ctx.quiet_output {
                     if z3_result == "unknown" {
@@ -1416,13 +1527,27 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 }
             }
             let (failure_type, violation_type) = if status == "failed" {
-                failure_classification_for_diagnostic(ctx.output_dir, name, &error_text)
+                failure_classification_for_diagnostic(
+                    ctx.output_dir,
+                    name,
+                    &error_text,
+                    is_encoding_error,
+                )
             } else {
                 (None, None)
             };
-            ctx.failure_diagnostics.push(verification::Diagnostic {
-                code: status.to_string(),
-                severity: if status == "failed" {
+            let cover_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
+            let temporal_merge_skipped = z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED;
+            let diagnostic = verification::Diagnostic {
+                code: if cover_unknown {
+                    verification::COVER_SOLVER_UNKNOWN
+                } else if temporal_merge_skipped {
+                    verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+                } else {
+                    status
+                }
+                .into(),
+                severity: if status == "failed" && !cover_unknown && !temporal_merge_skipped {
                     "error"
                 } else {
                     "warning"
@@ -1438,18 +1563,67 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 } else {
                     None
                 },
-            });
+            };
+            if cover_unknown || temporal_merge_skipped {
+                ctx.diagnostics.push(diagnostic);
+            } else {
+                ctx.failure_diagnostics.push(diagnostic);
+            }
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            if ctx.emit_structured_feedback {
-                ctx.structured_feedbacks
-                    .push(structured_feedback_from_report_file(
-                        ctx.output_dir,
-                        atom,
-                        Some(&error_text),
-                    ));
+            let report = report_cleared
+                .then(|| read_atom_report(ctx.output_dir, name))
+                .flatten();
+            let feedback = structured_feedback_for_error(
+                report.as_ref(),
+                &atom.span,
+                if is_encoding_error {
+                    Some(verification::FAILURE_ENCODING_ERROR)
+                } else {
+                    infer_failure_type_from_error_text(&error_text)
+                },
+                &e,
+            );
+            if let Some(mut report) = report {
+                if !temporal_merge_skipped {
+                    ctx.diagnostics.extend(
+                        report["diagnostics"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| entry.as_str()?.strip_prefix("warning: "))
+                            .filter(|entry| {
+                                entry.starts_with(verification::TEMPORAL_MERGE_BUDGET_MESSAGE)
+                            })
+                            .map(|message| verification::Diagnostic {
+                                code: verification::TEMPORAL_MERGE_BUDGET_EXCEEDED.into(),
+                                severity: "warning".into(),
+                                atom: name.to_string(),
+                                message: message.into(),
+                                failure_type: Some("constraint_budget_exceeded".into()),
+                                violation_type: None,
+                                tags: Vec::new(),
+                                escalation_reason: None,
+                            }),
+                    );
+                }
+                feedback.attach_outcome(&mut report);
+                if let Some(envelope) = report.get_mut("structured_feedback") {
+                    feedback.attach_outcome(envelope);
+                }
+                let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
+                if let Some(details) = report["skipped_clause_details"].as_array() {
+                    ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
             }
-            *ctx.skipped_clauses += read_report_skipped_clauses(ctx.output_dir, name);
+            if ctx.emit_structured_feedback || ctx.json_output {
+                ctx.structured_feedbacks.push(feedback.into());
+            }
+            if !ctx.quiet_output {
+                let resolved = resolve_source_for_span(ctx.source, &atom.span);
+                let e = e.with_source(&resolved, &atom.span);
+                eprintln!("{:?}", miette::Report::new(e));
+            }
             ctx.verification_cache.remove(name);
         }
     }
@@ -1477,6 +1651,44 @@ struct LeanBridgeApplyStats {
     newly_proven: usize,
     lean_verified_atoms: Vec<String>,
     axiom_rejected_atoms: Vec<(String, Option<Vec<String>>)>,
+}
+
+enum VerifyFeedback {
+    Ready(Box<StructuredFeedback>),
+    FiniteField {
+        name: String,
+        location: Option<Location>,
+    },
+}
+
+impl From<StructuredFeedback> for VerifyFeedback {
+    fn from(feedback: StructuredFeedback) -> Self {
+        Self::Ready(Box::new(feedback))
+    }
+}
+
+impl VerifyFeedback {
+    fn finalize(self, lean_verified_atoms: &[String]) -> StructuredFeedback {
+        match self {
+            Self::Ready(feedback) => *feedback,
+            Self::FiniteField { name, location } if lean_verified_atoms.contains(&name) => {
+                StructuredFeedback {
+                    location,
+                    ..StructuredFeedback::verification_passed()
+                }
+            }
+            Self::FiniteField { location, .. } => {
+                let mut feedback =
+                    StructuredFeedback::verification_failed(None, location, None, None);
+                feedback.outcome_class = classify_outcome(OutcomeEvidence::UnsupportedFragment);
+                feedback.raw_reason =
+                    Some("Finite-field semantics require the Lean bridge.".into());
+                feedback.feedback_instruction =
+                    "Verify this obligation with the Lean bridge; Z3 did not prove it.".into();
+                feedback
+            }
+        }
+    }
 }
 
 fn format_count_map(map: &std::collections::BTreeMap<String, usize>) -> String {
@@ -1862,12 +2074,29 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let structured_feedback_stdout = emit_structured_feedback && cert_output.is_none();
     let loss_vector_stdout = emit_loss_vector && cert_output.is_none();
     let quiet_output = json_output || structured_feedback_stdout || loss_vector_stdout;
+    let emit_early_outcome = |outcome: VerifyOutcome, message: &str| {
+        if emit_structured_feedback {
+            let mut feedback = StructuredFeedback::verification_failed(None, None, None, None);
+            feedback.outcome_class = outcome.feedback_class(&[]);
+            feedback.raw_reason = Some(message.to_string());
+            if let Ok(payload) = feedback.to_json() {
+                if let Some(output) = cert_output {
+                    if let Err(err) = std::fs::write(output, payload) {
+                        eprintln!("❌ Failed to write structured feedback: {err}");
+                    }
+                } else if !json_output {
+                    println!("{payload}");
+                }
+            }
+        }
+        early_outcome(outcome, message, json_output)
+    };
     if let Err(message) = z3_availability() {
         eprintln!("{message}");
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InternalError, &message, json_output);
+        return emit_early_outcome(VerifyOutcome::InternalError, &message);
     }
     let (build_cfg, proof_cfg) = if let Some((_, ref m)) = manifest_config {
         (m.build.clone(), m.proof.clone())
@@ -1916,14 +2145,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         .ok()
         .map(|bytes| mumei_core::execution_log::input_digest_of(&bytes));
     let (mut items, mut module_env, mut imports, source) =
-        match try_load_and_prepare_with_full_options(input, strict_imports, allow_lean_verified) {
+        match try_load_and_prepare_for_verify(input, strict_imports, allow_lean_verified) {
             Ok(result) => result,
             Err(e) => {
                 eprintln!("  ❌ {e}");
                 if discard_stale_report_on_early_exit {
                     discard_stale_report(report_dir);
                 }
-                return early_outcome(VerifyOutcome::InputError, &e, json_output);
+                return emit_early_outcome(VerifyOutcome::InputError, &e);
             }
         };
     if let Err(e) = load_cross_spec_files(
@@ -1939,7 +2168,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         if discard_stale_report_on_early_exit {
             discard_stale_report(report_dir);
         }
-        return early_outcome(VerifyOutcome::InputError, &e, json_output);
+        return emit_early_outcome(VerifyOutcome::InputError, &e);
     }
 
     let output_dir = match report_dir {
@@ -1998,7 +2227,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let mut solver_inconclusive = 0;
     let mut infra_errors = 0;
     let mut skipped = 0;
-    let mut skipped_clauses = 0;
+    let mut skipped_clause_details = Vec::new();
     let mut escalated = 0;
     let mut loop_suggestions: Vec<serde_json::Value> = Vec::new();
     let mut reconstruction_losses: std::collections::HashMap<String, ReconstructionLoss> =
@@ -2008,7 +2237,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         Vec<verification::invariant_inference::InferredInvariant>,
     > = std::collections::HashMap::new();
     let mut loss_vectors: Vec<serde_json::Value> = Vec::new();
-    let mut structured_feedbacks: Vec<StructuredFeedback> = Vec::new();
+    let mut structured_feedbacks = Vec::new();
     let mut diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let mut failure_diagnostics: Vec<verification::Diagnostic> = Vec::new();
     let emit_lean_artifacts = escalate_lean || emit_escalation_bundle || emit_escalation_metrics;
@@ -2017,8 +2246,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let mut cert_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
     let mut reused_from_store = std::collections::HashSet::new();
+    let mut verification_reuse = std::collections::HashMap::new();
     let mut lean_escalation_metrics_json: Option<serde_json::Value> = None;
     let mut proof_graph_cross_spec: Option<cross_spec::CrossSpecResult> = None;
+    let mut session_analysis_skips = Vec::new();
     let mut lean_verified_atoms: Vec<String> = Vec::new();
 
     if emit_contract_manifest {
@@ -2145,15 +2376,25 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
+                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
                         if let Some(sarif) = sarif {
-                            let report =
-                                read_fresh_impl_report(atom_report_dir, &label, started_at);
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
                                 &error_message,
                                 z3_result,
                                 report.as_ref(),
                                 &impl_def.span,
+                            );
+                        }
+                        if emit_structured_feedback || json_output {
+                            structured_feedbacks.push(
+                                structured_feedback_for_error(
+                                    report.as_ref(),
+                                    &impl_def.span,
+                                    None,
+                                    &e,
+                                )
+                                .into(),
                             );
                         }
                         if !quiet_output {
@@ -2171,6 +2412,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     verification_cache: &mut verification_cache,
                     proof_store: proof_store.as_ref(),
                     reused_atoms: &mut reused_from_store,
+                    verification_reuse: &mut verification_reuse,
                     verification_config: &verification_config,
                     output_dir: atom_report_dir,
                     source: &source,
@@ -2182,6 +2424,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     warn_fragment,
                     warn_untyped_arrays,
                     strict_array_types,
+                    strict_imports,
                     diagnostics: &mut diagnostics,
                     failure_diagnostics: &mut failure_diagnostics,
                     loss_vectors: &mut loss_vectors,
@@ -2195,7 +2438,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     unverifiable: &mut unverifiable,
                     solver_inconclusive: &mut solver_inconclusive,
                     skipped: &mut skipped,
-                    skipped_clauses: &mut skipped_clauses,
+                    skipped_clause_details: &mut skipped_clause_details,
                     escalated: &mut escalated,
                 };
                 verify_single_atom(atom, &atom.name, &mut ctx);
@@ -2210,6 +2453,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         verification_cache: &mut verification_cache,
                         proof_store: proof_store.as_ref(),
                         reused_atoms: &mut reused_from_store,
+                        verification_reuse: &mut verification_reuse,
                         verification_config: &verification_config,
                         output_dir: atom_report_dir,
                         source: &source,
@@ -2221,6 +2465,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         warn_fragment,
                         warn_untyped_arrays,
                         strict_array_types,
+                        strict_imports,
                         diagnostics: &mut diagnostics,
                         failure_diagnostics: &mut failure_diagnostics,
                         loss_vectors: &mut loss_vectors,
@@ -2234,7 +2479,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         unverifiable: &mut unverifiable,
                         solver_inconclusive: &mut solver_inconclusive,
                         skipped: &mut skipped,
-                        skipped_clauses: &mut skipped_clauses,
+                        skipped_clause_details: &mut skipped_clause_details,
                         escalated: &mut escalated,
                     };
                     verify_single_atom(&qualified_method, &qualified_name, &mut ctx);
@@ -2305,12 +2550,21 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         cross_spec_result.summary.global_invariant_conflict_count
                     );
                 }
-                // Skipped effects are fail-open, so they are surfaced as
-                // warnings instead of silently passing.
-                if !quiet_output {
-                    for skip in &cross_spec_result.session_analysis_skips {
+                session_analysis_skips = cross_spec_result.session_analysis_skips;
+                for skip in &session_analysis_skips {
+                    if !quiet_output {
                         eprintln!("Warning: session protocol not checked: {}", skip.message);
                     }
+                    diagnostics.push(verification::Diagnostic {
+                        code: "session_analysis_skipped".into(),
+                        severity: "warning".into(),
+                        atom: String::new(),
+                        message: skip.message.clone(),
+                        failure_type: None,
+                        violation_type: None,
+                        tags: Vec::new(),
+                        escalation_reason: None,
+                    });
                 }
                 // Session protocol violations are syntactically decided from
                 // effect_pre/effect_post contracts, so they are hard errors.
@@ -2399,9 +2653,25 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 atom.encoding = proof_cert::ProofEncoding::Bv64;
             }
         }
+        let mut details_by_atom = std::collections::HashMap::<_, Vec<_>>::new();
+        for detail in &skipped_clause_details {
+            if let (Some(atom), Some(message)) =
+                (detail["atom"].as_str(), detail["message"].as_str())
+            {
+                details_by_atom
+                    .entry(atom)
+                    .or_default()
+                    .push(message.to_owned());
+            }
+        }
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_from_store.contains(&atom.name);
+            atom.verification_reuse = verification_reuse.get(&atom.name).copied();
+            atom.skipped_clause_details = details_by_atom
+                .remove(atom.name.as_str())
+                .unwrap_or_default();
         }
+        super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = proof_certificate_path(input, cert_output);
 
@@ -2577,7 +2847,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             let unknown_count = cert
                 .atoms
                 .iter()
-                .filter(|a| a.z3_check_result == "unknown")
+                .filter(|a| a.z3_check_result == "unknown" && !a.cover_solver_unknown)
                 .count();
             if unknown_count > 0 {
                 println!(
@@ -2625,6 +2895,10 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let structured_feedbacks: Vec<_> = structured_feedbacks
+        .into_iter()
+        .map(|feedback| feedback.finalize(&lean_verified_atoms))
+        .collect();
     if emit_structured_feedback {
         let payload = structured_feedback_payload(
             &structured_feedbacks,
@@ -2656,7 +2930,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     if emit_loss_vector {
-        let payload = loss_vector_payload(&loss_vectors, failed, unverifiable);
+        let payload = loss_vector_payload(
+            &loss_vectors,
+            failed,
+            unverifiable,
+            !session_analysis_skips.is_empty(),
+        );
         match serde_json::to_string_pretty(&payload) {
             Ok(serialized) => {
                 if let Some(output) = cert_output {
@@ -2689,13 +2968,21 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 && !lean_verified_atoms.iter().any(|a| a == *name)
         })
         .count();
+    let incomplete_module_checks = open_escalations > 0 || !session_analysis_skips.is_empty();
     let mut outcome = VerifyOutcome::from_counts(
         failed,
         solver_inconclusive,
         unverifiable,
-        open_escalations,
+        incomplete_module_checks,
         infra_errors,
     );
+    if outcome == VerifyOutcome::Inconclusive
+        && failure_diagnostics
+            .iter()
+            .any(|d| d.code == "unproven_prelude")
+    {
+        outcome = VerifyOutcome::InputError;
+    }
     if write_sarif {
         if let Some(sarif) = sarif {
             let path = output_dir.join("report.sarif");
@@ -2719,7 +3006,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         failed,
                         solver_inconclusive,
                         unverifiable,
-                        open_escalations,
+                        incomplete_module_checks,
                         infra_errors,
                     );
                 }
@@ -2756,15 +3043,24 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             })
         });
         let report_path = atom_report_dir.join("report.json");
-        // When the module contains a mix of passing and failing/unverifiable atoms,
-        // report.json only reflects the last atom. Emitting a per-atom report in that
-        // case would hide failures and report a spurious success. Fall back to the
-        // summary payload so the JSON status matches the exit code.
-        let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0);
+        // report.json only reflects the last atom. Keep the legacy JSON shape
+        // for homogeneous statuses, even if the normalized classes differ.
+        let mixed_results = (failed > 0 || unverifiable > 0) && (verified > 0 || skipped > 0)
+            || (failed > 0 && unverifiable > 0);
+        let run_status = match outcome {
+            VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
+            other => other.json_status(),
+        };
+        let skipped_clauses = skipped_clause_details.len();
         // report.json describes a single atom's own result; it cannot express an
         // outcome decided elsewhere (open Lean candidates, infrastructure errors),
         // so those runs always report the aggregate summary instead.
         let outcome_beyond_atom_results = infra_errors > 0
+            || !session_analysis_skips.is_empty()
+            || outcome == VerifyOutcome::InputError
+            || failure_diagnostics
+                .iter()
+                .any(|d| matches!(d.code.as_str(), "unproven_import" | "unproven_prelude"))
             || (outcome == VerifyOutcome::Inconclusive && failed == 0 && unverifiable == 0);
         // `diagnostics` carries advisory warnings; failure diagnostics carry the
         // reason each atom was rejected. Both surface under `diagnostics`, while
@@ -2773,14 +3069,22 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             .iter()
             .chain(failure_diagnostics.iter())
             .collect();
-        if !report_path.exists() || mixed_results || outcome_beyond_atom_results {
-            // No report.json produced, or the module has mixed results — emit a summary JSON status
-            let status = match outcome {
-                VerifyOutcome::Inconclusive if failed == 0 && unverifiable > 0 => "unverifiable",
-                other => other.json_status(),
-            };
+        let report_content =
+            (!mixed_results && !outcome_beyond_atom_results && report_path.exists())
+                .then(|| std::fs::read_to_string(&report_path));
+        let report = report_content
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok());
+        let last_report_is_inconclusive = outcome == VerifyOutcome::Rejected
+            && report
+                .as_ref()
+                .and_then(|report| report["atom"].as_str())
+                .and_then(|atom| cert_results.get(atom))
+                .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result));
+        if report_content.is_none() || last_report_is_inconclusive {
             let mut payload = serde_json::json!({
-                "status": status,
+                "status": run_status,
                 "z3_version": verification::linked_z3_version_string(),
                 "verified": verified,
                 "failed": failed,
@@ -2793,26 +3097,41 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "diagnostics": &merged_diagnostics,
                 "warnings": &diagnostics,
                 "inferred_invariants": &inferred_invariants,
+                "outcome_class": outcome.feedback_class(&structured_feedbacks),
             });
+            if !session_analysis_skips.is_empty() {
+                payload["session_analysis_skips"] = serde_json::json!(session_analysis_skips);
+            }
+            if let [feedback] = structured_feedbacks.as_slice() {
+                if let Some(reason) = &feedback.raw_reason {
+                    payload["raw_reason"] = serde_json::json!(reason);
+                }
+            }
+            if !structured_feedbacks.is_empty() {
+                payload["structured_feedback"] = serde_json::json!(&structured_feedbacks);
+            }
             if let Some(metrics) = &query_cache_metrics {
                 payload["query_cache"] = metrics.clone();
             }
             if let Some(failure_type) =
-                common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
+                common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
                     diagnostic.failure_type.as_deref()
                 })
             {
                 payload["failure_type"] = serde_json::json!(failure_type);
             }
-            if let Some(violation_type) =
-                common_failed_diagnostic_field(&failure_diagnostics, |diagnostic| {
-                    diagnostic.violation_type.as_deref()
-                })
-            {
-                payload["violation_type"] = serde_json::json!(violation_type);
+            if outcome == VerifyOutcome::Rejected {
+                if let Some(violation_type) =
+                    common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
+                        diagnostic.violation_type.as_deref()
+                    })
+                {
+                    payload["violation_type"] = serde_json::json!(violation_type);
+                }
             }
             if skipped_clauses > 0 {
                 payload["partial"] = serde_json::json!(true);
+                payload["skipped_clause_details"] = serde_json::json!(skipped_clause_details);
             }
             if let Some(ref metrics) = lean_escalation_metrics_json {
                 payload["lean_escalation_metrics"] = metrics.clone();
@@ -2824,19 +3143,59 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 Ok(json) => println!("{json}"),
                 Err(_) => println!(
                     "{{\"status\":\"{}\",\"verified\":{},\"failed\":{},\"unverifiable\":{},\"skipped\":{},\"skipped_clauses\":{},\"escalation_candidates\":{}}}",
-                    status, verified, failed, unverifiable, skipped, skipped_clauses, escalated
+                    run_status, verified, failed, unverifiable, skipped, skipped_clauses, escalated
                 ),
             }
         } else {
-            match std::fs::read_to_string(&report_path) {
-                Ok(content) => match serde_json::from_str::<serde_json::Value>(&content) {
-                    Ok(payload) => {
+            match report_content {
+                Some(Ok(content)) => match report {
+                    Some(mut payload) => {
+                        if let Some(notes) = payload["diagnostics"].as_array_mut() {
+                            notes.retain(|note| {
+                                !note.as_str().is_some_and(|message| {
+                                    diagnostics.iter().any(|diagnostic| {
+                                        diagnostic.code == "trusted_cover_not_checked"
+                                            && diagnostic.message == message
+                                    })
+                                })
+                            });
+                        }
                         let mut payload = enrich_verify_json_payload(
                             payload,
                             &merged_diagnostics,
                             &diagnostics,
                             &loop_suggestions,
                         );
+                        if payload.get("outcome_class").is_none() {
+                            StructuredFeedback::from_report(&payload).attach_outcome(&mut payload);
+                        }
+                        if outcome != VerifyOutcome::Verified {
+                            payload["status"] = serde_json::json!(run_status);
+                        }
+                        if outcome == VerifyOutcome::Inconclusive {
+                            if let Some(report) = payload.as_object_mut() {
+                                if !report
+                                    .get("failure_type")
+                                    .and_then(serde_json::Value::as_str)
+                                    .is_some_and(is_inconclusive_failure_type)
+                                {
+                                    report.remove("failure_type");
+                                }
+                                report.remove("violation_type");
+                            }
+                        }
+                        if structured_feedbacks.first().is_some_and(|first| {
+                            structured_feedbacks
+                                .iter()
+                                .any(|entry| entry.outcome_class != first.outcome_class)
+                        }) {
+                            payload["outcome_class"] =
+                                serde_json::json!(outcome.feedback_class(&structured_feedbacks));
+                            if let Some(report) = payload.as_object_mut() {
+                                report.remove("raw_reason");
+                            }
+                            payload["atom_feedback"] = serde_json::json!(&structured_feedbacks);
+                        }
                         payload["z3_version"] =
                             serde_json::json!(verification::linked_z3_version_string());
                         payload["skipped_clauses"] = serde_json::json!(skipped_clauses);
@@ -2851,6 +3210,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);
+                            payload["skipped_clause_details"] =
+                                serde_json::json!(skipped_clause_details);
                         }
                         if let Some(ref metrics) = lean_escalation_metrics_json {
                             payload["lean_escalation_metrics"] = metrics.clone();
@@ -2860,12 +3221,13 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             Err(_) => println!("{}", content),
                         }
                     }
-                    Err(_) => println!("{}", content),
+                    None => println!("{}", content),
                 },
-                Err(e) => {
+                Some(Err(e)) => {
                     eprintln!("Failed to read report.json: {}", e);
                     return VerifyOutcome::InternalError;
                 }
+                None => unreachable!(),
             }
         }
         return outcome;
@@ -2882,6 +3244,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             eprintln!(
                 "⚠️  Verification: {} passed, {} unverifiable, {} skipped (cached), {} Lean escalation candidate(s)",
                 verified, unverifiable, skipped, escalated
+            );
+        } else if !session_analysis_skips.is_empty() {
+            eprintln!(
+                "⚠️  Verification inconclusive: {} cross-file session protocol(s) not checked (exit {})",
+                session_analysis_skips.len(), EXIT_INCONCLUSIVE
             );
         } else if open_escalations > 0 {
             eprintln!(
@@ -2989,6 +3356,7 @@ fn loss_vector_payload(
     loss_vectors: &[serde_json::Value],
     failed: usize,
     unverifiable: usize,
+    session_analysis_skipped: bool,
 ) -> serde_json::Value {
     if let Some(first) = loss_vectors.first() {
         first.clone()
@@ -3000,13 +3368,17 @@ fn loss_vector_payload(
             "reconstruction_loss": null,
             "feedback_instruction": "Verification failed before a counterexample loss vector could be produced."
         })
-    } else if unverifiable > 0 {
+    } else if unverifiable > 0 || session_analysis_skipped {
         serde_json::json!({
             "status": "verification_unverifiable",
             "error_type": null,
             "location": null,
             "reconstruction_loss": null,
-            "feedback_instruction": "Verification was unverifiable before a counterexample loss vector could be produced."
+            "feedback_instruction": if session_analysis_skipped {
+                "Verification was inconclusive because cross-file session analysis exceeded its limits."
+            } else {
+                "Verification was unverifiable before a counterexample loss vector could be produced."
+            }
         })
     } else {
         serde_json::json!({
@@ -3157,6 +3529,31 @@ pub(crate) fn save_cross_spec_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atom_skip_report_survives_coarse_mtime() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.json");
+        let started_at = UNIX_EPOCH + Duration::from_millis(1_700_000_000_500);
+        let file = std::fs::File::create(&path).unwrap();
+        let details = serde_json::json!([{
+            "atom": "demo",
+            "message": "Skipped unsupported Z3 clause: requires clause 'no_such_fn(x)': Unknown function: no_such_fn"
+        }]);
+        serde_json::to_writer(
+            &file,
+            &serde_json::json!({"atom": "demo", "skipped_clause_details": details}),
+        )
+        .unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
+        assert!(file.metadata().unwrap().modified().unwrap() < started_at);
+        let report = read_atom_report(dir.path(), "demo")
+            .expect("a report from this atom must be read even if mtime rounds down");
+        assert_eq!(report["skipped_clause_details"], details);
+    }
 
     #[test]
     fn verify_profile_resolution_accepts_cli_profile() {
@@ -3388,6 +3785,8 @@ impl S {
             artifact_paths: None,
             budget_policy_fingerprint: None,
             verifier_policy_version: 0,
+            core_build_identity: None,
+            std_tree_digest: None,
         }
     }
 
@@ -3463,6 +3862,21 @@ impl S {
         assert_eq!(cert.atoms[0].z3_check_result, "lean_verified");
         assert_eq!(stats.lean_verified, 1);
         assert!(stats.axiom_rejected_atoms.is_empty());
+        for (name, class) in [
+            ("atom", OutcomeClass::Passed),
+            ("other", OutcomeClass::UnsupportedFragment),
+        ] {
+            let feedback = VerifyFeedback::FiniteField {
+                name: name.to_string(),
+                location: None,
+            }
+            .finalize(&stats.lean_verified_atoms);
+            assert_eq!(feedback.outcome_class, class);
+            assert_eq!(
+                feedback.status == "verification_passed",
+                class == OutcomeClass::Passed
+            );
+        }
     }
 
     #[test]

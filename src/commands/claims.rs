@@ -1,20 +1,32 @@
-use crate::pipeline::try_load_and_prepare_with_full_options_and_persistence;
+use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::trust_gate::TrustGate;
+use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
     attach_controls, attach_observations, create_claimbook, fails_discrimination_gate,
     limiting_premises_text, render_markdown, SealGrade,
 };
 use mumei_core::parser::Item;
-use mumei_core::{controls, observe, parser, proof_cert};
-use std::collections::BTreeSet;
+use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+const CLAIMBOOK_JSON: &str = "claimbook.json";
+const TRUST_INVENTORY_JSON: &str = "trust-inventory.json";
+const CLAIMBOOK_MARKDOWN: &str = "CLAIMBOOK.md";
 
 pub(crate) struct ClaimsOptions<'a> {
     pub(crate) cert_arg: Option<&'a str>,
     pub(crate) allow_lean_verified: bool,
     pub(crate) format: &'a str,
     pub(crate) out_dir: &'a str,
+    pub(crate) trust_inventory: bool,
+    pub(crate) trust_baseline: Option<&'a str>,
+    pub(crate) trust_approvals: Option<&'a str>,
     pub(crate) observations: Option<&'a str>,
+    pub(crate) chain_coverage: &'a [String],
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
     pub(crate) require_discriminating: bool,
@@ -23,13 +35,92 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) require_evidence_acceptance: &'a [String],
 }
 
+fn collect_trust_inventory(
+    input: &str,
+    source: &str,
+    cert: Option<&proof_cert::ProofCertificate>,
+    env: &ModuleEnv,
+) -> Result<TrustInventory, String> {
+    let mut sources = BTreeMap::from([(input.to_owned(), parser::parse_module(source))]);
+    let mut imported_certificates = BTreeMap::new();
+    for module in env.import_closure.get(input).into_iter().flatten() {
+        let imported_source = read_source_file(module)
+            .map_err(|error| format!("Could not read imported module '{module}': {error}"))?;
+        sources.insert(module.clone(), parser::parse_module(&imported_source));
+        if let Some(certificate) = load_imported_inventory_certificate(Path::new(module))? {
+            imported_certificates.insert(module.clone(), certificate);
+        }
+    }
+    let mut certificates = imported_certificates
+        .iter()
+        .map(|(module, cert)| (module.clone(), cert))
+        .collect::<BTreeMap<_, _>>();
+    if let Some(cert) = cert {
+        certificates.insert(input.to_owned(), cert);
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|error| format!("Could not get working directory: {error}"))?;
+    Ok(TrustInventory::collect(&sources, &certificates, env, &cwd))
+}
+
+fn load_imported_inventory_certificate(
+    module: &Path,
+) -> Result<Option<proof_cert::ProofCertificate>, String> {
+    let path = module.with_extension("proof.json");
+    let error = |reason: &str| {
+        format!(
+            "Could not load imported proof certificate for '{}': {reason}",
+            module.display()
+        )
+    };
+    match fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(error("cannot inspect component")),
+        Ok(_) => {}
+    }
+    let bytes = super::input::read_regular(&path, MAX_IMPORTED_CERTIFICATE_BYTES).map_err(error)?;
+    let certificate: proof_cert::ProofCertificate =
+        serde_json::from_slice(&bytes).map_err(|_| error("invalid certificate JSON"))?;
+    let source: PathBuf = Path::new(&certificate.file)
+        .components()
+        .filter(|component| *component != Component::CurDir)
+        .collect();
+    if source.as_os_str().is_empty() || !module.ends_with(source) {
+        return Err(error("certificate identifies a different module"));
+    }
+    proof_cert::validate_certificate_translator_versions(&certificate)
+        .map_err(|_| error("invalid Lean translator metadata"))?;
+    Ok(Some(certificate))
+}
+
+fn same_existing_file(input: &Path, output: &Path) -> bool {
+    let (Ok(input), Ok(output)) = (input.canonicalize(), output.canonicalize()) else {
+        return false;
+    };
+    if input == output {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(input), Ok(output)) = (input.metadata(), output.metadata()) {
+            return input.dev() == output.dev() && input.ino() == output.ino();
+        }
+    }
+    false
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
         allow_lean_verified,
         format,
         out_dir,
+        trust_inventory,
+        trust_baseline,
+        trust_approvals,
         observations,
+        chain_coverage,
         controls_enabled,
         max_mutants,
         require_discriminating,
@@ -37,6 +128,43 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         require_grade,
         require_evidence_acceptance,
     } = options;
+    let output_dir = Path::new(out_dir);
+    let write_json = matches!(format, "json" | "both");
+    let write_markdown = matches!(format, "md" | "both");
+    if let Some(matrix) = chain_coverage.first() {
+        for (enabled, artifact) in [
+            (write_json, CLAIMBOOK_JSON),
+            (
+                write_json && (trust_inventory || trust_baseline.is_some()),
+                TRUST_INVENTORY_JSON,
+            ),
+            (write_markdown, CLAIMBOOK_MARKDOWN),
+        ] {
+            if enabled && same_existing_file(Path::new(matrix), &output_dir.join(artifact)) {
+                eprintln!("❌ --chain-coverage must not refer to the {artifact} output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+    }
+    if let Some(baseline) = trust_baseline {
+        let artifacts = [
+            (write_json, CLAIMBOOK_JSON),
+            (write_json, TRUST_INVENTORY_JSON),
+            (write_markdown, CLAIMBOOK_MARKDOWN),
+        ];
+        for (flag, path) in [
+            ("--trust-baseline", Some(baseline)),
+            ("--trust-approvals", trust_approvals),
+        ] {
+            let Some(path) = path else { continue };
+            for (enabled, artifact) in artifacts {
+                if enabled && same_existing_file(Path::new(path), &output_dir.join(artifact)) {
+                    eprintln!("❌ {flag} must not refer to the {artifact} output");
+                    std::process::exit(super::verify::EXIT_INPUT_ERROR);
+                }
+            }
+        }
+    }
     let cert_path = cert_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| super::verify::proof_certificate_path(input, None));
@@ -55,7 +183,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         None
     };
 
-    let (items, module_env, _imports, _source) =
+    let (items, module_env, _imports, source) =
         match try_load_and_prepare_with_full_options_and_persistence(
             input,
             false,
@@ -99,6 +227,42 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
+    book.chain_coverage = super::native_bundle::chain_coverage::claim_reference(
+        chain_coverage,
+        Path::new(input),
+        &source,
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("❌ {error}");
+        std::process::exit(super::verify::EXIT_INPUT_ERROR);
+    });
+    if trust_inventory || trust_baseline.is_some() {
+        let inventory = collect_trust_inventory(input, &source, cert.as_ref(), &module_env)
+            .unwrap_or_else(|error| {
+                eprintln!("❌ {error}");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            });
+        if let Some(path) = trust_baseline {
+            let read = |label, path| {
+                super::input::read_regular_no_symlinks(Path::new(path), MAX_TRUST_GATE_INPUT_BYTES)
+                    .unwrap_or_else(|error| {
+                        eprintln!("Trust Gate: rejected (could not read {label}: {error})");
+                        std::process::exit(super::verify::EXIT_REJECTED);
+                    })
+            };
+            let baseline = read("baseline", path);
+            let approvals = trust_approvals.map(|path| read("approvals", path));
+            book.trust_gate = Some(
+                TrustGate::evaluate(&inventory, &baseline, approvals.as_deref()).unwrap_or_else(
+                    |error| {
+                        eprintln!("Trust Gate: rejected ({error})");
+                        std::process::exit(super::verify::EXIT_REJECTED);
+                    },
+                ),
+            );
+        }
+        book.trust_inventory = Some(inventory);
+    }
     if let Some(observations_path) = observations {
         let harvest_json = fs::read_to_string(observations_path).unwrap_or_else(|error| {
             eprintln!("❌ Error: could not read harvest '{observations_path}': {error}");
@@ -127,7 +291,6 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             });
         attach_controls(&mut book, &report.atoms);
     }
-    let output_dir = Path::new(out_dir);
     if let Err(error) = fs::create_dir_all(output_dir) {
         eprintln!(
             "❌ Could not create output directory '{}': {error}",
@@ -136,8 +299,8 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
     }
 
-    if format == "json" || format == "both" {
-        let path = output_dir.join("claimbook.json");
+    if write_json {
+        let path = output_dir.join(CLAIMBOOK_JSON);
         let json = match serde_json::to_string_pretty(&book) {
             Ok(json) => json,
             Err(error) => {
@@ -149,9 +312,19 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
         }
+        if let Some(inventory) = &book.trust_inventory {
+            let path = output_dir.join(TRUST_INVENTORY_JSON);
+            let result = serde_json::to_vec_pretty(inventory)
+                .map_err(std::io::Error::other)
+                .and_then(|json| fs::write(&path, json));
+            if let Err(error) = result {
+                eprintln!("❌ Could not write '{}': {error}", path.display());
+                std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
+            }
+        }
     }
-    if format == "md" || format == "both" {
-        let path = output_dir.join("CLAIMBOOK.md");
+    if write_markdown {
+        let path = output_dir.join(CLAIMBOOK_MARKDOWN);
         if let Err(error) = fs::write(&path, render_markdown(&book)) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
@@ -176,8 +349,14 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         "Claim Book: {} atoms; effective grades: {}; freshness: {}",
         book.summary.total, grades, freshness
     );
+    if let Some(inventory) = &book.trust_inventory {
+        print!("\nTrust Inventory\n\n{}", inventory.render_summary());
+    }
 
-    let mut rejected = false;
+    let mut rejected = book.trust_gate.as_ref().is_some_and(|gate| !gate.accepted);
+    if let Some(gate) = &book.trust_gate {
+        print!("\n{}", gate.render_summary());
+    }
     if require_complete {
         if book.claims.is_empty() {
             rejected = true;

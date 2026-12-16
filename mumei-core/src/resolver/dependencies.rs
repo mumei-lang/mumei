@@ -3,6 +3,7 @@ use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use super::cache::{load_cache, save_cache};
 use super::imports::{
@@ -245,6 +246,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
 
                 let status = std::process::Command::new("git")
                     .args(&cmd_args)
+                    .stdout(Stdio::null())
                     .status()
                     .map_err(|e| {
                         MumeiError::verification(format!(
@@ -265,12 +267,13 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     let _ = std::process::Command::new("git")
                         .args(["checkout", r])
                         .current_dir(&clone_dir)
+                        .stdout(Stdio::null())
                         .status();
                 }
 
-                println!("  📦 Dependency '{}': cloned from {}", dep_name, url);
+                eprintln!("  📦 Dependency '{}': cloned", dep_name);
             } else {
-                println!("  📦 Dependency '{}': using cached clone", dep_name);
+                eprintln!("  📦 Dependency '{}': using cached clone", dep_name);
             }
 
             // クローンしたディレクトリからエントリファイルを解決
@@ -565,7 +568,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
             strict_imports,
         )?;
         if let Some(message) = deferred.load_message {
-            println!("{message}");
+            eprintln!("{message}");
         }
     }
 

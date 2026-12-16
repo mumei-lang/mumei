@@ -1,0 +1,324 @@
+{
+  "schema_version": "mumei.native-module-consumer-evidence/v1",
+  "build_id": "2a02b267043fa81663209d2d332faee890475753e44703609d5f55744fd707af",
+  "scope": "source_postcondition_identity_and_llvm_snapshot_only/no_authenticity_or_binary_semantic_proof",
+  "acceptance": "not_evaluated",
+  "evidence": [
+    {
+      "schema_version": "mumei.verification-evidence/v1",
+      "subject": {
+        "id": "program",
+        "kind": "native_artifact",
+        "sha256": "507001242470e16298eebe7453daa5d05c426170a6f476493b5bcd24a1b37366"
+      },
+      "specification": {
+        "id": "native-bundle.json",
+        "sha256": "2a02b267043fa81663209d2d332faee890475753e44703609d5f55744fd707af"
+      },
+      "obligation_id": "native_bundle_identity_consistency",
+      "semantics": {
+        "profile": "mumei.native-pure-i64-module-linux-x86_64/v31",
+        "integer_model": "not_applicable",
+        "target_triple": "x86_64-pc-linux-gnu"
+      },
+      "method": "identity_check",
+      "execution": "completed",
+      "result": "established",
+      "scope": {
+        "kind": "identity",
+        "bounds": []
+      },
+      "correspondence": {
+        "relation": "unchecked",
+        "status": "unverified",
+        "notes": [
+          "pinned_source_certificate_and_bundle_member_identities_only_not_semantic_correspondence"
+        ]
+      },
+      "assumptions": [
+        "expected_build_id_supplied_through_a_separately_trusted_channel",
+        "sha256_collision_resistance",
+        "restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted",
+        "successful_unbounded_queries_are_only_within_the_named_restricted_profiles"
+      ],
+      "exclusions": [
+        "producer_and_report_authenticity",
+        "parser_encoder_and_solver_correctness",
+        "llvm_to_object_and_optimizer_correctness",
+        "linker_runtime_system_libraries_and_abi",
+        "os_exit_status_and_final_executable_semantics",
+        "dependency_closure_and_hermetic_toolchain",
+        "proof_acceptance_seal_grades_and_lean_kernel_checks"
+      ],
+      "provenance": {
+        "adapter": {
+          "id": "mumei.native-consumer",
+          "version": "0.7.5",
+          "protocol_version": "mumei.native-module-consumer-evidence/v1"
+        },
+        "tool": {
+          "name": "mumei",
+          "version": "0.7.5"
+        },
+        "configuration_fingerprint": "25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f"
+      },
+      "artifact_paths": [
+        "native-bundle.json",
+        "program.ll",
+        "program.o",
+        "proof-cert.json",
+        "program"
+      ]
+    },
+    {
+      "schema_version": "mumei.verification-evidence/v1",
+      "subject": {
+        "id": "native-source.mm#main",
+        "kind": "mumei_source",
+        "sha256": "0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e"
+      },
+      "specification": {
+        "id": "main.contract",
+        "sha256": "0647a625a556e4b77cc58406f9a9091694ca56f7f2e38d2fc9ec0eb7058f10d3"
+      },
+      "obligation_id": "main_source_postcondition",
+      "semantics": {
+        "profile": "mumei.native-module-source-recheck/v1",
+        "integer_model": "wrapping_i64",
+        "target_triple": null
+      },
+      "method": "deductive_proof",
+      "execution": "completed",
+      "result": "established",
+      "scope": {
+        "kind": "unbounded",
+        "bounds": []
+      },
+      "correspondence": {
+        "relation": "exact_model",
+        "status": "assumed",
+        "notes": [
+          "restricted_c03_source_encoding_and_parser_normalization_are_trusted_not_independently_proved"
+        ]
+      },
+      "assumptions": [
+        "expected_build_id_supplied_through_a_separately_trusted_channel",
+        "sha256_collision_resistance",
+        "restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted",
+        "successful_unbounded_queries_are_only_within_the_named_restricted_profiles"
+      ],
+      "exclusions": [
+        "producer_and_report_authenticity",
+        "parser_encoder_and_solver_correctness",
+        "llvm_to_object_and_optimizer_correctness",
+        "linker_runtime_system_libraries_and_abi",
+        "os_exit_status_and_final_executable_semantics",
+        "dependency_closure_and_hermetic_toolchain",
+        "proof_acceptance_seal_grades_and_lean_kernel_checks"
+      ],
+      "provenance": {
+        "adapter": {
+          "id": "mumei.native-consumer",
+          "version": "0.7.5",
+          "protocol_version": "mumei.native-module-consumer-evidence/v1"
+        },
+        "tool": {
+          "name": "Z3",
+          "version": "4.14.1.0"
+        },
+        "configuration_fingerprint": "25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f"
+      },
+      "artifact_paths": []
+    },
+    {
+      "schema_version": "mumei.verification-evidence/v1",
+      "subject": {
+        "id": "program.ll",
+        "kind": "lowered_ir",
+        "sha256": "b0537545668dc81c285c192bd2bcf69a1c72d1f65d521e459919358c97a8ebd7"
+      },
+      "specification": {
+        "id": "native-source.mm#main.body",
+        "sha256": "0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e"
+      },
+      "obligation_id": "main_source_to_llvm_user_body",
+      "semantics": {
+        "profile": "mumei.llvm17-native-module-snapshot-bounded-loops/v1",
+        "integer_model": "wrapping_i64",
+        "target_triple": "x86_64-pc-linux-gnu"
+      },
+      "method": "deductive_proof",
+      "execution": "completed",
+      "result": "established",
+      "scope": {
+        "kind": "unbounded",
+        "bounds": []
+      },
+      "correspondence": {
+        "relation": "exact_model",
+        "status": "validated",
+        "notes": [
+          "full_i64_user_body_compared_to_source_within_the_restricted_profile",
+          "wrapper_call_trunc_ret_shape_only_returns_low_32_bits_not_an_os_exit_status_proof"
+        ]
+      },
+      "assumptions": [
+        "expected_build_id_supplied_through_a_separately_trusted_channel",
+        "sha256_collision_resistance",
+        "restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted",
+        "successful_unbounded_queries_are_only_within_the_named_restricted_profiles"
+      ],
+      "exclusions": [
+        "producer_and_report_authenticity",
+        "parser_encoder_and_solver_correctness",
+        "llvm_to_object_and_optimizer_correctness",
+        "linker_runtime_system_libraries_and_abi",
+        "os_exit_status_and_final_executable_semantics",
+        "dependency_closure_and_hermetic_toolchain",
+        "proof_acceptance_seal_grades_and_lean_kernel_checks"
+      ],
+      "provenance": {
+        "adapter": {
+          "id": "mumei.native-consumer",
+          "version": "0.7.5",
+          "protocol_version": "mumei.native-module-consumer-evidence/v1"
+        },
+        "tool": {
+          "name": "Z3",
+          "version": "4.14.1.0"
+        },
+        "configuration_fingerprint": "25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f"
+      },
+      "artifact_paths": [
+        "program.ll"
+      ]
+    },
+    {
+      "schema_version": "mumei.verification-evidence/v1",
+      "subject": {
+        "id": "native-source.mm#overtime_minutes",
+        "kind": "mumei_source",
+        "sha256": "0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e"
+      },
+      "specification": {
+        "id": "overtime_minutes.contract",
+        "sha256": "3f3e821bdea8e14e876c9498a47dd9b5bffa0a09ea1b0e71298ad42df3cf1e4f"
+      },
+      "obligation_id": "overtime_minutes_source_postcondition",
+      "semantics": {
+        "profile": "mumei.native-module-source-recheck/v1",
+        "integer_model": "wrapping_i64",
+        "target_triple": null
+      },
+      "method": "deductive_proof",
+      "execution": "completed",
+      "result": "established",
+      "scope": {
+        "kind": "bounded",
+        "bounds": [
+          "while_loop_guard_evaluations <= 4"
+        ]
+      },
+      "correspondence": {
+        "relation": "exact_model",
+        "status": "assumed",
+        "notes": [
+          "restricted_c03_source_encoding_and_parser_normalization_are_trusted_not_independently_proved"
+        ]
+      },
+      "assumptions": [
+        "expected_build_id_supplied_through_a_separately_trusted_channel",
+        "sha256_collision_resistance",
+        "restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted",
+        "successful_unbounded_queries_are_only_within_the_named_restricted_profiles"
+      ],
+      "exclusions": [
+        "producer_and_report_authenticity",
+        "parser_encoder_and_solver_correctness",
+        "llvm_to_object_and_optimizer_correctness",
+        "linker_runtime_system_libraries_and_abi",
+        "os_exit_status_and_final_executable_semantics",
+        "dependency_closure_and_hermetic_toolchain",
+        "proof_acceptance_seal_grades_and_lean_kernel_checks"
+      ],
+      "provenance": {
+        "adapter": {
+          "id": "mumei.native-consumer",
+          "version": "0.7.5",
+          "protocol_version": "mumei.native-module-consumer-evidence/v1"
+        },
+        "tool": {
+          "name": "Z3",
+          "version": "4.14.1.0"
+        },
+        "configuration_fingerprint": "25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f"
+      },
+      "artifact_paths": []
+    },
+    {
+      "schema_version": "mumei.verification-evidence/v1",
+      "subject": {
+        "id": "program.ll",
+        "kind": "lowered_ir",
+        "sha256": "b0537545668dc81c285c192bd2bcf69a1c72d1f65d521e459919358c97a8ebd7"
+      },
+      "specification": {
+        "id": "native-source.mm#overtime_minutes.body",
+        "sha256": "0c4055b2732e5e23d2215b6df0e52f918e4024b5ef35e159dcac06fcd4d0d07e"
+      },
+      "obligation_id": "overtime_minutes_source_to_llvm_user_body",
+      "semantics": {
+        "profile": "mumei.llvm17-native-module-snapshot-bounded-loops/v1",
+        "integer_model": "wrapping_i64",
+        "target_triple": "x86_64-pc-linux-gnu"
+      },
+      "method": "deductive_proof",
+      "execution": "completed",
+      "result": "established",
+      "scope": {
+        "kind": "bounded",
+        "bounds": [
+          "while_loop_guard_evaluations <= 4"
+        ]
+      },
+      "correspondence": {
+        "relation": "exact_model",
+        "status": "validated",
+        "notes": [
+          "full_i64_user_body_compared_to_source_within_the_restricted_profile",
+          "wrapper_call_trunc_ret_shape_only_returns_low_32_bits_not_an_os_exit_status_proof"
+        ]
+      },
+      "assumptions": [
+        "expected_build_id_supplied_through_a_separately_trusted_channel",
+        "sha256_collision_resistance",
+        "restricted_source_and_llvm_encoders_linked_z3_and_llvm17_are_trusted",
+        "successful_unbounded_queries_are_only_within_the_named_restricted_profiles"
+      ],
+      "exclusions": [
+        "producer_and_report_authenticity",
+        "parser_encoder_and_solver_correctness",
+        "llvm_to_object_and_optimizer_correctness",
+        "linker_runtime_system_libraries_and_abi",
+        "os_exit_status_and_final_executable_semantics",
+        "dependency_closure_and_hermetic_toolchain",
+        "proof_acceptance_seal_grades_and_lean_kernel_checks"
+      ],
+      "provenance": {
+        "adapter": {
+          "id": "mumei.native-consumer",
+          "version": "0.7.5",
+          "protocol_version": "mumei.native-module-consumer-evidence/v1"
+        },
+        "tool": {
+          "name": "Z3",
+          "version": "4.14.1.0"
+        },
+        "configuration_fingerprint": "25cae3b18987f5106b4dc8c4c3ce0d2ae45c22d6a3ce79dc9206dc54ae38230f"
+      },
+      "artifact_paths": [
+        "program.ll"
+      ]
+    }
+  ]
+}

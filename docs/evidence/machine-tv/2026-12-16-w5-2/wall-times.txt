@@ -1,0 +1,4 @@
+build wall_seconds=9.53
+source wall_seconds=8.88
+llvm wall_seconds=9.37
+ir_object wall_seconds=0.63

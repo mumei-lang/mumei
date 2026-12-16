@@ -1,6 +1,12 @@
 use super::*;
 use crate::parser::{CapabilityDef, ExternBlock};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnprovenImport {
+    Dependency,
+    Prelude,
+}
+
 /// - release_borrow: 借用を解放。
 ///
 /// NOTE: Primary move analysis is now handled by MIR MoveAnalysis (Plan 19).
@@ -165,6 +171,7 @@ pub struct ModuleEnv {
     pub impls: Vec<ImplDef>,
     /// 検証済み Atom 名のキャッシュ
     pub verified_cache: HashSet<String>,
+    pub unproven_imports: HashMap<String, UnprovenImport>,
     /// リソース定義（非同期安全性検証用）
     /// リソース名 → (優先度, アクセスモード)
     pub resources: HashMap<String, ResourceDef>,
@@ -238,6 +245,9 @@ impl ModuleEnv {
     }
 
     pub fn register_atom(&mut self, atom: &Atom) {
+        if self.unproven_imports.remove(&atom.name).is_some() {
+            self.verified_cache.remove(&atom.name);
+        }
         self.atoms.insert(atom.name.clone(), atom.clone());
     }
 

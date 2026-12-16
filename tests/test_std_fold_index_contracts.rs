@@ -63,6 +63,8 @@ fn replace_once(source: &str, from: &str, to: &str) -> String {
     source.replacen(from, to, 1)
 }
 
+mod std_proof_support;
+
 fn verify(name: &str, source: &str, args: &[&str]) -> Run {
     let dir = std::env::temp_dir().join(format!(
         "mumei_std_fold_index_{}_{}_{}",
@@ -80,7 +82,15 @@ fn verify(name: &str, source: &str, args: &[&str]) -> Run {
     let certificate_path = dir.join("proof.json");
     std::fs::write(&fixture, source).expect("write Mumei fixture");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command.env_remove("MUMEI_PROOF_BUNDLE");
+    let proof = source
+        .contains("import \"std/list\"")
+        .then(|| std_proof_support::bundle_for("list"));
+    if let Some((_, bundle)) = &proof {
+        command.env("MUMEI_PROOF_BUNDLE", bundle);
+    }
+    let output = command
         .arg("verify")
         .arg("--json")
         .arg("--proof-cert")
@@ -92,7 +102,6 @@ fn verify(name: &str, source: &str, args: &[&str]) -> Run {
         .env("XDG_CACHE_HOME", &cache)
         .env_remove("CARGO_MANIFEST_DIR")
         .env_remove("MUMEI_STD_PATH")
-        .env_remove("MUMEI_PROOF_BUNDLE")
         .env_remove("MUMEI_VERIFICATION_TIMEOUT_MS")
         .current_dir(&dir)
         .output()

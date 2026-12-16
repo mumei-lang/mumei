@@ -1,8 +1,15 @@
 use std::process::Command;
 
-fn mumei_verify(file: &str) -> std::process::Output {
+mod std_proof_support;
+
+fn mumei_verify(file: &str, certify: bool) -> std::process::Output {
     let bin = env!("CARGO_BIN_EXE_mumei");
-    Command::new(bin)
+    let mut command = Command::new(bin);
+    let proof = certify.then(|| std_proof_support::bundle_for("ownership"));
+    if let Some((_, bundle)) = &proof {
+        command.env("MUMEI_PROOF_BUNDLE", bundle);
+    }
+    command
         .arg("verify")
         .arg(file)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -12,7 +19,7 @@ fn mumei_verify(file: &str) -> std::process::Output {
 
 #[test]
 fn ownership_protocol_verifies() {
-    let output = mumei_verify("tests/test_ownership.mm");
+    let output = mumei_verify("tests/test_ownership.mm", true);
     assert!(
         output.status.success(),
         "ownership protocol should verify\nstdout:\n{}\nstderr:\n{}",
@@ -23,7 +30,7 @@ fn ownership_protocol_verifies() {
 
 #[test]
 fn ownership_hostile_takeover_fails_with_invalid_prestate() {
-    let output = mumei_verify("tests/test_ownership_error.mm");
+    let output = mumei_verify("tests/test_ownership_error.mm", false);
     assert!(
         !output.status.success(),
         "hostile takeover should fail verification"

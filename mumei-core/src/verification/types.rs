@@ -153,8 +153,10 @@ pub enum MumeiError {
         /// Z3 から抽出した反例（counter-example）。
         /// エディタや LSP がインライン装飾用に取り出して表示する。
         counterexample: Option<serde_json::Value>,
-        counterexample_provenance: Option<serde_json::Value>,
+        counterexample_provenance: Option<Box<serde_json::Value>>,
         verdict: Option<VerdictKind>,
+        encoding_error: bool,
+        solver_unknown_reason: Option<Box<(String, bool)>>,
     },
     #[error("Contract Mutation: atom '{atom_name}' contract hash changed from {expected_hash} to {actual_hash}")]
     #[diagnostic(code(mumei::contract_mutation))]
@@ -215,6 +217,8 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
+            solver_unknown_reason: None,
         }
     }
     pub fn contract_mutation(
@@ -262,6 +266,8 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
+            solver_unknown_reason: None,
         }
     }
     /// ソースコード付きで VerificationError を生成（リッチ出力対応）
@@ -290,7 +296,27 @@ impl MumeiError {
             counterexample: None,
             counterexample_provenance: None,
             verdict: None,
+            encoding_error: false,
+            solver_unknown_reason: None,
         }
+    }
+
+    pub(crate) fn encoding_error(msg: impl Into<String>, span: Span) -> Self {
+        let mut error = Self::verification_at(msg, span);
+        if let Self::VerificationError { encoding_error, .. } = &mut error {
+            *encoding_error = true;
+        }
+        error
+    }
+
+    pub fn is_encoding_error(&self) -> bool {
+        matches!(
+            self,
+            Self::VerificationError {
+                encoding_error: true,
+                ..
+            }
+        )
     }
     /// Span なしで CodegenError を生成
     pub fn codegen(msg: impl Into<String>) -> Self {
@@ -443,6 +469,33 @@ impl MumeiError {
         }
     }
 
+    pub(crate) fn with_solver_unknown_reason(
+        mut self,
+        reason: String,
+        timeout_configured: bool,
+    ) -> Self {
+        if let Self::VerificationError {
+            solver_unknown_reason,
+            ..
+        } = &mut self
+        {
+            *solver_unknown_reason = Some(Box::new((reason, timeout_configured)));
+        }
+        self
+    }
+
+    pub fn solver_unknown_reason(&self) -> Option<(&str, bool)> {
+        match self {
+            Self::VerificationError {
+                solver_unknown_reason,
+                ..
+            } => solver_unknown_reason
+                .as_deref()
+                .map(|(reason, timeout)| (reason.as_str(), *timeout)),
+            _ => None,
+        }
+    }
+
     pub fn with_raised_counterexample(
         mut self,
         raised: &crate::verification::RaisedCounterexample,
@@ -454,7 +507,7 @@ impl MumeiError {
         } = &mut self
         {
             *counterexample = Some(raised.to_counterexample_json());
-            *counterexample_provenance = Some(raised.provenance_json());
+            *counterexample_provenance = Some(Box::new(raised.provenance_json()));
         }
         self
     }
@@ -471,7 +524,7 @@ impl MumeiError {
         } = &mut self
         {
             *counterexample = ce;
-            *counterexample_provenance = provenance;
+            *counterexample_provenance = provenance.map(Box::new);
         }
         self
     }
@@ -511,6 +564,8 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
+                solver_unknown_reason,
                 ..
             } => {
                 // Propagate source to related diagnostics that share the same file.
@@ -542,6 +597,8 @@ impl MumeiError {
                     counterexample,
                     counterexample_provenance,
                     verdict,
+                    encoding_error,
+                    solver_unknown_reason,
                 }
             }
             MumeiError::ContractMutation {
@@ -640,6 +697,8 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
+                solver_unknown_reason,
                 ..
             } => MumeiError::VerificationError {
                 msg,
@@ -651,6 +710,8 @@ impl MumeiError {
                 counterexample,
                 counterexample_provenance,
                 verdict,
+                encoding_error,
+                solver_unknown_reason,
             },
             MumeiError::ContractMutation {
                 atom_name,
@@ -1364,6 +1425,13 @@ pub fn classify_z3_result(result: &str) -> &'static str {
     }
 }
 
+pub(crate) const COVER_SOLVER_UNKNOWN_MESSAGE: &str =
+    "Z3 returned unknown while checking cover clause";
+pub const COVER_SOLVER_UNKNOWN: &str = "cover_solver_unknown";
+pub const TEMPORAL_MERGE_BUDGET_MESSAGE: &str =
+    "Constraint budget exceeded for temporal effect merge";
+pub const TEMPORAL_MERGE_BUDGET_EXCEEDED: &str = "temporal_merge_budget_exceeded";
+
 /// Recovers the Z3 result class from a verifier error message.
 ///
 /// Only multi-word phrases the verifier itself writes are matched. Error
@@ -1372,7 +1440,15 @@ pub fn classify_z3_result(result: &str) -> &'static str {
 /// `timeout` into an inconclusive result.
 pub fn z3_result_from_error_message(message: &str) -> Option<&'static str> {
     let normalized = message.to_ascii_lowercase();
-    if normalized.contains("z3 returned unknown") || normalized.contains("solver returned unknown")
+    let detail = message
+        .strip_prefix("Verification Error: ")
+        .unwrap_or(message);
+    if detail.starts_with(COVER_SOLVER_UNKNOWN_MESSAGE) {
+        Some(COVER_SOLVER_UNKNOWN)
+    } else if detail.starts_with(TEMPORAL_MERGE_BUDGET_MESSAGE) {
+        Some(TEMPORAL_MERGE_BUDGET_EXCEEDED)
+    } else if normalized.contains("z3 returned unknown")
+        || normalized.contains("solver returned unknown")
     {
         Some("unknown")
     } else if normalized.contains("z3 nlsat timeout") {
@@ -1392,7 +1468,7 @@ pub fn z3_result_from_error_message(message: &str) -> Option<&'static str> {
 }
 
 pub const UNVERIFIABLE_ERROR_PREFIX: &str =
-    "Unverifiable: skipped unsupported Z3 clause(s) in ensures.";
+    "Unverifiable: skipped unsupported Z3 contract clause(s).";
 
 /// Marker for a call whose arguments depend on a variable bound by an
 /// enclosing `forall` / `exists` / `sum` / `count`. Such calls are not lowered (see
@@ -1402,6 +1478,7 @@ pub const QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED: &str =
 
 pub fn is_unverifiable_error_message(message: &str) -> bool {
     message.contains(UNVERIFIABLE_ERROR_PREFIX)
+        || message.contains("Unverifiable: skipped unsupported Z3 clause(s) in ensures.")
         || message.contains(QUANTIFIER_DEPENDENT_CALL_UNSUPPORTED)
         || message.contains("sum/count are only supported in the Int encoding")
 }
@@ -1419,7 +1496,10 @@ pub fn classify_atom_for_lean_escalation(
     let normalized_status = status.to_ascii_lowercase();
 
     let mut reason = None;
-    if normalized_result.contains("partial_translation")
+    if matches!(
+        normalized_result.as_str(),
+        COVER_SOLVER_UNKNOWN | TEMPORAL_MERGE_BUDGET_EXCEEDED
+    ) || normalized_result.contains("partial_translation")
         || normalized_status.contains("partial_translation")
         || normalized_result.contains("requires_unsat")
         || normalized_status.contains("requires_unsat")

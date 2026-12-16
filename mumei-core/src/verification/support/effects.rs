@@ -625,9 +625,7 @@ pub(crate) fn save_effect_violation_report(
         "reason": format!("Effect violation: atom '{}' declares effects {:?} but uses '{}' which requires [{}]",
             atom_name, declared_effects, source_operation, required_effect)
     });
-    report["structured_feedback"] = json!(
-        crate::structured_feedback::StructuredFeedback::from_report(&report)
-    );
+    crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(
         output_dir.join("report.json"),
@@ -676,9 +674,7 @@ pub(crate) fn save_effect_propagation_report(
         "reason": format!("Effect propagation violation: '{}' calls '{}' which requires {:?}, but '{}' only declares {:?}",
             caller_name, callee_name, callee_effects, caller_name, caller_effects)
     });
-    report["structured_feedback"] = json!(
-        crate::structured_feedback::StructuredFeedback::from_report(&report)
-    );
+    crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(
         output_dir.join("report.json"),
@@ -757,9 +753,7 @@ pub(crate) fn save_effect_polymorphism_report(
             missing_effects
         )
     });
-    report["structured_feedback"] = json!(
-        crate::structured_feedback::StructuredFeedback::from_report(&report)
-    );
+    crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
     let _ = fs::create_dir_all(output_dir);
     let _ = fs::write(
         output_dir.join("report.json"),

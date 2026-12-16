@@ -116,7 +116,7 @@ keep working.
 | `0` | Verified | every obligation discharged (or delegated to an accepted certificate) |
 | `1` | Rejected | confirmed Z3 counterexample, contract / type / session-protocol violation, strict array-type violation |
 | `2` | Usage error | invalid command-line arguments (reported by the argument parser), including unsupported `--emit` / `--no-emit` targets |
-| `3` | Inconclusive | no confirmed counterexample, but an obligation ended `unknown` / `timeout` / `resource_limit`, Z3's model was classified a spurious candidate (`spurious_candidate`: the counterexample replay could not confirm it), the obligation was reported `unverifiable` (unsupported Z3 clause), or it is a `--escalate-lean` candidate Z3 left inconclusive that the Lean bridge did not discharge |
+| `3` | Inconclusive | no confirmed counterexample, but an obligation ended `unknown` / `timeout` / `resource_limit`, Z3's model was classified a spurious candidate (`spurious_candidate`: the counterexample replay could not confirm it), the obligation was reported `unverifiable` (unsupported Z3 clause), a cross-file session check exceeded its bounds, or a `--escalate-lean` candidate was left inconclusive by Z3 and not discharged by the Lean bridge |
 | `4` | Input error | the input file, a `--cross-spec-files` entry, or the directory could not be read, parsed, or resolved (missing file, unresolved import, empty directory) |
 | `5` | Internal error | the verifier panicked, or an artifact / certificate / Lean-bridge step could not be completed |
 
@@ -130,17 +130,56 @@ outcome directly: `exit_code` is the process exit code from the table above,
 in agreement with `exit_code` (a run whose only open items are Lean escalation
 candidates or an infrastructure error reports the aggregate summary rather than
 the single atom's `report.json`). A single-file run whose atoms all verified
-prints the last atom's `report.json` instead of the summary; its `status` is the
-per-atom `success` and it carries `exit_code: 0`. Runs that stop before any
+prints the last atom's `report.json` instead of the summary, with `exit_code: 0`.
+When a run includes the last atom's report fields in stdout, its top-level
+`status` still describes the run. For example, constraint-budget exhaustion
+can produce an atom report with `status: "failed"` while the run reports
+`status: "inconclusive"` and exits `3`.
+An atom whose body was not checked retains `trusted` or `unverified` on a
+project-cache hit. Warnings for unchecked covers on trusted atoms appear in the
+main JSON even if a later atom supplies the report. Runs that stop before any
 atom is checked — unreadable input, an unresolved import, a failed
 `--cross-spec-files` load, Z3 unavailable — still print one summary payload
 with zero counts and the reason under `diagnostics`, so stdout is a single
 JSON document for every single-file run that gets past argument parsing.
+When an unsupported contract clause is skipped during proof, its atom is
+`unverifiable` rather than successful, in both the default and strict profiles.
+The JSON includes `skipped_clauses` (count) and `skipped_clause_details`
+(entries containing the atom and a diagnostic with the clause and reason).
+If an atom would pass but depends on an import without accepted certificate
+evidence, it is `unverifiable` (exit `3`), with an `unproven_import`
+diagnostic naming the dependency. This is not a skipped contract clause and
+does not replace a syntax, type, or proof rejection. With `--strict-imports`,
+ordinary imports require accepted evidence at load time; an otherwise passing
+caller that uses an uncertified implicit prelude atom gets an input error
+(exit `4`). Loading an unused implicit prelude does not require a certificate.
+When a cross-file session protocol exceeds the state or role limit, the main
+JSON lists the unchecked effects and exceeded bounds in `session_analysis_skips`
+and reports `session_analysis_skipped` warnings. The run is `inconclusive`
+(exit `3`) unless another check determines a stronger outcome.
+For this inconclusive case, `--emit loss-vector` reports
+`verification_unverifiable` rather than `verification_passed`.
+If an executed `cover` query returns solver Unknown, verification is
+`inconclusive` (exit `3`) unless another check determines a stronger outcome.
+The main JSON reports a `cover_solver_unknown` warning; this is not a skipped
+contract clause and there is no cover witness.
+If the temporal effect merge probe is skipped for exceeding its MIR
+complexity budget, the main JSON reports a
+`temporal_merge_budget_exceeded` warning and the run is `inconclusive`
+(exit `3`) unless another check determines a stronger outcome.
 Usage errors (`2`) are reported by the argument parser on stderr and print no
 JSON. `--emit loss-vector` / `--emit structured-feedback` print the emitted
 artifact to stdout as a second JSON document ahead of the summary. A directory
 run with `--json` prints one payload per file followed by the text summary;
 parse it line-oriented or verify files individually.
+
+## `mumei publish`
+
+Publication aborts (exit `1`) if an atom or implementation method would
+verify only by relying on a contract from an uncertified import or implicit
+prelude. The diagnostic names the dependency. Generate an accepted proof
+certificate for the dependency before retrying; merely loading an unused
+import does not block publication.
 
 ## `mumei verify-cert`
 
@@ -172,12 +211,24 @@ version is a warning by default; `--require-z3-match` makes either condition
 exit non-zero after the normal results are printed. This flag is independent
 of `--strict`. The command exits 0 otherwise.
 
+Use `--toolchain-pin <PATH>` to require an exact match against expected
+values in a [toolchain pin file](PROOF_CERTIFICATE.md#toolchain-pins). Any
+mismatch, unrecorded pinned value, or invalid pin file makes the command exit
+1. This compares recorded certificate values to the supplied pin, not to the
+running toolchain, and does not authenticate the publisher.
+
+`--json` writes a toolchain report to stdout and sends the normal source
+verification output to stderr. The report distinguishes `observed_toolchain`
+from `pin_verification`; without a pin file the status is `unchecked`. Use the
+process exit code to check the combined result, including source verification.
+
 ## `mumei claims`
 
 ```bash
 mumei claims <input.mm> [--cert <path>] [--format json|md|both]
   [--out-dir <directory>] [--controls] [--max-mutants <N>]
-  [--observations <harvest.json>]
+  [--observations <harvest.json>] [--trust-inventory]
+  [--trust-baseline <PATH> [--trust-approvals <PATH>]]
   [--require-discriminating] [--require-complete] [--require-grade <G0..G5>]
 ```
 
@@ -199,6 +250,12 @@ Controls do not affect grades or freshness. Without `--controls`, JSON and
 Markdown output are unchanged. Equivalent mutants beyond the generator's
 small syntactic filter can still survive and require human judgment; see
 [Contract controls](CONTROLS.md) and the [Claim Book guide](CLAIMBOOK.md).
+
+`--trust-inventory` adds a module-level trust boundary summary and reports
+transitively dependent atoms. See [Trust Inventory](CLAIMBOOK.md#trust-inventory).
+`--trust-baseline` enables the inventory and rejects new trust boundaries
+unless an exact matching record is supplied via `--trust-approvals`.
+See [Approval gate](CLAIMBOOK.md#approval-gate) for the record format and CI example.
 
 ## `mumei erosion`
 

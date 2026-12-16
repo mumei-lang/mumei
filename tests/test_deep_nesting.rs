@@ -125,12 +125,14 @@ fn very_deep_arithmetic_fails_with_diagnostic_not_crash() {
     let payload: Value = serde_json::from_str(&stdout[json_start..]).expect("parse verdict");
     assert_eq!(
         payload.get("status").and_then(Value::as_str),
-        Some("failed"),
-        "depth-500 input should fail cleanly, got: {stdout}"
+        Some("inconclusive"),
+        "depth-500 input should be inconclusive, got: {stdout}"
     );
     assert_eq!(
         payload.get("failure_type").and_then(Value::as_str),
         Some("constraint_budget_exceeded"),
         "depth-500 input should fail through the budget guard, got: {stdout}"
     );
+    assert_eq!(payload["outcome_class"], "resource_limit");
+    assert_eq!(payload["raw_reason"], payload["reason"]);
 }

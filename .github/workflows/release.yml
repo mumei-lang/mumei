@@ -587,34 +587,15 @@ jobs:
             '
       # SI-5 Phase 3-C: generate per-module proof certificates so downstream
       # consumers (homebrew-mumei, vetted imports) can verify std atoms
-      # against a tagged, versioned certificate bundle.  Failures are
-      # tolerated per-file, but a total failure aborts the release.
-      - name: Generate std/ proof certificates (Unix)
+      # against a tagged, versioned certificate bundle.
+      - name: Generate std/ proof certificates and bundle (Unix)
         if: runner.os != 'Windows' && !contains(matrix.target, 'musl')
         run: |
-          mkdir -p std/certs
           z3 --version
-          find std -type f -name '*.mm' -print0 | while IFS= read -r -d '' f; do
-            rel="${f#std/}"
-            stem="${rel%.mm}"
-            outdir="std/certs/$(dirname "$stem")"
-            mkdir -p "$outdir"
-            out="std/certs/${stem}.proof.json"
-            ./target/${{ matrix.target }}/release/mumei verify --proof-cert \
-              --output "$out" "$f" \
-              || echo "::warning::verify failed for $f (continuing)"
-          done
-          cert_count=$(find std/certs -name '*.proof.json' | wc -l)
-          if [ "$cert_count" -eq 0 ]; then
-            echo "::error::No proof certificates were generated; aborting release."
-            exit 1
-          fi
-      - name: Bundle std/ proof certificates (Unix)
-        if: runner.os != 'Windows' && !contains(matrix.target, 'musl')
-        run: |
-          python3 scripts/bundle_std_certs.py \
+          python3 scripts/generate_std_certs.py \
+            --mumei-bin ./target/${{ matrix.target }}/release/mumei \
             --certs-dir std/certs \
-            --output std-proof-bundle.json \
+            --bundle std-proof-bundle.json \
             --mumei-version "${GITHUB_REF_NAME#v}"
       - name: Package binary + std library (Unix)
         if: runner.os != 'Windows'

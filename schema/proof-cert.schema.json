@@ -28,6 +28,21 @@
       "type": "string",
       "description": "Version of the libz3 linked into the mumei binary that discharged the obligations, e.g. \"4.12.1\"."
     },
+    "core_build_identity": {
+      "type": ["object", "null"],
+      "description": "Observed Core build metadata. Absent means unrecorded, not a pin match.",
+      "required": ["build_profile"],
+      "properties": {
+        "git_commit": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])" },
+        "build_profile": { "type": "string", "minLength": 1 },
+        "target_triple": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "std_tree_digest": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "description": "Observed SHA-256 digest of the selected standard-library tree's .mm files. Absent means unrecorded, not a pin match."
+    },
     "file": {
       "type": "string",
       "description": "Source file path the certificate was generated for."
@@ -75,7 +90,7 @@
     "verificationStatus": {
       "description": "Atom verification status. 'verified' = proven, 'failed' = counter-example, 'skipped' = not checked, 'trusted' = assumed (e.g. FFI), 'escalation_candidate' = pending Lean escalation, 'unknown' = solver returned unknown and the atom awaits Lean escalation.",
       "type": "string",
-      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown"]
+      "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown", "unverifiable"]
     },
     "atomCertificate": {
       "type": "object",
@@ -84,6 +99,10 @@
       "properties": {
         "name": { "type": "string" },
         "z3_check_result": { "$ref": "#/$defs/z3CheckResult" },
+        "cover_solver_unknown": {
+          "type": "boolean",
+          "description": "The undecided query was an executed cover, not the postcondition."
+        },
         "content_hash": {
           "type": "string",
           "description": "SHA-256 over the atom's proof-relevant source. Algorithm is selected by the top-level `version`: 1.0 = name + requires + ensures + body; 1.1 = full signature and spec metadata (content-hash v2). Opaque to consumers other than mumei; compare only for equality."
@@ -176,6 +195,13 @@
         "symbol_provenance": {
           "type": "array",
           "items": { "type": "object" }
+        },
+        "verification_reuse": {
+          "enum": ["project_cache", "import"]
+        },
+        "skipped_clause_details": {
+          "type": "array",
+          "items": { "type": "string" }
         },
         "reused_from_store": {
           "type": "boolean",

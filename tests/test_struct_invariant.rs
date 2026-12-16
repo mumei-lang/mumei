@@ -50,6 +50,20 @@ fn invariant_preserving_transitions_verify() {
 }
 
 #[test]
+fn callee_postcondition_reads_fields_of_its_own_struct_result() {
+    let out = run_verify(
+        &fixture("test_struct_callee_result_fields.mm"),
+        "callee_result",
+    );
+    assert!(
+        out.status.success(),
+        "caller must prove its postcondition from the callee's flat and nested result fields\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn invariant_violating_literal_fails() {
     let out = run_verify(&fixture("test_struct_invariant_violation.mm"), "violation");
     assert!(

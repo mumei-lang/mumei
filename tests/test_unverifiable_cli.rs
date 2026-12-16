@@ -275,7 +275,7 @@ atom symbolic_pow(x: i64, y: i64) -> i64
 }
 
 #[test]
-fn verify_json_preserves_skipped_clause_visibility_on_cache_hit() {
+fn verify_json_rejects_skipped_requires_on_default_and_strict_runs() {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(
@@ -289,9 +289,10 @@ atom identity_with_unsupported_requires(x: i64) -> i64
     );
     let report_dir = fixture.parent().unwrap();
 
-    let run_verify = || {
+    let run_verify = |args: &[&str]| {
         Command::new(bin)
             .arg("verify")
+            .args(args)
             .arg("--json")
             .arg("--report-dir")
             .arg(report_dir)
@@ -301,27 +302,28 @@ atom identity_with_unsupported_requires(x: i64) -> i64
             .unwrap_or_else(|err| panic!("failed to run cached partial verify: {err}"))
     };
 
-    let first = run_verify();
+    let first = run_verify(&[]);
     assert!(
-        first.status.success(),
-        "fresh partial verification should succeed\nstdout:\n{}\nstderr:\n{}",
+        first.status.code() == Some(3),
+        "fresh partial verification should be unverifiable\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&first.stdout),
         String::from_utf8_lossy(&first.stderr)
     );
     let first_payload: serde_json::Value =
         serde_json::from_slice(&first.stdout).expect("fresh output should be JSON");
 
-    let second = run_verify();
+    let second = run_verify(&["--profile", "strict"]);
     assert!(
-        second.status.success(),
-        "cached partial verification should succeed\nstdout:\n{}\nstderr:\n{}",
+        second.status.code() == Some(3),
+        "strict partial verification should be unverifiable\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&second.stdout),
         String::from_utf8_lossy(&second.stderr)
     );
     let second_payload: serde_json::Value =
         serde_json::from_slice(&second.stdout).expect("cached output should be JSON");
 
-    assert_eq!(first_payload["status"], "success");
+    assert_eq!(first_payload["status"], "unverifiable");
+    assert_eq!(second_payload["status"], "unverifiable");
     assert_eq!(first_payload["skipped_clauses"], 1);
     assert_eq!(first_payload["partial"], true);
     assert_eq!(
@@ -329,12 +331,20 @@ atom identity_with_unsupported_requires(x: i64) -> i64
         first_payload["skipped_clauses"]
     );
     assert_eq!(second_payload["partial"], true);
-    let cached_report: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(report_dir.join("report.json")).expect("read cached visualizer report"),
-    )
-    .expect("parse cached visualizer report");
-    assert!(cached_report.get("context_reachability").is_none());
-    assert!(cached_report.get("ensures_outcomes").is_none());
+    assert_eq!(
+        first_payload["skipped_clause_details"],
+        second_payload["skipped_clause_details"]
+    );
+    assert_eq!(
+        first_payload["skipped_clause_details"][0]["atom"],
+        "identity_with_unsupported_requires"
+    );
+    assert!(first_payload["skipped_clause_details"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains(
+            "requires clause 'is_hex_digit(x)': Verification Error: Unknown function: is_hex_digit"
+        ));
 
     std::fs::remove_dir_all(report_dir).expect("remove cached partial fixture dir");
 }
@@ -345,7 +355,7 @@ fn verify_json_cache_hit_preserves_multi_atom_aggregate() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     // A partial (skipped-requires) atom alongside a clean atom. The module
     // aggregate must report the single real skip both on the fresh run and on
-    // the fully-cached re-run, exercising the cache-hit + aggregation join
+    // re-run with the clean atom cached, exercising the cache-hit + aggregation join
     // rather than only the single-atom cache path.
     let fixture = write_fixture(
         "json_cached_multi_aggregate",
@@ -377,8 +387,8 @@ atom clean_identity(x: i64) -> i64
 
     let first = run_verify();
     assert!(
-        first.status.success(),
-        "fresh multi-atom partial verification should succeed\nstdout:\n{}\nstderr:\n{}",
+        first.status.code() == Some(3),
+        "fresh multi-atom partial verification should be unverifiable\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&first.stdout),
         String::from_utf8_lossy(&first.stderr)
     );
@@ -387,8 +397,8 @@ atom clean_identity(x: i64) -> i64
 
     let second = run_verify();
     assert!(
-        second.status.success(),
-        "cached multi-atom partial verification should succeed\nstdout:\n{}\nstderr:\n{}",
+        second.status.code() == Some(3),
+        "cached multi-atom partial verification should be unverifiable\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&second.stdout),
         String::from_utf8_lossy(&second.stderr)
     );
@@ -396,7 +406,7 @@ atom clean_identity(x: i64) -> i64
         serde_json::from_slice(&second.stdout).expect("cached output should be JSON");
 
     assert_eq!(
-        first_payload["status"], "success",
+        first_payload["status"], "unverifiable",
         "payload:\n{first_payload}"
     );
     assert_eq!(
@@ -404,6 +414,11 @@ atom clean_identity(x: i64) -> i64
         "payload:\n{first_payload}"
     );
     assert_eq!(first_payload["partial"], true, "payload:\n{first_payload}");
+    assert_eq!(second_payload["skipped"], 1);
+    assert_eq!(
+        second_payload["skipped_clause_details"],
+        first_payload["skipped_clause_details"]
+    );
     // The cache-hit re-run must surface the same module aggregate, not 0 (the
     // clean atom's per-report value) and not a doubled count.
     assert_eq!(
@@ -452,10 +467,14 @@ atom identity_with_unsupported_requires(x: i64) -> i64
         serde_json::from_slice(&output.stdout).expect("mixed output should be JSON");
 
     assert_eq!(payload["status"], "unverifiable", "payload:\n{payload}");
-    // The unverifiable atom's skipped clause must contribute to the module
-    // aggregate alongside the success-with-skipped-requires atom.
+    // Both unverifiable atoms must contribute to the module aggregate.
     assert_eq!(payload["skipped_clauses"], 2, "payload:\n{payload}");
     assert_eq!(payload["partial"], true, "payload:\n{payload}");
+    let details = payload["skipped_clause_details"].as_array().unwrap();
+    assert!(details.iter().any(|entry| entry["atom"] == "symbolic_pow"));
+    assert!(details
+        .iter()
+        .any(|entry| entry["atom"] == "identity_with_unsupported_requires"));
 
     std::fs::remove_dir_all(report_dir).expect("remove mixed aggregate fixture dir");
 }
@@ -464,7 +483,7 @@ atom identity_with_unsupported_requires(x: i64) -> i64
 fn verify_json_aggregate_not_inflated_by_failing_atom() {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    // A success-with-skipped-requires atom followed by a postcondition-failing
+    // An unverifiable atom followed by a postcondition-failing
     // atom. All atoms share output_dir/report.json, so the module aggregate must
     // reflect only the real skip (1), not double-count the prior atom's report.
     let fixture = write_fixture(
@@ -503,7 +522,7 @@ atom bad_postcondition(x: i64) -> i64
 }
 
 #[test]
-fn verify_json_surfaces_aggregate_for_all_success_module() {
+fn verify_json_reports_skip_when_later_atom_succeeds() {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(
@@ -533,17 +552,16 @@ atom clean_identity(x: i64) -> i64
         .unwrap_or_else(|err| panic!("failed to run all-success aggregate verify: {err}"));
 
     assert!(
-        output.status.success(),
-        "all-success module should verify\nstdout:\n{}\nstderr:\n{}",
+        output.status.code() == Some(3),
+        "mixed module should be unverifiable\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let payload: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("all-success output should be JSON");
+        serde_json::from_slice(&output.stdout).expect("mixed output should be JSON");
 
-    assert_eq!(payload["status"], "success", "payload:\n{payload}");
-    // Even though every atom passes, the module-level skipped-clause aggregate
-    // must be surfaced (not just the last atom's per-report value).
+    assert_eq!(payload["status"], "unverifiable", "payload:\n{payload}");
+    assert_eq!(payload["verified"], 1, "payload:\n{payload}");
     assert_eq!(payload["skipped_clauses"], 1, "payload:\n{payload}");
     assert_eq!(payload["partial"], true, "payload:\n{payload}");
 

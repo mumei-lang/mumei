@@ -30,6 +30,103 @@ fn run_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
         .expect("run mumei")
 }
 
+fn assert_publish_checks_import(implicit_prelude: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("package");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(package.join("std")).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        package.join("mumei.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let (dependency_path, import, caller) = if implicit_prelude {
+        (
+            "std/prelude.mm",
+            "",
+            "struct Wrapper { value: i64 }\nimpl Wrapper {\natom caller(x: i64) -> i64\nensures: result == x + 1;\nbody: dep(x);\n}\n",
+        )
+    } else {
+        (
+            "dep.mm",
+            "import \"dep\";\n",
+            "atom caller(x: i64) -> i64\nensures: result == x + 1;\nbody: dep(x);\n",
+        )
+    };
+    let dependency = package.join(dependency_path);
+    const CONTRACT: &str = "atom dep(x: i64) -> i64\nensures: result == x + 1;\n";
+    std::fs::write(&dependency, format!("{CONTRACT}body: x;\n")).unwrap();
+    std::fs::write(package.join("main.mm"), format!("{import}{caller}")).unwrap();
+
+    let publish = run_in(&package, &home, &["publish"]);
+    let stderr = String::from_utf8_lossy(&publish.stderr);
+    assert_eq!(
+        publish.status.code(),
+        Some(1),
+        "stdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&publish.stdout),
+    );
+    assert!(
+        stderr.contains("unproven import contract(s): dep"),
+        "{stderr}"
+    );
+    assert!(!home.join(".mumei/packages/consumer/0.1.0").exists());
+    assert!(!home.join(".mumei/registry.json").exists());
+
+    if !implicit_prelude {
+        std::fs::write(
+            package.join("main.mm"),
+            format!("{import}{}", caller.replace("dep(x)", "dep(x, x)")),
+        )
+        .unwrap();
+        let publish = run_in(&package, &home, &["publish"]);
+        let stderr = String::from_utf8_lossy(&publish.stderr);
+        assert_eq!(publish.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("expected 1 argument(s), got 2"), "{stderr}");
+        assert!(!stderr.contains("unproven import"), "{stderr}");
+
+        std::fs::write(
+            package.join("main.mm"),
+            format!("{import}{}", caller.replace("dep(x)", "x + 1")),
+        )
+        .unwrap();
+        let publish = run_in(&package, &home, &["publish"]);
+        assert!(publish.status.success(), "{publish:?}");
+        std::fs::write(package.join("main.mm"), format!("{import}{caller}")).unwrap();
+    }
+
+    std::fs::write(&dependency, format!("{CONTRACT}body: x + 1;\n")).unwrap();
+    let cert_path = dependency.parent().unwrap().join(".proof-cert.json");
+    let verify = run_in(
+        &package,
+        &home,
+        &[
+            "verify",
+            "--proof-cert",
+            "--output",
+            cert_path.to_str().unwrap(),
+            dependency_path,
+        ],
+    );
+    assert!(verify.status.success(), "{verify:?}");
+    let publish = run_in(&package, &home, &["publish"]);
+    assert!(publish.status.success(), "{publish:?}");
+    assert!(home
+        .join(".mumei/packages/consumer/0.1.0/proof_certificate.json")
+        .exists());
+}
+
+#[test]
+fn publish_refuses_uncertified_import_contract() {
+    assert_publish_checks_import(false);
+}
+
+#[test]
+fn publish_refuses_uncertified_implicit_prelude_contract_in_method() {
+    assert_publish_checks_import(true);
+}
+
 #[test]
 fn published_trusted_package_is_accepted_as_a_strict_dependency() {
     let dir = fresh_dir();

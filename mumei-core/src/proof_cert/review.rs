@@ -124,6 +124,18 @@ pub fn generate_human_review_queue(cert: &ProofCertificate) -> HumanReviewQueue 
 }
 
 fn human_review_entry_for_atom(atom: &AtomCertificate) -> Option<HumanReviewEntry> {
+    if atom.cover_solver_unknown {
+        return Some(HumanReviewEntry {
+            atom_name: atom.name.clone(),
+            review_reason: crate::verification::COVER_SOLVER_UNKNOWN.to_string(),
+            priority: HumanReviewPriority::High,
+            spec_text: atom_spec_text(atom),
+            suggested_action:
+                "Retry the cover reachability check with a larger --solver-timeout, or rewrite the cover predicate in an equivalent form that is easier for Z3 to solve."
+                    .to_string(),
+        });
+    }
+
     if let Some(reason) = atom.manual_lemma_reason.as_ref() {
         return Some(HumanReviewEntry {
             atom_name: atom.name.clone(),

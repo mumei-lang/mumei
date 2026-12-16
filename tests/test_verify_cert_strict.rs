@@ -1,7 +1,9 @@
 use mumei_core::proof_cert::{
-    refresh_certificate_integrity, EscalationReason, LeanResultMetadata, ProofCertificate,
+    check_certificate_hash, refresh_certificate_integrity, CertificateHashCheck, EscalationReason,
+    LeanResultMetadata, ProofCertificate,
 };
 use mumei_core::verification;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -511,6 +513,390 @@ fn generated_certificate_records_current_verifier_policy_version() {
         mumei_core::resolver::VERIFIER_POLICY_VERSION,
         "generated certificates must record the producing verifier policy version"
     );
+}
+
+#[test]
+fn generated_source_certificate_records_identity_and_integrity() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let output = dir.path().join("source.proof.json");
+    let std = dir.path().join("std");
+    std::fs::write(&source, SOURCE).unwrap();
+    let generate = || {
+        certify(&source, &output);
+        serde_json::from_slice::<ProofCertificate>(&std::fs::read(&output).unwrap()).unwrap()
+    };
+    let fallback = generate().std_tree_digest.unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let std_file = std.join("sample.mm");
+    std::fs::write(&std_file, SOURCE).unwrap();
+    assert_eq!(
+        generate().std_tree_digest.as_deref(),
+        Some(fallback.as_str())
+    );
+    std::fs::write(std.join("prelude.mm"), "// Local prelude").unwrap();
+    let original = generate();
+    let identity = original.core_build_identity.as_ref().unwrap();
+    assert!(!identity.build_profile.is_empty());
+    assert!(identity
+        .target_triple
+        .as_ref()
+        .is_some_and(|triple| !triple.is_empty()));
+    if let Some(commit) = &identity.git_commit {
+        assert!(matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    let digest = original.std_tree_digest.as_ref().unwrap();
+    assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(digest, &fallback);
+    assert_eq!(
+        check_certificate_hash(&original),
+        CertificateHashCheck::Match
+    );
+    assert_eq!(generate().std_tree_digest, original.std_tree_digest);
+    std::fs::write(std_file, DRIFTED_SOURCE).unwrap();
+    assert_ne!(generate().std_tree_digest, original.std_tree_digest);
+
+    let mut bad_identity = original.clone();
+    bad_identity
+        .core_build_identity
+        .as_mut()
+        .unwrap()
+        .build_profile = "other".to_owned();
+    let mut bad_tree = original;
+    bad_tree.std_tree_digest = Some("0".repeat(64));
+    for cert in [bad_identity, bad_tree] {
+        assert!(matches!(
+            check_certificate_hash(&cert),
+            CertificateHashCheck::Mismatch { .. }
+        ));
+        std::fs::write(&output, serde_json::to_vec(&cert).unwrap()).unwrap();
+        let result = verify_cert(&output, &source, false, false);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("certificate_hash"));
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn source_certificate_leaves_symlinked_prelude_tree_unrecorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let output = dir.path().join("source.proof.json");
+    let std = dir.path().join("std");
+    std::fs::write(&source, SOURCE).unwrap();
+    std::fs::create_dir(&std).unwrap();
+    let prelude = dir.path().join("prelude.mm");
+    std::fs::write(&prelude, "// Symlink target").unwrap();
+    std::os::unix::fs::symlink(prelude, std.join("prelude.mm")).unwrap();
+    certify(&source, &output);
+    let cert: ProofCertificate = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    assert!(cert.std_tree_digest.is_none());
+}
+
+#[test]
+fn legacy_source_certificate_keeps_original_hash() {
+    let path = Path::new("tests/fixtures/proof-cert/legacy_policy_70.proof-cert.json");
+    let cert: ProofCertificate = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert!(cert.core_build_identity.is_none());
+    assert!(cert.std_tree_digest.is_none());
+    assert_eq!(check_certificate_hash(&cert), CertificateHashCheck::Match);
+    let output = verify_cert(path, Path::new(&cert.file), false, true);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn run_with_toolchain_pin(cert: &Path, source: &Path, pin: Option<&Path>, json: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command
+        .arg("verify-cert")
+        .arg(cert)
+        .arg(source)
+        .arg("--strict")
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    if let Some(pin) = pin {
+        command.arg("--toolchain-pin").arg(pin);
+    }
+    if json {
+        command.arg("--json");
+    }
+    command.output().unwrap()
+}
+
+fn pin_report(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!("expected one JSON report: {error}: {output:?}");
+    })
+}
+
+#[test]
+fn verify_cert_checks_every_toolchain_pin_against_the_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let cert_path = dir.path().join("cert.json");
+    let pin_path = dir.path().join("expected.json");
+    std::fs::write(&source, SOURCE).unwrap();
+    certify(&source, &cert_path);
+    let mut cert: ProofCertificate =
+        serde_json::from_slice(&std::fs::read(&cert_path).unwrap()).unwrap();
+    let core = cert.core_build_identity.as_mut().unwrap();
+    core.git_commit = Some("a".repeat(40));
+    core.target_triple = Some("x86_64-unknown-linux-gnu".to_owned());
+    cert.std_tree_digest = Some("b".repeat(64));
+    refresh_certificate_integrity(&mut cert);
+    mumei_core::proof_cert::save_certificate(&cert, &cert_path).unwrap();
+
+    let unchecked = run_with_toolchain_pin(&cert_path, &source, None, true);
+    assert_eq!(unchecked.status.code(), Some(0), "{unchecked:?}");
+    let report = pin_report(&unchecked);
+    assert_eq!(report["pin_verification"]["status"], "unchecked");
+    let observed = &report["observed_toolchain"];
+    let core = cert.core_build_identity.as_ref().unwrap();
+    assert_eq!(
+        observed,
+        &serde_json::json!({
+            "mumei_version": cert.mumei_version,
+            "z3_version": cert.z3_version,
+            "verifier_policy_version": cert.verifier_policy_version,
+            "core_git_commit": core.git_commit,
+            "core_build_profile": core.build_profile,
+            "core_target_triple": core.target_triple,
+            "std_tree_digest": cert.std_tree_digest,
+        }),
+    );
+    let mut pin = observed.clone();
+    pin["schema"] = "mumei.toolchain-pin/v1".into();
+    std::fs::write(&pin_path, pin.to_string()).unwrap();
+    let matching = run_with_toolchain_pin(&cert_path, &source, Some(&pin_path), true);
+    assert_eq!(matching.status.code(), Some(0), "{matching:?}");
+    let report = pin_report(&matching);
+    assert_eq!(report["pin_verification"]["status"], "matched");
+    assert_eq!(
+        report["pin_verification"]["mismatches"],
+        serde_json::json!([])
+    );
+
+    std::fs::write(&source, DRIFTED_SOURCE).unwrap();
+    let drifted = run_with_toolchain_pin(&cert_path, &source, Some(&pin_path), true);
+    assert_eq!(drifted.status.code(), Some(1), "{drifted:?}");
+    assert_eq!(
+        pin_report(&drifted)["pin_verification"]["status"],
+        "matched"
+    );
+    std::fs::write(&source, SOURCE).unwrap();
+
+    let mut all_mismatches = pin.clone();
+    for (field, expected) in [
+        ("mumei_version", json!("expected-version")),
+        ("z3_version", "0.0.1".into()),
+        (
+            "verifier_policy_version",
+            (cert.verifier_policy_version + 1).into(),
+        ),
+        ("core_git_commit", "c".repeat(40).into()),
+        ("core_build_profile", "different-profile".into()),
+        ("core_target_triple", "aarch64-unknown-linux-gnu".into()),
+        ("std_tree_digest", "d".repeat(64).into()),
+    ] {
+        let mut single = serde_json::json!({"schema": "mumei.toolchain-pin/v1"});
+        single[field] = expected.clone();
+        all_mismatches[field] = expected.clone();
+        std::fs::write(&pin_path, single.to_string()).unwrap();
+        let mismatch = run_with_toolchain_pin(&cert_path, &source, Some(&pin_path), true);
+        assert_eq!(mismatch.status.code(), Some(1), "{field}: {mismatch:?}");
+        let result = &pin_report(&mismatch)["pin_verification"];
+        assert_eq!(result["status"], "mismatch", "{field}");
+        assert_eq!(
+            result["mismatches"],
+            serde_json::json!([{"field": field, "expected": expected, "observed": observed[field]}]),
+        );
+    }
+
+    std::fs::write(&pin_path, all_mismatches.to_string()).unwrap();
+    let mismatch = run_with_toolchain_pin(&cert_path, &source, Some(&pin_path), true);
+    assert_eq!(mismatch.status.code(), Some(1));
+    assert_eq!(
+        pin_report(&mismatch)["pin_verification"]["mismatches"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    let human = run_with_toolchain_pin(&cert_path, &source, Some(&pin_path), false);
+    assert_eq!(human.status.code(), Some(1));
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("Toolchain pin verification: mismatch"));
+    assert!(text.contains("core_build_profile: expected \"different-profile\", observed"));
+}
+
+#[test]
+fn verify_cert_reports_unrecorded_toolchain_values_and_rejects_pins_for_them() {
+    let cert_path = Path::new("tests/fixtures/proof-cert/legacy_policy_70.proof-cert.json");
+    let mut cert: ProofCertificate =
+        serde_json::from_slice(&std::fs::read(cert_path).unwrap()).unwrap();
+    let source = PathBuf::from(&cert.file);
+    let dir = tempfile::tempdir().unwrap();
+    let pin_path = dir.path().join("expected.json");
+    let unpinned = run_with_toolchain_pin(cert_path, &source, None, false);
+    assert_eq!(unpinned.status.code(), Some(0), "{unpinned:?}");
+    let text = String::from_utf8(unpinned.stdout).unwrap();
+    assert!(text.contains("Toolchain pin verification: unchecked"));
+    assert!(text.contains("core_git_commit: unrecorded"));
+    assert!(text.contains("std_tree_digest: unrecorded"));
+
+    cert.verifier_policy_version = 0;
+    cert.z3_version = " \t\u{85}\u{202f}".to_owned();
+    refresh_certificate_integrity(&mut cert);
+    let zero_policy = dir.path().join("zero-policy.json");
+    mumei_core::proof_cert::save_certificate(&cert, &zero_policy).unwrap();
+    for (cert, field, expected) in [
+        (cert_path, "core_git_commit", "a".repeat(40).into()),
+        (cert_path, "std_tree_digest", "b".repeat(64).into()),
+        (zero_policy.as_path(), "verifier_policy_version", json!(0)),
+        (zero_policy.as_path(), "z3_version", json!("4.14.1")),
+    ] {
+        let mut pin = serde_json::json!({"schema": "mumei.toolchain-pin/v1"});
+        pin[field] = expected.clone();
+        std::fs::write(&pin_path, pin.to_string()).unwrap();
+        let output = run_with_toolchain_pin(cert, &source, Some(&pin_path), true);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report = pin_report(&output);
+        assert_eq!(report["observed_toolchain"][field], serde_json::Value::Null);
+        assert_eq!(
+            report["pin_verification"]["mismatches"],
+            serde_json::json!([{"field": field, "expected": expected, "observed": null}]),
+        );
+    }
+}
+
+#[test]
+fn verify_cert_json_reports_unreadable_certificate_without_echoing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let cert = dir.path().join("cert.json");
+    let pin = dir.path().join("pin.json");
+    std::fs::write(&source, SOURCE).unwrap();
+    std::fs::write(
+        &pin,
+        r#"{"schema":"mumei.toolchain-pin/v1","mumei_version":"0.7.5"}"#,
+    )
+    .unwrap();
+
+    let check = || {
+        let output = run_with_toolchain_pin(&cert, &source, Some(&pin), true);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            pin_report(&output),
+            json!({
+                "observed_toolchain": null,
+                "pin_verification": {
+                    "status": "unchecked",
+                    "mismatches": [],
+                    "error": "could not load proof certificate",
+                },
+            })
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("FAKE_PRIVATE_CERT_DATA"));
+    };
+    check();
+    std::fs::write(&cert, r#"{"atoms":"FAKE_PRIVATE_CERT_DATA"}"#).unwrap();
+    check();
+}
+
+#[test]
+fn verify_cert_json_keeps_dependency_progress_off_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.mm");
+    let cert = dir.path().join("cert.json");
+    std::fs::write(&source, SOURCE).unwrap();
+    certify(&source, &cert);
+
+    std::fs::write(
+        dir.path().join("mumei.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[dependencies]\nexample = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    let dep = dir.path().join("dep");
+    std::fs::create_dir(&dep).unwrap();
+    std::fs::write(dep.join("main.mm"), SOURCE.replace("clamp_low", "dep_low")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["verify-cert", "--json"])
+        .arg(&cert)
+        .arg(&source)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        pin_report(&output)["pin_verification"]["status"],
+        "unchecked"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Dependency 'example': loaded"));
+}
+
+#[test]
+fn verify_cert_rejects_invalid_toolchain_pin_files_without_echoing_input() {
+    let cert = Path::new("tests/fixtures/proof-cert/legacy_policy_70.proof-cert.json");
+    let certificate = mumei_core::proof_cert::load_certificate(cert).unwrap();
+    let source = Path::new(&certificate.file);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pin.json");
+    let reject = |pin: &Path| {
+        let output = run_with_toolchain_pin(cert, source, Some(pin), true);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(pin_report(&output)["pin_verification"]["status"], "invalid");
+        for stream in [output.stdout, output.stderr] {
+            assert!(!String::from_utf8_lossy(&stream).contains("FAKE_PRIVATE_PIN_DATA"));
+        }
+    };
+    reject(&path);
+    reject(dir.path());
+    for input in [
+        "",
+        r#"{"schema":"mumei.toolchain-pin/v1"}"#,
+        r#"{"schema":{"mumei.toolchain-pin/v1":null},"verifier_policy_version":70}"#,
+        r#"{"schema":"FAKE_PRIVATE_PIN_DATA","mumei_version":"0.7.5"}"#,
+        r#"{"schema":"mumei.toolchain-pin/v1","mumei_version":"0.7.5","FAKE_PRIVATE_PIN_DATA":1}"#,
+        r#"{"schema":"mumei.toolchain-pin/v1","mumei_version":null}"#,
+        r#"{"schema":"mumei.toolchain-pin/v1","verifier_policy_version":70.0}"#,
+        r#"{"schema":"mumei.toolchain-pin/v1","core_build_profile":" \t\u0085\u202f"}"#,
+        r#"{"schema":"mumei.toolchain-pin/v1","std_tree_digest":"FAKE_PRIVATE_PIN_DATA"}"#,
+        "{FAKE_PRIVATE_PIN_DATA",
+    ] {
+        std::fs::write(&path, input).unwrap();
+        reject(&path);
+    }
+    let positional = json!([
+        "mumei.toolchain-pin/v1",
+        "0.7.5",
+        "4.14.1",
+        70,
+        "a".repeat(40),
+        "release",
+        "x86_64-unknown-linux-gnu",
+        "b".repeat(64)
+    ]);
+    std::fs::write(&path, positional.to_string()).unwrap();
+    reject(&path);
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(64 * 1024 + 1)
+        .unwrap();
+    reject(&path);
+
+    #[cfg(unix)]
+    {
+        std::fs::write(
+            &path,
+            r#"{"schema":"mumei.toolchain-pin/v1","verifier_policy_version":70}"#,
+        )
+        .unwrap();
+        let link = dir.path().join("pin-link.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        reject(&link);
+        let other = tempfile::tempdir().unwrap();
+        let parent_link = other.path().join("pin-dir");
+        std::os::unix::fs::symlink(dir.path(), &parent_link).unwrap();
+        reject(&parent_link.join("pin.json"));
+    }
 }
 
 #[test]
