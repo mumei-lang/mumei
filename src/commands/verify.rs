@@ -270,6 +270,7 @@ pub(crate) fn is_solver_inconclusive(z3_result: &str) -> bool {
             | "resource_limit"
             | "spurious_candidate"
             | verification::COVER_SOLVER_UNKNOWN
+            | verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
     )
 }
 
@@ -1536,14 +1537,17 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 (None, None)
             };
             let cover_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
+            let temporal_merge_skipped = z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED;
             let diagnostic = verification::Diagnostic {
                 code: if cover_unknown {
                     verification::COVER_SOLVER_UNKNOWN
+                } else if temporal_merge_skipped {
+                    verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
                 } else {
                     status
                 }
                 .into(),
-                severity: if status == "failed" && !cover_unknown {
+                severity: if status == "failed" && !cover_unknown && !temporal_merge_skipped {
                     "error"
                 } else {
                     "warning"
@@ -1560,7 +1564,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     None
                 },
             };
-            if cover_unknown {
+            if cover_unknown || temporal_merge_skipped {
                 ctx.diagnostics.push(diagnostic);
             } else {
                 ctx.failure_diagnostics.push(diagnostic);
@@ -1581,6 +1585,28 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 &e,
             );
             if let Some(mut report) = report {
+                if !temporal_merge_skipped {
+                    ctx.diagnostics.extend(
+                        report["diagnostics"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| entry.as_str()?.strip_prefix("warning: "))
+                            .filter(|entry| {
+                                entry.starts_with(verification::TEMPORAL_MERGE_BUDGET_MESSAGE)
+                            })
+                            .map(|message| verification::Diagnostic {
+                                code: verification::TEMPORAL_MERGE_BUDGET_EXCEEDED.into(),
+                                severity: "warning".into(),
+                                atom: name.to_string(),
+                                message: message.into(),
+                                failure_type: Some("constraint_budget_exceeded".into()),
+                                violation_type: None,
+                                tags: Vec::new(),
+                                escalation_reason: None,
+                            }),
+                    );
+                }
                 feedback.attach_outcome(&mut report);
                 if let Some(envelope) = report.get_mut("structured_feedback") {
                     feedback.attach_outcome(envelope);

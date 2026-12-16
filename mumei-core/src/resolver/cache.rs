@@ -173,7 +173,8 @@ use std::path::Path;
 /// Version 75 makes verify inconclusive when an executed cover query returns Unknown.
 /// Version 76 prevents publishing proofs that depend on uncertified imports.
 /// Version 77 fixes sibling certificate lookup and excludes skipped bodies and shadowed calls from import dependencies.
-pub const VERIFIER_POLICY_VERSION: u32 = 77;
+/// Version 78 makes verify inconclusive when a temporal merge probe exceeds its budget.
+pub const VERIFIER_POLICY_VERSION: u32 = 78;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3495,7 +3496,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "fe357590d1230606477ec266c66544139bc6c4c675d50b6ae12b90f2496ea0c9"
+            "f956efcc3852604ad691c8a1437f1f7391e5fe3d435c439a0c2867cd95fe4d90"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3526,7 +3527,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_77() {
+    fn effect_free_proof_hash_matches_policy_version_78() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3535,7 +3536,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "74bb24f715106674e2953deae69bade2b6a2b39dc7fde2ba23da68175f9f8a1f"
+            "e04b93443a072e8aa288fe4194b47ce70f3003bbb377a1960606d39ef35ab2a9"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
