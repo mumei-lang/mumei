@@ -500,7 +500,7 @@ pub(crate) fn verify_import_certificate(
         module_dir.join(".proof-cert.json"),
         module_dir.join("proof_certificate.json"),
     ];
-    if let Some(cert_path) = cert_candidates.iter().find(|p| p.exists()) {
+    for cert_path in cert_candidates.iter().filter(|p| p.exists()) {
         match proof_cert::load_certificate_unvalidated(cert_path) {
             Ok(cert) => {
                 // Check if the certificate matches this source file.
@@ -535,8 +535,7 @@ pub(crate) fn verify_import_certificate(
                     ));
                     return Some(checks.into_iter().map(|c| (c.name.clone(), c)).collect());
                 }
-                // Certificate is for a different file — fall through to the
-                // bundle fallback rather than silently returning None.
+                // This certificate is for a different file; try the next candidate.
             }
             Err(err) => {
                 // Local cert exists but is corrupted/unparseable — do NOT

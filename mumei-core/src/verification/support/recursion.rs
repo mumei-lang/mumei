@@ -58,7 +58,7 @@ impl RecursiveScc {
 /// A bare `atom_ref(f)` without a call is not an edge, and `call(var, ..)`
 /// through a non-atom_ref callee is not one either.
 pub(crate) fn collect_call_edges_expr(expr: &Expr) -> Vec<String> {
-    collect_edges_expr(expr, None)
+    collect_edges_expr(expr, None, None)
 }
 
 struct ImportDependencyWalk<'a> {
@@ -66,13 +66,19 @@ struct ImportDependencyWalk<'a> {
     visited_resources: RefCell<HashSet<String>>,
 }
 
-fn collect_edges_expr(expr: &Expr, dependencies: Option<&ImportDependencyWalk<'_>>) -> Vec<String> {
+fn collect_edges_expr(
+    expr: &Expr,
+    dependencies: Option<&ImportDependencyWalk<'_>>,
+    local_lambdas: Option<&HashSet<String>>,
+) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies, local_lambdas);
     let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
     match expr {
         Expr::Call(name, args) => {
-            edges.push(name.clone());
+            if !local_lambdas.is_some_and(|bindings| bindings.contains(name)) {
+                edges.push(name.clone());
+            }
             for arg in args {
                 edges.extend(expr_edges(arg));
             }
@@ -145,13 +151,60 @@ pub(crate) fn collect_call_edges_stmt(stmt: &Stmt) -> Vec<String> {
     collect_edges_stmt(stmt, None)
 }
 
+// Carry definite bindings only through straight-line expressions whose
+// evaluation cannot replace the lambda bindings (including in a callee
+// contract). Ambiguous calls are still counted as possible atom calls.
+fn preserves_lambda_bindings(expr: &Expr, bindings: &HashSet<String>) -> bool {
+    let preserves = |expr: &Expr| preserves_lambda_bindings(expr, bindings);
+    match expr {
+        Expr::Number(_)
+        | Expr::Float(_)
+        | Expr::StringLit(_)
+        | Expr::Variable(_)
+        | Expr::AtomRef { .. }
+        | Expr::Lambda { .. } => true,
+        Expr::BinaryOp(left, _, right) => preserves(left) && preserves(right),
+        Expr::Paren(inner) => preserves(inner),
+        Expr::Call(name, args) => bindings.contains(name) && args.iter().all(preserves),
+        _ => false,
+    }
+}
+
 fn collect_edges_stmt(stmt: &Stmt, dependencies: Option<&ImportDependencyWalk<'_>>) -> Vec<String> {
     let mut edges = Vec::new();
-    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies);
+    let expr_edges = |expr: &Expr| collect_edges_expr(expr, dependencies, None);
     let stmt_edges = |stmt: &Stmt| collect_edges_stmt(stmt, dependencies);
     match stmt {
         Stmt::Block(stmts, _) => {
+            let mut bindings = HashSet::new();
             for s in stmts {
+                if let Some(walk) = dependencies {
+                    let (expr, target) = match s {
+                        Stmt::Let { var, value, .. } | Stmt::Assign { var, value, .. }
+                            if !var.contains('.') =>
+                        {
+                            (Some(value.as_ref()), Some(var))
+                        }
+                        Stmt::Expr(expr, _) => (Some(expr), None),
+                        _ => (None, None),
+                    };
+                    if let Some(expr) =
+                        expr.filter(|expr| preserves_lambda_bindings(expr, &bindings))
+                    {
+                        edges.extend(collect_edges_expr(expr, Some(walk), Some(&bindings)));
+                        if let Some(target) = target {
+                            if matches!(expr, Expr::Lambda { .. })
+                                || matches!(expr, Expr::Variable(src) if bindings.contains(src))
+                            {
+                                bindings.insert(target.clone());
+                            } else {
+                                bindings.remove(target);
+                            }
+                        }
+                        continue;
+                    }
+                    bindings.clear();
+                }
                 edges.extend(stmt_edges(s));
             }
         }
@@ -262,10 +315,14 @@ pub fn unproven_import_dependencies(
             visited_resources: RefCell::default(),
         };
         let resolve = |name: String| resolve_edge_name(module_env, &name);
-        let mut edges: Vec<_> = collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(&walk))
-            .into_iter()
-            .filter_map(resolve)
-            .collect();
+        let mut edges = Vec::new();
+        if atom.trust_level != TrustLevel::Trusted {
+            edges.extend(
+                collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(&walk))
+                    .into_iter()
+                    .filter_map(resolve),
+            );
+        }
         let additional = contract_clause_texts(atom).into_iter().chain(
             atom.invariant
                 .iter()
@@ -281,7 +338,7 @@ pub fn unproven_import_dependencies(
         );
         for clause in additional {
             edges.extend(
-                collect_edges_expr(&parse_expression(clause), Some(&walk))
+                collect_edges_expr(&parse_expression(clause), Some(&walk), None)
                     .into_iter()
                     .filter_map(resolve),
             );
