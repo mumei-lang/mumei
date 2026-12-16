@@ -2612,6 +2612,23 @@ fn verify_inner_impl(
             // before reaching the postcondition check. Write a failure report so the
             // MCP self-healing flow does not read a stale report.json from a prior run.
             let err_str = format!("{}", e);
+            let temporal_budget_with_body_budget = !skipped_temporal_merges.is_empty()
+                && e.verdict() == Some(VerdictKind::Inconclusive)
+                && z3_result_from_error_message(&err_str) == Some("resource_limit");
+            let (e, err_str) = if temporal_budget_with_body_budget {
+                let e = MumeiError::verification_at(
+                    format!(
+                        "{} Body verification also stopped: {err_str}",
+                        skipped_temporal_merges.join(" ")
+                    ),
+                    atom.span.clone(),
+                )
+                .with_verdict(VerdictKind::Inconclusive);
+                let err_str = e.to_string();
+                (e, err_str)
+            } else {
+                (e, err_str)
+            };
             let mut body_extra_fields = None;
             // If this is an effect mismatch violation, save a structured report
             if err_str.contains("Effect violation: 'perform ") {
@@ -2684,6 +2701,8 @@ fn verify_inner_impl(
                 output_dir,
                 if is_unverifiable {
                     "unverifiable"
+                } else if temporal_budget_with_body_budget {
+                    "inconclusive"
                 } else {
                     "failed"
                 },

@@ -713,6 +713,14 @@ fn skipped_temporal_merge_probe_is_inconclusive_unless_refuted() {
             "success",
         ),
         (
+            "both_budgets.mm",
+            1100,
+            "",
+            "",
+            EXIT_INCONCLUSIVE,
+            "inconclusive",
+        ),
+        (
             "refuted.mm",
             270,
             "",
@@ -747,7 +755,19 @@ atom merge(x: i64) -> i64
 "#
             ),
         );
-        let output = if file == "conflict.mm" {
+        let output = if file == "both_budgets.mm" {
+            verify(
+                dir.path(),
+                &[
+                    "--json",
+                    "--escalate-lean",
+                    "--proof-cert",
+                    "--output",
+                    "both.json",
+                    file,
+                ],
+            )
+        } else if file == "conflict.mm" {
             verify(
                 dir.path(),
                 &["--json", "--proof-cert", "--output", "cert.json", file],
@@ -760,6 +780,21 @@ atom merge(x: i64) -> i64
         assert_eq!(json["status"], status, "{file}");
         match file {
             "small.mm" => assert!(combined_output(&output).contains("Z3 UNSAT")),
+            "both_budgets.mm" => {
+                assert_eq!(json["outcome_class"], "resource_limit");
+                assert_eq!(json["escalation_candidates"].as_u64().unwrap_or(0), 0);
+                let warnings = json["warnings"].to_string();
+                assert!(
+                    warnings.contains("temporal_merge_budget_exceeded"),
+                    "{warnings}"
+                );
+                assert!(warnings.contains("1001 constraints"), "{warnings}");
+                let cert: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(dir.path().join("both.json")).unwrap())
+                        .unwrap();
+                assert_eq!(cert["atoms"][0]["z3_check_result"], "skipped");
+                assert!(cert["atoms"][0]["escalation_reason"].is_null());
+            }
             "conflict.mm" => {
                 assert_eq!(json["outcome_class"], "resource_limit");
                 let diagnostics = json["warnings"].to_string();
