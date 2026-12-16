@@ -1282,6 +1282,7 @@ fn verify_inner_impl(
     // Build state machines from effect_defs and run forward dataflow analysis
     // on the MIR to verify that perform operations occur in valid states.
     let phase_start = std::time::Instant::now();
+    let mut skipped_temporal_merges = Vec::new();
     {
         let mut state_machines: std::collections::HashMap<
             String,
@@ -1444,14 +1445,15 @@ fn verify_inner_impl(
                                         }
                                     }
                                 } else {
-                                    // Budget exceeded — fall back to warning.
-                                    eprintln!(
-                                        "  \u{26a0}\u{fe0f}  Temporal effect warning: '{}' has conflicting states \
-                                         at merge point (block {}): '{}' vs '{}'. \
-                                         Constraint budget exceeded, Z3 probe skipped.",
-                                        v.effect, v.block_id,
-                                        v.expected_state, v.actual_state
+                                    let message = format!(
+                                        "{TEMPORAL_MERGE_BUDGET_MESSAGE}: effect '{}' at block {}: \
+                                         '{}' vs '{}'. Z3 probe skipped (MIR complexity {}, threshold {}).",
+                                        v.effect, v.block_id, v.expected_state, v.actual_state,
+                                        mir_body.complexity(), DEFAULT_CONSTRAINT_BUDGET,
                                     );
+                                    eprintln!("  ⚠️  {message}");
+                                    diagnostics.push(format!("warning: {message}"));
+                                    skipped_temporal_merges.push(message);
                                 }
                             } else {
                                 // Unknown state name — fall back to warning.
@@ -2610,6 +2612,23 @@ fn verify_inner_impl(
             // before reaching the postcondition check. Write a failure report so the
             // MCP self-healing flow does not read a stale report.json from a prior run.
             let err_str = format!("{}", e);
+            let (e, err_str) = if !skipped_temporal_merges.is_empty()
+                && e.verdict() == Some(VerdictKind::Inconclusive)
+                && z3_result_from_error_message(&err_str) == Some("resource_limit")
+            {
+                let e = MumeiError::verification_at(
+                    format!(
+                        "{} Body verification also stopped: {err_str}",
+                        skipped_temporal_merges.join(" ")
+                    ),
+                    atom.span.clone(),
+                )
+                .with_verdict(VerdictKind::Inconclusive);
+                let err_str = e.to_string();
+                (e, err_str)
+            } else {
+                (e, err_str)
+            };
             let mut body_extra_fields = None;
             // If this is an effect mismatch violation, save a structured report
             if err_str.contains("Effect violation: 'perform ") {
@@ -4047,6 +4066,10 @@ fn verify_inner_impl(
     let skipped_clauses = diagnostics
         .iter()
         .any(|entry| entry.starts_with(SKIPPED_CLAUSE_PREFIX));
+    let temporal_merge_error = (!skipped_temporal_merges.is_empty()).then(|| {
+        MumeiError::verification_at(skipped_temporal_merges.join(" "), atom.span.clone())
+            .with_verdict(VerdictKind::Inconclusive)
+    });
     let (status, reason, failure_type) = if skipped_clauses {
         (
             "unverifiable",
@@ -4055,6 +4078,12 @@ fn verify_inner_impl(
         )
     } else if let Some(err) = &cover_unknown {
         ("inconclusive", err.to_string(), COVER_SOLVER_UNKNOWN)
+    } else if let Some(err) = &temporal_merge_error {
+        (
+            "inconclusive",
+            err.to_string(),
+            "constraint_budget_exceeded",
+        )
     } else {
         ("success", "Verified safe.".to_string(), "")
     };
@@ -4081,7 +4110,7 @@ fn verify_inner_impl(
                 .with_help(diagnostics.join("\n")),
         );
     }
-    if let Some(err) = cover_unknown {
+    if let Some(err) = cover_unknown.or(temporal_merge_error) {
         return Err(err);
     }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();

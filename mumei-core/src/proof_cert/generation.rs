@@ -372,6 +372,8 @@ pub fn generate_certificate_with_reconstruction_losses(
                 name: atom.name.clone(),
                 z3_check_result: if cover_solver_unknown {
                     status::Z3_UNKNOWN.into()
+                } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+                    status::Z3_SKIPPED.into()
                 } else {
                     z3_result
                 },

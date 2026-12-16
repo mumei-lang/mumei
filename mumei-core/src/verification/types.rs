@@ -1428,6 +1428,9 @@ pub fn classify_z3_result(result: &str) -> &'static str {
 pub(crate) const COVER_SOLVER_UNKNOWN_MESSAGE: &str =
     "Z3 returned unknown while checking cover clause";
 pub const COVER_SOLVER_UNKNOWN: &str = "cover_solver_unknown";
+pub const TEMPORAL_MERGE_BUDGET_MESSAGE: &str =
+    "Constraint budget exceeded for temporal effect merge";
+pub const TEMPORAL_MERGE_BUDGET_EXCEEDED: &str = "temporal_merge_budget_exceeded";
 
 /// Recovers the Z3 result class from a verifier error message.
 ///
@@ -1437,12 +1440,13 @@ pub const COVER_SOLVER_UNKNOWN: &str = "cover_solver_unknown";
 /// `timeout` into an inconclusive result.
 pub fn z3_result_from_error_message(message: &str) -> Option<&'static str> {
     let normalized = message.to_ascii_lowercase();
-    if message
+    let detail = message
         .strip_prefix("Verification Error: ")
-        .unwrap_or(message)
-        .starts_with(COVER_SOLVER_UNKNOWN_MESSAGE)
-    {
+        .unwrap_or(message);
+    if detail.starts_with(COVER_SOLVER_UNKNOWN_MESSAGE) {
         Some(COVER_SOLVER_UNKNOWN)
+    } else if detail.starts_with(TEMPORAL_MERGE_BUDGET_MESSAGE) {
+        Some(TEMPORAL_MERGE_BUDGET_EXCEEDED)
     } else if normalized.contains("z3 returned unknown")
         || normalized.contains("solver returned unknown")
     {
@@ -1492,8 +1496,10 @@ pub fn classify_atom_for_lean_escalation(
     let normalized_status = status.to_ascii_lowercase();
 
     let mut reason = None;
-    if normalized_result == COVER_SOLVER_UNKNOWN
-        || normalized_result.contains("partial_translation")
+    if matches!(
+        normalized_result.as_str(),
+        COVER_SOLVER_UNKNOWN | TEMPORAL_MERGE_BUDGET_EXCEEDED
+    ) || normalized_result.contains("partial_translation")
         || normalized_status.contains("partial_translation")
         || normalized_result.contains("requires_unsat")
         || normalized_status.contains("requires_unsat")

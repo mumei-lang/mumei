@@ -541,6 +541,14 @@ and no witness. This is not a skipped contract clause, and proving the
 postcondition in Lean cannot supply the missing reachability witness.
 See [`executed_cover_unknown_is_inconclusive_in_primary_json`](../tests/test_cover_clauses.rs).
 
+### Temporal effect merge probes skipped at the complexity limit
+
+Under policy 78, a temporal effect merge probe skipped at its MIR complexity
+limit produces a `temporal_merge_budget_exceeded` warning and an inconclusive
+result (exit `3`) unless a stronger outcome applies. The skipped probe is
+not evidence of compatible states and does not escalate to Lean. See
+[`skipped_temporal_merge_probe_is_inconclusive_unless_refuted`](../tests/test_verify_exit_codes.rs).
+
 ### Other boundaries where exit 0 remains possible
 
 These are **not** #1781 clause skips or positive proof reuse. They can produce
@@ -553,10 +561,7 @@ a successful process result without proving the specific skipped obligation.
 Other conservative or advisory fallbacks are not evidence of a checked
 obligation either. Ineligible recursive contract instantiation uses an
 unconstrained result (rule D5; [`test_tri_without_decreases_fails_with_hint`](../tests/test_recursive_contract_decreases.rs)
-checks the hint on a rejected case). The temporal effect merge probe can also
-fall back to an advisory warning when its complexity budget is exceeded
-([`verify_inner_impl`](../mumei-core/src/verification/executor.rs)).
-The latter fallback was identified in code, not reproduced in a CLI run.
+checks the hint on a rejected case).
 
 ## Keeping this document in sync
 
