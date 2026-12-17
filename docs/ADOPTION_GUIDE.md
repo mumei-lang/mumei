@@ -207,7 +207,7 @@ Extraction support is broader than strict validation support. Treat extraction o
 |---|---|---|
 | spec extraction (`extract-spec --code-file`) | Rust, C, C++, Go, Python, JavaScript, TypeScript, Java, Solidity | heuristic/LLM extraction of a candidate specification |
 | strict contract validation (`audit`, `validate-code`, `validate-spec-to-code`, `validate-code-to-spec`) | Python, Rust, TypeScript, Go, Solidity | deterministic foreign-code checking of extracted contracts with Z3-backed evidence; extraction can still be heuristic/LLM, and by default this is not whole-body equivalence proof |
-| conformance / traceability (`verify-conformance`, `verify-traceability`) | Python, Rust, TypeScript, Go | bidirectional spec/code conformance and drift reporting |
+| conformance / traceability (`verify-conformance`, `verify-traceability`) | Python, Rust, TypeScript, Go | natural-language spec-to-code conformance plus bidirectional traceability/drift reporting |
 | native replay | Python, TypeScript, Go, Rust | finite execution of supported integer/boolean/array shapes on the local machine |
 | test harvesting / observation | Python and Rust tests | deterministic extraction of examples, relations, properties, and expected-failure observations |
 
