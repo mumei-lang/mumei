@@ -10,7 +10,9 @@ keywords: "mumei CLI, formal verification CLI, LLVM, Z3, mumei run"
 For the exhaustive generated command, positional-argument, option, default, and
 accepted-value list, see the [CLI Option Reference](CLI_REFERENCE.md). The
 [Environment Variable Reference](ENV_REFERENCE.md) covers the complete set of
-environment variables; this page remains the narrative guide.
+environment variables; this page remains the narrative guide. For adoption
+ordering, CI maturity, and the cross-repository option-risk taxonomy, see the
+[Cross-Repo Adoption Guide](ADOPTION_GUIDE.md).
 
 ## `mumei run`
 

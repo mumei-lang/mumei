@@ -145,6 +145,7 @@ The complete CLI command table is in [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md), M
 | [Cross-Spec Verification](docs/CROSS_SPEC_GUIDE.md) | System-wide contract consistency, invariants, and dependency cycles |
 | [Toolchain](docs/TOOLCHAIN.md) | CLI commands, package management, CI/release |
 | [Onboarding Guide](docs/ONBOARDING.md) | Gradual path from existing code and natural language to `.mm` |
+| [Cross-Repo Adoption Guide](docs/ADOPTION_GUIDE.md) | Minimal safe defaults, CI maturity, and the mumei/mumei-agent/mumei-lean option matrix |
 | [LSP Integration](docs/LSP_INTEGRATION.md) | Editor CodeLens, intent drift, spec-code mapping, and `mumei-agent` spec/code diagnostics |
 | [LSP Diagnostic Data](docs/LSP_DIAGNOSTIC_DATA.md) | Cross-editor diagnostic and CodeLens data contract |
 | [MCP Tool Contract](docs/MCP_TOOL_CONTRACT.md) | Canonical mumei-forge and mumei-agent tool signatures |
