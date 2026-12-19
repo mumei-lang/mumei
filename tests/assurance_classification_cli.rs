@@ -603,6 +603,46 @@ fn transitive_loop_free_static_call_closure_is_positive_structural_evidence() {
 }
 
 #[test]
+fn imported_dotted_static_call_closure_is_positive_structural_evidence() {
+    let dir = TestDir::new("termination_positive_imported_dotted");
+    std::fs::write(
+        dir.path().join("dep.mm"),
+        "atom leaf(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: x;\n",
+    )
+    .expect("write dependency fixture");
+    dir.write(
+        "import \"dep\" as dep;\n\
+         atom root(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: dep.leaf(x);\n",
+    );
+    let dependency_output = dir.run(&["verify", "--proof-cert", "dep.mm"]);
+    assert!(
+        dependency_output.status.success(),
+        "dependency verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&dependency_output.stdout),
+        String::from_utf8_lossy(&dependency_output.stderr)
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert!(
+        output.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let classification = atom_assurance(certificate_atom(&certificate, "root"));
+    assert_eq!(classification["termination"]["status"], "proven");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("transitive_static_call_closure=dep::leaf"));
+}
+
+#[test]
 fn loops_are_not_structural_termination_evidence() {
     let dir = TestDir::new("termination_loop_negative");
     dir.write(
@@ -675,6 +715,34 @@ fn callback_parameter_colliding_with_a_static_name_is_not_structural_termination
         .as_str()
         .expect("termination detail")
         .contains("dynamic_or_first_class_call"));
+}
+
+#[test]
+fn primitive_name_collision_is_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_primitive_collision");
+    dir.write(
+        "atom len(xs: [i64]) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: 0;\n\
+         atom root(xs: [i64]) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: len(xs);\n",
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert!(
+        output.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let classification = atom_assurance(certificate_atom(&certificate, "root"));
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("unresolved_or_uninspectable_call:len"));
 }
 
 #[test]

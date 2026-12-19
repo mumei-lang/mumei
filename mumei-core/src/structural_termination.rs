@@ -36,7 +36,7 @@ pub fn positive_evidence_detail(closure: &[String]) -> String {
 
 #[derive(Debug, Clone, Default)]
 struct Scan {
-    calls: BTreeSet<String>,
+    calls: BTreeSet<(String, usize)>,
     binders: BTreeSet<String>,
     reasons: BTreeSet<String>,
 }
@@ -75,7 +75,7 @@ fn scan_expr(expr: &Expr, scan: &mut Scan) {
             scan_stmt(else_branch, scan);
         }
         Expr::Call(name, args) => {
-            scan.calls.insert(name.clone());
+            scan.calls.insert((name.clone(), args.len()));
             for arg in args {
                 scan_expr(arg, scan);
             }
@@ -266,7 +266,11 @@ fn scan_atom_surface(atom: &Atom, module_env: &ModuleEnv) -> Scan {
         scan_spec_expression(&quantifier.condition, "quantifier_condition", &mut scan);
     }
 
-    if scan.calls.iter().any(|call| scan.binders.contains(call)) {
+    if scan
+        .calls
+        .iter()
+        .any(|(call, _)| scan.binders.contains(call))
+    {
         scan.reason("dynamic_or_first_class_call");
     }
 
@@ -283,6 +287,58 @@ impl NodeAssessment {
     fn eligible(&self) -> bool {
         self.reasons.is_empty()
     }
+}
+
+fn unconditionally_primitive_call(name: &str) -> bool {
+    matches!(
+        name,
+        "forall"
+            | "exists"
+            | "len"
+            | "sqrt"
+            | "cast_to_int"
+            | "matches"
+            | "match_regex"
+            | "re_match"
+            | "starts_with"
+            | "ends_with"
+            | "contains"
+            | "not_contains"
+            | "server_bound"
+            | "server_listening"
+            | "request_live"
+    )
+}
+
+fn verifier_resolves_aggregate_to_atom(module_env: &ModuleEnv, name: &str, arity: usize) -> bool {
+    module_env
+        .atoms
+        .get(name)
+        .is_some_and(|atom| atom.params.len() == arity)
+}
+
+fn resolve_statically_inspectable_call(
+    module_env: &ModuleEnv,
+    root: &Atom,
+    name: &str,
+    arity: usize,
+) -> Option<String> {
+    if unconditionally_primitive_call(name) {
+        return None;
+    }
+    if matches!(name, "sum" | "count")
+        && !verifier_resolves_aggregate_to_atom(module_env, name, arity)
+    {
+        return None;
+    }
+    if module_env.atoms.contains_key(name) || name == root.name {
+        return Some(name.to_string());
+    }
+    let qualified = name.replace('.', "::");
+    if module_env.atoms.contains_key(&qualified) || qualified == root.name {
+        return Some(qualified);
+    }
+    None
 }
 
 struct Analyzer<'a> {
@@ -336,12 +392,14 @@ impl<'a> Analyzer<'a> {
             closure: BTreeSet::new(),
             reasons: scan.reasons,
         };
-        for callee in scan.calls {
-            if self.module_env.atoms.contains_key(&callee) || callee == self.root.name {
-                let callee_assessment = self.visit(&callee);
+        for (callee, arity) in scan.calls {
+            if let Some(resolved_callee) =
+                resolve_statically_inspectable_call(self.module_env, self.root, &callee, arity)
+            {
+                let callee_assessment = self.visit(&resolved_callee);
                 assessment.closure.extend(callee_assessment.closure);
                 assessment.reasons.extend(callee_assessment.reasons);
-                assessment.closure.insert(callee);
+                assessment.closure.insert(resolved_callee);
             } else {
                 assessment
                     .reasons
@@ -412,6 +470,72 @@ mod tests {
         let assessment = assess_structural_termination(&root, &env);
         assert!(assessment.proven, "reasons: {:?}", assessment.reasons);
         assert_eq!(assessment.closure, vec!["leaf".to_string()]);
+    }
+
+    #[test]
+    fn dotted_call_uses_exact_first_then_qualified_fallback() {
+        let mut qualified =
+            atom("atom leaf(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        qualified.name = "dep::leaf".to_string();
+        let root = atom(
+            "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: dep.leaf(x);\n",
+        );
+        let env = env_with(&[&qualified, &root]);
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(assessment.proven, "reasons: {:?}", assessment.reasons);
+        assert_eq!(assessment.closure, vec!["dep::leaf".to_string()]);
+
+        let mut exact = atom(
+            "atom exact_leaf(x: i64) -> i64\nrequires: true;\nensures: result == 0;\nbody: 0;\n",
+        );
+        exact.name = "dep.leaf".to_string();
+        let mut looping = atom(
+            "atom looping(x: i64) -> i64\nrequires: x >= 0;\nensures: result == 0;\nbody: { while x > 0 invariant: x >= 0 decreases: x { x = x - 1; } x };\n",
+        );
+        looping.name = "dep::leaf".to_string();
+        let env = env_with(&[&exact, &looping, &root]);
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(
+            assessment.proven,
+            "exact lookup must win over the qualified fallback: {:?}",
+            assessment.reasons
+        );
+        assert_eq!(assessment.closure, vec!["dep.leaf".to_string()]);
+    }
+
+    #[test]
+    fn dotted_transitive_loop_and_call_cycle_are_outside_profile() {
+        let mut looping = atom(
+            "atom looping(n: i64) -> i64\nrequires: n >= 0;\nensures: result == 0;\nbody: { while n > 0 invariant: n >= 0 decreases: n { n = n - 1; } n };\n",
+        );
+        looping.name = "dep::looping".to_string();
+        let mut leaf = atom(
+            "atom leaf(n: i64) -> i64\nrequires: n >= 0;\nensures: result == 0;\nbody: dep.looping(n);\n",
+        );
+        leaf.name = "dep::leaf".to_string();
+        let root = atom(
+            "atom root(n: i64) -> i64\nrequires: n >= 0;\nensures: result == 0;\nbody: dep.leaf(n);\n",
+        );
+        let env = env_with(&[&looping, &leaf, &root]);
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(!assessment.proven);
+        assert!(assessment.reasons.iter().any(|reason| reason == "loop"));
+
+        let mut a = atom(
+            "atom a(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: dep.b(x);\n",
+        );
+        a.name = "dep::a".to_string();
+        let mut b = atom(
+            "atom b(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: dep.a(x);\n",
+        );
+        b.name = "dep::b".to_string();
+        let env = env_with(&[&a, &b]);
+        let assessment = assess_structural_termination(&a, &env);
+        assert!(!assessment.proven);
+        assert!(assessment
+            .reasons
+            .iter()
+            .any(|reason| reason == "recursion_or_call_cycle"));
     }
 
     #[test]
@@ -642,5 +766,52 @@ mod tests {
             .reasons
             .iter()
             .any(|reason| reason == "effectful_or_runtime_blocking_operation"));
+    }
+
+    #[test]
+    fn primitive_name_collision_is_not_static_user_atom_evidence() {
+        for primitive in ["len", "contains", "server_bound"] {
+            let callee = atom(&format!(
+                "atom {primitive}(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n"
+            ));
+            let root = atom(&format!(
+                "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: {primitive}(x);\n"
+            ));
+            let env = env_with(&[&callee, &root]);
+            let assessment = assess_structural_termination(&root, &env);
+            assert!(
+                !assessment.proven,
+                "{primitive} collision must stay outside the profile: {:?}",
+                assessment.reasons
+            );
+            assert!(assessment
+                .reasons
+                .iter()
+                .any(|reason| reason == &format!("unresolved_or_uninspectable_call:{primitive}")));
+        }
+    }
+
+    #[test]
+    fn aggregate_arity_determines_whether_sum_is_user_atom_evidence() {
+        let sum =
+            atom("atom sum(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        let aggregate_root = atom(
+            "atom aggregate_root(x: i64) -> i64\nrequires: true;\nensures: true;\nbody: sum(k, 0, 2, k);\n",
+        );
+        let env = env_with(&[&sum, &aggregate_root]);
+        let assessment = assess_structural_termination(&aggregate_root, &env);
+        assert!(!assessment.proven);
+        assert!(assessment
+            .reasons
+            .iter()
+            .any(|reason| reason == "unresolved_or_uninspectable_call:sum"));
+
+        let direct_root = atom(
+            "atom direct_root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: sum(x);\n",
+        );
+        let env = env_with(&[&sum, &direct_root]);
+        let assessment = assess_structural_termination(&direct_root, &env);
+        assert!(assessment.proven, "reasons: {:?}", assessment.reasons);
+        assert_eq!(assessment.closure, vec!["sum".to_string()]);
     }
 }

@@ -100,7 +100,13 @@ dynamic/first-class call rather than a statically resolved callee.
 Input-dependent primitive exponentiation (`**`) is outside v1 even though its
 operands are finite. Lambda control flow is treated as unanalyzable even when
 it is not invoked. Callees must resolve to inspectable atoms in the current
-module environment. Trusted, unverified, extern-backed, assumed-clause, and
+module environment. Static callee resolution mirrors the verifier: exact atom
+lookup first, then the dotted-call fallback from `module.name` to
+`module::name`. A syntactic call that the verifier treats as a primitive,
+temporal witness, quantifier, or bounded aggregate does not become inspectable
+user-atom evidence merely because a user atom happens to share its name; bounded
+`sum`/`count` user atoms count only when the verifier's arity rule resolves the
+call to that atom. Trusted, unverified, extern-backed, assumed-clause, and
 effect-state-assumption boundaries block positive promotion. Contract
 expressions are scanned conservatively as dependency surfaces even though
 contracts are not themselves runtime execution evidence.
