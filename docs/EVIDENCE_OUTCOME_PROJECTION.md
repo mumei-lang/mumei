@@ -285,8 +285,11 @@ and separates extraction/environment lane failure from row-level findings:
 `unsupported_extraction` and `environment` rows are extraction-coverage or
 operational facts, while lane `lane_state` extraction/environment failures
 remain artifact/lane execution facts.
-`mumei.audit-findings/v1` is the pinned artifact identity for these rows. The
-fixture semantics version is the upstream fail-closed tier validation contract
+`mumei.audit-findings/v1` is the pinned artifact identity for these rows.
+Audit tier detail is row-only: `audit_evidence_tier` must not be copied into
+lane producer detail, and `evidence_tier` / `verification_basis` are valid only
+on audit tier row detail, never on verify/verify-cert rows or non-audit lanes.
+The fixture semantics version is the upstream fail-closed tier validation contract
 `mumei.audit-tier-validation/v1`; the canonical effective runtime/evidence
 identity remains #1819/#1827 follow-up work. Rows preserve `evidence_tier` and
 `verification_basis` as non-secret producer detail, and the consumer
@@ -319,7 +322,8 @@ evaluation stays unavailable/not-evaluated unless independently established.
 ### migration execution readiness
 
 `ready_for_human_review` in `mumei.migration-execution/v1` is reviewer-ready
-packaging for generated `.mm` evidence. Structurally it is a completed lane
+packaging for generated `.mm` evidence. Migration execution detail is lane-only
+and must not be copied into row producer detail. Structurally it is a completed lane
 carrying the `manual_routing` failure/routing class: completion means only that
 the packaging lane ran, never that a pinned proposition is correct or approved.
 The migration fixture uses that artifact contract as its conservative

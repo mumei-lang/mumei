@@ -122,11 +122,20 @@ def validate_projection_contract(record: dict) -> None:
     ]
     assert len(proposition_ids) == len(set(proposition_ids))
     artifacts = {artifact["artifact_id"]: artifact for artifact in artifact_list}
+    for lane in record["artifact_lane_facts"]["lanes"]:
+        detail = lane.get("producer_detail")
+        if detail is not None:
+            assert detail["state_kind"] != "audit_evidence_tier"
+            if detail["state_kind"] != "audit_evidence_tier":
+                assert not V1_1_DETAIL_FIELDS.intersection(detail)
     for row in record["row_facts"]:
+        detail = row["producer_detail"]
+        assert detail["state_kind"] != "migration_execution_state"
+        if detail["state_kind"] != "audit_evidence_tier":
+            assert not V1_1_DETAIL_FIELDS.intersection(detail)
         artifact = artifacts.get(row["source_artifact_id"])
         assert artifact is not None
         assert artifact["state"] == "present"
-        detail = row["producer_detail"]
         if detail["state_kind"] == "audit_evidence_tier":
             tier = detail["local_outcome"].split("/verification_basis=", 1)[0]
             assert detail.get("evidence_tier") == tier
@@ -376,6 +385,42 @@ def test_v1_versioned_extensions_fail_closed_instead_of_nearest_enum_interpretat
     MAPPING_VALIDATOR.validate(registry)
     with pytest.raises(AssertionError):
         validate_mapping_version_compatibility(registry)
+
+
+def test_audit_and_migration_state_layer_ownership_is_fail_closed() -> None:
+    migration_row = fixture("verify_atom_verified")
+    migration_row["row_facts"][0]["producer_detail"] = deepcopy(
+        FIXTURES["migration_ready_for_human_review"]["artifact_lane_facts"]["lanes"][0][
+            "producer_detail"
+        ]
+    )
+    assert PROJECTION_VALIDATOR.is_valid(migration_row)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(migration_row)
+
+    audit_lane = fixture("audit_llm_hypothesis_composite")
+    audit_lane["artifact_lane_facts"]["lanes"][0]["producer_detail"] = deepcopy(
+        audit_lane["row_facts"][0]["producer_detail"]
+    )
+    assert PROJECTION_VALIDATOR.is_valid(audit_lane)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(audit_lane)
+
+    verify_row_with_audit_fields = fixture("verify_atom_verified")
+    verify_row_with_audit_fields["row_facts"][0]["producer_detail"].update(
+        {"evidence_tier": "llm_hypothesis", "verification_basis": "z3"}
+    )
+    assert PROJECTION_VALIDATOR.is_valid(verify_row_with_audit_fields)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(verify_row_with_audit_fields)
+
+    verify_lane_with_audit_fields = fixture("verify_summary_passed_lane")
+    verify_lane_with_audit_fields["artifact_lane_facts"]["lanes"][0]["producer_detail"].update(
+        {"evidence_tier": "llm_hypothesis"}
+    )
+    assert PROJECTION_VALIDATOR.is_valid(verify_lane_with_audit_fields)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(verify_lane_with_audit_fields)
 
 
 def test_v1_1_extensions_cannot_use_the_v1_mapping_revision() -> None:
