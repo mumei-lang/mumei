@@ -1,0 +1,58 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1",
+  "projection_id": "verify-summary-unverifiable-lane",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
+    "producer_artifact_schema_version": "mumei.verify-report/v1",
+    "producer_tool": {
+      "name": "mumei",
+      "version": "0.7.6"
+    },
+    "producer_semantics_version": "mumei.verifier-policy/79",
+    "mapping_revision": "mumei.core-outcome-map/v1",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [],
+  "artifact_lane_facts": {
+    "artifacts": [],
+    "lanes": [
+      {
+        "lane_id": "verify-main",
+        "execution_state": "partial",
+        "row_claim_outcome_effect": "none",
+        "failure_classes": [
+          "none"
+        ],
+        "producer_detail": {
+          "command": "verify",
+          "state_kind": "json_status",
+          "local_outcome": "unverifiable",
+          "exit_code": 3,
+          "status": "unverifiable",
+          "detail": "aggregate verify summary payload"
+        }
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "not_evaluated",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}
