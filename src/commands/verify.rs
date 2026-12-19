@@ -961,7 +961,7 @@ fn refresh_assurance_classification(
                 verification_metadata: cache_entry.and_then(|entry| entry.assurance.as_ref()),
                 failure_message: (!messages.is_empty()).then_some(messages.as_str()),
                 failure_type,
-                vacuity_check_enabled,
+                vacuity_check_enabled: Some(vacuity_check_enabled),
             },
         ));
     }

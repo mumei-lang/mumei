@@ -17,7 +17,9 @@ finite evidence into deductive proof.
 results, verification-cache metadata, specification validation, and failure
 diagnostics from the run. Other certificate-producing flows can emit the same
 schema with more conservative `not_checked` values when that run-local evidence
-is unavailable; consumers must not treat the difference as a verdict change.
+is unavailable; consumers must not treat the difference as a verdict change. If a
+producer does not know whether vacuity checking was requested, the basis is
+`vacuity_check_status_unavailable` rather than `vacuity_check_not_requested`.
 
 The canonical JSON shape is defined in
 [`schema/proof-cert.schema.json`](../schema/proof-cert.schema.json) under

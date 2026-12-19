@@ -232,9 +232,9 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
     "schema": "mumei.assurance-classification/v1",
     "boundary": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
     "atom_identity": {
-      "name": "clamp",
-      "content_hash": "content-hash",
-      "proof_hash": "proof-hash",
+      "name": "add",
+      "content_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "proof_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "canonical_contract_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "canonical_contract_hash_algorithm": "sha256(canonical-contract-json-v1)",
       "canonical_contract_hash_scope": "elaborated_representation_not_semantic_equivalence"

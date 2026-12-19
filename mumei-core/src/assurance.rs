@@ -16,7 +16,7 @@ pub struct AssuranceEvidence<'a> {
     pub verification_metadata: Option<&'a VerificationAssuranceMetadata>,
     pub failure_message: Option<&'a str>,
     pub failure_type: Option<&'a str>,
-    pub vacuity_check_enabled: bool,
+    pub vacuity_check_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -424,10 +424,10 @@ fn vacuity(
             )),
         );
     }
-    let basis = if evidence.vacuity_check_enabled {
-        "vacuity_check_requested_but_no_machine_readable_summary"
-    } else {
-        "vacuity_check_not_requested"
+    let basis = match evidence.vacuity_check_enabled {
+        Some(true) => "vacuity_check_requested_but_no_machine_readable_summary",
+        Some(false) => "vacuity_check_not_requested",
+        None => "vacuity_check_status_unavailable",
     };
     attribute("not_checked", basis, None)
 }
@@ -527,7 +527,7 @@ mod tests {
             subject(&atom, &module_env),
             AssuranceEvidence {
                 verification_metadata: Some(&metadata),
-                vacuity_check_enabled: true,
+                vacuity_check_enabled: Some(true),
                 ..Default::default()
             },
         );
@@ -556,7 +556,7 @@ mod tests {
             subject(&atom, &module_env),
             AssuranceEvidence {
                 verification_metadata: Some(&metadata),
-                vacuity_check_enabled: true,
+                vacuity_check_enabled: Some(true),
                 ..Default::default()
             },
         );
@@ -575,7 +575,7 @@ mod tests {
             subject(&atom, &module_env),
             AssuranceEvidence {
                 verification_metadata: Some(&metadata),
-                vacuity_check_enabled: true,
+                vacuity_check_enabled: Some(true),
                 ..Default::default()
             },
         );
@@ -633,6 +633,20 @@ mod tests {
         assert_eq!(
             classification.success_witness.basis,
             "cover_witness_without_partial_correctness"
+        );
+    }
+
+    #[test]
+    fn missing_producer_context_does_not_claim_vacuity_check_was_not_requested() {
+        let atom =
+            atom("atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        let module_env = ModuleEnv::new();
+        let classification =
+            classify_atom_assurance(subject(&atom, &module_env), AssuranceEvidence::default());
+        assert_eq!(classification.vacuity.status, "not_checked");
+        assert_eq!(
+            classification.vacuity.basis,
+            "vacuity_check_status_unavailable"
         );
     }
 

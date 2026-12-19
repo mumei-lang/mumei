@@ -146,7 +146,7 @@ def _assurance_classification():
     attribute = {"status": "unknown", "basis": "test"}
     return {
         "schema": "mumei.assurance-classification/v1",
-        "boundary": "evidence classification only",
+        "boundary": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
         "atom_identity": {
             "name": "atom",
             "content_hash": "a" * 64,
@@ -196,6 +196,7 @@ def test_assurance_classification_accepts_full_reserved_vocabulary():
     ("mutate",),
     [
         (lambda value: value.update(schema="wrong"),),
+        (lambda value: value.update(boundary="evidence classification only"),),
         (lambda value: value["atom_identity"].update(canonical_contract_hash="not-a-hash"),),
         (lambda value: value["covers"][0].update(status="covered"),),
         (lambda value: value["resource_exhaustion"].update(status="proven"),),
@@ -203,6 +204,7 @@ def test_assurance_classification_accepts_full_reserved_vocabulary():
     ],
     ids=[
         "wrong-schema",
+        "truncated-boundary",
         "wrong-canonical-hash",
         "legacy-cover-vocabulary",
         "wrong-resource-vocabulary",

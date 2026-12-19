@@ -61,6 +61,38 @@ impl TestDir {
         .expect("valid certificate JSON");
         (output, value)
     }
+
+    fn verify_certificate_with_store(&self, store: &Path, extra: &[&str]) -> (Output, Value) {
+        let cert = self.path().join("input.proof.json");
+        let _ = std::fs::remove_file(&cert);
+        let mut args = vec![
+            "verify",
+            "input.mm",
+            "--proof-cert",
+            "--output",
+            cert.to_str().expect("utf-8 certificate path"),
+            "--report-dir",
+            self.path().to_str().expect("utf-8 report path"),
+            "--proof-store",
+        ];
+        args.extend_from_slice(extra);
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(&args)
+            .current_dir(self.path())
+            .env("MUMEI_PROOF_STORE", store)
+            .output()
+            .expect("run mumei");
+        let value: Value = serde_json::from_slice(&std::fs::read(&cert).unwrap_or_else(|error| {
+            panic!(
+                "certificate missing at {} ({error})\nstdout:\n{}\nstderr:\n{}",
+                cert.display(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        }))
+        .expect("valid certificate JSON");
+        (output, value)
+    }
 }
 
 impl Drop for TestDir {
@@ -105,10 +137,10 @@ fn verified_cover_reports_schema_identity_progress_and_honest_outside_model_boun
         classification["schema"],
         "mumei.assurance-classification/v1"
     );
-    assert!(classification["boundary"]
-        .as_str()
-        .expect("boundary")
-        .contains("does not upgrade solver verdicts"));
+    assert_eq!(
+        classification["boundary"],
+        "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior"
+    );
     assert_eq!(classification["partial_correctness"]["status"], "proven");
     assert_eq!(classification["termination"]["status"], "not_claimed");
     assert_eq!(classification["success_witness"]["status"], "exists");
@@ -342,6 +374,45 @@ fn killed_mutation_controls_are_scoped_non_vacuity_evidence() {
 }
 
 #[test]
+fn proof_store_reuse_preserves_vacuity_assurance_metadata() {
+    let first = TestDir::new("vacuity_store_first");
+    let second = TestDir::new("vacuity_store_second");
+    let source = "atom add(x: i64, y: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x + y;\n\
+         body: x + y;\n";
+    first.write(source);
+    second.write(source);
+    let store = first.path().join("proof-store");
+
+    let (initial_output, _) =
+        first.verify_certificate_with_store(&store, &["--enable-vacuity-check"]);
+    assert!(
+        initial_output.status.success(),
+        "initial verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&initial_output.stdout),
+        String::from_utf8_lossy(&initial_output.stderr)
+    );
+
+    let (reused_output, certificate) =
+        second.verify_certificate_with_store(&store, &["--enable-vacuity-check"]);
+    assert!(
+        reused_output.status.success(),
+        "reused verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&reused_output.stdout),
+        String::from_utf8_lossy(&reused_output.stderr)
+    );
+    let atom = certificate_atom(&certificate, "add");
+    assert_eq!(atom["reused_from_store"], true);
+    let classification = atom_assurance(atom);
+    assert_eq!(classification["vacuity"]["status"], "not_vacuous");
+    assert_eq!(
+        classification["vacuity"]["basis"],
+        "mutation_negative_control"
+    );
+}
+
+#[test]
 fn surviving_mutation_control_is_vacuity_not_partial_correctness_rejection() {
     let dir = TestDir::new("vacuity_vacuous");
     dir.write(
@@ -419,6 +490,38 @@ fn termination_measure_failure_is_unknown_not_partial_correctness_rejection() {
     assert_eq!(
         classification["partial_correctness"]["basis"],
         "termination_obligation_inconclusive"
+    );
+}
+
+#[test]
+fn solver_resource_limit_is_inconclusive_and_runtime_resources_stay_outside_model() {
+    let dir = TestDir::new("solver_resource_limit");
+    let source = format!(
+        "atom deep_arith(x: i64) -> i64\n\
+         requires: x >= 0 && x < 1000;\n\
+         ensures: result >= x;\n\
+         body: {}x{};\n",
+        "(".repeat(500),
+        " + 1)".repeat(500)
+    );
+    dir.write(&source);
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert_eq!(output.status.code(), Some(3));
+    let atom = certificate_atom(&certificate, "deep_arith");
+    assert_eq!(atom["z3_check_result"], "resource_limit");
+    let classification = atom_assurance(atom);
+    assert_eq!(classification["partial_correctness"]["status"], "unknown");
+    assert_eq!(
+        classification["partial_correctness"]["basis"],
+        "solver_inconclusive"
+    );
+    assert_eq!(
+        classification["resource_exhaustion"]["status"],
+        "outside_model"
+    );
+    assert_eq!(
+        classification["resource_exhaustion"]["basis"],
+        "runtime_resources_not_modeled"
     );
 }
 

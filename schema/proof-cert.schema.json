@@ -156,7 +156,7 @@
       "additionalProperties": true,
       "properties": {
         "schema": { "const": "mumei.assurance-classification/v1" },
-        "boundary": { "type": "string", "minLength": 1 },
+        "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior" },
         "atom_identity": {
           "type": "object",
           "required": ["name", "content_hash", "proof_hash", "canonical_contract_hash", "canonical_contract_hash_algorithm", "canonical_contract_hash_scope"],
