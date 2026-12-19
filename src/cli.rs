@@ -631,6 +631,20 @@ pub(crate) enum EvidenceCommand {
         #[arg(long)]
         secret_file: String,
     },
+    /// Check one finite effect-event trace against a narrow schema-versioned profile; no deductive proof or promotion
+    #[command(
+        long_about = "Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed."
+    )]
+    CheckTrace {
+        /// Regular mumei.effect-trace/v1 JSON file (at most 65,536 bytes)
+        input: String,
+        /// Regular mumei.effect-trace-profile/v1 JSON file (at most 65,536 bytes)
+        #[arg(long)]
+        profile: String,
+        /// Print the static mumei.effect-trace-check/v1 diagnostic, not Evidence or a certificate
+        #[arg(long)]
+        json: bool,
+    },
     /// Validate one Evidence v1 JSON record's representation, not its truth, identity, freshness or authenticity
     Check {
         /// Regular JSON file (at most 65,536 bytes); not a native report envelope or proof certificate
