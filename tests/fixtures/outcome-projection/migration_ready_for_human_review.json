@@ -29,7 +29,7 @@
         "execution_state": "completed",
         "row_claim_outcome_effect": "none",
         "failure_classes": [
-          "none"
+          "manual_routing"
         ],
         "producer_detail": {
           "command": "audit",

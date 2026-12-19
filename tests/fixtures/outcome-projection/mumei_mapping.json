@@ -876,14 +876,14 @@
       "state_kind": "migration_execution_state",
       "local_state": "ready_for_human_review",
       "row_presence": "no_row_fact",
-      "notes": "Migration execution packaging is reviewer-ready evidence packaging only; it is not positive evidence, approval, correctness, adequacy, or production acceptance.",
+      "notes": "Migration execution packaging is reviewer-ready evidence packaging only; it is not positive evidence, approval, correctness, adequacy, or production acceptance. The lane fact is structural manual review routing, not evidence of correctness.",
       "producer_artifact_schema_versions": [
         "mumei.migration-execution/v1"
       ],
       "lane_projection": {
         "execution_state": "completed",
         "failure_classes": [
-          "none"
+          "manual_routing"
         ]
       },
       "producer_tool_name": "mumei-agent"

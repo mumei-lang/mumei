@@ -294,6 +294,8 @@ def test_contradictory_audit_tier_basis_fails_closed_in_consumer_consistency_ora
     record = fixture("audit_verified_defect_evidence")
     row = record["row_facts"][0]
     assert row["producer_detail"]["verification_basis"] == "z3"
+    assert "solver-backed" in row["producer_detail"]["detail"]
+    assert "native-replay" not in row["producer_detail"]["detail"]
     assert row["claim_outcome"] == "negative"
     assert row["evidence_scope"] == "finite_witness"
     assert "solver_model_witness" in row["production_mechanisms"]
@@ -395,8 +397,19 @@ def test_audit_failures_are_lane_facts_and_migration_ready_is_packaging_not_posi
     ready = MAPPING_BY_KEY[("audit", "migration_execution_state", "ready_for_human_review")]
     assert ready["row_presence"] == "no_row_fact"
     assert "positive evidence" in ready["notes"]
+    assert ready["lane_projection"]["execution_state"] == "completed"
+    assert ready["lane_projection"]["failure_classes"] == ["manual_routing"]
     migration = FIXTURES["migration_ready_for_human_review"]
     assert migration["row_facts"] == []
+    lane = migration["artifact_lane_facts"]["lanes"][0]
+    assert lane["execution_state"] == "completed"
+    assert lane["failure_classes"] == ["manual_routing"]
+    assert lane["row_claim_outcome_effect"] == "none"
+    evaluation = migration["consumer_evaluation"]
+    assert evaluation["mapping_state"] == "not_evaluated"
+    assert evaluation["binding_evaluation"] == "not_evaluated"
+    assert evaluation["policy_disposition"] == "not_evaluated"
+    assert evaluation["trust_admission"] == "not_evaluated"
     assert migration["artifact_lane_facts"]["artifacts"][0]["schema_version"] == "mumei.migration-execution/v1"
 
 

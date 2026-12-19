@@ -33,7 +33,7 @@
         "command": "audit",
         "state_kind": "audit_evidence_tier",
         "local_outcome": "verified_defect_evidence/verification_basis=z3",
-        "detail": "deterministic native-replay defect evidence for withdraw",
+        "detail": "solver-backed deterministic defect evidence for withdraw",
         "verification_basis": "z3",
         "evidence_tier": "verified_defect_evidence"
       },

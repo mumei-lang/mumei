@@ -310,9 +310,12 @@ evaluation stays unavailable/not-evaluated unless independently established.
 ### migration execution readiness
 
 `ready_for_human_review` in `mumei.migration-execution/v1` is reviewer-ready
-packaging for generated `.mm` evidence. The migration fixture uses that artifact
-contract as its conservative producer-semantics label because the canonical
-effective configuration identity remains #1819/#1827 follow-up work. It is a lane/artifact state, not a
+packaging for generated `.mm` evidence. Structurally it is a completed lane
+carrying the `manual_routing` failure/routing class: completion means only that
+the packaging lane ran, never that a pinned proposition is correct or approved.
+The migration fixture uses that artifact contract as its conservative
+producer-semantics label because the canonical effective configuration identity
+remains #1819/#1827 follow-up work. It is a lane/artifact state, not a
 positive row, approval, correctness evidence, adequacy judgment, semantic
 equivalence claim, or production acceptance. The registry therefore maps it to
 a completed packaging lane with no row fact. Blocked and operational migration
