@@ -1,0 +1,64 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "chain_coverage_matrix:source_atom->llvm_ir:llvm_tv",
+  "from": {
+    "node": "source_atom",
+    "sha256": null,
+    "identity": null
+  },
+  "to": {
+    "node": "llvm_ir",
+    "sha256": null,
+    "identity": null
+  },
+  "relation_kind": "equivalence",
+  "status": "checked",
+  "bounded_profile": "llvm-profile",
+  "input_domain": "{\"requires\":\"true\"}",
+  "evidence": {
+    "kind": "llvm_tv",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+    "entry": "main_source_to_llvm_user_body"
+  },
+  "excluded_behavior": [],
+  "assumptions": [
+    "matrix_producer_authenticity_unverified",
+    "pinned_evidence_producer_authenticity_unverified"
+  ],
+  "backend": {
+    "toolchain": "mumei-native-chain",
+    "compiler_version": null,
+    "llvm_version": "LLVM 17",
+    "z3_version": "z3-test",
+    "target_triple": "x86_64-pc-linux-gnu"
+  },
+  "consumer_recheck": {
+    "state": "available",
+    "procedure": "mumei.chain-cell-recheck-linkage/v1: verify sha256(<pinned evidence artifact>) equals 0000000000000000000000000000000000000000000000000000000000000008; run `mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>`; require exit 0; successful replay compares the complete pinned report, including obligation `main_source_to_llvm_user_body`. Confirm the trusted build id equals the linkage build id; schema validity or digest equality alone is not proof.",
+    "reason": "recheck procedure index into detailed evidence only: available as bounded native consumer-evidence replay for this row/entry only; it does not validate object/machine code, producer authenticity, proof acceptance, correlated-toolchain-defect independence, or semantic equivalence outside the recorded LLVM profile",
+    "linkage": {
+      "schema_version": "mumei.chain-cell-recheck-linkage/v1",
+      "matrix_row_key": "main",
+      "matrix_cell": "llvm_tv",
+      "pinned_evidence": {
+        "kind": "llvm_tv",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+        "entry": "main_source_to_llvm_user_body"
+      },
+      "native_bundle_build_id": "0000000000000000000000000000000000000000000000000000000000000001",
+      "source_closure_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "procedure_kind": "native_consumer_evidence_replay",
+      "command": "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>",
+      "comparison": "require exit 0; successful replay compares the complete pinned report, including obligation `main_source_to_llvm_user_body`. Confirm the trusted build id equals the linkage build id; schema validity or digest equality alone is not proof."
+    }
+  },
+  "projection": {
+    "surface": "chain_coverage_matrix",
+    "surface_schema_version": "mumei.chain-coverage/v1",
+    "legacy": {
+      "status": "verified",
+      "reason": "pinned scoped evidence"
+    }
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}

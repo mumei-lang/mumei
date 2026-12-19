@@ -280,6 +280,211 @@
         "reason": {
           "type": "string",
           "minLength": 1
+        },
+        "linkage": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "schema_version",
+                "matrix_row_key",
+                "matrix_cell",
+                "pinned_evidence",
+                "native_bundle_build_id",
+                "source_closure_sha256",
+                "procedure_kind",
+                "command",
+                "comparison"
+              ],
+              "properties": {
+                "schema_version": {
+                  "const": "mumei.chain-cell-recheck-linkage/v1"
+                },
+                "matrix_row_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "matrix_cell": {
+                  "enum": [
+                    "hir_mir",
+                    "llvm_tv",
+                    "machine_lift",
+                    "independent_semantics",
+                    "native_acceptance"
+                  ]
+                },
+                "pinned_evidence": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "sha256",
+                    "entry"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "native_bundle_build_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "procedure_kind": {
+                  "enum": [
+                    "native_consumer_evidence_replay",
+                    "machine_tv_fresh_replay",
+                    "independent_semantics_fresh_replay",
+                    "object_acceptance_replay"
+                  ]
+                },
+                "command": {
+                  "enum": [
+                    "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>",
+                    "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id> --enable-bounded-aggregates",
+                    "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json",
+                    "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics advisory",
+                    "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics required",
+                    "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json"
+                  ]
+                },
+                "comparison": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
+                },
+                "source_closure_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "source_inputs": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "procedure_kind": {
+                        "const": "native_consumer_evidence_replay"
+                      }
+                    },
+                    "required": [
+                      "procedure_kind"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "command": {
+                        "enum": [
+                          "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>",
+                          "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id> --enable-bounded-aggregates"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "procedure_kind": {
+                        "const": "machine_tv_fresh_replay"
+                      }
+                    },
+                    "required": [
+                      "procedure_kind"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "command": {
+                        "enum": [
+                          "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "procedure_kind": {
+                        "const": "independent_semantics_fresh_replay"
+                      }
+                    },
+                    "required": [
+                      "procedure_kind"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "command": {
+                        "enum": [
+                          "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics advisory",
+                          "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics required"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "procedure_kind": {
+                        "const": "object_acceptance_replay"
+                      }
+                    },
+                    "required": [
+                      "procedure_kind"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "command": {
+                        "enum": [
+                          "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "allOf": [
@@ -367,6 +572,100 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "projection": {
+            "properties": {
+              "surface": {
+                "const": "chain_coverage_matrix"
+              }
+            },
+            "required": [
+              "surface"
+            ]
+          },
+          "consumer_recheck": {
+            "properties": {
+              "state": {
+                "const": "available"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          }
+        },
+        "required": [
+          "projection",
+          "consumer_recheck"
+        ]
+      },
+      "then": {
+        "properties": {
+          "consumer_recheck": {
+            "required": [
+              "linkage"
+            ],
+            "properties": {
+              "linkage": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "required": [
+          "consumer_recheck"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "consumer_recheck": {
+            "required": [
+              "linkage"
+            ],
+            "properties": {
+              "linkage": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "required": [
+          "consumer_recheck"
+        ]
+      },
+      "then": {
+        "properties": {
+          "projection": {
+            "properties": {
+              "surface": {
+                "const": "chain_coverage_matrix"
+              }
+            },
+            "required": [
+              "surface"
+            ]
+          },
+          "consumer_recheck": {
+            "properties": {
+              "state": {
+                "const": "available"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          }
+        },
+        "required": [
+          "projection",
+          "consumer_recheck"
+        ]
+      }
+    },
     {
       "if": {
         "properties": {

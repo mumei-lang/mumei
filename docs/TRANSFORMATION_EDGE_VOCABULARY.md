@@ -22,8 +22,12 @@ exact boundary string is pinned in the schema and in every projected record:
 > transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades.
 
 `consumer_recheck` is separate from `status`: an edge can record a producer-side
-checked result while no consumer-side recheck is available. When a recheck is
-unavailable, `procedure` is explicit null and `reason` says why.
+checked result while no consumer-side recheck is available, and a recheck can
+be available even when the producer-side cell remains unchecked. Availability
+means that an existing consumer CLI can independently rerun or compare the
+cell-scoped evidence; it does not mean that rerun succeeds, upgrades the edge,
+or validates anything outside the edge profile. When a recheck is unavailable,
+`procedure` is explicit null and `reason` says why.
 
 ## Common vocabulary
 
@@ -36,7 +40,7 @@ unavailable, `procedure` is explicit null and `reason` says why.
 | `evidence` | Pinned evidence report `kind`/`sha256`/`entry` when the source surface discloses one, otherwise explicit null |
 | `excluded_behavior` | Behavior outside the edge's scope; empty only means none was disclosed |
 | `backend` | Toolchain name plus explicit nullable compiler/LLVM/Z3/target identities |
-| `consumer_recheck` | `available` with a procedure, or `unavailable` with null procedure and reason |
+| `consumer_recheck` | `available` with a procedure, or `unavailable` with null procedure and reason; chain-coverage availability additionally carries schema-versioned `linkage` metadata |
 | `from` / `to` | Edge node labels; `sha256` records a digest-shaped content or artifact identity disclosed by the source surface (its exact binding is defined by that surface), while `identity` preserves a non-digest logical output identity such as an obligation id. Both are explicit null when absent |
 | `projection.legacy` | The producer vocabulary this edge was projected from |
 
@@ -57,6 +61,25 @@ instance identity that the source cell does not carry: a chain-coverage edge
 must therefore be consumed together with the matrix row key or pinned evidence
 entry it was projected from; the v1 edge is not a standalone replacement for
 the matrix.
+
+When a chain-coverage cell has an existing consumer-side CLI replay, the edge
+may carry `consumer_recheck.linkage` with schema version
+`mumei.chain-cell-recheck-linkage/v1`. The linkage records the matrix row key,
+matrix cell, exact pinned evidence kind/digest/entry, native-bundle build ID,
+matrix source-closure digest (`source_closure_sha256`, copied from the matrix
+`source_sha256` field; for multifile bundles this is the merged closure source
+digest) plus any multifile source-input member digests, a closed procedure
+kind, a command template and the comparison the consumer must perform. The
+member pins preserve the original input closure composition without inventing
+a new identity key. The linkage does not re-key rows or evidence
+entries: LLVM rows use `<atom>_source_to_llvm_user_body`, while machine,
+independent-semantics and acceptance rows use the object symbol already used
+by the matrix (`__mumei_user_main` for atom `main`, otherwise the atom name).
+A row/entry mismatch, malformed digest, unavailable artifact or outside-profile
+input is inconsistent or fail-closed input, never a `checked` recheck result.
+The linkage is an index into detailed evidence and existing CLI behavior, not
+a replacement for an acceptance decision, matrix-wide correctness, deductive
+proof, producer authenticity or all-machine-code validation.
 
 `relation_kind` describes the intended scoped relationship only; `status`
 describes the evidence state for that relationship. In v1 those words mean:
@@ -136,6 +159,13 @@ Important mapping rules:
   edge;
 - chain-coverage digest pins identify artifact bytes, not producer intent or
   truth, so chain projections carry explicit unverified-producer assumptions;
+- chain-coverage recheck availability is procedure availability only. It is
+  limited to cell/evidence pairs the existing CLI can replay (`llvm_tv` through
+  `recheck-evidence`, ordinary machine/independent observables through
+  `recheck-machine-tv`, and object acceptance through
+  `recheck-object-acceptance`); HIR/MIR compiler-local identity, missing
+  evidence, unsupported evidence kinds and object/machine profiles without a
+  corresponding CLI admission remain `unavailable` with explicit reasons;
 - chain-coverage `unknown` and `unchecked` both project to `unchecked` because
   neither is positive scoped evidence; the legacy value remains in
   `projection.legacy.status`;

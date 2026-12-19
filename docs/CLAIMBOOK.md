@@ -371,13 +371,24 @@ as a valid edge is disclosed as a fail-closed projection error rather than
 dropped or upgraded. Valid edge entries preserve the transformation-edge
 schema version, edge identifier, relation kind, endpoints, bounded
 profile/domain, evidence reference, excluded behavior, assumptions, backend
-toolchain identity, and consumer-recheck state/reason; projection errors disclose
+toolchain identity, and consumer-recheck state/procedure/reason. When a chain
+cell has an existing consumer-side CLI replay, the entry also carries the
+schema-versioned `consumer_recheck.linkage` object
+(`mumei.chain-cell-recheck-linkage/v1`) with the matrix row key, cell, pinned
+evidence reference, native-bundle build ID, matrix source-closure digest plus
+any multifile source-input member digests (together the matrix's closure
+binding),
+procedure kind, command template and comparison rule. Projection errors disclose
 only the fail-closed row/cell outcome rather than treating malformed input as
 evidence. The digest pins identify bytes only; matrix
 and pinned-evidence producer authenticity remain explicit unverified assumptions
-rather than correctness evidence. In particular, chain-coverage projections
-currently report consumer recheck as unavailable because the matrix summarizes
-pinned evidence but does not itself provide an edge-level recheck procedure.
+rather than correctness evidence. Recheck availability means only that the
+indexed existing CLI procedure can be rerun or inspected for that row/entry.
+It does not mean the rerun succeeded, and it never replaces acceptance,
+erases the bounded profile/excluded behavior/toolchain assumptions, proves
+producer authenticity, or makes a matrix-wide, backend-wide,
+all-machine-code or semantic-equivalence claim. Cells without such an existing
+procedure remain `unavailable` with explicit reasons.
 The upper-summary version remains v2 because `transformation_cells` is an
 additive optional field and no existing v2 field is renamed or removed. The
 summary does not replace the pinned matrix, evidence reports, certificate, or

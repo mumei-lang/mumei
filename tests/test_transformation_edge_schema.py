@@ -44,6 +44,7 @@ def test_schema_is_valid_and_all_projected_surface_fixtures_conform() -> None:
         "object_acceptance_edge",
         "semantic_contract_edge",
         "chain_coverage_unsupported_edge",
+        "chain_coverage_available_edge",
         "source_hir_correspondence_edge",
     }
     for fixture in FIXTURES.values():
@@ -140,6 +141,90 @@ def test_consumer_recheck_procedure_must_match_availability() -> None:
     assert not VALIDATOR.is_valid(record)
     record = edge()
     record["consumer_recheck"]["procedure"] = None
+    assert not VALIDATOR.is_valid(record)
+
+
+def test_chain_available_recheck_linkage_is_schema_versioned_and_bounded() -> None:
+    fixture = edge("chain_coverage_available_edge")
+    VALIDATOR.validate(fixture)
+    recheck = fixture["consumer_recheck"]
+    linkage = recheck["linkage"]
+    assert recheck["state"] == "available"
+    assert linkage["schema_version"] == "mumei.chain-cell-recheck-linkage/v1"
+    assert linkage["procedure_kind"] == "native_consumer_evidence_replay"
+    assert linkage["pinned_evidence"] == fixture["evidence"]
+    assert "matrix-wide" not in recheck["procedure"]
+    assert "not proof" in recheck["procedure"]
+
+
+def test_chain_available_recheck_requires_linkage_and_unavailable_cannot_carry_one() -> None:
+    record = edge("chain_coverage_available_edge")
+    del record["consumer_recheck"]["linkage"]
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_available_edge")
+    record["consumer_recheck"]["state"] = "unavailable"
+    record["consumer_recheck"]["procedure"] = None
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_unsupported_edge")
+    record["consumer_recheck"]["linkage"] = None
+    VALIDATOR.validate(record)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("consumer_recheck.linkage.schema_version", "mumei.chain-cell-recheck-linkage/v2"),
+        ("consumer_recheck.linkage.matrix_row_key", ""),
+        ("consumer_recheck.linkage.matrix_cell", "source"),
+        ("consumer_recheck.linkage.pinned_evidence.sha256", "A" * 64),
+        ("consumer_recheck.linkage.native_bundle_build_id", "0" * 63),
+        ("consumer_recheck.linkage.source_closure_sha256", "Z" * 64),
+        ("consumer_recheck.linkage.procedure_kind", "deductive_proof_replay"),
+        ("consumer_recheck.linkage.command", ""),
+        ("consumer_recheck.linkage.comparison", ""),
+        ("consumer_recheck.linkage.comparison", "line\nbreak"),
+    ],
+)
+def test_invalid_recheck_linkage_fields_are_rejected(path: str, value: object) -> None:
+    assert not VALIDATOR.is_valid(change(edge("chain_coverage_available_edge"), path, value))
+
+
+def test_recheck_linkage_command_must_match_closed_procedure_kind() -> None:
+    record = edge("chain_coverage_available_edge")
+    record["consumer_recheck"]["linkage"]["command"] = (
+        "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> "
+        "--expected-build-id <trusted-native-bundle-build-id> --json"
+    )
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_available_edge")
+    record["consumer_recheck"]["linkage"]["command"] += " --enable-bounded-aggregates"
+    VALIDATOR.validate(record)
+
+
+def test_recheck_linkage_preserves_optional_source_input_digest_pins() -> None:
+    record = edge("chain_coverage_available_edge")
+    linkage = record["consumer_recheck"]["linkage"]
+    linkage["source_inputs"] = {"helpers.mm": "c" * 64}
+    VALIDATOR.validate(record)
+
+    linkage["source_inputs"] = {"helpers.mm": "not-a-digest"}
+    assert not VALIDATOR.is_valid(record)
+    linkage["source_inputs"] = {"": "c" * 64}
+    assert not VALIDATOR.is_valid(record)
+
+
+def test_recheck_linkage_is_not_allowed_on_non_chain_or_unknown_shape() -> None:
+    record = edge()
+    record["consumer_recheck"]["linkage"] = edge("chain_coverage_available_edge")[
+        "consumer_recheck"
+    ]["linkage"]
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_available_edge")
+    record["consumer_recheck"]["linkage"]["unexpected_claim"] = "all machine code verified"
     assert not VALIDATOR.is_valid(record)
 
 

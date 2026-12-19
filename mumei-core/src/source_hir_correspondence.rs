@@ -1296,6 +1296,7 @@ fn project_edge(
                     .to_owned(),
             ),
             reason: "the deterministic checker reruns from source and HIR without producer-supplied verdicts".to_owned(),
+            linkage: None,
         },
         projection: ProjectionMetadata {
             surface: ProjectionSurface::SourceHirCorrespondence,
