@@ -1,0 +1,149 @@
+# Transformation-edge vocabulary v1
+
+`mumei.transformation-edge/v1` is a schema-versioned projection vocabulary for
+relations between source, HIR, MIR, LLVM IR, object code, linked executables,
+machine code and execution observables. It is implemented by
+`mumei-core/src/transformation_edge.rs` and represented by
+`schema/transformation-edge.schema.json`.
+
+The first slice is deliberately a **common vocabulary plus projection layer**.
+It does not introduce a universal IR, does not change producer bytes, does not
+change producer-internal meaning, and does not change any verification verdict,
+certificate, acceptance decision or machine-TV coverage.
+
+## Boundary
+
+A projected edge is representation metadata only. Even when its status is
+`checked`, the edge does **not** mean that all machine code was verified, that
+semantic equivalence is established outside the recorded profile, that the
+producer is authentic, or that ABI/runtime/OS/loader behavior is covered. The
+exact boundary string is pinned in the schema and in every projected record:
+
+> transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades.
+
+`consumer_recheck` is separate from `status`: an edge can record a producer-side
+checked result while no consumer-side recheck is available. When a recheck is
+unavailable, `procedure` is explicit null and `reason` says why.
+
+## Common vocabulary
+
+| Field | Values / rule |
+|---|---|
+| `relation_kind` | `equivalence`, `refinement`, `conservative_approximation`, `identity`, `observation` |
+| `status` | `checked`, `assumed`, `unchecked`, `unsupported`, `inconsistent` |
+| `bounded_profile` | Recorded profile, or explicit null when the source surface does not record one |
+| `input_domain` | Recorded input domain, or explicit null when unavailable |
+| `evidence` | Pinned evidence report `kind`/`sha256`/`entry` when the source surface discloses one, otherwise explicit null |
+| `excluded_behavior` | Behavior outside the edge's scope; empty only means none was disclosed |
+| `backend` | Toolchain name plus explicit nullable compiler/LLVM/Z3/target identities |
+| `consumer_recheck` | `available` with a procedure, or `unavailable` with null procedure and reason |
+| `from` / `to` | Edge node labels; `sha256` records a digest-shaped content or artifact identity disclosed by the source surface (its exact binding is defined by that surface), while `identity` preserves a non-digest logical output identity such as an obligation id. Both are explicit null when absent |
+| `projection.legacy` | The producer vocabulary this edge was projected from |
+
+Endpoint digest bindings remain surface-defined rather than a new claim:
+object-acceptance projections reuse the descriptor's pinned LLVM/object
+artifact digests for `llvm_ir` and `object_code` endpoints; semantic-contract
+projections reuse the sidecar's source/specification/HIR/MIR content digests
+where the edge names those nodes; chain-coverage v1 cells do not carry endpoint
+digests, so their projected endpoint digests are explicit null. A digest in an
+endpoint binds only what the source surface already pinned. Chain-coverage
+`evidence` references are preserved as evidence-report identities only; they
+do not authenticate the report producer or make the matrix itself a recheck
+procedure. `entry` is an opaque surface-local key (for example an atom,
+obligation or symbol), not a trusted filesystem path.
+
+`relation_kind` describes the intended scoped relationship only; `status`
+describes the evidence state for that relationship. In v1 those words mean:
+
+| Term | Meaning |
+|---|---|
+| `equivalence` | behavioral correspondence in both directions within the recorded profile/domain |
+| `refinement` | the target implements or refines the source within the recorded profile/domain |
+| `conservative_approximation` | a deliberately conservative model or placement approximation; exclusions name the gap |
+| `identity` | structural or compiler-local identity metadata, never semantic equivalence by itself |
+| `observation` | a relation to execution or instruction observables rather than a complete machine model |
+| `checked` | the source surface records positive scoped evidence for the edge claim |
+| `assumed` | a producer-disclosed or pinned claim is carried without independent replay |
+| `unchecked` | no positive scoped evidence is recorded |
+| `unsupported` | the edge is outside the supported profile/domain |
+| `inconsistent` | the source surface explicitly records conflicting or inconsistent evidence |
+
+A `checked` status is still bounded by the exact profile, domain, exclusions,
+assumptions, backend identity, evidence pin and boundary in the same edge.
+
+Unknown JSON fields, unknown enum values, malformed digests, inconsistent
+recheck availability, empty legacy provenance and overclaim-shaped fields such
+as `verification_verdict` or `all_machine_code_verified` fail closed.
+
+## Surface projections
+
+Horizon 1 projects three existing surfaces without changing their artifacts:
+
+| Source surface | Projection entry point | Legacy examples | Common projection |
+|---|---|---|---|
+| Native object acceptance (`mumei.native-evidence-acceptance/v1`/`v2`) | `project_object_acceptance_edge` | `checked_*`, `unchecked_not_translation_validated` | `checked`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; known object/LLVM relations become `refinement`, `equivalence` or `conservative_approximation` |
+| Semantic-contract sidecar (`mumei.semantic-contract/v1`) | `project_semantic_contract_edge` | `disclosed_not_independently_validated`, `compiler_local_fingerprint_not_equivalence`, `not_executed_by_extractor`, `unchecked_not_translation_validated` | `checked`, `assumed`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; extraction/lowering relations become `identity`, `refinement`, `equivalence` or `conservative_approximation` |
+| Chain coverage matrix (`mumei.chain-coverage/v1`) | `project_chain_coverage_cell` | `verified`, `unknown`, `unchecked`, `not_applicable` | `checked`, `assumed`, `unchecked` or `unsupported`; cell names select the edge and relation kind |
+
+The only v1 `checked_*` validation methods are
+`checked_hir_llvm_model_correspondence`,
+`checked_llvm_ir_object_model_correspondence`,
+`checked_object_link_correspondence` and
+`checked_source_machine_tv_within_profile`. A future producer string such as
+`checked_<new-method>` is unknown vocabulary and fails closed until the
+projection table and migration rule are updated.
+Semantic contracts do not have a separate input-domain field; their projection
+uses the first input-representability assumption as `input_domain` and keeps
+it in `assumptions` as well.
+
+Important mapping rules:
+
+- object-acceptance `checked_*` means `checked` only inside the descriptor's
+  recorded object/profile boundary;
+- sidecar `disclosed_not_independently_validated` means `assumed`, not checked;
+- compiler-local HIR/MIR fingerprints remain `unchecked` identity metadata,
+  never semantic equivalence;
+- chain-coverage `verified` on the `source` cell means `assumed` because the
+  matrix pins the producer certificate rather than replaying it;
+- chain-coverage `verified` on evidence-backed TV/acceptance cells means
+  `checked` only for that cell's own scoped claim;
+- chain-coverage `unknown` and `unchecked` both project to `unchecked` because
+  neither is positive scoped evidence; the legacy value remains in
+  `projection.legacy.status`;
+- `not_applicable` / `outside_profile` projects to `unsupported`, never to
+  `checked` or `assumed`.
+
+## Fail-closed migration and compatibility rules
+
+The legacy artifacts remain byte-compatible: no field is renamed or removed in
+`mumei.native-evidence-acceptance`, `mumei.semantic-contract` or
+`mumei.chain-coverage`. Consumers that do not use the projection see no change.
+Consumers that do use it must apply these rules:
+
+1. exact schema version `mumei.transformation-edge/v1` is required;
+2. relation and validation strings are mapped only through the explicit tables
+   implemented in core;
+3. unknown relation or validation vocabulary is a projection error, not an
+   unchecked edge;
+4. unsupported and outside-profile vocabulary is represented as
+   `status: unsupported` and must carry an explicit exclusion or legacy reason;
+5. inconsistent input is represented as `status: inconsistent` when the source
+   surface explicitly says so, otherwise malformed input is rejected;
+6. a missing profile/domain is explicit null, not a fabricated unrestricted
+   domain;
+7. legacy strings stay available under `projection.legacy` for audit and
+   migration, but consumers must not treat them as a second competing status
+   vocabulary.
+
+## Non-goals for v1
+
+- no universal IR;
+- no CPU, OS, loader or ABI completeness model;
+- no expansion of machine-TV coverage;
+- no Claim Book grade promotion;
+- no inference from one edge to a whole chain;
+- no claim that object acceptance covers runtime observation semantics.
+
+Later integration may connect these projections to Claim Book upper summaries,
+but that composition must preserve the same per-edge boundaries rather than
+collapsing them into a single verified/not-verified badge.

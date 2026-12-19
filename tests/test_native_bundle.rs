@@ -3,6 +3,9 @@
 use mumei_core::native_bundle::{self, BundleFile, RECORD_FILE};
 use mumei_core::producer_signature;
 use mumei_core::semantic_contract::{extract_pure_i64_module_contracts, RefinedAdmission};
+use mumei_core::transformation_edge::{
+    project_chain_coverage_cell, ChainCoverageCell, ChainCoverageContext, EdgeStatus,
+};
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1230,6 +1233,21 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
     );
 }
 
+fn project_chain_cell(
+    matrix: &serde_json::Value,
+    atom: &str,
+    stage: &str,
+) -> mumei_core::transformation_edge::TransformationEdge {
+    let context = ChainCoverageContext {
+        matrix_schema_version: matrix["schema_version"].as_str().unwrap().into(),
+        llvm_version: matrix["llvm_version"].as_str().unwrap().into(),
+        target_triple: matrix["target_triple"].as_str().unwrap().into(),
+    };
+    let cell: ChainCoverageCell =
+        serde_json::from_value(matrix["atoms"][atom][stage].clone()).unwrap();
+    project_chain_coverage_cell(stage, &cell, &context).unwrap()
+}
+
 #[test]
 fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     let root = tempfile::tempdir().unwrap();
@@ -1312,6 +1330,48 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     );
     assert_eq!(row["machine_lift"]["evidence"]["kind"], "machine_tv");
     assert_eq!(row["hir_mir"]["status"], "unchecked");
+
+    for stage in [
+        "source",
+        "hir_mir",
+        "llvm_tv",
+        "machine_lift",
+        "independent_semantics",
+        "native_acceptance",
+    ] {
+        let projected = project_chain_cell(&matrix, "main", stage);
+        assert_eq!(
+            projected.schema_version,
+            mumei_core::transformation_edge::SCHEMA_VERSION
+        );
+        assert_eq!(
+            projected.projection.legacy.status.as_deref(),
+            row[stage]["status"].as_str()
+        );
+        let evidence = projected.evidence.as_ref().unwrap();
+        assert_eq!(evidence.sha256.len(), 64);
+        assert!(!evidence.kind.is_empty());
+        assert!(!evidence.entry.is_empty());
+    }
+    assert_eq!(
+        project_chain_cell(&matrix, "main", "source").status,
+        EdgeStatus::Assumed
+    );
+    assert_eq!(
+        project_chain_cell(&matrix, "main", "hir_mir").status,
+        EdgeStatus::Unchecked
+    );
+    for stage in [
+        "llvm_tv",
+        "machine_lift",
+        "independent_semantics",
+        "native_acceptance",
+    ] {
+        assert_eq!(
+            project_chain_cell(&matrix, "main", stage).status,
+            EdgeStatus::Checked
+        );
+    }
 
     let (_, machine_path, _) = &evidence[1];
     let mut legacy: serde_json::Value =
@@ -1464,6 +1524,15 @@ fn chain_coverage_excludes_ordinary_tv_for_single_writable_loan() {
     assert_eq!(
         matrix["atoms"]["main"]["native_acceptance"]["status"],
         "unchecked"
+    );
+    for stage in ["llvm_tv", "machine_lift", "independent_semantics"] {
+        let projected = project_chain_cell(&matrix, "main", stage);
+        assert_eq!(projected.status, EdgeStatus::Unsupported);
+        assert!(!projected.excluded_behavior.is_empty());
+    }
+    assert_eq!(
+        project_chain_cell(&matrix, "main", "native_acceptance").status,
+        EdgeStatus::Unchecked
     );
 }
 

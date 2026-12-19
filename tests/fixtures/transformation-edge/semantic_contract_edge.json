@@ -1,0 +1,49 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "semantic_contract_sidecar:hir->llvm_ir:existing_llvm_emitter",
+  "from": {
+    "node": "hir",
+    "sha256": "65a26b812097acaa464e67f81974562978424a6735ea773589200cdc50291a32",
+    "identity": null
+  },
+  "to": {
+    "node": "llvm_ir",
+    "sha256": null,
+    "identity": null
+  },
+  "relation_kind": "refinement",
+  "status": "unchecked",
+  "bounded_profile": "mumei.pure-i64-comparison/v1",
+  "input_domain": "Inputs are representable signed 64-bit integers.",
+  "evidence": null,
+  "excluded_behavior": [
+    "Extraction does not prove the postcondition or precondition satisfiability.",
+    "HIR/MIR fingerprints identify internal snapshots, not semantic equivalence.",
+    "Target availability, LLVM lowering and final machine code are not verified.",
+    "No arithmetic, heap, calls, FFI, ownership, effects or concurrency in this profile."
+  ],
+  "assumptions": [
+    "Inputs are representable signed 64-bit integers."
+  ],
+  "backend": {
+    "toolchain": "mumei-compiler",
+    "compiler_version": "0.7.6",
+    "llvm_version": null,
+    "z3_version": null,
+    "target_triple": null
+  },
+  "consumer_recheck": {
+    "state": "unavailable",
+    "procedure": null,
+    "reason": "semantic-contract sidecar rechecks hash binding and fresh source obligations only; transformation correspondence remains unavailable at edge level"
+  },
+  "projection": {
+    "surface": "semantic_contract_sidecar",
+    "surface_schema_version": "mumei.semantic-contract/v1",
+    "legacy": {
+      "relation": "existing_llvm_emitter",
+      "validation": "unchecked_not_translation_validated"
+    }
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}
