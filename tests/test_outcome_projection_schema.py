@@ -59,6 +59,7 @@ EXPECTED_FIXTURES = {
     "verify_input_error_lane",
     "verify_internal_error_lane",
 }
+AUDIT_COMPOSITE_BASES = {"z3"}
 AUDIT_TIER_BASIS_MATRIX = {
     "verified_defect_evidence": {"native-replay", "deterministic-static-analysis", "z3", "body-port"},
     "llm_hypothesis": {"native-replay", "deterministic-static-analysis", "z3", "body-port"},
@@ -108,6 +109,10 @@ def validate_projection_contract(record: dict) -> None:
             assert detail.get("evidence_tier") == tier
             basis = detail.get("verification_basis")
             assert basis in AUDIT_TIER_BASIS_MATRIX.get(tier, set())
+            if "/verification_basis=" in detail["local_outcome"]:
+                assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
+            if basis in AUDIT_COMPOSITE_BASES:
+                assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
 
 
 def change(record: dict, path: str, value: object) -> dict:
@@ -300,6 +305,18 @@ def test_contradictory_audit_tier_basis_fails_closed_in_consumer_consistency_ora
     assert row["claim_outcome"] == "negative"
     assert row["evidence_scope"] == "finite_witness"
     assert "solver_model_witness" in row["production_mechanisms"]
+    row["producer_detail"]["verification_basis"] = "native-replay"
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
+    row["producer_detail"]["verification_basis"] = "z3"
+
+    row["producer_detail"]["local_outcome"] = "verified_defect_evidence"
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
+    row["producer_detail"]["local_outcome"] = "verified_defect_evidence/verification_basis=z3"
+
     row["producer_detail"]["evidence_tier"] = "spec_quality"
     assert PROJECTION_VALIDATOR.is_valid(record)
     with pytest.raises(AssertionError):

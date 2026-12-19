@@ -288,8 +288,10 @@ detail, and the consumer consistency oracle rejects missing, mismatched, or
 contradictory tier/basis metadata using the same fail-closed compatibility
 matrix instead of guessing which field is authoritative. Bare tier states remain conservative; composite
 `tier/verification_basis=...` states are registered only where the preserved
-basis justifies the more precise mechanism and scope. Unregistered composite
-detail fails closed rather than borrowing the nearest tier interpretation.
+basis justifies the more precise mechanism and scope. When such a composite is
+registered, a row carrying that basis must use it exactly; bare use of the
+basis, suffix mismatch, tier mismatch, or unregistered composite detail fails
+closed rather than borrowing the nearest tier interpretation.
 
 | Audit tier | Projection treatment |
 | --- | --- |
