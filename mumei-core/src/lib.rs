@@ -5,6 +5,7 @@
 pub mod adapter_manifest;
 pub mod ast;
 pub mod attempt_schedule;
+pub mod canonical_contract;
 pub mod charter;
 pub mod claimbook;
 pub mod contract_host;

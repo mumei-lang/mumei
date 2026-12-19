@@ -13,6 +13,7 @@ pub(crate) mod infer;
 pub(crate) mod init;
 mod input;
 pub(crate) mod inspect;
+pub(crate) mod inspect_contract;
 pub(crate) mod list;
 pub(crate) mod native_bundle;
 pub(crate) mod observe;
