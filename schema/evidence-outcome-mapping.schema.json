@@ -52,7 +52,8 @@
           "command": {
             "enum": [
               "verify",
-              "verify-cert"
+              "verify-cert",
+              "audit"
             ]
           },
           "state_kind": {
@@ -61,7 +62,9 @@
               "json_status",
               "report_result",
               "atom_status",
-              "certificate_status"
+              "certificate_status",
+              "audit_evidence_tier",
+              "migration_execution_state"
             ]
           },
           "local_state": {
@@ -144,6 +147,7 @@
                     "external_tool_exit_code",
                     "producer_declaration",
                     "static_analysis",
+                    "llm_influenced_extraction",
                     "manual_review_package",
                     "none"
                   ]

@@ -9,7 +9,7 @@
       "version": "0.7.6"
     },
     "producer_semantics_version": "mumei.verifier-policy/79",
-    "mapping_revision": "mumei.core-outcome-map/v1",
+    "mapping_revision": "mumei.core-outcome-map/v1.1",
     "consumer_policy_revision": "consumer-policy/example-v1"
   },
   "row_facts": [

@@ -154,6 +154,7 @@
                 "external_tool_exit_code",
                 "producer_declaration",
                 "static_analysis",
+                "llm_influenced_extraction",
                 "manual_review_package",
                 "none"
               ]
@@ -237,7 +238,8 @@
               "command": {
                 "enum": [
                   "verify",
-                  "verify-cert"
+                  "verify-cert",
+                  "audit"
                 ]
               },
               "state_kind": {
@@ -247,6 +249,8 @@
                   "report_result",
                   "atom_status",
                   "certificate_status",
+                  "migration_execution_state",
+                  "audit_evidence_tier",
                   "artifact_state",
                   "lane_state"
                 ]
@@ -272,6 +276,10 @@
                 "minLength": 1
               },
               "failure_type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verification_basis": {
                 "type": "string",
                 "minLength": 1
               }
@@ -712,7 +720,8 @@
                   "command": {
                     "enum": [
                       "verify",
-                      "verify-cert"
+                      "verify-cert",
+                      "audit"
                     ]
                   },
                   "state_kind": {
@@ -722,6 +731,8 @@
                       "report_result",
                       "atom_status",
                       "certificate_status",
+                      "migration_execution_state",
+                      "audit_evidence_tier",
                       "artifact_state",
                       "lane_state"
                     ]
@@ -747,6 +758,10 @@
                     "minLength": 1
                   },
                   "failure_type": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "verification_basis": {
                     "type": "string",
                     "minLength": 1
                   }
