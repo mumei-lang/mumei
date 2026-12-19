@@ -973,27 +973,63 @@ pub fn create_claimbook(
 }
 
 fn empty_upper_summary() -> ClaimBookUpperSummary {
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        "source".to_string(),
+        AssuranceLayerSummary {
+            status: "unchecked".to_string(),
+            detail: "upper summary has not been recomputed from detailed claims".to_string(),
+        },
+    );
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        layers.insert(layer.to_string(), transformation_layer_summary(None));
+    }
+    layers.insert(
+        "runtime_observation".to_string(),
+        AssuranceLayerSummary {
+            status: "unsupported".to_string(),
+            detail: "no runtime observation evidence is attached to this Claim Book artifact"
+                .to_string(),
+        },
+    );
     ClaimBookUpperSummary {
         schema: CLAIMBOOK_UPPER_SUMMARY_SCHEMA.to_string(),
         boundary: CLAIMBOOK_UPPER_SUMMARY_BOUNDARY.to_string(),
-        headline: String::new(),
-        source_contract_claims: BTreeMap::new(),
-        layers: BTreeMap::new(),
-        termination_progress_resource: BTreeMap::new(),
+        headline: "upper summary has not been recomputed from detailed claims; no target state is established".to_string(),
+        source_contract_claims: empty_state_targets(),
+        layers,
+        termination_progress_resource: ["termination", "progress", "resource_failure"]
+            .into_iter()
+            .map(|property| (property.to_string(), unsupported_progress_summary(property)))
+            .collect(),
         trust_boundaries: TrustBoundaryUpperSummary {
             count: 0,
-            source: "uninitialized".to_string(),
-            detail: String::new(),
+            source: "not_recomputed".to_string(),
+            detail: "trust boundaries have not been recomputed from detailed evidence".to_string(),
         },
         freshness: FreshnessUpperSummary {
             status: "unchecked".to_string(),
-            detail: String::new(),
-            by_freshness: BTreeMap::new(),
+            detail: "freshness has not been recomputed from detailed claims".to_string(),
+            by_freshness: [Freshness::Fresh, Freshness::Drifted, Freshness::Uncertified]
+                .into_iter()
+                .map(|freshness| (freshness, 0))
+                .collect(),
         },
         dependency_freshness: DependencyFreshnessUpperSummary {
             status: "unavailable".to_string(),
-            detail: String::new(),
-            states: BTreeMap::new(),
+            detail: "dependency freshness has not been recomputed from detailed claims".to_string(),
+            states: dependency_freshness_state_order()
+                .into_iter()
+                .map(|state| {
+                    (
+                        state.to_string(),
+                        AssuranceStateTargets {
+                            count: 0,
+                            targets: Vec::new(),
+                        },
+                    )
+                })
+                .collect(),
         },
         toolchain: ToolchainIdentitySummary {
             mumei_version: None,
@@ -1003,11 +1039,11 @@ fn empty_upper_summary() -> ClaimBookUpperSummary {
         },
         consumer_recheck: ConsumerRecheckSummary {
             status: "unavailable".to_string(),
-            entrypoint: String::new(),
+            entrypoint: "mumei verify-cert <certificate> <input> --strict".to_string(),
             input: String::new(),
             certificate: String::new(),
             chain_coverage: None,
-            detail: String::new(),
+            detail: "consumer recheck is unavailable until detailed evidence is loaded".to_string(),
         },
     }
 }
@@ -2064,6 +2100,11 @@ mod tests {
             .remove("upper");
         let decoded: ClaimBook = serde_json::from_value(value).expect("deserialize older shape");
         assert_eq!(decoded.summary.upper.schema, CLAIMBOOK_UPPER_SUMMARY_SCHEMA);
+        assert_eq!(decoded.summary.upper.layers["source"].status, "unchecked");
+        assert_eq!(
+            decoded.summary.upper.dependency_freshness.status,
+            "unavailable"
+        );
     }
 
     fn observation_result(target: &str, verdict: &'static str) -> ObservationResult {
