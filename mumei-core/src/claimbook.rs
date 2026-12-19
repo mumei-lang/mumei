@@ -152,6 +152,84 @@ pub struct ClaimBookSummary {
     pub by_discrimination: Option<BTreeMap<String, usize>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_observation: Option<BTreeMap<String, usize>>,
+    #[serde(default)]
+    pub upper: ClaimBookUpperSummary,
+}
+
+pub const CLAIMBOOK_UPPER_SUMMARY_SCHEMA: &str = "mumei.claimbook-upper-summary/v1";
+pub const CLAIMBOOK_UPPER_SUMMARY_BOUNDARY: &str = "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AssuranceStateTargets {
+    pub count: usize,
+    pub targets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AssuranceLayerSummary {
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrustBoundaryUpperSummary {
+    pub count: usize,
+    pub source: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FreshnessUpperSummary {
+    pub status: String,
+    pub detail: String,
+    pub by_freshness: BTreeMap<Freshness, usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DependencyFreshnessUpperSummary {
+    pub status: String,
+    pub detail: String,
+    pub states: BTreeMap<String, AssuranceStateTargets>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolchainIdentitySummary {
+    pub mumei_version: Option<String>,
+    pub z3_version: Option<String>,
+    pub translator_versions: Vec<String>,
+    pub bridge_lemma_hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsumerRecheckSummary {
+    pub status: String,
+    pub entrypoint: String,
+    pub input: String,
+    pub certificate: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_coverage: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClaimBookUpperSummary {
+    pub schema: String,
+    pub boundary: String,
+    pub headline: String,
+    pub source_contract_claims: BTreeMap<String, AssuranceStateTargets>,
+    pub layers: BTreeMap<String, AssuranceLayerSummary>,
+    pub termination_progress_resource: BTreeMap<String, AssuranceLayerSummary>,
+    pub trust_boundaries: TrustBoundaryUpperSummary,
+    pub freshness: FreshnessUpperSummary,
+    pub dependency_freshness: DependencyFreshnessUpperSummary,
+    pub toolchain: ToolchainIdentitySummary,
+    pub consumer_recheck: ConsumerRecheckSummary,
+}
+
+impl Default for ClaimBookUpperSummary {
+    fn default() -> Self {
+        empty_upper_summary()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,6 +272,8 @@ struct ClaimBookRecomputation {
     unsatisfiable_specs: BTreeSet<String>,
     method_name_matches: BTreeMap<String, BTreeMap<String, String>>,
     source_dependencies: BTreeMap<String, Vec<String>>,
+    dependency_freshness: BTreeMap<String, String>,
+    unsupported_semantics: BTreeSet<String>,
 }
 
 pub fn own_grade(
@@ -634,6 +714,30 @@ fn trusted_base(cert: Option<&ProofCertificate>, atoms: &[&crate::parser::Atom])
     }
 }
 
+fn dependency_freshness_state(
+    verification_result: Option<&str>,
+    has_dependencies: bool,
+    certificate_integrity: CertificateIntegrity,
+    env_available: bool,
+) -> &'static str {
+    if !has_dependencies {
+        return "not_applicable";
+    }
+    if matches!(
+        certificate_integrity,
+        CertificateIntegrity::Absent | CertificateIntegrity::Mismatch
+    ) {
+        return "unavailable";
+    }
+    match verification_result {
+        Some(status::CERTIFICATE_DEPENDENCY_CHANGED) => "stale",
+        Some(status::CERTIFICATE_DEPENDENCY_UNCHECKED) => "unchecked",
+        Some(status::CERTIFICATE_PROVEN) if env_available => "fresh",
+        Some(status::CERTIFICATE_PROVEN) => "unchecked",
+        _ => "unavailable",
+    }
+}
+
 pub fn create_claimbook(
     input: impl Into<String>,
     certificate_path: impl Into<String>,
@@ -675,7 +779,12 @@ pub fn create_claimbook(
 
     let mut claims = BTreeMap::new();
     let mut unsatisfiable_specs = BTreeSet::new();
+    let mut dependency_freshness = BTreeMap::new();
+    let mut unsupported_semantics = BTreeSet::new();
     for (name, source_atom) in &source_atoms {
+        if crate::verification::unsupported_semantics_value(source_atom).is_some() {
+            unsupported_semantics.insert((*name).to_string());
+        }
         let entry = certified.get(name).copied();
         if entry
             .and_then(|entry| entry.spec_validation_result.as_ref())
@@ -686,6 +795,20 @@ pub fn create_claimbook(
         let verification_result = entry
             .and_then(|_| verification_results.get(*name))
             .map(|check| check.status.as_str());
+        let has_dependencies = source_dependencies
+            .get(*name)
+            .is_some_and(|dependencies| !dependencies.is_empty())
+            || entry.is_some_and(|entry| !entry.dependencies.is_empty());
+        dependency_freshness.insert(
+            (*name).to_string(),
+            dependency_freshness_state(
+                verification_result,
+                has_dependencies,
+                integrity,
+                env.is_some(),
+            )
+            .to_string(),
+        );
         let stale_lean_metadata = entry.is_some_and(|entry| {
             entry.z3_check_result == status::Z3_LEAN_VERIFIED
                 && !proof_cert::lean_translator_metadata_is_current(entry)
@@ -833,6 +956,7 @@ pub fn create_claimbook(
             total: 0,
             by_discrimination: None,
             by_observation: None,
+            upper: empty_upper_summary(),
         },
         claims: claims.into_values().collect(),
         orphaned_entries,
@@ -840,10 +964,448 @@ pub fn create_claimbook(
             unsatisfiable_specs,
             method_name_matches,
             source_dependencies,
+            dependency_freshness,
+            unsupported_semantics,
         },
     };
     recompute_claimbook_derived_fields(&mut book);
     book
+}
+
+fn empty_upper_summary() -> ClaimBookUpperSummary {
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        "source".to_string(),
+        AssuranceLayerSummary {
+            status: "unchecked".to_string(),
+            detail: "upper summary has not been recomputed from detailed claims".to_string(),
+        },
+    );
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        layers.insert(layer.to_string(), transformation_layer_summary(None));
+    }
+    layers.insert(
+        "runtime_observation".to_string(),
+        AssuranceLayerSummary {
+            status: "unsupported".to_string(),
+            detail: "no runtime observation evidence is attached to this Claim Book artifact"
+                .to_string(),
+        },
+    );
+    ClaimBookUpperSummary {
+        schema: CLAIMBOOK_UPPER_SUMMARY_SCHEMA.to_string(),
+        boundary: CLAIMBOOK_UPPER_SUMMARY_BOUNDARY.to_string(),
+        headline: "upper summary has not been recomputed from detailed claims; no target state is established".to_string(),
+        source_contract_claims: empty_state_targets(),
+        layers,
+        termination_progress_resource: ["termination", "progress", "resource_failure"]
+            .into_iter()
+            .map(|property| (property.to_string(), unsupported_progress_summary(property)))
+            .collect(),
+        trust_boundaries: TrustBoundaryUpperSummary {
+            count: 0,
+            source: "not_recomputed".to_string(),
+            detail: "trust boundaries have not been recomputed from detailed evidence".to_string(),
+        },
+        freshness: FreshnessUpperSummary {
+            status: "unchecked".to_string(),
+            detail: "freshness has not been recomputed from detailed claims".to_string(),
+            by_freshness: [Freshness::Fresh, Freshness::Drifted, Freshness::Uncertified]
+                .into_iter()
+                .map(|freshness| (freshness, 0))
+                .collect(),
+        },
+        dependency_freshness: DependencyFreshnessUpperSummary {
+            status: "unavailable".to_string(),
+            detail: "dependency freshness has not been recomputed from detailed claims".to_string(),
+            states: dependency_freshness_state_order()
+                .into_iter()
+                .map(|state| {
+                    (
+                        state.to_string(),
+                        AssuranceStateTargets {
+                            count: 0,
+                            targets: Vec::new(),
+                        },
+                    )
+                })
+                .collect(),
+        },
+        toolchain: ToolchainIdentitySummary {
+            mumei_version: None,
+            z3_version: None,
+            translator_versions: Vec::new(),
+            bridge_lemma_hashes: Vec::new(),
+        },
+        consumer_recheck: ConsumerRecheckSummary {
+            status: "unavailable".to_string(),
+            entrypoint: "mumei verify-cert <certificate> <input> --strict".to_string(),
+            input: String::new(),
+            certificate: String::new(),
+            chain_coverage: None,
+            detail: "consumer recheck is unavailable until detailed evidence is loaded".to_string(),
+        },
+    }
+}
+
+fn upper_state_order() -> [&'static str; 5] {
+    [
+        "checked",
+        "assumed",
+        "unchecked",
+        "unsupported",
+        "inconsistent",
+    ]
+}
+
+fn empty_state_targets() -> BTreeMap<String, AssuranceStateTargets> {
+    upper_state_order()
+        .into_iter()
+        .map(|state| {
+            (
+                state.to_string(),
+                AssuranceStateTargets {
+                    count: 0,
+                    targets: Vec::new(),
+                },
+            )
+        })
+        .collect()
+}
+
+fn dependency_state_for_claim<'a>(
+    claim: &Claim,
+    dependency_freshness: &'a BTreeMap<String, String>,
+) -> &'a str {
+    let fallback = if claim.dependencies.is_empty() {
+        "not_applicable"
+    } else {
+        "unavailable"
+    };
+    dependency_freshness
+        .get(&claim.atom)
+        .map(String::as_str)
+        .unwrap_or(fallback)
+}
+
+fn claim_upper_state(
+    claim: &Claim,
+    unsatisfiable_specs: &BTreeSet<String>,
+    unsupported_semantics: &BTreeSet<String>,
+    dependency_freshness: &BTreeMap<String, String>,
+) -> &'static str {
+    if claim
+        .observation
+        .as_ref()
+        .is_some_and(|observation| observation.status == "contradicted")
+    {
+        return "inconsistent";
+    }
+    if unsupported_semantics.contains(&claim.atom) {
+        return "unsupported";
+    }
+    if claim.freshness != Freshness::Fresh {
+        return "unchecked";
+    }
+    if unsatisfiable_specs.contains(&claim.atom) {
+        return "inconsistent";
+    }
+    if !claim.effective_grade_complete {
+        return "unchecked";
+    }
+    if claim.effective_grade >= SealGrade::G3 {
+        if !matches!(
+            dependency_state_for_claim(claim, dependency_freshness),
+            "fresh" | "not_applicable"
+        ) {
+            return "unchecked";
+        }
+        return "checked";
+    }
+    if claim.effective_grade == SealGrade::G1 {
+        return "assumed";
+    }
+    "unchecked"
+}
+
+fn upper_state_count(states: &BTreeMap<String, AssuranceStateTargets>, state: &str) -> usize {
+    states.get(state).map(|entry| entry.count).unwrap_or(0)
+}
+
+fn upper_state_detail(states: &BTreeMap<String, AssuranceStateTargets>) -> String {
+    upper_state_order()
+        .into_iter()
+        .map(|state| format!("{state}={}", upper_state_count(states, state)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn upper_rollup_status(states: &BTreeMap<String, AssuranceStateTargets>) -> String {
+    for state in ["inconsistent", "unchecked", "unsupported", "assumed"] {
+        if upper_state_count(states, state) > 0 {
+            return state.to_string();
+        }
+    }
+    if upper_state_count(states, "checked") > 0 {
+        "checked".to_string()
+    } else {
+        "unchecked".to_string()
+    }
+}
+
+fn transformation_layer_summary(
+    chain_coverage: Option<&ChainCoverageReference>,
+) -> AssuranceLayerSummary {
+    match chain_coverage {
+        Some(coverage) => AssuranceLayerSummary {
+            status: "unchecked".to_string(),
+            detail: format!(
+                "native chain coverage reference `{}` is linked, but the Claim Book does not execute or revalidate those native checks; consumer recheck is required",
+                coverage.path
+            ),
+        },
+        None => AssuranceLayerSummary {
+            status: "unsupported".to_string(),
+            detail: "no transformation-edge evidence is linked into this Claim Book artifact".to_string(),
+        },
+    }
+}
+
+fn observation_layer_summary(book: &ClaimBook) -> AssuranceLayerSummary {
+    let Some(by_observation) = &book.summary.by_observation else {
+        return AssuranceLayerSummary {
+            status: "unsupported".to_string(),
+            detail: "no runtime observation evidence is attached to this Claim Book artifact"
+                .to_string(),
+        };
+    };
+    let contradicted = by_observation.get("contradicted").copied().unwrap_or(0);
+    let detail_counts = by_observation
+        .iter()
+        .map(|(status, count)| format!("{status}={count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    AssuranceLayerSummary {
+        status: if contradicted > 0 { "inconsistent" } else { "unchecked" }.to_string(),
+        detail: format!(
+            "runtime observations are observational evidence rather than deductive correctness proof; counts: {detail_counts}"
+        ),
+    }
+}
+
+fn freshness_upper_summary(book: &ClaimBook) -> FreshnessUpperSummary {
+    let by_freshness = book.summary.by_freshness.clone();
+    let fresh = by_freshness.get(&Freshness::Fresh).copied().unwrap_or(0);
+    let drifted = by_freshness.get(&Freshness::Drifted).copied().unwrap_or(0);
+    let uncertified = by_freshness
+        .get(&Freshness::Uncertified)
+        .copied()
+        .unwrap_or(0);
+    let total = book.summary.total;
+    let status = if total == 0 {
+        "empty"
+    } else if drifted > 0 {
+        "stale"
+    } else if uncertified == total {
+        "uncertified"
+    } else if uncertified > 0 {
+        "mixed"
+    } else if fresh == total {
+        "fresh"
+    } else {
+        "mixed"
+    };
+    FreshnessUpperSummary {
+        status: status.to_string(),
+        detail: format!(
+            "freshness is evidence currency, not correctness; fresh={fresh}, drifted={drifted}, uncertified={uncertified}"
+        ),
+        by_freshness,
+    }
+}
+
+fn dependency_freshness_state_order() -> [&'static str; 5] {
+    [
+        "fresh",
+        "stale",
+        "unchecked",
+        "unavailable",
+        "not_applicable",
+    ]
+}
+
+fn dependency_freshness_upper_summary(book: &ClaimBook) -> DependencyFreshnessUpperSummary {
+    let mut states = dependency_freshness_state_order()
+        .into_iter()
+        .map(|state| {
+            (
+                state.to_string(),
+                AssuranceStateTargets {
+                    count: 0,
+                    targets: Vec::new(),
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    for claim in &book.claims {
+        let state = dependency_state_for_claim(claim, &book.recomputation.dependency_freshness);
+        let key = if states.contains_key(state) {
+            state
+        } else {
+            "unavailable"
+        };
+        let entry = states.get_mut(key).expect("dependency state initialized");
+        entry.count += 1;
+        entry.targets.push(claim.atom.clone());
+    }
+    let count = |state: &str| states.get(state).map(|entry| entry.count).unwrap_or(0);
+    let status = if count("stale") > 0 {
+        "stale"
+    } else if count("unchecked") > 0 {
+        "unchecked"
+    } else if count("unavailable") > 0 {
+        "unavailable"
+    } else if count("fresh") > 0 {
+        "fresh"
+    } else {
+        "not_applicable"
+    };
+    let detail = dependency_freshness_state_order()
+        .into_iter()
+        .map(|state| format!("{state}={}", count(state)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    DependencyFreshnessUpperSummary {
+        status: status.to_string(),
+        detail: format!(
+            "dependency freshness is separate from source freshness; unchecked means the certificate cannot establish current dependency contracts: {detail}"
+        ),
+        states,
+    }
+}
+
+fn trust_boundary_upper_summary(book: &ClaimBook) -> TrustBoundaryUpperSummary {
+    if let Some(inventory) = &book.trust_inventory {
+        return TrustBoundaryUpperSummary {
+            count: inventory.entries.len(),
+            source: "trust_inventory".to_string(),
+            detail: "counted from the attached trust inventory, including dependent-atom closure"
+                .to_string(),
+        };
+    }
+    let count = book.trusted_base.trusted_atoms.len()
+        + book.trusted_base.assumed_clauses.len()
+        + book.trusted_base.kernel_axioms.len();
+    TrustBoundaryUpperSummary {
+        count,
+        source: "trusted_base_projection".to_string(),
+        detail: "projected from trusted atoms, assumed clauses, and kernel axioms; extern/FFI and skip boundaries require --trust-inventory for complete counting".to_string(),
+    }
+}
+
+fn unsupported_progress_summary(property: &str) -> AssuranceLayerSummary {
+    AssuranceLayerSummary {
+        status: "unsupported".to_string(),
+        detail: format!(
+            "this Claim Book artifact does not carry a machine-checked {property} classification; absence from the summary is not evidence"
+        ),
+    }
+}
+
+fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
+    let mut states = empty_state_targets();
+    for claim in &book.claims {
+        let state = claim_upper_state(
+            claim,
+            &book.recomputation.unsatisfiable_specs,
+            &book.recomputation.unsupported_semantics,
+            &book.recomputation.dependency_freshness,
+        );
+        let entry = states
+            .get_mut(state)
+            .expect("upper assurance state is initialized");
+        entry.count += 1;
+        entry.targets.push(claim.atom.clone());
+    }
+
+    let mut layers = BTreeMap::new();
+    layers.insert(
+        "source".to_string(),
+        AssuranceLayerSummary {
+            status: upper_rollup_status(&states),
+            detail: format!(
+                "source-contract claim states: {}",
+                upper_state_detail(&states)
+            ),
+        },
+    );
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        layers.insert(
+            layer.to_string(),
+            transformation_layer_summary(book.chain_coverage.as_ref()),
+        );
+    }
+    layers.insert(
+        "runtime_observation".to_string(),
+        observation_layer_summary(book),
+    );
+
+    let termination_progress_resource = ["termination", "progress", "resource_failure"]
+        .into_iter()
+        .map(|property| (property.to_string(), unsupported_progress_summary(property)))
+        .collect();
+
+    let headline = format!(
+        "source-contract targets: {} checked, {} assumed, {} unchecked, {} unsupported, {} inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts",
+        upper_state_count(&states, "checked"),
+        upper_state_count(&states, "assumed"),
+        upper_state_count(&states, "unchecked"),
+        upper_state_count(&states, "unsupported"),
+        upper_state_count(&states, "inconsistent"),
+    );
+
+    ClaimBookUpperSummary {
+        schema: CLAIMBOOK_UPPER_SUMMARY_SCHEMA.to_string(),
+        boundary: CLAIMBOOK_UPPER_SUMMARY_BOUNDARY.to_string(),
+        headline,
+        source_contract_claims: states,
+        layers,
+        termination_progress_resource,
+        trust_boundaries: trust_boundary_upper_summary(book),
+        freshness: freshness_upper_summary(book),
+        dependency_freshness: dependency_freshness_upper_summary(book),
+        toolchain: ToolchainIdentitySummary {
+            mumei_version: book.generator.mumei_version.clone(),
+            z3_version: book.generator.z3_version.clone(),
+            translator_versions: book.trusted_base.translator_versions.clone(),
+            bridge_lemma_hashes: book.trusted_base.bridge_lemma_hashes.clone(),
+        },
+        consumer_recheck: ConsumerRecheckSummary {
+            status: if book.certificate_integrity == CertificateIntegrity::Absent {
+                "unavailable"
+            } else {
+                "available"
+            }
+            .to_string(),
+            entrypoint: "mumei verify-cert <certificate> <input> --strict".to_string(),
+            input: book.input.clone(),
+            certificate: book.certificate.clone(),
+            chain_coverage: book
+                .chain_coverage
+                .as_ref()
+                .map(|coverage| coverage.path.clone()),
+            detail: if book.certificate_integrity == CertificateIntegrity::Absent {
+                "no certificate is present for consumer recheck; this summary is not acceptance evidence".to_string()
+            } else {
+                "consumer recheck remains required for acceptance; this summary is an index into detailed evidence, not an independent checker verdict".to_string()
+            },
+        },
+    }
+}
+
+pub fn refresh_upper_summary(book: &mut ClaimBook) {
+    let upper = build_upper_summary(book);
+    book.summary.upper = upper;
 }
 
 fn recompute_claimbook_derived_fields(book: &mut ClaimBook) {
@@ -874,6 +1436,7 @@ fn recompute_claimbook_derived_fields(book: &mut ClaimBook) {
     book.summary.by_freshness = by_freshness;
     book.summary.total = claims.len();
     book.claims = claims.into_values().collect();
+    refresh_upper_summary(book);
 }
 
 pub fn attach_observations(book: &mut ClaimBook, results: &[ObservationResult]) {
@@ -1006,6 +1569,7 @@ pub fn render_markdown(book: &ClaimBook) -> String {
             coverage.path, coverage.sha256, coverage.native_bundle_build_id,
         ));
     }
+    append_upper_summary_markdown(&mut markdown, book);
     markdown.push_str("## Summary\n\n| Effective grade | Count |\n|---|---:|\n");
     for grade in SealGrade::all() {
         let count = book
@@ -1088,6 +1652,69 @@ pub fn render_markdown(book: &ClaimBook) -> String {
         }
     }
     markdown
+}
+
+fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
+    let upper = &book.summary.upper;
+    markdown.push_str("## Assurance upper summary\n\n");
+    markdown.push_str(&format!("{}\n\n", upper.headline));
+    markdown.push_str(&format!(
+        "> {}. Detailed JSON evidence remains authoritative.\n\n",
+        upper.boundary
+    ));
+    markdown.push_str("| Assurance state | Count |\n|---|---:|\n");
+    for state in upper_state_order() {
+        if let Some(entry) = upper.source_contract_claims.get(state) {
+            markdown.push_str(&format!("| {state} | {} |\n", entry.count));
+        }
+    }
+    markdown.push_str("\n| Layer | Status | Detail |\n|---|---|---|\n");
+    for (layer, summary) in &upper.layers {
+        markdown.push_str(&format!(
+            "| {layer} | {} | {} |\n",
+            summary.status,
+            summary.detail.replace('|', "\\|")
+        ));
+    }
+    markdown.push_str("\n| Property | Status | Detail |\n|---|---|---|\n");
+    for (property, summary) in &upper.termination_progress_resource {
+        markdown.push_str(&format!(
+            "| {property} | {} | {} |\n",
+            summary.status,
+            summary.detail.replace('|', "\\|")
+        ));
+    }
+    markdown.push_str(&format!(
+        "\nTrust boundaries: {} ({}). {}\n\n",
+        upper.trust_boundaries.count, upper.trust_boundaries.source, upper.trust_boundaries.detail
+    ));
+    markdown.push_str(&format!(
+        "Freshness: {}. {}\n\n",
+        upper.freshness.status, upper.freshness.detail
+    ));
+    markdown.push_str(&format!(
+        "Dependency freshness: {}. {}\n\n",
+        upper.dependency_freshness.status, upper.dependency_freshness.detail
+    ));
+    let mumei_version = upper
+        .toolchain
+        .mumei_version
+        .as_deref()
+        .unwrap_or("unknown");
+    let z3_version = upper.toolchain.z3_version.as_deref().unwrap_or("unknown");
+    markdown.push_str(&format!(
+        "Toolchain: mumei `{mumei_version}`, Z3 `{z3_version}`; translator versions `{}`; bridge lemma hashes `{}`.\n\n",
+        upper.toolchain.translator_versions.join(", "),
+        upper.toolchain.bridge_lemma_hashes.join(", ")
+    ));
+    markdown.push_str(&format!(
+        "Consumer recheck: {} via `{}` for input `{}` and certificate `{}`. {}\n\n",
+        upper.consumer_recheck.status,
+        upper.consumer_recheck.entrypoint,
+        upper.consumer_recheck.input,
+        upper.consumer_recheck.certificate,
+        upper.consumer_recheck.detail
+    ));
 }
 
 fn append_claim_table<'a>(
@@ -1441,6 +2068,7 @@ mod tests {
                 total: 0,
                 by_discrimination: None,
                 by_observation: None,
+                upper: empty_upper_summary(),
             },
             claims: claims.into_values().collect(),
             orphaned_entries: Vec::new(),
@@ -1448,10 +2076,35 @@ mod tests {
                 unsatisfiable_specs: BTreeSet::new(),
                 method_name_matches,
                 source_dependencies: BTreeMap::new(),
+                dependency_freshness: BTreeMap::new(),
+                unsupported_semantics: BTreeSet::new(),
             },
         };
         recompute_claimbook_derived_fields(&mut book);
         book
+    }
+
+    #[test]
+    fn upper_summary_defaults_when_deserializing_claimbook_without_it() {
+        let book = claimbook_with_claims(vec![claim(
+            "sample",
+            SealGrade::G4,
+            Freshness::Fresh,
+            &[],
+            &[],
+        )]);
+        let mut value = serde_json::to_value(&book).expect("serialize claimbook");
+        value["summary"]
+            .as_object_mut()
+            .expect("summary object")
+            .remove("upper");
+        let decoded: ClaimBook = serde_json::from_value(value).expect("deserialize older shape");
+        assert_eq!(decoded.summary.upper.schema, CLAIMBOOK_UPPER_SUMMARY_SCHEMA);
+        assert_eq!(decoded.summary.upper.layers["source"].status, "unchecked");
+        assert_eq!(
+            decoded.summary.upper.dependency_freshness.status,
+            "unavailable"
+        );
     }
 
     fn observation_result(target: &str, verdict: &'static str) -> ObservationResult {
@@ -1842,6 +2495,14 @@ mod tests {
             .recomputation
             .unsatisfiable_specs
             .contains("sample"));
+        assert_eq!(
+            fresh_unsatisfiable_book
+                .summary
+                .upper
+                .source_contract_claims["inconsistent"]
+                .targets,
+            vec!["sample".to_string()]
+        );
 
         let mut drifted_source = source_atom("sample");
         drifted_source.body_expr = "1".to_string();
@@ -1862,6 +2523,14 @@ mod tests {
             &[observation_result("sample", "consistent")],
         );
         assert_eq!(drifted_unsatisfiable_book.claims[0].grade, SealGrade::G2);
+        assert_eq!(
+            drifted_unsatisfiable_book
+                .summary
+                .upper
+                .source_contract_claims["unchecked"]
+                .targets,
+            vec!["sample".to_string()]
+        );
 
         let mut book = claimbook_with_claims(vec![
             claim(
@@ -2293,6 +2962,81 @@ mod tests {
         ] {
             assert_eq!(freshness_from_verification_status(value), expected);
         }
+    }
+
+    #[test]
+    fn dependency_freshness_states_distinguish_checked_stale_unchecked_and_unavailable() {
+        assert_eq!(
+            dependency_freshness_state(
+                Some(status::CERTIFICATE_PROVEN),
+                true,
+                CertificateIntegrity::Match,
+                true,
+            ),
+            "fresh"
+        );
+        assert_eq!(
+            dependency_freshness_state(
+                Some(status::CERTIFICATE_DEPENDENCY_CHANGED),
+                true,
+                CertificateIntegrity::Match,
+                true,
+            ),
+            "stale"
+        );
+        assert_eq!(
+            dependency_freshness_state(
+                Some(status::CERTIFICATE_DEPENDENCY_UNCHECKED),
+                true,
+                CertificateIntegrity::Match,
+                true,
+            ),
+            "unchecked"
+        );
+        assert_eq!(
+            dependency_freshness_state(
+                Some(status::CERTIFICATE_PROVEN),
+                true,
+                CertificateIntegrity::Match,
+                false,
+            ),
+            "unchecked"
+        );
+        assert_eq!(
+            dependency_freshness_state(None, true, CertificateIntegrity::Absent, true),
+            "unavailable"
+        );
+        assert_eq!(
+            dependency_freshness_state(None, false, CertificateIntegrity::Absent, true),
+            "not_applicable"
+        );
+    }
+
+    #[test]
+    fn dependency_unchecked_prevents_checked_upper_state_without_erasing_trust_assumption() {
+        let mut checked = claim("caller", SealGrade::G4, Freshness::Fresh, &["callee"], &[]);
+        checked.effective_grade = SealGrade::G4;
+        checked.effective_grade_label = SealGrade::G4.label().to_string();
+        let empty = BTreeSet::new();
+        let dependencies = BTreeMap::from([("caller".to_string(), "unchecked".to_string())]);
+        assert_eq!(
+            claim_upper_state(&checked, &empty, &empty, &dependencies),
+            "unchecked"
+        );
+        let dependencies = BTreeMap::from([("caller".to_string(), "fresh".to_string())]);
+        assert_eq!(
+            claim_upper_state(&checked, &empty, &empty, &dependencies),
+            "checked"
+        );
+
+        let mut assumed = claim("trusted", SealGrade::G1, Freshness::Fresh, &["callee"], &[]);
+        assumed.effective_grade = SealGrade::G1;
+        assumed.effective_grade_label = SealGrade::G1.label().to_string();
+        let dependencies = BTreeMap::from([("trusted".to_string(), "unavailable".to_string())]);
+        assert_eq!(
+            claim_upper_state(&assumed, &empty, &empty, &dependencies),
+            "assumed"
+        );
     }
 
     #[test]
@@ -3035,6 +3779,7 @@ mod tests {
                 total: 1,
                 by_discrimination: None,
                 by_observation: None,
+                upper: empty_upper_summary(),
             },
             claims: vec![claim],
             orphaned_entries: Vec::new(),
@@ -3068,6 +3813,7 @@ mod tests {
                 total: 2,
                 by_discrimination: None,
                 by_observation: None,
+                upper: empty_upper_summary(),
             },
             claims: vec![
                 claim("Point::get", SealGrade::G4, Freshness::Fresh, &[], &[]),

@@ -1379,6 +1379,16 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
     assert_eq!(book["chain_coverage"]["sha256"], matrix_digest);
     assert_eq!(book["chain_coverage"]["native_bundle_build_id"], id);
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        assert_eq!(
+            book["summary"]["upper"]["layers"][layer]["status"], "unchecked",
+            "{layer}"
+        );
+    }
+    assert_eq!(
+        book["summary"]["upper"]["consumer_recheck"]["chain_coverage"],
+        matrix_path
+    );
     assert!(fs::read_to_string(root.path().join("CLAIMBOOK.md"))
         .unwrap()
         .contains(&matrix_digest));

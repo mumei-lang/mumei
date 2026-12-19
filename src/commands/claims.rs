@@ -3,7 +3,7 @@ use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
     attach_controls, attach_observations, create_claimbook, fails_discrimination_gate,
-    limiting_premises_text, render_markdown, SealGrade,
+    limiting_premises_text, refresh_upper_summary, render_markdown, SealGrade,
 };
 use mumei_core::parser::Item;
 use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
@@ -291,6 +291,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             });
         attach_controls(&mut book, &report.atoms);
     }
+    refresh_upper_summary(&mut book);
     if let Err(error) = fs::create_dir_all(output_dir) {
         eprintln!(
             "❌ Could not create output directory '{}': {error}",
