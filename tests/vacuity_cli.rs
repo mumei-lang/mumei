@@ -373,10 +373,20 @@ fn nested_verification_preserves_report_certificate_json_and_outer_artifacts() {
     let mut certificate_without_flag = certificate_without_flag;
     remove_process_timestamps(&mut certificate_without_flag);
     assert_eq!(disk_report_with_flag, disk_report_without_flag);
-    assert_eq!(
-        certificate_with_flag["atoms"][0],
-        certificate_without_flag["atoms"][0]
-    );
+    let mut atom_with_flag = certificate_with_flag["atoms"][0].clone();
+    let mut atom_without_flag = certificate_without_flag["atoms"][0].clone();
+    // The opt-in vacuity run intentionally records additional assurance
+    // evidence. Certificate identity and legacy verification fields should
+    // otherwise remain stable.
+    atom_with_flag
+        .as_object_mut()
+        .expect("atom object")
+        .remove("assurance_classification");
+    atom_without_flag
+        .as_object_mut()
+        .expect("atom object")
+        .remove("assurance_classification");
+    assert_eq!(atom_with_flag, atom_without_flag);
     assert_eq!(phase_artifact(&artifacts_dir, "add"), phase_without_flag);
 }
 

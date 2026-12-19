@@ -361,22 +361,35 @@ pub fn generate_certificate_with_reconstruction_losses(
                     verification::SpecValidationResult::from_contradiction(atom, &err)
                 }),
             );
+            let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
+            let certificate_z3_result = if cover_solver_unknown {
+                status::Z3_UNKNOWN.to_string()
+            } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+                status::Z3_SKIPPED.to_string()
+            } else {
+                z3_result.clone()
+            };
+            let assurance_classification = Some(crate::assurance::classify_atom_assurance(
+                crate::assurance::AssuranceSubject {
+                    atom,
+                    module_env,
+                    content_hash: &content_hash,
+                    proof_hash: &proof_hash,
+                    z3_result: &certificate_z3_result,
+                    verification_status: &status,
+                    spec_validation: spec_validation_result.as_ref(),
+                },
+                crate::assurance::AssuranceEvidence::default(),
+            ));
             let solver_process_metadata = solver_process_metadata_from_env(&content_hash);
             let reconstruction_loss = reconstruction_losses
                 .and_then(|losses| losses.get(&atom.name))
                 .cloned();
             let self_correction_metadata = self_correction_metadata_from_env(&atom.name);
 
-            let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             AtomCertificate {
                 name: atom.name.clone(),
-                z3_check_result: if cover_solver_unknown {
-                    status::Z3_UNKNOWN.into()
-                } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
-                    status::Z3_SKIPPED.into()
-                } else {
-                    z3_result
-                },
+                z3_check_result: certificate_z3_result,
                 cover_solver_unknown,
                 content_hash,
                 status,
@@ -384,6 +397,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 verification_reuse: None,
                 skipped_clause_details: Vec::new(),
                 spec_validation_result,
+                assurance_classification,
                 proof_hash,
                 dependencies,
                 dependency_hashes: Some(resolver::compute_dependency_hashes(atom, module_env)),

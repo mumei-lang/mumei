@@ -143,6 +143,10 @@ pub struct AtomCertificate {
     /// Pre-proof specification validation and traceability result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_validation_result: Option<verification::SpecValidationResult>,
+    /// Conservative machine-readable classification of progress, vacuity,
+    /// reachability, and out-of-model resource/panic claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assurance_classification: Option<crate::assurance::AssuranceClassification>,
     /// Dependency-aware proof hash including transitive callee signatures (P5-A)
     #[serde(default)]
     pub proof_hash: String,

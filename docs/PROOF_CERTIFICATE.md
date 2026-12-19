@@ -228,6 +228,25 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
   "effects": ["Log"],
   "requires": "x >= 0",
   "ensures": "result >= x",
+  "assurance_classification": {
+    "schema": "mumei.assurance-classification/v1",
+    "boundary": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+    "atom_identity": {
+      "name": "clamp",
+      "content_hash": "content-hash",
+      "proof_hash": "proof-hash",
+      "canonical_contract_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "canonical_contract_hash_algorithm": "sha256(canonical-contract-json-v1)",
+      "canonical_contract_hash_scope": "elaborated_representation_not_semantic_equivalence"
+    },
+    "partial_correctness": { "status": "proven", "basis": "existing_verification_status" },
+    "termination": { "status": "not_claimed", "basis": "termination_not_first_class_evidence" },
+    "success_witness": { "status": "not_checked", "basis": "no_positive_reachability_evidence" },
+    "vacuity": { "status": "not_checked", "basis": "vacuity_check_not_requested" },
+    "resource_exhaustion": { "status": "outside_model", "basis": "runtime_resources_not_modeled" },
+    "panic_abort": { "status": "outside_model", "basis": "panic_abort_not_modeled" },
+    "covers": []
+  },
   "translator_version": "mumei-lean-translator-ir-v2",
   "binder_mapping": { "x": "x", "result": "result" },
   "bridge_lemma_hash": "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9",
@@ -271,6 +290,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `effects` | `Vec<String>` | Declared effect names |
 | `requires` | `String` | Precondition contract text |
 | `ensures` | `String` | Postcondition contract text |
+| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v1` classification of partial correctness, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
 | `forall_constraints` | `Vec<QuantifierConstraint>` | Quantifier (`forall`/`exists`) constraints extracted from `requires` at parse time — `requires` renders each quantified conjunct as `true`, so this structured form (`{q_type, var, start, end, condition}`) is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step verification condition needs). |
 | `z3_result_class` | `String` | Normalized solver class used for Lean routing; only `unknown` is a Lean candidate, and `sat` / `unsat` classes are not candidates. |
 | `escalation_reason` | `Option<String>` | Reason a Z3-`unknown` obligation is routed to Lean |

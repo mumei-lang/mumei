@@ -58,6 +58,7 @@ fn lean_verified_atom(
         content_hash: format!("{name}-content"),
         status: "verified".to_string(),
         spec_validation_result: None,
+        assurance_classification: None,
         proof_hash: format!("{name}-proof"),
         dependencies: Vec::new(),
         dependency_hashes: None,

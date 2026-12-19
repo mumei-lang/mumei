@@ -20,7 +20,7 @@ pub struct ProofStore {
 
 #[derive(Debug)]
 pub enum StoreLookup {
-    Hit(VerificationCacheEntry),
+    Hit(Box<VerificationCacheEntry>),
     Miss,
     Invalid(String),
 }
@@ -137,7 +137,7 @@ impl ProofStore {
         {
             return StoreLookup::Invalid("key_inputs mismatch".to_string());
         }
-        StoreLookup::Hit(stored.entry)
+        StoreLookup::Hit(Box::new(stored.entry))
     }
 
     pub fn validate_file(&self, path: &Path) -> Result<(), String> {
@@ -408,6 +408,7 @@ mod tests {
             skipped_clauses: 0,
             inferred_invariants: Vec::new(),
             cover_results: Vec::new(),
+            assurance: None,
         }
     }
 

@@ -139,7 +139,7 @@ pub fn verify_with_config(
             generation_id: orchestration_generation_id_from_env(),
         },
     )
-    .map(|(inferred_invariants, _)| inferred_invariants)
+    .map(|(inferred_invariants, _, _)| inferred_invariants)
 }
 
 pub fn verify_with_verification_config(
@@ -147,7 +147,11 @@ pub fn verify_with_verification_config(
     output_dir: &Path,
     module_env: &ModuleEnv,
     config: &VerificationConfig,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     verify_inner(
         hir_atom,
         output_dir,
@@ -746,7 +750,11 @@ pub(crate) fn verify_inner(
     output_dir: &Path,
     module_env: &ModuleEnv,
     options: VerifyInnerOptions<'_>,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
     if let Err(err) = &result {
@@ -792,7 +800,11 @@ fn verify_inner_impl(
     output_dir: &Path,
     module_env: &ModuleEnv,
     options: VerifyInnerOptions<'_>,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     let vacuity_options = options.clone();
     let VerifyInnerOptions {
         timeout_ms,
@@ -839,7 +851,11 @@ fn verify_inner_impl(
     // ジェネリック atom は単相化後に検証される
     // 例: pipe<E: Effect> は検証スキップ、pipe<FileWrite> が検証対象
     if !atom.type_params.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            VerificationAssuranceMetadata::default(),
+        ));
     }
 
     // Nested arrays (`[[T]]` params / return types) have no encoding: an
@@ -977,7 +993,11 @@ fn verify_inner_impl(
 
     // Phase 0: 信頼レベルチェック（Trust Boundary）
     if write_body_skip_report(atom, output_dir, &diagnostics) {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            VerificationAssuranceMetadata::default(),
+        ));
     }
 
     #[cfg(feature = "otel")]
@@ -1247,6 +1267,8 @@ fn verify_inner_impl(
     }
     metrics.record_phase("Phase 1h: MIR move analysis", phase_start.elapsed());
 
+    let mut assurance_metadata = VerificationAssuranceMetadata::default();
+
     // Phase 1i: Vacuity checking via mutation testing
     let phase_start = std::time::Instant::now();
     if enable_vacuity_check && mir_body.check_analysis_budget().is_ok() {
@@ -1259,6 +1281,12 @@ fn verify_inner_impl(
             &vacuity_options,
         ) {
             Ok(result) => {
+                assurance_metadata.vacuity = Some(VacuityAssuranceMetadata {
+                    total_mutations_tested: result.total_mutations_tested,
+                    killed_mutations: result.killed_mutations,
+                    survived_mutations: result.survived_mutations,
+                    unanalyzable_mutations: result.unanalyzable_mutations,
+                });
                 eprintln!(
                     "  ✓ Vacuity check passed for '{}': tested {}, killed {}, survived {}, unanalyzable {}",
                     atom.name,
@@ -4114,7 +4142,7 @@ fn verify_inner_impl(
         return Err(err);
     }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();
-    Ok((inferred_invariants, cover_results))
+    Ok((inferred_invariants, cover_results, assurance_metadata))
 }
 
 fn reject_resource_state_shadowing(
