@@ -135,14 +135,22 @@ fn verified_cover_reports_schema_identity_progress_and_honest_outside_model_boun
     let classification = atom_assurance(atom);
     assert_eq!(
         classification["schema"],
-        "mumei.assurance-classification/v1"
+        "mumei.assurance-classification/v2"
     );
     assert_eq!(
         classification["boundary"],
-        "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior"
+        "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior"
     );
     assert_eq!(classification["partial_correctness"]["status"], "proven");
-    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert_eq!(classification["termination"]["status"], "proven");
+    assert_eq!(
+        classification["termination"]["basis"],
+        "mumei.structural-termination/loop-free-static-dag/v1"
+    );
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("does not cover panic/abort"));
     assert_eq!(classification["success_witness"]["status"], "exists");
     assert_eq!(classification["vacuity"]["status"], "not_checked");
     assert_eq!(
@@ -523,6 +531,12 @@ fn solver_resource_limit_is_inconclusive_and_runtime_resources_stay_outside_mode
         classification["resource_exhaustion"]["basis"],
         "runtime_resources_not_modeled"
     );
+    assert_eq!(classification["termination"]["status"], "proven");
+    assert_ne!(
+        classification["termination"]["status"],
+        classification["partial_correctness"]["status"]
+    );
+    assert_ne!(classification["success_witness"]["status"], "exists");
 }
 
 #[test]
@@ -546,4 +560,157 @@ fn trusted_cover_remains_not_checked() {
     assert_eq!(classification["partial_correctness"]["status"], "trusted");
     assert_eq!(classification["covers"][0]["status"], "not_checked");
     assert_eq!(classification["success_witness"]["status"], "not_checked");
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("trusted_or_assumed_boundary:trusted_atom"));
+}
+
+#[test]
+fn transitive_loop_free_static_call_closure_is_positive_structural_evidence() {
+    let dir = TestDir::new("termination_positive_transitive");
+    dir.write(
+        "atom leaf(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: x;\n\
+         atom root(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: leaf(x);\n",
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert!(
+        output.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for name in ["leaf", "root"] {
+        let classification = atom_assurance(certificate_atom(&certificate, name));
+        assert_eq!(classification["termination"]["status"], "proven");
+        assert_eq!(
+            classification["termination"]["basis"],
+            "mumei.structural-termination/loop-free-static-dag/v1"
+        );
+    }
+    let root = atom_assurance(certificate_atom(&certificate, "root"));
+    assert!(root["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("transitive_static_call_closure=leaf"));
+}
+
+#[test]
+fn loops_are_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_loop_negative");
+    dir.write(
+        "atom count(n: i64) -> i64\n\
+         requires: n >= 0;\n\
+         ensures: result == 0;\n\
+         body: {\n\
+           while n > 0 invariant: n >= 0 decreases: n {\n\
+             n = n - 1;\n\
+           }\n\
+           n\n\
+         };\n",
+    );
+    let (_output, certificate) = dir.verify_certificate(&[]);
+    let classification = atom_assurance(certificate_atom(&certificate, "count"));
+    assert_ne!(classification["termination"]["status"], "proven");
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("loop"));
+}
+
+#[test]
+fn recursion_and_call_cycles_are_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_cycle_negative");
+    dir.write(
+        "atom a(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: b(x);\n\
+         atom b(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: a(x);\n",
+    );
+    let (_output, certificate) = dir.verify_certificate(&[]);
+    for name in ["a", "b"] {
+        let classification = atom_assurance(certificate_atom(&certificate, name));
+        assert_ne!(classification["termination"]["status"], "proven");
+    }
+}
+
+#[test]
+fn callback_parameter_colliding_with_a_static_name_is_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_callback_shadow");
+    dir.write(
+        "atom leaf(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: x;\n\
+         \n\
+         atom root(leaf: atom_ref(i64) -> i64, x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: leaf(x);\n",
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert!(
+        output.status.success(),
+        "verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let atom = certificate_atom(&certificate, "root");
+    assert_eq!(atom["status"], "verified");
+    let classification = atom_assurance(atom);
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("dynamic_or_first_class_call"));
+}
+
+#[test]
+fn unresolved_dependencies_are_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_unknown_dependency");
+    dir.write(
+        "atom root(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: missing(x);\n",
+    );
+    let (_output, certificate) = dir.verify_certificate(&[]);
+    let classification = atom_assurance(certificate_atom(&certificate, "root"));
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("unresolved_or_uninspectable_call:missing"));
+}
+
+#[test]
+fn structural_termination_does_not_upgrade_failed_partial_correctness() {
+    let dir = TestDir::new("termination_partial_failure_independence");
+    dir.write(
+        "atom wrong(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x + 1;\n\
+         body: x;\n",
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let atom = certificate_atom(&certificate, "wrong");
+    assert_eq!(atom["status"], "failed");
+    let classification = atom_assurance(atom);
+    assert_eq!(classification["termination"]["status"], "proven");
+    assert_eq!(classification["partial_correctness"]["status"], "rejected");
+    assert_ne!(classification["success_witness"]["status"], "exists");
+    assert_ne!(classification["partial_correctness"]["status"], "proven");
 }

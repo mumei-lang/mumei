@@ -399,19 +399,30 @@ layer checked. Runtime observations can make observational contradictions
 visible as `inconsistent`, but supporting observations remain `unchecked`
 because finite observation is not proof.
 
-The property table projects per-atom `mumei.assurance-classification/v1`
-entries from the certificate into termination, progress, resource-failure,
-vacuity, and panic-abort orientations. The projection uses a classification
-only when the certificate integrity matches, the atom and its dependency
-evidence are fresh for the current source, the schema and honesty boundary are
-exactly the supported v1 values, and the classification identity matches the
-certificate atom name/content/proof hashes. The canonical contract hash is
-recomputed from the current source atom and module environment rather than
-trusted as producer metadata. Proof-dependent positive evidence (a proven
-termination/resource/panic row or an existing success witness) is projected only
-when the consumer-side certificate check accepts the atom as proven. A success
-witness of `exists` is also rejected unless the same classification reports
-proven partial correctness and at least one reached cover.
+The property table projects per-atom assurance classifications from the
+certificate into termination, progress, resource-failure, vacuity, and
+panic-abort orientations. The projection uses a classification only when the
+certificate integrity matches, the atom and its dependency evidence are fresh
+for the current source, the schema and honesty boundary are exactly a supported
+v1 or v2 pair, and the classification identity matches the certificate atom
+name/content/proof hashes. v1 remains a backward-compatible input for the
+non-positive evidence it defined; because v1 never defined positive structural
+termination, even its reserved `termination=proven` spelling is projected only
+as `unknown`. Only v2 can project `termination=proven`. The canonical contract
+hash is recomputed from the current source atom and module environment rather
+than trusted as producer metadata. Positive termination evidence must use the
+exact versioned basis `mumei.structural-termination/loop-free-static-dag/v1`
+and is independently re-analyzed against the current source atom, module
+environment, and transitive static call closure; a producer claim whose closure
+no longer satisfies that profile is unusable rather than projected.
+Structural termination is independent of the partial-correctness verdict: once
+its embedded basis matches exactly and the current closure reanalysis succeeds,
+it may project even when partial correctness failed or remains unknown, without
+upgrading either one. Other proof-dependent positive evidence (a ruled-out
+resource/panic row or an existing success witness) is projected only when the
+consumer-side certificate check accepts the atom as proven. A success witness
+of `exists` is also rejected unless the same classification reports proven
+partial correctness and at least one reached cover.
 
 A missing classification is `unsupported`; stale, malformed,
 identity-mismatched, or unrecognized-vocabulary evidence is fail-closed and

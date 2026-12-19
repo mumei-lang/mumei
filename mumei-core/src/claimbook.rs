@@ -1,5 +1,7 @@
 use crate::assurance::{
-    AssuranceClassification, ASSURANCE_CLASSIFICATION_BOUNDARY, ASSURANCE_CLASSIFICATION_SCHEMA,
+    AssuranceClassification, ASSURANCE_CLASSIFICATION_BOUNDARY,
+    ASSURANCE_CLASSIFICATION_BOUNDARY_V1, ASSURANCE_CLASSIFICATION_SCHEMA,
+    ASSURANCE_CLASSIFICATION_SCHEMA_V1,
 };
 use crate::canonical_contract::{
     canonical_contract_atom, CANONICAL_CONTRACT_HASH_ALGORITHM, CANONICAL_CONTRACT_HASH_SCOPE,
@@ -898,10 +900,16 @@ fn assurance_projection_evidence(
     if !matches!(dependency_state, "fresh" | "not_applicable") {
         return AssuranceProjectionEvidence::Unusable("dependency_not_fresh");
     }
-    if classification.schema != ASSURANCE_CLASSIFICATION_SCHEMA {
+    let is_legacy_v1 = classification.schema == ASSURANCE_CLASSIFICATION_SCHEMA_V1;
+    if classification.schema != ASSURANCE_CLASSIFICATION_SCHEMA && !is_legacy_v1 {
         return AssuranceProjectionEvidence::Unusable("unsupported_schema");
     }
-    if classification.boundary != ASSURANCE_CLASSIFICATION_BOUNDARY {
+    let expected_boundary = if is_legacy_v1 {
+        ASSURANCE_CLASSIFICATION_BOUNDARY_V1
+    } else {
+        ASSURANCE_CLASSIFICATION_BOUNDARY
+    };
+    if classification.boundary != expected_boundary {
         return AssuranceProjectionEvidence::Unusable("boundary_mismatch");
     }
     let canonical_hash = classification
@@ -933,10 +941,18 @@ fn assurance_projection_evidence(
     {
         return AssuranceProjectionEvidence::Unusable("inconsistent_input");
     }
-    let positive_proof_dependent_evidence = classification.termination.status == "proven"
-        || classification.success_witness.status == "exists"
-        || classification.resource_exhaustion.status == "ruled_out"
-        || classification.panic_abort.status == "ruled_out";
+    let mut projected = classification.clone();
+    if is_legacy_v1 && projected.termination.status == "proven" {
+        projected.termination.status = "unknown".to_string();
+        projected.termination.basis = "legacy_v1_positive_termination_not_projected".to_string();
+        projected.termination.detail = Some(
+            "assurance-classification/v1 reserved positive termination vocabulary without defining a producer; only v2 structural evidence can project as proven"
+                .to_string(),
+        );
+    }
+    let positive_proof_dependent_evidence = projected.success_witness.status == "exists"
+        || projected.resource_exhaustion.status == "ruled_out"
+        || projected.panic_abort.status == "ruled_out";
     if positive_proof_dependent_evidence && verification_result != Some(status::CERTIFICATE_PROVEN)
     {
         return AssuranceProjectionEvidence::Unusable("positive_evidence_not_accepted");
@@ -944,12 +960,27 @@ fn assurance_projection_evidence(
     let (Some(source_atom), Some(module_env)) = (source_atom, module_env) else {
         return AssuranceProjectionEvidence::Unusable("canonical_recheck_unavailable");
     };
+    if projected.termination.status == "proven" {
+        if projected.termination.basis
+            != crate::structural_termination::STRUCTURAL_TERMINATION_BASIS
+        {
+            return AssuranceProjectionEvidence::Unusable("inconsistent_input");
+        }
+        let assessment =
+            crate::structural_termination::assess_structural_termination(source_atom, module_env);
+        if !assessment.proven {
+            return AssuranceProjectionEvidence::Unusable("stale_structural_termination");
+        }
+        projected.termination.detail = Some(
+            crate::structural_termination::positive_evidence_detail(&assessment.closure),
+        );
+    }
     if canonical_contract_atom(source_atom, module_env).canonical_contract_hash
-        != classification.atom_identity.canonical_contract_hash
+        != projected.atom_identity.canonical_contract_hash
     {
         return AssuranceProjectionEvidence::Unusable("identity_mismatch");
     }
-    AssuranceProjectionEvidence::Current(Box::new(classification.clone()))
+    AssuranceProjectionEvidence::Current(Box::new(projected))
 }
 
 pub fn create_claimbook(
@@ -4852,6 +4883,28 @@ mod tests {
     }
 
     #[test]
+    fn upper_summary_projects_generated_structural_termination_evidence() {
+        let (source, cert, env) = generated_assurance_certificate();
+        let atoms = [&source];
+        let book = create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&cert),
+            &atoms,
+            false,
+            Some(&env),
+        );
+
+        let termination = &book.summary.upper.assurance_properties["termination"];
+        assert_eq!(termination.status, "checked");
+        assert_eq!(
+            termination.states.as_ref().expect("property target states")["checked"].targets,
+            vec!["sample".to_string()]
+        );
+        assert!(termination.detail.contains("proven=1"));
+    }
+
+    #[test]
     fn upper_summary_projects_current_positive_assurance_classification_without_replacing_details()
     {
         // Model reserved schema-valid producer output. The helper refreshes
@@ -4932,6 +4985,54 @@ mod tests {
         );
         assert!(termination.detail.contains("unusable atoms=1"));
         assert!(!termination.detail.contains("proven=1"));
+    }
+
+    #[test]
+    fn upper_summary_projects_legacy_v1_without_positive_termination() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.schema =
+                crate::assurance::ASSURANCE_CLASSIFICATION_SCHEMA_V1.to_string();
+            classification.boundary =
+                crate::assurance::ASSURANCE_CLASSIFICATION_BOUNDARY_V1.to_string();
+            classification.partial_correctness.status = "proven".to_string();
+            classification.termination.status = "proven".to_string();
+            classification.termination.basis = "legacy_reserved_v1_vocabulary".to_string();
+            classification.success_witness.status = "exists".to_string();
+            classification
+                .covers
+                .push(crate::assurance::CoverAssurance {
+                    clause: "x > 0".to_string(),
+                    label: Some("positive".to_string()),
+                    status: "reached".to_string(),
+                    basis: "solver_model_witness".to_string(),
+                    detail: None,
+                });
+        });
+        let atoms = [&source];
+        let book = create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&cert),
+            &atoms,
+            false,
+            Some(&env),
+        );
+
+        let properties = &book.summary.upper.assurance_properties;
+        assert_eq!(properties["progress"].status, "checked");
+        assert!(properties["progress"].detail.contains("exists=1"));
+        assert_eq!(properties["termination"].status, "unchecked");
+        assert_eq!(
+            properties["termination"]
+                .states
+                .as_ref()
+                .expect("property target states")["unchecked"]
+                .targets,
+            vec!["sample".to_string()]
+        );
+        assert!(properties["termination"].detail.contains("unknown=1"));
+        assert!(!properties["termination"].detail.contains("proven=1"));
     }
 
     #[test]
@@ -5045,6 +5146,217 @@ mod tests {
                 "not_applicable",
             ),
             AssuranceProjectionEvidence::Unusable("positive_evidence_not_accepted")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_does_not_project_positive_termination_without_current_certificate_closure(
+    ) {
+        let (source, cert, env) = generated_assurance_certificate();
+        let entry = &cert.atoms[0];
+        assert_eq!(
+            entry
+                .assurance_classification
+                .as_ref()
+                .expect("generated classification")
+                .termination
+                .status,
+            "proven"
+        );
+
+        assert!(matches!(
+            assurance_projection_evidence(
+                None,
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Absent
+        ));
+        for dependency_state in ["stale", "unchecked"] {
+            assert!(
+                matches!(
+                    assurance_projection_evidence(
+                        Some(entry),
+                        Some(&source),
+                        Some(&env),
+                        Some(status::CERTIFICATE_PROVEN),
+                        CertificateIntegrity::Match,
+                        Freshness::Fresh,
+                        dependency_state
+                    ),
+                    AssuranceProjectionEvidence::Unusable("dependency_not_fresh")
+                ),
+                "dependency_state={dependency_state}"
+            );
+        }
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&source),
+                Some(&env),
+                None,
+                CertificateIntegrity::Match,
+                Freshness::Uncertified,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("stale_source_or_translator")
+        ));
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_UNPROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Current(_)
+        ));
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Mismatch,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("certificate_integrity_not_matched")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_rechecks_positive_structural_termination_closure() {
+        let leaf = crate::parser::parse_atom(
+            "atom leaf(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n",
+        );
+        let root = crate::parser::parse_atom(
+            "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: leaf(x);\n",
+        );
+        let mut env = verification::ModuleEnv::new();
+        env.register_atom(&leaf);
+        env.register_atom(&root);
+        let results = std::collections::HashMap::from([
+            (
+                leaf.name.clone(),
+                (status::Z3_UNSAT.to_string(), status::VERIFIED.to_string()),
+            ),
+            (
+                root.name.clone(),
+                (status::Z3_UNSAT.to_string(), status::VERIFIED.to_string()),
+            ),
+        ]);
+        let cert = proof_cert::generate_certificate(
+            "sample.mm",
+            &[&leaf, &root],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        let root_entry = cert
+            .atoms
+            .iter()
+            .find(|entry| entry.name == "root")
+            .expect("root certificate");
+        assert_eq!(
+            root_entry
+                .assurance_classification
+                .as_ref()
+                .expect("classification")
+                .termination
+                .status,
+            "proven"
+        );
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(root_entry),
+                Some(&root),
+                Some(&env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Current(_)
+        ));
+
+        let mut false_detail_cert = cert.clone();
+        let false_detail_entry = false_detail_cert
+            .atoms
+            .iter_mut()
+            .find(|entry| entry.name == "root")
+            .expect("root certificate");
+        false_detail_entry
+            .assurance_classification
+            .as_mut()
+            .expect("classification")
+            .termination
+            .detail = Some("producer-controlled incorrect closure detail".to_string());
+        let projected = assurance_projection_evidence(
+            Some(false_detail_entry),
+            Some(&root),
+            Some(&env),
+            Some(status::CERTIFICATE_PROVEN),
+            CertificateIntegrity::Match,
+            Freshness::Fresh,
+            "not_applicable",
+        );
+        let AssuranceProjectionEvidence::Current(projected) = projected else {
+            panic!("positive structural evidence should project");
+        };
+        let detail = projected
+            .termination
+            .detail
+            .expect("normalized positive detail");
+        assert!(detail.contains("transitive_static_call_closure=leaf"));
+        assert!(!detail.contains("producer-controlled"));
+
+        let mut stale_leaf = leaf.clone();
+        stale_leaf.body_expr =
+            "{ while x > 0 invariant: x >= 0 decreases: x { x = x - 1; } x }".to_string();
+        let mut stale_env = verification::ModuleEnv::new();
+        stale_env.register_atom(&stale_leaf);
+        stale_env.register_atom(&root);
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(root_entry),
+                Some(&root),
+                Some(&stale_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("stale_structural_termination")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_rejects_unversioned_positive_termination_basis() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.termination.status = "proven".to_string();
+            classification.termination.basis = "producer_claimed_termination".to_string();
+        });
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("inconsistent_input")
         ));
     }
 

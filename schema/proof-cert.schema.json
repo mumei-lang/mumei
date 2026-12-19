@@ -155,8 +155,16 @@
       "required": ["schema", "boundary", "atom_identity", "partial_correctness", "termination", "success_witness", "vacuity", "resource_exhaustion", "panic_abort", "covers"],
       "additionalProperties": true,
       "properties": {
-        "schema": { "const": "mumei.assurance-classification/v1" },
-        "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior" },
+        "schema": {
+          "enum": ["mumei.assurance-classification/v1", "mumei.assurance-classification/v2"],
+          "description": "v1 is accepted for backward-compatible non-positive evidence projection; only v2 can represent termination=proven as structural positive evidence."
+        },
+        "boundary": {
+          "enum": [
+            "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+            "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior"
+          ]
+        },
         "atom_identity": {
           "type": "object",
           "required": ["name", "content_hash", "proof_hash", "canonical_contract_hash", "canonical_contract_hash_algorithm", "canonical_contract_hash_scope"],
@@ -180,7 +188,49 @@
           "type": "array",
           "items": { "$ref": "#/$defs/coverAssurance" }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "schema": { "const": "mumei.assurance-classification/v1" } },
+            "required": ["schema"]
+          },
+          "then": {
+            "properties": {
+              "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "schema": { "const": "mumei.assurance-classification/v2" } },
+            "required": ["schema"]
+          },
+          "then": {
+            "properties": {
+              "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema": { "const": "mumei.assurance-classification/v2" },
+              "termination": { "properties": { "status": { "const": "proven" } } }
+            },
+            "required": ["schema", "termination"]
+          },
+          "then": {
+            "properties": {
+              "termination": {
+                "properties": {
+                  "basis": { "const": "mumei.structural-termination/loop-free-static-dag/v1" }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "atomCertificate": {
       "type": "object",
@@ -203,7 +253,7 @@
           "additionalProperties": true
         },
         "assurance_classification": {
-          "description": "Conservative machine-readable classification of partial correctness, progress reachability evidence, vacuity evidence, and out-of-model resource/panic claims. It never upgrades the atom verification verdict.",
+          "description": "Conservative machine-readable classification of partial correctness, schema-versioned structural termination evidence, progress reachability evidence, vacuity evidence, and out-of-model resource/panic claims. It never upgrades the atom verification verdict. v2 is the current producer schema; exact v1 schema/boundary pairs remain schema-compatible legacy inputs but cannot represent positive structural termination evidence.",
           "$ref": "#/$defs/assuranceClassification"
         },
         "proof_hash": { "type": "string" },

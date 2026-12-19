@@ -118,7 +118,7 @@ pub(crate) enum Command {
         /// resolution. Off by default for backwards compatibility.
         #[arg(long, help_heading = "Solver and proof")]
         allow_lean_verified: bool,
-        /// Generate Z3 proof certificate (.proof.json)
+        /// Generate Z3 proof certificate (.proof.json) with assurance-classification/v2 metadata; positive termination uses only mumei.structural-termination/loop-free-static-dag/v1
         #[arg(long, help_heading = "Solver and proof")]
         proof_cert: bool,
         /// Opt-in IEEE 754 (binary64) verification for `f64`: encode `f64` as

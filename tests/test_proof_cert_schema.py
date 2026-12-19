@@ -145,8 +145,8 @@ def test_forall_constraints_atom_is_accepted():
 def _assurance_classification():
     attribute = {"status": "unknown", "basis": "test"}
     return {
-        "schema": "mumei.assurance-classification/v1",
-        "boundary": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+        "schema": "mumei.assurance-classification/v2",
+        "boundary": "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior",
         "atom_identity": {
             "name": "atom",
             "content_hash": "a" * 64,
@@ -182,6 +182,9 @@ def test_assurance_classification_accepts_full_reserved_vocabulary():
     instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
     classification = _assurance_classification()
     classification["termination"]["status"] = "proven"
+    classification["termination"]["basis"] = (
+        "mumei.structural-termination/loop-free-static-dag/v1"
+    )
     classification["resource_exhaustion"]["status"] = "may_satisfy_contract"
     classification["panic_abort"]["status"] = "allowed"
     instance["atoms"][0]["assurance_classification"] = classification
@@ -190,6 +193,55 @@ def test_assurance_classification_accepts_full_reserved_vocabulary():
     classification["resource_exhaustion"]["status"] = "ruled_out"
     classification["panic_abort"]["status"] = "ruled_out"
     jsonschema.validate(instance, _load_schema())
+
+
+def test_positive_termination_requires_versioned_structural_basis():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["termination"]["status"] = "proven"
+    instance["atoms"][0]["assurance_classification"] = classification
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+    classification["termination"]["basis"] = (
+        "mumei.structural-termination/loop-free-static-dag/v1"
+    )
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_v1_assurance_classification_remains_schema_compatible():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["schema"] = "mumei.assurance-classification/v1"
+    classification["boundary"] = "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior"
+    classification["termination"]["status"] = "proven"
+    classification["termination"]["basis"] = "legacy_reserved_v1_vocabulary"
+    instance["atoms"][0]["assurance_classification"] = classification
+    jsonschema.validate(instance, _load_schema())
+
+
+@pytest.mark.parametrize(
+    ("schema", "boundary"),
+    [
+        (
+            "mumei.assurance-classification/v1",
+            "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior",
+        ),
+        (
+            "mumei.assurance-classification/v2",
+            "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+        ),
+    ],
+    ids=["v1-with-v2-boundary", "v2-with-v1-boundary"],
+)
+def test_assurance_schema_and_boundary_versions_must_match(schema, boundary):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["schema"] = schema
+    classification["boundary"] = boundary
+    instance["atoms"][0]["assurance_classification"] = classification
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
 
 
 @pytest.mark.parametrize(
