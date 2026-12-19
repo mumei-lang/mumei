@@ -643,6 +643,49 @@ fn imported_dotted_static_call_closure_is_positive_structural_evidence() {
 }
 
 #[test]
+fn imported_dotted_transitive_loop_is_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_imported_dotted_transitive_loop");
+    std::fs::write(
+        dir.path().join("dep.mm"),
+        "atom looping(n: i64) -> i64\n\
+         requires: n >= 0;\n\
+         ensures: result == 0;\n\
+         body: {\n\
+           while n > 0 invariant: n >= 0 decreases: n {\n\
+             n = n - 1;\n\
+           }\n\
+           n\n\
+         };\n\
+         atom leaf(n: i64) -> i64\n\
+         requires: n >= 0;\n\
+         ensures: result == 0;\n\
+         body: looping(n);\n",
+    )
+    .expect("write dependency fixture");
+    dir.write(
+        "import \"dep\" as dep;\n\
+         atom root(n: i64) -> i64\n\
+         requires: n >= 0;\n\
+         ensures: result == 0;\n\
+         body: dep.leaf(n);\n",
+    );
+    let dependency_output = dir.run(&["verify", "--proof-cert", "dep.mm"]);
+    assert!(
+        dependency_output.status.success(),
+        "dependency verify failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&dependency_output.stdout),
+        String::from_utf8_lossy(&dependency_output.stderr)
+    );
+    let (_output, certificate) = dir.verify_certificate(&[]);
+    let classification = atom_assurance(certificate_atom(&certificate, "root"));
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("loop"));
+}
+
+#[test]
 fn loops_are_not_structural_termination_evidence() {
     let dir = TestDir::new("termination_loop_negative");
     dir.write(

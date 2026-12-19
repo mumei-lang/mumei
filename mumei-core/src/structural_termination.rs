@@ -317,6 +317,21 @@ fn verifier_resolves_aggregate_to_atom(module_env: &ModuleEnv, name: &str, arity
         .is_some_and(|atom| atom.params.len() == arity)
 }
 
+fn inspectable_atom_matches_arity(
+    module_env: &ModuleEnv,
+    root: &Atom,
+    name: &str,
+    arity: usize,
+) -> bool {
+    if name == root.name {
+        return root.params.len() == arity;
+    }
+    module_env
+        .atoms
+        .get(name)
+        .is_some_and(|atom| atom.params.len() == arity)
+}
+
 fn resolve_statically_inspectable_call(
     module_env: &ModuleEnv,
     root: &Atom,
@@ -332,11 +347,13 @@ fn resolve_statically_inspectable_call(
         return None;
     }
     if module_env.atoms.contains_key(name) || name == root.name {
-        return Some(name.to_string());
+        return inspectable_atom_matches_arity(module_env, root, name, arity)
+            .then(|| name.to_string());
     }
     let qualified = name.replace('.', "::");
     if module_env.atoms.contains_key(&qualified) || qualified == root.name {
-        return Some(qualified);
+        return inspectable_atom_matches_arity(module_env, root, &qualified, arity)
+            .then_some(qualified);
     }
     None
 }
@@ -359,14 +376,11 @@ impl<'a> Analyzer<'a> {
     }
 
     fn atom_named(&self, name: &str) -> Option<&'a Atom> {
-        self.module_env
-            .atoms
-            .get(name)
-            .or(if name == self.root.name {
-                Some(self.root)
-            } else {
-                None
-            })
+        if name == self.root.name {
+            Some(self.root)
+        } else {
+            self.module_env.atoms.get(name)
+        }
     }
 
     fn visit(&mut self, name: &str) -> NodeAssessment {
@@ -536,6 +550,49 @@ mod tests {
             .reasons
             .iter()
             .any(|reason| reason == "recursion_or_call_cycle"));
+    }
+
+    #[test]
+    fn source_atom_is_authoritative_over_a_same_named_module_env_entry() {
+        let source = atom(
+            "atom root(n: i64) -> i64\nrequires: n >= 0;\nensures: result == 0;\nbody: { while n > 0 invariant: n >= 0 decreases: n { n = n - 1; } n };\n",
+        );
+        let clean_env_entry =
+            atom("atom root(n: i64) -> i64\nrequires: n >= 0;\nensures: result == 0;\nbody: 0;\n");
+        let env = env_with(&[&clean_env_entry]);
+        let assessment = assess_structural_termination(&source, &env);
+        assert!(!assessment.proven);
+        assert!(assessment.reasons.iter().any(|reason| reason == "loop"));
+    }
+
+    #[test]
+    fn arity_mismatched_static_call_is_not_inspectable_evidence() {
+        let leaf =
+            atom("atom leaf(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        let root = atom(
+            "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: leaf(x, x);\n",
+        );
+        let env = env_with(&[&leaf, &root]);
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(!assessment.proven);
+        assert!(assessment
+            .reasons
+            .iter()
+            .any(|reason| reason == "unresolved_or_uninspectable_call:leaf"));
+
+        let mut qualified =
+            atom("atom leaf(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        qualified.name = "dep::leaf".to_string();
+        let root = atom(
+            "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: dep.leaf(x, x);\n",
+        );
+        let env = env_with(&[&qualified, &root]);
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(!assessment.proven);
+        assert!(assessment
+            .reasons
+            .iter()
+            .any(|reason| reason == "unresolved_or_uninspectable_call:dep.leaf"));
     }
 
     #[test]

@@ -102,7 +102,8 @@ operands are finite. Lambda control flow is treated as unanalyzable even when
 it is not invoked. Callees must resolve to inspectable atoms in the current
 module environment. Static callee resolution mirrors the verifier: exact atom
 lookup first, then the dotted-call fallback from `module.name` to
-`module::name`. A syntactic call that the verifier treats as a primitive,
+`module::name`, and the resolved atom must accept the call arity. A syntactic
+call that the verifier treats as a primitive,
 temporal witness, quantifier, or bounded aggregate does not become inspectable
 user-atom evidence merely because a user atom happens to share its name; bounded
 `sum`/`count` user atoms count only when the verifier's arity rule resolves the
