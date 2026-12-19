@@ -318,9 +318,12 @@ the trusted base, and the Claim Book does not run any of the native checks.
 ## Assurance upper summary
 
 `summary.upper` is a schema-versioned upper projection
-(`mumei.claimbook-upper-summary/v1`) intended as a first human and machine
+(`mumei.claimbook-upper-summary/v2`) intended as a first human and machine
 orientation layer. It is additive: it does not change claim grades, evidence
-acceptance, solver verdicts, gates, or exit codes.
+acceptance, solver verdicts, gates, or exit codes. Version v2 names the general
+property table `assurance_properties`; the v1 key
+`termination_progress_resource` did not cover vacuity and panic/abort rows and
+is superseded rather than interpreted as current evidence.
 
 The upper summary classifies each source-contract target into the assurance
 vocabulary `checked`, `assumed`, `unchecked`, `unsupported`, or
@@ -347,9 +350,55 @@ recheck obligation; the Claim Book does not execute or revalidate native checks.
 Without linked transformation evidence those layers are `unsupported` by this
 artifact. Runtime observations can make observational contradictions visible as
 `inconsistent`, but supporting observations remain `unchecked` because finite
-observation is not proof. Termination, progress, and resource-failure
-properties are `unsupported` until machine-checkable evidence for those
-properties is represented in the Claim Book.
+observation is not proof.
+
+The property table projects per-atom `mumei.assurance-classification/v1`
+entries from the certificate into termination, progress, resource-failure,
+vacuity, and panic-abort orientations. The projection uses a classification
+only when the certificate integrity matches, the atom and its dependency
+evidence are fresh for the current source, the schema and honesty boundary are
+exactly the supported v1 values, and the classification identity matches the
+certificate atom name/content/proof hashes. The canonical contract hash is
+recomputed from the current source atom and module environment rather than
+trusted as producer metadata. Proof-dependent positive evidence (a proven
+termination/resource/panic row or an existing success witness) is projected only
+when the consumer-side certificate check accepts the atom as proven. A success
+witness of `exists` is also rejected unless the same classification reports
+proven partial correctness and at least one reached cover.
+
+A missing classification is `unsupported`; stale, malformed,
+identity-mismatched, or unrecognized-vocabulary evidence is fail-closed and
+never becomes `checked` (unsupported schema versions remain `unsupported`,
+while other unusable current evidence is `unchecked`).
+Unrecognized detailed statuses are aggregated only as `unrecognized_vocabulary`;
+the summary does not echo arbitrary producer-supplied status strings.
+
+The detailed-to-upper mapping is:
+
+| Property | `checked` | `inconsistent` | `unchecked` | `unsupported` |
+|---|---|---|---|---|
+| termination | `proven` | — | `unknown`, `not_claimed`, or unrecognized | absent |
+| progress | `exists` | `impossible` or an unreachable cover | `unknown`, `not_checked`, or unrecognized | absent |
+| resource failure | `ruled_out` | — | `may_satisfy_contract` or unrecognized | `outside_model` or absent |
+| vacuity | `not_vacuous` | `vacuous` | `unknown`, `not_checked`, or unrecognized | absent |
+| panic/abort | `ruled_out` | — | `allowed` or unrecognized | `outside_model` or absent |
+
+For these property rows, `inconsistent` means machine-checkable negative
+evidence against the expected property (for example a contradictory
+specification, an unreachable declared cover, or a vacuous specification), not
+that two evidence artifacts corruptly disagree.
+
+The artifact-wide rollup is fail-closed and the per-state target lists are in
+each row's non-empty `states` object: negative evidence makes the row
+`inconsistent`; inconclusive or stale evidence makes it `unchecked`; a mixture
+of positive and unsupported targets is `unchecked` rather than silently
+complete; when no target is inconsistent or unchecked, `unsupported` means
+there is no checked/assumed target to balance the unsupported ones; otherwise
+`assumed` or `checked` reflects the weakest represented evidence. A
+solver-model cover witness is finite evidence, not runtime execution,
+termination, or total correctness. Mutation non-vacuity is scoped to the
+checked mutation operators and is not universal non-vacuity proof. `outside_model` means the current verification model does not represent
+that runtime behavior.
 
 The upper summary also reports trust-boundary count and provenance,
 freshness/staleness, dependency freshness, toolchain identity, and the
@@ -369,7 +418,7 @@ termination, progress, or runtime behavior has been verified.
 
 ## JSON
 
-The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
+The deterministic JSON schema is `mumei.claimbook/v1`. A compact example (repetitive empty upper-summary state objects omitted):
 
 ```json
 {
@@ -395,9 +444,9 @@ The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
     "by_freshness": {"fresh": 1, "drifted": 0, "uncertified": 0},
     "total": 1,
     "upper": {
-      "schema": "mumei.claimbook-upper-summary/v1",
+      "schema": "mumei.claimbook-upper-summary/v2",
       "boundary": "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence",
-      "headline": "source-contract targets: 1 checked, 0 assumed, 0 unchecked, 0 unsupported, 0 inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts",
+      "headline": "source-contract targets: 1 checked, 0 assumed, 0 unchecked, 0 unsupported, 0 inconsistent; non-source layers and assurance properties are projected separately and do not upgrade these source-contract counts",
       "source_contract_claims": {
         "checked": {"count": 1, "targets": ["increment"]},
         "assumed": {"count": 0, "targets": []},
@@ -413,10 +462,12 @@ The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
         "executable": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
         "runtime_observation": {"status": "unsupported", "detail": "no runtime observation evidence is attached to this Claim Book artifact"}
       },
-      "termination_progress_resource": {
-        "termination": {"status": "unsupported", "detail": "no machine-checked termination classification is present"},
-        "progress": {"status": "unsupported", "detail": "no machine-checked progress classification is present"},
-        "resource_failure": {"status": "unsupported", "detail": "no machine-checked resource-failure classification is present"}
+      "assurance_properties": {
+        "termination": {"status": "unchecked", "detail": "inputs: not_claimed=1; ..."},
+        "progress": {"status": "unchecked", "detail": "inputs: not_checked=1; ..."},
+        "resource_failure": {"status": "unsupported", "detail": "inputs: outside_model=1; ..."},
+        "vacuity": {"status": "unchecked", "detail": "inputs: not_checked=1; ..."},
+        "panic_abort": {"status": "unsupported", "detail": "inputs: outside_model=1; ..."}
       },
       "trust_boundaries": {"count": 0, "source": "trusted_base_projection", "detail": "projected from trusted atoms, assumed clauses, and kernel axioms"},
       "freshness": {

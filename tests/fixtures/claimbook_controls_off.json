@@ -34,9 +34,9 @@
     },
     "total": 3,
     "upper": {
-      "schema": "mumei.claimbook-upper-summary/v1",
+      "schema": "mumei.claimbook-upper-summary/v2",
       "boundary": "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence",
-      "headline": "source-contract targets: 0 checked, 0 assumed, 3 unchecked, 0 unsupported, 0 inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts",
+      "headline": "source-contract targets: 0 checked, 0 assumed, 3 unchecked, 0 unsupported, 0 inconsistent; non-source layers and assurance properties are projected separately and do not upgrade these source-contract counts",
       "source_contract_claims": {
         "assumed": {
           "count": 0,
@@ -89,18 +89,76 @@
           "detail": "source-contract claim states: checked=0, assumed=0, unchecked=3, unsupported=0, inconsistent=0"
         }
       },
-      "termination_progress_resource": {
+      "assurance_properties": {
+        "panic_abort": {
+          "status": "unsupported",
+          "detail": "inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; outside_model=unrepresented runtime behavior",
+          "states": {
+            "unsupported": {
+              "count": 3,
+              "targets": [
+                "failing_value",
+                "trusted_value",
+                "verified_value"
+              ]
+            }
+          }
+        },
         "progress": {
           "status": "unsupported",
-          "detail": "this Claim Book artifact does not carry a machine-checked progress classification; absence from the summary is not evidence"
+          "detail": "inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; covers: none; witness scope=solver model, not runtime/total correctness",
+          "states": {
+            "unsupported": {
+              "count": 3,
+              "targets": [
+                "failing_value",
+                "trusted_value",
+                "verified_value"
+              ]
+            }
+          }
         },
         "resource_failure": {
           "status": "unsupported",
-          "detail": "this Claim Book artifact does not carry a machine-checked resource_failure classification; absence from the summary is not evidence"
+          "detail": "inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; outside_model=unrepresented runtime behavior",
+          "states": {
+            "unsupported": {
+              "count": 3,
+              "targets": [
+                "failing_value",
+                "trusted_value",
+                "verified_value"
+              ]
+            }
+          }
         },
         "termination": {
           "status": "unsupported",
-          "detail": "this Claim Book artifact does not carry a machine-checked termination classification; absence from the summary is not evidence"
+          "detail": "inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; scope=certificate model, not runtime liveness",
+          "states": {
+            "unsupported": {
+              "count": 3,
+              "targets": [
+                "failing_value",
+                "trusted_value",
+                "verified_value"
+              ]
+            }
+          }
+        },
+        "vacuity": {
+          "status": "unsupported",
+          "detail": "inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; non-vacuity scope=tested mutation operators",
+          "states": {
+            "unsupported": {
+              "count": 3,
+              "targets": [
+                "failing_value",
+                "trusted_value",
+                "verified_value"
+              ]
+            }
+          }
         }
       },
       "trust_boundaries": {

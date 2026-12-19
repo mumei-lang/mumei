@@ -4,7 +4,7 @@ Input: `main.mm`
 
 ## Assurance upper summary
 
-source-contract targets: 0 checked, 0 assumed, 3 unchecked, 0 unsupported, 0 inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts
+source-contract targets: 0 checked, 0 assumed, 3 unchecked, 0 unsupported, 0 inconsistent; non-source layers and assurance properties are projected separately and do not upgrade these source-contract counts
 
 > human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence. Detailed JSON evidence remains authoritative.
 
@@ -27,9 +27,11 @@ source-contract targets: 0 checked, 0 assumed, 3 unchecked, 0 unsupported, 0 inc
 
 | Property | Status | Detail |
 |---|---|---|
-| progress | unsupported | this Claim Book artifact does not carry a machine-checked progress classification; absence from the summary is not evidence |
-| resource_failure | unsupported | this Claim Book artifact does not carry a machine-checked resource_failure classification; absence from the summary is not evidence |
-| termination | unsupported | this Claim Book artifact does not carry a machine-checked termination classification; absence from the summary is not evidence |
+| termination | unsupported | inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; scope=certificate model, not runtime liveness |
+| progress | unsupported | inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; covers: none; witness scope=solver model, not runtime/total correctness |
+| resource_failure | unsupported | inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; outside_model=unrepresented runtime behavior |
+| vacuity | unsupported | inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; non-vacuity scope=tested mutation operators |
+| panic_abort | unsupported | inputs: none; unavailable atoms=3; unusable atoms=0; scoped projection, not independent validation; outside_model=unrepresented runtime behavior |
 
 Trust boundaries: 1 (trusted_base_projection). projected from trusted atoms, assumed clauses, and kernel axioms; extern/FFI and skip boundaries require --trust-inventory for complete counting
 

@@ -1411,7 +1411,7 @@ fn upper_summary_separates_checked_assumed_unchecked_and_unsupported_layers() {
     );
     let report = json_report(&out_dir.join("claimbook.json"));
     let upper = &report["summary"]["upper"];
-    assert_eq!(upper["schema"], "mumei.claimbook-upper-summary/v1");
+    assert_eq!(upper["schema"], "mumei.claimbook-upper-summary/v2");
     assert_eq!(
         upper["source_contract_claims"]["checked"]["targets"],
         json!(["verified_value"])
@@ -1435,12 +1435,30 @@ fn upper_summary_separates_checked_assumed_unchecked_and_unsupported_layers() {
         upper["layers"]["runtime_observation"]["status"],
         "unsupported"
     );
-    for property in ["termination", "progress", "resource_failure"] {
-        assert_eq!(
-            upper["termination_progress_resource"][property]["status"], "unsupported",
-            "{property}"
-        );
-    }
+    assert_eq!(
+        upper["assurance_properties"]["termination"]["status"],
+        "unchecked"
+    );
+    assert_eq!(
+        upper["assurance_properties"]["progress"]["status"],
+        "unchecked"
+    );
+    assert_eq!(
+        upper["assurance_properties"]["resource_failure"]["status"],
+        "unsupported"
+    );
+    assert_eq!(
+        upper["assurance_properties"]["vacuity"]["status"],
+        "unchecked"
+    );
+    assert_eq!(
+        upper["assurance_properties"]["panic_abort"]["status"],
+        "unsupported"
+    );
+    assert!(upper["assurance_properties"]["progress"]["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("not_checked=4"));
     assert_eq!(upper["trust_boundaries"]["count"], 1);
     assert_eq!(upper["freshness"]["status"], "fresh");
     assert_eq!(upper["consumer_recheck"]["status"], "available");
@@ -1457,6 +1475,247 @@ fn upper_summary_separates_checked_assumed_unchecked_and_unsupported_layers() {
     assert!(markdown.contains("| unchecked | 1 |"));
     assert!(markdown.contains("| hir | unsupported |"));
     assert!(markdown.contains("does not replace detailed evidence"));
+}
+
+#[test]
+fn upper_summary_projects_cover_success_progress_and_outside_model_boundaries() {
+    let dir = fresh_dir("upper_summary_cover_success");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom pick(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result == x;\n\
+         cover \"positive\": x > 0;\n\
+         body: x;\n",
+    );
+    certify(&dir, &source);
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "both", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let properties = &report["summary"]["upper"]["assurance_properties"];
+
+    assert_eq!(properties["progress"]["status"], "checked");
+    assert_eq!(
+        properties["progress"]["states"]["checked"]["targets"],
+        json!(["pick"])
+    );
+    assert!(properties["progress"]["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("exists=1"));
+    assert!(properties["progress"]["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("reached=1"));
+    assert_eq!(properties["termination"]["status"], "unchecked");
+    assert!(properties["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("not_claimed=1"));
+    assert_eq!(properties["resource_failure"]["status"], "unsupported");
+    assert_eq!(properties["panic_abort"]["status"], "unsupported");
+    assert_eq!(properties["vacuity"]["status"], "unchecked");
+
+    let markdown = std::fs::read_to_string(out_dir.join("CLAIMBOOK.md")).expect("read Markdown");
+    assert!(markdown.contains("| progress | checked |"));
+    assert!(markdown.contains("does not replace detailed evidence"));
+}
+
+#[test]
+fn upper_summary_projects_contradiction_as_negative_progress_and_vacuity_evidence() {
+    let dir = fresh_dir("upper_summary_contradiction");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom impossible(x: i64) -> i64\n\
+         requires: false;\n\
+         ensures: result == x;\n\
+         body: x;\n",
+    );
+    certify(&dir, &source);
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let properties = &report["summary"]["upper"]["assurance_properties"];
+
+    assert_eq!(properties["progress"]["status"], "inconsistent");
+    assert_eq!(
+        properties["progress"]["states"]["inconsistent"]["targets"],
+        json!(["impossible"])
+    );
+    assert!(properties["progress"]["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("impossible=1"));
+    assert_eq!(properties["vacuity"]["status"], "inconsistent");
+    assert!(properties["vacuity"]["detail"]
+        .as_str()
+        .expect("vacuity detail")
+        .contains("vacuous=1"));
+}
+
+#[test]
+fn upper_summary_projects_unreachable_cover_as_negative_progress_evidence() {
+    let dir = fresh_dir("upper_summary_unreachable_cover");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom pick(x: i64) -> i64\n\
+         requires: x == 0;\n\
+         ensures: result == x;\n\
+         cover \"positive\": x > 0;\n\
+         body: x;\n",
+    );
+    certify(&dir, &source);
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let progress = &report["summary"]["upper"]["assurance_properties"]["progress"];
+
+    assert_eq!(progress["status"], "inconsistent");
+    assert_eq!(
+        progress["states"]["inconsistent"]["targets"],
+        json!(["pick"])
+    );
+    assert!(progress["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("unreachable=1"));
+}
+
+#[test]
+fn upper_summary_projects_killed_mutation_controls_as_scoped_non_vacuity() {
+    let dir = fresh_dir("upper_summary_not_vacuous");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom add(x: i64, y: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x + y;\n\
+         body: x + y;\n",
+    );
+    let verify = run_in(
+        &dir,
+        &[
+            "verify",
+            "--proof-cert",
+            source.to_str().expect("source path is UTF-8"),
+            "--enable-vacuity-check",
+        ],
+    );
+    assert!(
+        verify.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&verify.stdout),
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let vacuity = &report["summary"]["upper"]["assurance_properties"]["vacuity"];
+
+    assert_eq!(vacuity["status"], "checked");
+    assert_eq!(vacuity["states"]["checked"]["targets"], json!(["add"]));
+    assert!(vacuity["detail"]
+        .as_str()
+        .expect("vacuity detail")
+        .contains("not_vacuous=1"));
+    assert!(vacuity["detail"]
+        .as_str()
+        .expect("vacuity detail")
+        .contains("tested mutation operators"));
+}
+
+#[test]
+fn upper_summary_does_not_project_stale_positive_progress_as_current() {
+    let dir = fresh_dir("upper_summary_stale_assurance");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom pick(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result == x;\n\
+         cover \"positive\": x > 0;\n\
+         body: x;\n",
+    );
+    certify(&dir, &source);
+    let original = std::fs::read_to_string(&source).expect("read source");
+    let edited = original.replacen("ensures: result == x;", "ensures: result >= x;", 1);
+    assert_ne!(original, edited);
+    std::fs::write(&source, edited).expect("write stale source");
+
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let progress = &report["summary"]["upper"]["assurance_properties"]["progress"];
+
+    assert_eq!(progress["status"], "unchecked");
+    assert!(progress["states"].get("checked").is_none());
+    assert_eq!(progress["states"]["unchecked"]["targets"], json!(["pick"]));
+    assert!(progress["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("unusable atoms=1"));
+    assert!(!progress["detail"]
+        .as_str()
+        .expect("progress detail")
+        .contains("exists=1"));
 }
 
 #[test]
