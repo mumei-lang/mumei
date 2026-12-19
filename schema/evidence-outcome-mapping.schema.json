@@ -393,6 +393,11 @@
               "minLength": 1
             },
             "description": "Producer artifact schema versions whose row/local-state shape this entry may interpret. Detail from any other artifact identity must remain unmapped or fail closed."
+          },
+          "producer_tool_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional per-state producer tool override for registry entries that map states emitted by a tool other than the registry default."
           }
         },
         "allOf": [

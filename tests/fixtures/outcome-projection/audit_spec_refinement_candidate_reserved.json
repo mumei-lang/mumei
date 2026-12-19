@@ -34,7 +34,8 @@
         "state_kind": "audit_evidence_tier",
         "local_outcome": "spec_refinement_candidate",
         "detail": "reserved future refinement candidate state",
-        "verification_basis": "refinement-counterexample"
+        "verification_basis": "refinement-counterexample",
+        "evidence_tier": "spec_refinement_candidate"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:audit:implementation",

@@ -34,9 +34,10 @@
       "producer_detail": {
         "command": "audit",
         "state_kind": "audit_evidence_tier",
-        "local_outcome": "llm_hypothesis",
+        "local_outcome": "llm_hypothesis/verification_basis=z3",
         "detail": "solver-backed counterexample on LLM-influenced extraction; producer strings claim independent fresh policy accepted trust admitted",
-        "verification_basis": "z3"
+        "verification_basis": "z3",
+        "evidence_tier": "llm_hypothesis"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:audit:transfer-nonnegative",

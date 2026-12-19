@@ -19,20 +19,23 @@
       "claim_kind": "correctness_proposition",
       "outcome_meaning": "proposition_relative_support_refutation",
       "claim_outcome": "negative",
-      "evidence_scope": "bounded",
+      "evidence_scope": "finite_witness",
       "production_mechanisms": [
+        "solver_model_witness",
         "checker_adjudication"
       ],
       "production_causes": [
-        "contract_violated"
+        "contract_violated",
+        "solver_sat_counterexample"
       ],
       "not_established_reasons": [],
       "producer_detail": {
         "command": "audit",
         "state_kind": "audit_evidence_tier",
-        "local_outcome": "verified_defect_evidence",
+        "local_outcome": "verified_defect_evidence/verification_basis=z3",
         "detail": "deterministic native-replay defect evidence for withdraw",
-        "verification_basis": "z3"
+        "verification_basis": "z3",
+        "evidence_tier": "verified_defect_evidence"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:audit:withdraw-nonnegative",

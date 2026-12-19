@@ -282,6 +282,10 @@
               "verification_basis": {
                 "type": "string",
                 "minLength": 1
+              },
+              "evidence_tier": {
+                "type": "string",
+                "minLength": 1
               }
             },
             "description": "Minimal non-secret producer-local outcome detail needed for mapping drift detection. Producers must omit credential values and environment dumps or use redacted/presence markers; if a secret value itself is needed for interpretation, consumers must fail closed."
@@ -762,6 +766,10 @@
                     "minLength": 1
                   },
                   "verification_basis": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_tier": {
                     "type": "string",
                     "minLength": 1
                   }

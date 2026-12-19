@@ -33,10 +33,9 @@
         ],
         "producer_detail": {
           "command": "audit",
-          "state_kind": "audit_evidence_tier",
-          "local_outcome": "unsupported_extraction",
-          "detail": "encoding coverage prevented extraction",
-          "verification_basis": "mumei-encoding"
+          "state_kind": "lane_state",
+          "local_outcome": "extraction_failed",
+          "detail": "encoding coverage prevented extraction"
         }
       },
       {
@@ -51,8 +50,9 @@
           "command": "audit",
           "state_kind": "audit_evidence_tier",
           "local_outcome": "environment",
-          "detail": "tool startup failure before findings",
-          "verification_basis": "operational"
+          "evidence_tier": "environment",
+          "verification_basis": "operational",
+          "detail": "tool startup failure before findings"
         }
       }
     ]

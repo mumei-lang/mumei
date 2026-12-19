@@ -690,12 +690,65 @@
           "contract_violated"
         ],
         "not_established_reasons": []
-      }
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "verified_defect_evidence/verification_basis=z3",
+      "row_presence": "row_fact",
+      "notes": "Solver-backed deterministic audit defect evidence refutes only the pinned proposition through a finite counterexample witness; it is not an implementation-defect verdict beyond that proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "solver_model_witness",
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated",
+          "solver_sat_counterexample"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-agent"
     },
     {
       "command": "audit",
       "state_kind": "audit_evidence_tier",
       "local_state": "llm_hypothesis",
+      "row_presence": "row_fact",
+      "notes": "LLM-influenced extraction alone is only a partial hypothesis about the audited implementation and is not verified defect evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "llm_influenced_extraction"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "llm_hypothesis/verification_basis=z3",
       "row_presence": "row_fact",
       "notes": "Composite LLM-influenced extraction plus solver-backed checking is a hypothesis about the audited implementation and is not verified defect evidence.",
       "producer_artifact_schema_versions": [
@@ -717,7 +770,8 @@
         "not_established_reasons": [
           "evidence_insufficient"
         ]
-      }
+      },
+      "producer_tool_name": "mumei-agent"
     },
     {
       "command": "audit",
@@ -734,31 +788,42 @@
         "claim_outcome": "out_of_scope",
         "evidence_scope": "none",
         "production_mechanisms": [
-          "static_analysis"
+          "none"
         ],
         "production_causes": [
-          "evidence_insufficient"
+          "not_applicable"
         ],
         "not_established_reasons": [
           "outside_declared_model",
           "evidence_insufficient"
         ]
-      }
+      },
+      "producer_tool_name": "mumei-agent"
     },
     {
       "command": "audit",
       "state_kind": "audit_evidence_tier",
       "local_state": "unsupported_extraction",
-      "row_presence": "no_row_fact",
-      "notes": "Unsupported extraction is an extraction/input lane fact; it must not become row-level defect evidence.",
+      "row_presence": "row_fact",
+      "notes": "Unsupported extraction rows are outside implementation correctness propositions; they are extraction-coverage facts, never defect evidence or defect absence.",
       "producer_artifact_schema_versions": [
         "mumei.audit-findings/v1"
       ],
-      "lane_projection": {
-        "execution_state": "input_error",
-        "failure_classes": [
-          "input_error",
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
           "extraction_failure"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "evidence_insufficient"
         ]
       }
     },
@@ -777,7 +842,8 @@
           "operational_failure",
           "environment"
         ]
-      }
+      },
+      "producer_tool_name": "mumei-agent"
     },
     {
       "command": "audit",
@@ -802,7 +868,8 @@
         "not_established_reasons": [
           "outside_declared_model"
         ]
-      }
+      },
+      "producer_tool_name": "mumei-agent"
     },
     {
       "command": "audit",
@@ -818,7 +885,8 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_tool_name": "mumei-agent"
     }
   ]
 }

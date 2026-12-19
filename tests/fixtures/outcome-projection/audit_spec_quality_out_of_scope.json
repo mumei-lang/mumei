@@ -21,10 +21,10 @@
       "claim_outcome": "out_of_scope",
       "evidence_scope": "none",
       "production_mechanisms": [
-        "static_analysis"
+        "none"
       ],
       "production_causes": [
-        "evidence_insufficient"
+        "not_applicable"
       ],
       "not_established_reasons": [
         "outside_declared_model",
@@ -35,7 +35,8 @@
         "state_kind": "audit_evidence_tier",
         "local_outcome": "spec_quality",
         "detail": "weak contract/spec-health signal",
-        "verification_basis": "z3-spec-health"
+        "verification_basis": "z3-spec-health",
+        "evidence_tier": "spec_quality"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:audit:implementation",

@@ -183,6 +183,9 @@ the certificate `version` semantics documented in `docs/PROOF_CERTIFICATE.md`.
 The audit/migration slice pins `mumei.audit-findings/v1` and
 `mumei.migration-execution/v1` as producer artifact identities; it registers
 their outcome projection semantics without changing the mumei-agent producer.
+The top-level registry owner remains `mumei`, while audit/migration state
+entries carry the per-state producer override `mumei-agent` so fixture
+provenance cannot silently confuse the two tools.
 Top-level producer artifact provenance identifies the primary producer artifact
 for the projection, while each artifact entry carries its own schema version
 for row binding. The current upstream verify output does not version the
@@ -273,35 +276,43 @@ original proof assumptions or trust boundaries.
 
 Audit tiers are producer-local evidence-provenance states, not severity or CI
 acceptance verdicts. The registry keeps that distinction proposition-relative
-and separates extraction/environment lane failure from row-level findings.
+and separates extraction/environment lane failure from row-level findings:
+an `unsupported_extraction` row is an extraction-coverage fact, while a lane
+`lane_state` extraction failure remains an artifact/lane execution fact.
 `mumei.audit-findings/v1` is the pinned artifact identity for these rows. The
 fixture semantics version is `mumei-agent.audit-tier-validation/v1`; the
 canonical effective producer-semantics identity remains #1819/#1827 follow-up
-work. Rows preserve `verification_basis` as non-secret producer detail, and
-the consumer consistency oracle rejects missing or contradictory tier/basis
-pairs using the same fail-closed compatibility matrix instead of guessing
-which field is authoritative.
+work. Rows preserve `evidence_tier` and `verification_basis` as non-secret producer
+detail, and the consumer consistency oracle rejects missing, mismatched, or
+contradictory tier/basis metadata using the same fail-closed compatibility
+matrix instead of guessing which field is authoritative. Bare tier states remain conservative; composite
+`tier/verification_basis=...` states are registered only where the preserved
+basis justifies the more precise mechanism and scope. Unregistered composite
+detail fails closed rather than borrowing the nearest tier interpretation.
 
 | Audit tier | Projection treatment |
 | --- | --- |
-| `verified_defect_evidence` | proposition-relative `negative` with bounded scope and checker adjudication; never an implementation-defect verdict beyond the pinned proposition |
-| `llm_hypothesis` | `unsupported` for an implementation correctness proposition; composite `llm_influenced_extraction` plus `solver_model_witness` detail is preserved rather than flattened |
+| `verified_defect_evidence` | proposition-relative `negative` with bounded scope and checker adjudication; `verified_defect_evidence/verification_basis=z3` uses the more precise finite-witness solver composite; never an implementation-defect verdict beyond the pinned proposition |
+| `llm_hypothesis` | `unsupported` for an implementation correctness proposition; the bare state is mechanism-conservative, while `llm_hypothesis/verification_basis=z3` registers composite `llm_influenced_extraction` plus `solver_model_witness` detail without flattening |
 | `spec_quality` | lane-summary operational fact, `out_of_scope` for implementation correctness |
-| `unsupported_extraction` | input/extraction lane failure, not row-level defect evidence |
+| `unsupported_extraction` | lane-summary extraction-coverage fact, `out_of_scope` for implementation correctness; never defect evidence or defect absence |
 | `environment` | operational/environment lane failure; nothing about the implementation was learned |
 | `spec_refinement_candidate` | reserved lane-summary state, `out_of_scope` for implementation correctness |
 
-The `llm_hypothesis` fixture records solver-backed checking over an
-LLM-influenced extraction as multiple mechanisms and causes. It does not
-become verified defect evidence because the extraction chain itself is
-unverified. Producer strings claiming independence, freshness, policy
+The `llm_hypothesis/verification_basis=z3` fixture records solver-backed
+checking over an LLM-influenced extraction as multiple mechanisms and causes.
+It does not become verified defect evidence because the extraction chain
+itself is unverified; a bare `llm_hypothesis` without that basis does not
+claim solver-backed checking either. Producer strings claiming independence, freshness, policy
 acceptance, or trust admission remain producer detail only; consumer-side
 evaluation stays unavailable/not-evaluated unless independently established.
 
 ### migration execution readiness
 
 `ready_for_human_review` in `mumei.migration-execution/v1` is reviewer-ready
-packaging for generated `.mm` evidence. It is a lane/artifact state, not a
+packaging for generated `.mm` evidence. The migration fixture uses that artifact
+contract as its conservative producer-semantics label because the canonical
+effective configuration identity remains #1819/#1827 follow-up work. It is a lane/artifact state, not a
 positive row, approval, correctness evidence, adequacy judgment, semantic
 equivalence claim, or production acceptance. The registry therefore maps it to
 a completed packaging lane with no row fact. Blocked and operational migration
