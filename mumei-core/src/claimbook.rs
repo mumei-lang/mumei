@@ -1,3 +1,9 @@
+use crate::assurance::{
+    AssuranceClassification, ASSURANCE_CLASSIFICATION_BOUNDARY, ASSURANCE_CLASSIFICATION_SCHEMA,
+};
+use crate::canonical_contract::{
+    canonical_contract_atom, CANONICAL_CONTRACT_HASH_ALGORITHM, CANONICAL_CONTRACT_HASH_SCOPE,
+};
 use crate::controls::ControlsAtomReport;
 use crate::observe::ObservationResult;
 use crate::parser::{ClauseTrustMode, TrustLevel};
@@ -156,8 +162,15 @@ pub struct ClaimBookSummary {
     pub upper: ClaimBookUpperSummary,
 }
 
-pub const CLAIMBOOK_UPPER_SUMMARY_SCHEMA: &str = "mumei.claimbook-upper-summary/v1";
+pub const CLAIMBOOK_UPPER_SUMMARY_SCHEMA: &str = "mumei.claimbook-upper-summary/v2";
 pub const CLAIMBOOK_UPPER_SUMMARY_BOUNDARY: &str = "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence";
+const ASSURANCE_UPPER_PROPERTIES: [&str; 5] = [
+    "termination",
+    "progress",
+    "resource_failure",
+    "vacuity",
+    "panic_abort",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AssuranceStateTargets {
@@ -169,6 +182,8 @@ pub struct AssuranceStateTargets {
 pub struct AssuranceLayerSummary {
     pub status: String,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub states: Option<BTreeMap<String, AssuranceStateTargets>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -218,7 +233,8 @@ pub struct ClaimBookUpperSummary {
     pub headline: String,
     pub source_contract_claims: BTreeMap<String, AssuranceStateTargets>,
     pub layers: BTreeMap<String, AssuranceLayerSummary>,
-    pub termination_progress_resource: BTreeMap<String, AssuranceLayerSummary>,
+    #[serde(default = "empty_assurance_properties")]
+    pub assurance_properties: BTreeMap<String, AssuranceLayerSummary>,
     pub trust_boundaries: TrustBoundaryUpperSummary,
     pub freshness: FreshnessUpperSummary,
     pub dependency_freshness: DependencyFreshnessUpperSummary,
@@ -269,11 +285,19 @@ pub struct ClaimBook {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ClaimBookRecomputation {
+    assurance_evidence: BTreeMap<String, AssuranceProjectionEvidence>,
     unsatisfiable_specs: BTreeSet<String>,
     method_name_matches: BTreeMap<String, BTreeMap<String, String>>,
     source_dependencies: BTreeMap<String, Vec<String>>,
     dependency_freshness: BTreeMap<String, String>,
     unsupported_semantics: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AssuranceProjectionEvidence {
+    Absent,
+    Unusable(&'static str),
+    Current(Box<AssuranceClassification>),
 }
 
 pub fn own_grade(
@@ -738,6 +762,84 @@ fn dependency_freshness_state(
     }
 }
 
+fn assurance_projection_evidence(
+    entry: Option<&AtomCertificate>,
+    source_atom: Option<&crate::parser::Atom>,
+    module_env: Option<&crate::verification::ModuleEnv>,
+    verification_result: Option<&str>,
+    certificate_integrity: CertificateIntegrity,
+    freshness: Freshness,
+    dependency_state: &str,
+) -> AssuranceProjectionEvidence {
+    let Some(entry) = entry else {
+        return AssuranceProjectionEvidence::Absent;
+    };
+    let Some(classification) = entry.assurance_classification.as_ref() else {
+        return AssuranceProjectionEvidence::Absent;
+    };
+    if certificate_integrity != CertificateIntegrity::Match {
+        return AssuranceProjectionEvidence::Unusable("certificate_integrity_not_matched");
+    }
+    if freshness != Freshness::Fresh {
+        return AssuranceProjectionEvidence::Unusable("stale_source_or_translator");
+    }
+    if !matches!(dependency_state, "fresh" | "not_applicable") {
+        return AssuranceProjectionEvidence::Unusable("dependency_not_fresh");
+    }
+    if classification.schema != ASSURANCE_CLASSIFICATION_SCHEMA {
+        return AssuranceProjectionEvidence::Unusable("unsupported_schema");
+    }
+    if classification.boundary != ASSURANCE_CLASSIFICATION_BOUNDARY {
+        return AssuranceProjectionEvidence::Unusable("boundary_mismatch");
+    }
+    let canonical_hash = classification
+        .atom_identity
+        .canonical_contract_hash
+        .as_bytes();
+    if classification.atom_identity.name != entry.name
+        || classification.atom_identity.content_hash != entry.content_hash
+        || classification.atom_identity.proof_hash != entry.proof_hash
+        || classification
+            .atom_identity
+            .canonical_contract_hash_algorithm
+            != CANONICAL_CONTRACT_HASH_ALGORITHM
+        || classification.atom_identity.canonical_contract_hash_scope
+            != CANONICAL_CONTRACT_HASH_SCOPE
+        || canonical_hash.len() != 64
+        || !canonical_hash
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+    {
+        return AssuranceProjectionEvidence::Unusable("identity_mismatch");
+    }
+    if classification.success_witness.status == "exists"
+        && (classification.partial_correctness.status != "proven"
+            || !classification
+                .covers
+                .iter()
+                .any(|cover| cover.status == "reached"))
+    {
+        return AssuranceProjectionEvidence::Unusable("inconsistent_input");
+    }
+    let positive_proof_dependent_evidence = classification.termination.status == "proven"
+        || classification.success_witness.status == "exists"
+        || classification.resource_exhaustion.status == "ruled_out"
+        || classification.panic_abort.status == "ruled_out";
+    if positive_proof_dependent_evidence && verification_result != Some(status::CERTIFICATE_PROVEN)
+    {
+        return AssuranceProjectionEvidence::Unusable("positive_evidence_not_accepted");
+    }
+    let (Some(source_atom), Some(module_env)) = (source_atom, module_env) else {
+        return AssuranceProjectionEvidence::Unusable("canonical_recheck_unavailable");
+    };
+    if canonical_contract_atom(source_atom, module_env).canonical_contract_hash
+        != classification.atom_identity.canonical_contract_hash
+    {
+        return AssuranceProjectionEvidence::Unusable("identity_mismatch");
+    }
+    AssuranceProjectionEvidence::Current(Box::new(classification.clone()))
+}
+
 pub fn create_claimbook(
     input: impl Into<String>,
     certificate_path: impl Into<String>,
@@ -781,6 +883,7 @@ pub fn create_claimbook(
     let mut unsatisfiable_specs = BTreeSet::new();
     let mut dependency_freshness = BTreeMap::new();
     let mut unsupported_semantics = BTreeSet::new();
+    let mut assurance_evidence = BTreeMap::new();
     for (name, source_atom) in &source_atoms {
         if crate::verification::unsupported_semantics_value(source_atom).is_some() {
             unsupported_semantics.insert((*name).to_string());
@@ -799,16 +902,13 @@ pub fn create_claimbook(
             .get(*name)
             .is_some_and(|dependencies| !dependencies.is_empty())
             || entry.is_some_and(|entry| !entry.dependencies.is_empty());
-        dependency_freshness.insert(
-            (*name).to_string(),
-            dependency_freshness_state(
-                verification_result,
-                has_dependencies,
-                integrity,
-                env.is_some(),
-            )
-            .to_string(),
+        let dependency_state = dependency_freshness_state(
+            verification_result,
+            has_dependencies,
+            integrity,
+            env.is_some(),
         );
+        dependency_freshness.insert((*name).to_string(), dependency_state.to_string());
         let stale_lean_metadata = entry.is_some_and(|entry| {
             entry.z3_check_result == status::Z3_LEAN_VERIFIED
                 && !proof_cert::lean_translator_metadata_is_current(entry)
@@ -848,6 +948,18 @@ pub fn create_claimbook(
                 ),
             }
         };
+        assurance_evidence.insert(
+            (*name).to_string(),
+            assurance_projection_evidence(
+                entry,
+                Some(source_atom),
+                env,
+                verification_result,
+                integrity,
+                freshness,
+                dependency_state,
+            ),
+        );
 
         let (mut grade, evidence_kind, mut own_reason) = entry
             .map(|entry| own_grade(entry, &source_atom.trust_level, allow_lean_verified))
@@ -961,6 +1073,7 @@ pub fn create_claimbook(
         claims: claims.into_values().collect(),
         orphaned_entries,
         recomputation: ClaimBookRecomputation {
+            assurance_evidence,
             unsatisfiable_specs,
             method_name_matches,
             source_dependencies,
@@ -972,11 +1085,24 @@ pub fn create_claimbook(
     book
 }
 
+fn empty_assurance_properties() -> BTreeMap<String, AssuranceLayerSummary> {
+    ASSURANCE_UPPER_PROPERTIES
+        .into_iter()
+        .map(|property| {
+            (
+                property.to_string(),
+                unsupported_assurance_summary(property),
+            )
+        })
+        .collect()
+}
+
 fn empty_upper_summary() -> ClaimBookUpperSummary {
     let mut layers = BTreeMap::new();
     layers.insert(
         "source".to_string(),
         AssuranceLayerSummary {
+            states: None,
             status: "unchecked".to_string(),
             detail: "upper summary has not been recomputed from detailed claims".to_string(),
         },
@@ -987,6 +1113,7 @@ fn empty_upper_summary() -> ClaimBookUpperSummary {
     layers.insert(
         "runtime_observation".to_string(),
         AssuranceLayerSummary {
+            states: None,
             status: "unsupported".to_string(),
             detail: "no runtime observation evidence is attached to this Claim Book artifact"
                 .to_string(),
@@ -998,10 +1125,7 @@ fn empty_upper_summary() -> ClaimBookUpperSummary {
         headline: "upper summary has not been recomputed from detailed claims; no target state is established".to_string(),
         source_contract_claims: empty_state_targets(),
         layers,
-        termination_progress_resource: ["termination", "progress", "resource_failure"]
-            .into_iter()
-            .map(|property| (property.to_string(), unsupported_progress_summary(property)))
-            .collect(),
+        assurance_properties: empty_assurance_properties(),
         trust_boundaries: TrustBoundaryUpperSummary {
             count: 0,
             source: "not_recomputed".to_string(),
@@ -1153,11 +1277,38 @@ fn upper_rollup_status(states: &BTreeMap<String, AssuranceStateTargets>) -> Stri
     }
 }
 
+fn upper_property_rollup_status(states: &BTreeMap<String, AssuranceStateTargets>) -> String {
+    if upper_state_count(states, "inconsistent") > 0 {
+        return "inconsistent".to_string();
+    }
+    if upper_state_count(states, "unchecked") > 0 {
+        return "unchecked".to_string();
+    }
+    let unsupported = upper_state_count(states, "unsupported");
+    let evidenced = upper_state_count(states, "checked") + upper_state_count(states, "assumed");
+    if unsupported > 0 {
+        return if evidenced > 0 {
+            "unchecked".to_string()
+        } else {
+            "unsupported".to_string()
+        };
+    }
+    if upper_state_count(states, "assumed") > 0 {
+        return "assumed".to_string();
+    }
+    if upper_state_count(states, "checked") > 0 {
+        "checked".to_string()
+    } else {
+        "unchecked".to_string()
+    }
+}
+
 fn transformation_layer_summary(
     chain_coverage: Option<&ChainCoverageReference>,
 ) -> AssuranceLayerSummary {
     match chain_coverage {
         Some(coverage) => AssuranceLayerSummary {
+            states: None,
             status: "unchecked".to_string(),
             detail: format!(
                 "native chain coverage reference `{}` is linked, but the Claim Book does not execute or revalidate those native checks; consumer recheck is required",
@@ -1165,6 +1316,7 @@ fn transformation_layer_summary(
             ),
         },
         None => AssuranceLayerSummary {
+            states: None,
             status: "unsupported".to_string(),
             detail: "no transformation-edge evidence is linked into this Claim Book artifact".to_string(),
         },
@@ -1174,6 +1326,7 @@ fn transformation_layer_summary(
 fn observation_layer_summary(book: &ClaimBook) -> AssuranceLayerSummary {
     let Some(by_observation) = &book.summary.by_observation else {
         return AssuranceLayerSummary {
+            states: None,
             status: "unsupported".to_string(),
             detail: "no runtime observation evidence is attached to this Claim Book artifact"
                 .to_string(),
@@ -1186,6 +1339,7 @@ fn observation_layer_summary(book: &ClaimBook) -> AssuranceLayerSummary {
         .collect::<Vec<_>>()
         .join(", ");
     AssuranceLayerSummary {
+        states: None,
         status: if contradicted > 0 { "inconsistent" } else { "unchecked" }.to_string(),
         detail: format!(
             "runtime observations are observational evidence rather than deductive correctness proof; counts: {detail_counts}"
@@ -1303,12 +1457,205 @@ fn trust_boundary_upper_summary(book: &ClaimBook) -> TrustBoundaryUpperSummary {
     }
 }
 
-fn unsupported_progress_summary(property: &str) -> AssuranceLayerSummary {
+fn unsupported_assurance_summary(property: &str) -> AssuranceLayerSummary {
     AssuranceLayerSummary {
+        states: None,
         status: "unsupported".to_string(),
         detail: format!(
             "this Claim Book artifact does not carry a machine-checked {property} classification; absence from the summary is not evidence"
         ),
+    }
+}
+
+fn assurance_property_input_status(
+    classification: &AssuranceClassification,
+    property: &str,
+) -> &'static str {
+    match property {
+        "termination" => match classification.termination.status.as_str() {
+            "proven" => "proven",
+            "not_claimed" => "not_claimed",
+            "unknown" => "unknown",
+            _ => "unrecognized_vocabulary",
+        },
+        "progress" => match classification.success_witness.status.as_str() {
+            "exists" => "exists",
+            "impossible" => "impossible",
+            "unknown" => "unknown",
+            "not_checked" => "not_checked",
+            _ => "unrecognized_vocabulary",
+        },
+        "resource_failure" => match classification.resource_exhaustion.status.as_str() {
+            "may_satisfy_contract" => "may_satisfy_contract",
+            "ruled_out" => "ruled_out",
+            "outside_model" => "outside_model",
+            _ => "unrecognized_vocabulary",
+        },
+        "vacuity" => match classification.vacuity.status.as_str() {
+            "vacuous" => "vacuous",
+            "not_vacuous" => "not_vacuous",
+            "unknown" => "unknown",
+            "not_checked" => "not_checked",
+            _ => "unrecognized_vocabulary",
+        },
+        "panic_abort" => match classification.panic_abort.status.as_str() {
+            "allowed" => "allowed",
+            "ruled_out" => "ruled_out",
+            "outside_model" => "outside_model",
+            _ => "unrecognized_vocabulary",
+        },
+        _ => "unknown_property",
+    }
+}
+
+fn assurance_cover_input_status(status: &str) -> &'static str {
+    match status {
+        "reached" => "reached",
+        "unreachable" => "unreachable",
+        "unknown" => "unknown",
+        "not_checked" => "not_checked",
+        _ => "unrecognized_vocabulary",
+    }
+}
+
+fn assurance_property_state(
+    classification: &AssuranceClassification,
+    property: &str,
+) -> &'static str {
+    match property {
+        "termination" => match classification.termination.status.as_str() {
+            "proven" => "checked",
+            _ => "unchecked",
+        },
+        "progress" => {
+            if classification.success_witness.status == "impossible"
+                || classification
+                    .covers
+                    .iter()
+                    .any(|cover| cover.status == "unreachable")
+            {
+                return "inconsistent";
+            }
+            match classification.success_witness.status.as_str() {
+                "exists" => "checked",
+                _ => "unchecked",
+            }
+        }
+        "resource_failure" => match classification.resource_exhaustion.status.as_str() {
+            "ruled_out" => "checked",
+            "outside_model" => "unsupported",
+            _ => "unchecked",
+        },
+        "vacuity" => match classification.vacuity.status.as_str() {
+            "not_vacuous" => "checked",
+            "vacuous" => "inconsistent",
+            _ => "unchecked",
+        },
+        "panic_abort" => match classification.panic_abort.status.as_str() {
+            "ruled_out" => "checked",
+            "outside_model" => "unsupported",
+            _ => "unchecked",
+        },
+        _ => "unchecked",
+    }
+}
+
+fn count_detail(counts: &BTreeMap<String, usize>) -> String {
+    if counts.is_empty() {
+        return "none".to_string();
+    }
+    counts
+        .iter()
+        .map(|(status, count)| format!("{status}={count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn non_empty_state_targets(
+    states: BTreeMap<String, AssuranceStateTargets>,
+) -> Option<BTreeMap<String, AssuranceStateTargets>> {
+    let states = states
+        .into_iter()
+        .filter(|(_, entry)| entry.count > 0)
+        .collect::<BTreeMap<_, _>>();
+    (!states.is_empty()).then_some(states)
+}
+
+fn assurance_property_summary(book: &ClaimBook, property: &str) -> AssuranceLayerSummary {
+    let mut states = empty_state_targets();
+    let mut input_counts = BTreeMap::<String, usize>::new();
+    let mut cover_counts = BTreeMap::<String, usize>::new();
+    let mut unavailable_atoms = 0usize;
+    let mut unusable_atoms = 0usize;
+
+    for claim in &book.claims {
+        let state = match book.recomputation.assurance_evidence.get(&claim.atom) {
+            Some(AssuranceProjectionEvidence::Current(classification)) => {
+                *input_counts
+                    .entry(assurance_property_input_status(classification, property).to_string())
+                    .or_insert(0) += 1;
+                if property == "progress" {
+                    for cover in &classification.covers {
+                        *cover_counts
+                            .entry(assurance_cover_input_status(&cover.status).to_string())
+                            .or_insert(0) += 1;
+                    }
+                }
+                assurance_property_state(classification, property)
+            }
+            Some(AssuranceProjectionEvidence::Unusable(reason)) => {
+                unusable_atoms += 1;
+                if *reason == "unsupported_schema" {
+                    "unsupported"
+                } else {
+                    "unchecked"
+                }
+            }
+            Some(AssuranceProjectionEvidence::Absent) | None => {
+                unavailable_atoms += 1;
+                "unsupported"
+            }
+        };
+        let entry = states
+            .get_mut(state)
+            .expect("upper assurance state is initialized");
+        entry.count += 1;
+        entry.targets.push(claim.atom.clone());
+    }
+
+    let mut detail = format!(
+        "inputs: {}; unavailable atoms={}; unusable atoms={}; scoped projection, not independent validation",
+        count_detail(&input_counts),
+        unavailable_atoms,
+        unusable_atoms
+    );
+    match property {
+        "progress" => {
+            detail.push_str(&format!(
+                "; covers: {}; witness scope=solver model, not runtime/total correctness",
+                count_detail(&cover_counts)
+            ));
+        }
+        "termination" => {
+            detail.push_str("; scope=certificate model, not runtime liveness");
+        }
+        "vacuity" => {
+            detail.push_str("; non-vacuity scope=tested mutation operators");
+        }
+        "resource_failure" | "panic_abort" => {
+            detail.push_str("; outside_model=unrepresented runtime behavior");
+        }
+        _ => {}
+    }
+
+    AssuranceLayerSummary {
+        status: if book.claims.is_empty() {
+            "unsupported".to_string()
+        } else {
+            upper_property_rollup_status(&states)
+        },
+        detail,
+        states: non_empty_state_targets(states),
     }
 }
 
@@ -1332,6 +1679,7 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
     layers.insert(
         "source".to_string(),
         AssuranceLayerSummary {
+            states: None,
             status: upper_rollup_status(&states),
             detail: format!(
                 "source-contract claim states: {}",
@@ -1350,13 +1698,18 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
         observation_layer_summary(book),
     );
 
-    let termination_progress_resource = ["termination", "progress", "resource_failure"]
+    let assurance_properties = ASSURANCE_UPPER_PROPERTIES
         .into_iter()
-        .map(|property| (property.to_string(), unsupported_progress_summary(property)))
+        .map(|property| {
+            (
+                property.to_string(),
+                assurance_property_summary(book, property),
+            )
+        })
         .collect();
 
     let headline = format!(
-        "source-contract targets: {} checked, {} assumed, {} unchecked, {} unsupported, {} inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts",
+        "source-contract targets: {} checked, {} assumed, {} unchecked, {} unsupported, {} inconsistent; non-source layers and assurance properties are projected separately and do not upgrade these source-contract counts",
         upper_state_count(&states, "checked"),
         upper_state_count(&states, "assumed"),
         upper_state_count(&states, "unchecked"),
@@ -1370,7 +1723,7 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
         headline,
         source_contract_claims: states,
         layers,
-        termination_progress_resource,
+        assurance_properties,
         trust_boundaries: trust_boundary_upper_summary(book),
         freshness: freshness_upper_summary(book),
         dependency_freshness: dependency_freshness_upper_summary(book),
@@ -1677,12 +2030,14 @@ fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
         ));
     }
     markdown.push_str("\n| Property | Status | Detail |\n|---|---|---|\n");
-    for (property, summary) in &upper.termination_progress_resource {
-        markdown.push_str(&format!(
-            "| {property} | {} | {} |\n",
-            summary.status,
-            summary.detail.replace('|', "\\|")
-        ));
+    for property in ASSURANCE_UPPER_PROPERTIES {
+        if let Some(summary) = upper.assurance_properties.get(property) {
+            markdown.push_str(&format!(
+                "| {property} | {} | {} |\n",
+                summary.status,
+                summary.detail.replace('|', "\\|")
+            ));
+        }
     }
     markdown.push_str(&format!(
         "\nTrust boundaries: {} ({}). {}\n\n",
@@ -2073,6 +2428,7 @@ mod tests {
             claims: claims.into_values().collect(),
             orphaned_entries: Vec::new(),
             recomputation: ClaimBookRecomputation {
+                assurance_evidence: BTreeMap::new(),
                 unsatisfiable_specs: BTreeSet::new(),
                 method_name_matches,
                 source_dependencies: BTreeMap::new(),
@@ -2105,6 +2461,43 @@ mod tests {
             decoded.summary.upper.dependency_freshness.status,
             "unavailable"
         );
+    }
+
+    #[test]
+    fn superseded_v1_upper_summary_without_v2_properties_deserializes_fail_closed() {
+        let book = claimbook_with_claims(vec![claim(
+            "sample",
+            SealGrade::G4,
+            Freshness::Fresh,
+            &[],
+            &[],
+        )]);
+        let mut value = serde_json::to_value(&book).expect("serialize claimbook");
+        let upper = value["summary"]["upper"]
+            .as_object_mut()
+            .expect("upper object");
+        let v1_properties = upper
+            .remove("assurance_properties")
+            .expect("serialized v2 properties");
+        upper.insert("termination_progress_resource".to_string(), v1_properties);
+        upper.insert(
+            "schema".to_string(),
+            json!("mumei.claimbook-upper-summary/v1"),
+        );
+
+        let decoded: ClaimBook =
+            serde_json::from_value(value).expect("deserialize superseded v1 shape");
+        assert_eq!(
+            decoded.summary.upper.schema,
+            "mumei.claimbook-upper-summary/v1"
+        );
+        assert_eq!(
+            decoded.summary.upper.assurance_properties["termination"].status,
+            "unsupported"
+        );
+        assert!(decoded.summary.upper.assurance_properties["termination"]
+            .detail
+            .contains("does not carry"));
     }
 
     fn observation_result(target: &str, verdict: &'static str) -> ObservationResult {
@@ -3900,6 +4293,453 @@ mod tests {
         assert!(fails_discrimination_gate(&discrimination("inconclusive")));
         for status in ["discriminating", "no_mutants", "not_checked"] {
             assert!(!fails_discrimination_gate(&discrimination(status)));
+        }
+    }
+
+    #[test]
+    fn assurance_property_rollup_distinguishes_total_and_partial_support() {
+        let mut unsupported_only = empty_state_targets();
+        unsupported_only
+            .get_mut("unsupported")
+            .expect("state")
+            .count = 1;
+        assert_eq!(
+            upper_property_rollup_status(&unsupported_only),
+            "unsupported"
+        );
+
+        let mut mixed = empty_state_targets();
+        mixed.get_mut("checked").expect("state").count = 1;
+        mixed.get_mut("unsupported").expect("state").count = 1;
+        assert_eq!(upper_property_rollup_status(&mixed), "unchecked");
+
+        let mut negative = empty_state_targets();
+        negative.get_mut("inconsistent").expect("state").count = 1;
+        negative.get_mut("unchecked").expect("state").count = 1;
+        assert_eq!(upper_property_rollup_status(&negative), "inconsistent");
+    }
+
+    fn generated_assurance_certificate() -> (
+        crate::parser::Atom,
+        ProofCertificate,
+        verification::ModuleEnv,
+    ) {
+        let source = source_atom("sample");
+        let env = verification::ModuleEnv::new();
+        let results = std::collections::HashMap::from([(
+            source.name.clone(),
+            (status::Z3_UNSAT.to_string(), status::VERIFIED.to_string()),
+        )]);
+        let cert = proof_cert::generate_certificate(
+            "sample.mm",
+            &[&source],
+            &results,
+            &env,
+            None,
+            None,
+            None,
+        );
+        (source, cert, env)
+    }
+
+    fn mutate_assurance_certificate(
+        cert: &mut ProofCertificate,
+        mutate: impl FnOnce(&mut AssuranceClassification),
+    ) {
+        mutate(
+            cert.atoms[0]
+                .assurance_classification
+                .as_mut()
+                .expect("generated assurance classification"),
+        );
+        proof_cert::refresh_certificate_integrity(cert);
+    }
+
+    #[test]
+    fn assurance_property_projection_matrix_is_fail_closed_and_scoped() {
+        let (_source, cert, _env) = generated_assurance_certificate();
+        let base = cert.atoms[0]
+            .assurance_classification
+            .clone()
+            .expect("generated assurance classification");
+
+        for (status, expected) in [
+            ("proven", "checked"),
+            ("not_claimed", "unchecked"),
+            ("unknown", "unchecked"),
+            ("proven_total_future_vocabulary", "unchecked"),
+        ] {
+            let mut classification = base.clone();
+            classification.termination.status = status.to_string();
+            assert_eq!(
+                assurance_property_state(&classification, "termination"),
+                expected,
+                "termination/{status}"
+            );
+        }
+
+        for (status, expected) in [
+            ("exists", "checked"),
+            ("impossible", "inconsistent"),
+            ("unknown", "unchecked"),
+            ("not_checked", "unchecked"),
+            ("exists_future_vocabulary", "unchecked"),
+        ] {
+            let mut classification = base.clone();
+            classification.success_witness.status = status.to_string();
+            assert_eq!(
+                assurance_property_state(&classification, "progress"),
+                expected,
+                "progress/{status}"
+            );
+        }
+
+        let mut unreachable = base.clone();
+        unreachable.success_witness.status = "exists".to_string();
+        unreachable.covers.push(crate::assurance::CoverAssurance {
+            clause: "x > 0".to_string(),
+            label: Some("positive".to_string()),
+            status: "unreachable".to_string(),
+            basis: "solver_unsat_reachability".to_string(),
+            detail: None,
+        });
+        assert_eq!(
+            assurance_property_state(&unreachable, "progress"),
+            "inconsistent"
+        );
+
+        for (status, expected) in [
+            ("not_vacuous", "checked"),
+            ("vacuous", "inconsistent"),
+            ("unknown", "unchecked"),
+            ("not_checked", "unchecked"),
+            ("strongly_not_vacuous_future_vocabulary", "unchecked"),
+        ] {
+            let mut classification = base.clone();
+            classification.vacuity.status = status.to_string();
+            assert_eq!(
+                assurance_property_state(&classification, "vacuity"),
+                expected,
+                "vacuity/{status}"
+            );
+        }
+
+        for (status, expected) in [
+            ("ruled_out", "checked"),
+            ("may_satisfy_contract", "unchecked"),
+            ("outside_model", "unsupported"),
+            ("ruled_out_future_vocabulary", "unchecked"),
+        ] {
+            let mut classification = base.clone();
+            classification.resource_exhaustion.status = status.to_string();
+            assert_eq!(
+                assurance_property_state(&classification, "resource_failure"),
+                expected,
+                "resource_failure/{status}"
+            );
+        }
+
+        for (status, expected) in [
+            ("ruled_out", "checked"),
+            ("allowed", "unchecked"),
+            ("outside_model", "unsupported"),
+            ("ruled_out_future_vocabulary", "unchecked"),
+        ] {
+            let mut classification = base.clone();
+            classification.panic_abort.status = status.to_string();
+            assert_eq!(
+                assurance_property_state(&classification, "panic_abort"),
+                expected,
+                "panic_abort/{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn upper_summary_projects_current_positive_assurance_classification_without_replacing_details()
+    {
+        // Model reserved schema-valid producer output. The helper refreshes
+        // certificate integrity after mutation; this does not assert that the
+        // mutated proof verdict itself is valid.
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.termination.status = "proven".to_string();
+            classification.success_witness.status = "exists".to_string();
+            classification.resource_exhaustion.status = "ruled_out".to_string();
+            classification.vacuity.status = "not_vacuous".to_string();
+            classification.panic_abort.status = "ruled_out".to_string();
+            classification
+                .covers
+                .push(crate::assurance::CoverAssurance {
+                    clause: "x > 0".to_string(),
+                    label: Some("positive".to_string()),
+                    status: "reached".to_string(),
+                    basis: "solver_model_witness".to_string(),
+                    detail: None,
+                });
+        });
+        let atoms = [&source];
+        let book = create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&cert),
+            &atoms,
+            false,
+            Some(&env),
+        );
+
+        assert_eq!(book.certificate_integrity, CertificateIntegrity::Match);
+        for property in ASSURANCE_UPPER_PROPERTIES {
+            let summary = &book.summary.upper.assurance_properties[property];
+            assert_eq!(summary.status, "checked", "{property}");
+            assert_eq!(
+                summary.states.as_ref().expect("property target states")["checked"].targets,
+                vec!["sample".to_string()],
+                "{property}"
+            );
+        }
+        assert!(book.summary.upper.assurance_properties["progress"]
+            .detail
+            .contains("exists=1"));
+        assert!(book.summary.upper.assurance_properties["vacuity"]
+            .detail
+            .contains("not_vacuous=1"));
+        assert!(book
+            .summary
+            .upper
+            .boundary
+            .contains("does not replace detailed evidence"));
+    }
+
+    #[test]
+    fn upper_summary_rejects_unsupported_assurance_schema_without_positive_projection() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.schema = "mumei.assurance-classification/v999".to_string();
+            classification.termination.status = "proven".to_string();
+        });
+        let atoms = [&source];
+        let book = create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&cert),
+            &atoms,
+            false,
+            Some(&env),
+        );
+
+        let termination = &book.summary.upper.assurance_properties["termination"];
+        assert_eq!(termination.status, "unsupported");
+        assert_eq!(
+            termination.states.as_ref().expect("property target states")["unsupported"].targets,
+            vec!["sample".to_string()]
+        );
+        assert!(termination.detail.contains("unusable atoms=1"));
+        assert!(!termination.detail.contains("proven=1"));
+    }
+
+    #[test]
+    fn upper_summary_treats_unknown_assurance_vocabulary_as_unchecked_not_checked() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.termination.status = "proven_total_future_vocabulary".to_string();
+        });
+        let atoms = [&source];
+        let book = create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&cert),
+            &atoms,
+            false,
+            Some(&env),
+        );
+
+        let termination = &book.summary.upper.assurance_properties["termination"];
+        assert_eq!(termination.status, "unchecked");
+        assert_eq!(
+            termination.states.as_ref().expect("property target states")["unchecked"].targets,
+            vec!["sample".to_string()]
+        );
+        assert!(termination.detail.contains("unrecognized_vocabulary=1"));
+    }
+
+    #[test]
+    fn assurance_projection_rejects_success_witness_without_proven_partial_correctness() {
+        let (_source, mut cert, _env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.partial_correctness.status = "unknown".to_string();
+            classification.success_witness.status = "exists".to_string();
+        });
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&_source),
+                Some(&_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("inconsistent_input")
+        ));
+
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.partial_correctness.status = "proven".to_string();
+        });
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&_source),
+                Some(&_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("inconsistent_input")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_excludes_positive_evidence_without_current_acceptance_surface() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.partial_correctness.status = "proven".to_string();
+            classification.success_witness.status = "exists".to_string();
+            classification
+                .covers
+                .push(crate::assurance::CoverAssurance {
+                    clause: "x > 0".to_string(),
+                    label: Some("positive".to_string()),
+                    status: "reached".to_string(),
+                    basis: "solver_model_witness".to_string(),
+                    detail: None,
+                });
+        });
+        for (freshness, dependency_state) in [
+            (Freshness::Drifted, "not_applicable"),
+            (Freshness::Uncertified, "not_applicable"),
+            (Freshness::Fresh, "unchecked"),
+            (Freshness::Fresh, "stale"),
+        ] {
+            assert!(
+                matches!(
+                    assurance_projection_evidence(
+                        Some(&cert.atoms[0]),
+                        Some(&source),
+                        Some(&env),
+                        Some(status::CERTIFICATE_PROVEN),
+                        CertificateIntegrity::Match,
+                        freshness,
+                        dependency_state,
+                    ),
+                    AssuranceProjectionEvidence::Unusable(_)
+                ),
+                "positive evidence must not project at freshness={freshness:?}, dependency_state={dependency_state}"
+            );
+        }
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_UNPROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable",
+            ),
+            AssuranceProjectionEvidence::Unusable("positive_evidence_not_accepted")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_rechecks_canonical_contract_identity() {
+        let (source, mut cert, env) = generated_assurance_certificate();
+        mutate_assurance_certificate(&mut cert, |classification| {
+            classification.atom_identity.canonical_contract_hash = "0".repeat(64);
+        });
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&source),
+                Some(&env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("identity_mismatch")
+        ));
+
+        let (source, cert, _env) = generated_assurance_certificate();
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(&cert.atoms[0]),
+                Some(&source),
+                None,
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("canonical_recheck_unavailable")
+        ));
+    }
+
+    #[test]
+    fn assurance_projection_requires_current_source_certificate_and_dependency_freshness() {
+        let (_source, cert, _env) = generated_assurance_certificate();
+        let entry = &cert.atoms[0];
+
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&_source),
+                Some(&_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Current(_)
+        ));
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&_source),
+                Some(&_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Match,
+                Freshness::Drifted,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("stale_source_or_translator")
+        ));
+        assert!(matches!(
+            assurance_projection_evidence(
+                Some(entry),
+                Some(&_source),
+                Some(&_env),
+                Some(status::CERTIFICATE_PROVEN),
+                CertificateIntegrity::Mismatch,
+                Freshness::Fresh,
+                "not_applicable"
+            ),
+            AssuranceProjectionEvidence::Unusable("certificate_integrity_not_matched")
+        ));
+        for dependency_state in ["unchecked", "stale", "unavailable"] {
+            assert!(matches!(
+                assurance_projection_evidence(
+                    Some(entry),
+                    Some(&_source),
+                    Some(&_env),
+                    Some(status::CERTIFICATE_PROVEN),
+                    CertificateIntegrity::Match,
+                    Freshness::Fresh,
+                    dependency_state
+                ),
+                AssuranceProjectionEvidence::Unusable("dependency_not_fresh")
+            ));
         }
     }
 }

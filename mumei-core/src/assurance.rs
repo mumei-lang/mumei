@@ -30,7 +30,7 @@ pub struct AssuranceSubject<'a> {
     pub spec_validation: Option<&'a SpecValidationResult>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AssuranceClassification {
     pub schema: String,
     pub boundary: String,
@@ -44,7 +44,7 @@ pub struct AssuranceClassification {
     pub covers: Vec<CoverAssurance>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AssuranceAtomIdentity {
     pub name: String,
     pub content_hash: String,
@@ -54,7 +54,7 @@ pub struct AssuranceAtomIdentity {
     pub canonical_contract_hash_scope: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AssuranceAttribute {
     pub status: String,
     pub basis: String,
@@ -62,7 +62,7 @@ pub struct AssuranceAttribute {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CoverAssurance {
     pub clause: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
