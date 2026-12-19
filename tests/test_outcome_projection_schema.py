@@ -161,6 +161,15 @@ def validate_projection_version_compatibility(record: dict) -> None:
             assert not V1_1_MECHANISMS.intersection(row["production_mechanisms"])
 
 
+def validate_v1_only_consumer_versions(record_or_mapping: dict) -> None:
+    if "provenance" in record_or_mapping:
+        assert record_or_mapping["schema_version"] == PROJECTION_V1
+        assert record_or_mapping["provenance"]["shared_taxonomy_version"] == TAXONOMY_V1
+    else:
+        assert record_or_mapping["schema_version"] == MAPPING_V1
+        assert record_or_mapping["shared_taxonomy_version"] == TAXONOMY_V1
+
+
 def validate_mapping_version_compatibility(mapping: dict) -> None:
     version = mapping["schema_version"]
     taxonomy = mapping["shared_taxonomy_version"]
@@ -269,6 +278,11 @@ def test_v1_projection_and_registry_shapes_remain_valid_legacy_subsets() -> None
 
 
 def test_v1_versioned_extensions_fail_closed_instead_of_nearest_enum_interpretation() -> None:
+    with pytest.raises(AssertionError):
+        validate_v1_only_consumer_versions(fixture("audit_llm_hypothesis_composite"))
+    with pytest.raises(AssertionError):
+        validate_v1_only_consumer_versions(MAPPING)
+
     projection = fixture("verify_atom_verified")
     projection["schema_version"] = PROJECTION_V1
     projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1
@@ -281,6 +295,17 @@ def test_v1_versioned_extensions_fail_closed_instead_of_nearest_enum_interpretat
     assert PROJECTION_VALIDATOR.is_valid(projection)
     with pytest.raises(AssertionError):
         validate_projection_contract(projection)
+
+    mechanism_projection = fixture("verify_atom_unknown")
+    mechanism_projection["schema_version"] = PROJECTION_V1
+    mechanism_projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1
+    mechanism_projection["provenance"]["mapping_revision"] = CORE_MAP_V1
+    mechanism_projection["row_facts"][0]["production_mechanisms"] = [
+        "llm_influenced_extraction"
+    ]
+    assert PROJECTION_VALIDATOR.is_valid(mechanism_projection)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(mechanism_projection)
 
     registry = deepcopy(MAPPING)
     registry["schema_version"] = MAPPING_V1
