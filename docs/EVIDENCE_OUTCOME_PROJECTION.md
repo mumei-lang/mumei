@@ -151,9 +151,11 @@ Every projection carries:
 - consumer policy revision.
 
 Consumers must also apply cross-field consistency checks that JSON Schema
-cannot express: a row's `source_artifact_id` must name a declared artifact in
-`present` state, and a pinned mapping revision must cover the preserved
-producer-local detail before that detail is interpreted. Consumers fail closed when:
+cannot express: `artifact_id`, `lane_id`, `row_id`, and `proposition_id`
+must be unique within a projection; a row's `source_artifact_id` must name a
+declared artifact in `present` state; and a pinned mapping revision must cover
+the preserved producer-local detail before that detail is interpreted.
+Consumers fail closed when:
 
 - producer-local detail has no entry in the pinned mapping revision
   (`mapping_state=fail_closed_unknown_producer_detail`);

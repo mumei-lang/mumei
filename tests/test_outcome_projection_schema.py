@@ -66,10 +66,18 @@ def fixture(name: str = "verify_atom_verified") -> dict:
 
 def validate_projection_contract(record: dict) -> None:
     PROJECTION_VALIDATOR.validate(record)
-    artifacts = {
-        artifact["artifact_id"]: artifact
-        for artifact in record["artifact_lane_facts"]["artifacts"]
-    }
+    artifact_list = record["artifact_lane_facts"]["artifacts"]
+    artifact_ids = [artifact["artifact_id"] for artifact in artifact_list]
+    assert len(artifact_ids) == len(set(artifact_ids))
+    lane_ids = [lane["lane_id"] for lane in record["artifact_lane_facts"]["lanes"]]
+    assert len(lane_ids) == len(set(lane_ids))
+    row_ids = [row["row_id"] for row in record["row_facts"]]
+    assert len(row_ids) == len(set(row_ids))
+    proposition_ids = [
+        row["pinned_proposition"]["proposition_id"] for row in record["row_facts"]
+    ]
+    assert len(proposition_ids) == len(set(proposition_ids))
+    artifacts = {artifact["artifact_id"]: artifact for artifact in artifact_list}
     for row in record["row_facts"]:
         artifact = artifacts.get(row["source_artifact_id"])
         assert artifact is not None
@@ -603,6 +611,37 @@ def test_lane_only_projections_do_not_claim_row_mapping_evaluation() -> None:
     record = fixture("verify_input_error_lane")
     record["consumer_evaluation"]["mapping_state"] = "mapped"
     assert not PROJECTION_VALIDATOR.is_valid(record)
+
+
+def test_duplicate_identity_values_fail_closed_in_consumer_consistency_oracle() -> None:
+    record = fixture("verify_atom_verified")
+    duplicate_artifact = deepcopy(record["artifact_lane_facts"]["artifacts"][0])
+    duplicate_artifact["sha256"] = "f" * 64
+    record["artifact_lane_facts"]["artifacts"].append(duplicate_artifact)
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
+
+    record = fixture("verify_atom_verified")
+    record["row_facts"].append(deepcopy(record["row_facts"][0]))
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
+
+    record = fixture("verify_atom_verified")
+    duplicate_lane = deepcopy(record["artifact_lane_facts"]["lanes"][0])
+    duplicate_lane["lane_id"] = record["artifact_lane_facts"]["lanes"][0]["lane_id"]
+    record["artifact_lane_facts"]["lanes"].append(duplicate_lane)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
+
+    record = fixture("verify_atom_verified")
+    duplicate_row = deepcopy(record["row_facts"][0])
+    duplicate_row["row_id"] = "different-row-id"
+    record["row_facts"].append(duplicate_row)
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
 
 
 def test_rows_cannot_be_sourced_from_missing_malformed_or_failed_artifacts() -> None:
