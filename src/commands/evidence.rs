@@ -1,6 +1,7 @@
 use crate::cli::{EvidenceCommand, SignatureArgs};
 use mumei_core::adapter_manifest;
 use mumei_core::attempt_schedule;
+use mumei_core::effect_trace;
 use mumei_core::evidence_acceptance::{self, Verdict};
 use mumei_core::evidence_check_acceptance;
 use mumei_core::native_bundle::{self, SourceRecheck};
@@ -161,6 +162,14 @@ pub(crate) fn run(command: EvidenceCommand) {
                 "Evidence list acceptance evaluation failed"
             },
         ),
+        EvidenceCommand::CheckEffectTrace {
+            input,
+            profile,
+            json,
+        } => (
+            check_effect_trace(Path::new(&input), Path::new(&profile), json, &mut output),
+            "Effect trace check failed",
+        ),
         EvidenceCommand::Check {
             input,
             stdin,
@@ -318,6 +327,15 @@ pub(crate) fn run(command: EvidenceCommand) {
                 ("Read-only slice check failed", _) => {
                     "Read-only slice obligation refuted; see JSON diagnostic"
                 }
+                ("Effect trace check failed", 2) => {
+                    "Effect trace unsupported by the declared profile; see diagnostic"
+                }
+                ("Effect trace check failed", 3) => {
+                    "Effect trace unchecked or observation-insufficient; see diagnostic"
+                }
+                ("Effect trace check failed", _) => {
+                    "Effect trace inconsistent with the declared profile; see diagnostic"
+                }
                 (_, 3) => {
                     "Source query inconclusive within bounded profile; no Evidence emitted"
                 }
@@ -333,6 +351,50 @@ pub(crate) fn run(command: EvidenceCommand) {
             std::process::exit(1);
         }
     }
+}
+
+fn check_effect_trace(
+    input: &Path,
+    profile: &Path,
+    json: bool,
+    output: &mut impl Write,
+) -> Result<i32, &'static str> {
+    let trace_bytes = super::input::read_regular(input, effect_trace::MAX_INPUT_BYTES as u64)?;
+    let profile_bytes = super::input::read_regular(profile, effect_trace::MAX_INPUT_BYTES as u64)?;
+    let report = effect_trace::check_trace_bytes(&profile_bytes, &trace_bytes)
+        .map_err(|_| "invalid effect trace or profile representation")?;
+    let bytes = if json {
+        serde_json::to_vec_pretty(&report).map_err(|_| "cannot encode effect trace diagnostic")?
+    } else {
+        let mut text = format!(
+            "Effect trace check against the declared profile: {}\nproof relationship: {}\n",
+            serde_json::to_value(report.status)
+                .ok()
+                .and_then(|status| status.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".to_owned()),
+            report.proof_relationship
+        );
+        if report.failures.is_empty() {
+            text.push_str("failures: none\n");
+        } else {
+            text.push_str("failures:\n");
+            for failure in &report.failures {
+                text.push_str(&format!("- {}: {}\n", failure.kind, failure.detail));
+            }
+        }
+        text.push_str(report.boundary.as_str());
+        text.push('\n');
+        text.into_bytes()
+    };
+    output
+        .write_all(&bytes)
+        .map_err(|_| "cannot write effect trace diagnostic")?;
+    Ok(match report.status {
+        effect_trace::TraceStatus::Checked => 0,
+        effect_trace::TraceStatus::Inconsistent => 1,
+        effect_trace::TraceStatus::Unsupported => 2,
+        effect_trace::TraceStatus::Assumed | effect_trace::TraceStatus::Unchecked => 3,
+    })
 }
 
 fn recheck_source(

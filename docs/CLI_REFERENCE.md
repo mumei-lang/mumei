@@ -20,6 +20,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence check-readonly-slice` | 0 | Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM |
 | `mumei evidence sign` | 5 | Detachably sign a bounded record's raw bytes with a declared ed25519 key into a producer-signature envelope; binds the declared key id only |
 | `mumei evidence keygen` | 1 | Generate a fresh ed25519 producer keypair; writes the 64-char hex secret to a new file and prints only the public key |
+| `mumei evidence check-effect-trace` | 2 | Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed. |
 | `mumei evidence check` | 3 | Validate one Evidence v1 JSON record's representation, not its truth, identity, freshness or authenticity |
 | `mumei evidence check-schedule` | 2 | Core checks only the static representation and schedule consistency. A `selected` outcome names only a manifest-declared-success exit, never acceptance. `reported_outcome` is the adapter's manifest-declared self-report, never result polarity or a verdict. The optional `enforcement` object, when present, must have exactly `environment`, `network`, `filesystem_write`, `filesystem_read`, `process_spawn`, and `memory_bound_mb` keys. It is the agent's self-reported effective dispatch boundary and is checked for shape only; it is not Evidence or a resource-enforcement attestation. Manifest-declared argv, stdin and memory bounds are not attested by this record; embedded evidence_acceptance is carried, not re-judged. No adapter is executed and no grade is promoted. |
 | `mumei evidence check-adapter` | 2 | Core checks only the static representation and manifest consistency. Manifest-declared argv and stdin remain inert unless host policy opts in through allow_manifest_attempt_argv and allow_manifest_attempt_stdin; a host argv map takes precedence. Verdict markers describe an adapter self-report vocabulary, never a verdict. max_memory_mb is the adapter's declared ceiling: planning uses the smaller of it and the policy memory bound; a scheduled attempt uses it only when the host declares no memory bound. Core does not enforce it. No adapter is executed and no grade is promoted. |
@@ -327,6 +328,29 @@ Usage: mumei evidence keygen --secret-file <SECRET_FILE>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--secret-file <SECRET_FILE>` | — | — | New regular file receiving the 64-char lowercase-hex ed25519 secret key; must not already exist |
+
+## `mumei evidence check-effect-trace`
+
+Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed.
+
+Usage:
+
+```text
+Usage: mumei evidence check-effect-trace [OPTIONS] --profile <PROFILE> <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Regular mumei.effect-trace/v1 JSON file (at most 65,536 bytes) |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--profile <PROFILE>` | — | — | Regular mumei.effect-trace-profile/v1 JSON file (at most 65,536 bytes) |
+| `--json` | false | — | Print the static mumei.effect-trace-check/v1 diagnostic, not Evidence or a certificate |
 
 ## `mumei evidence check`
 

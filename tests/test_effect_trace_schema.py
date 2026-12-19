@@ -1,0 +1,184 @@
+"""Representation gates for the minimal effect-event trace profile.
+
+These tests check closed schema shape and boundary vocabulary only. They do not
+promote finite runtime observations to deductive proof or validate OS/runtime
+behavior outside the narrow profile.
+"""
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE_DIR = ROOT / "tests/fixtures/effect_trace"
+PROFILE_SCHEMA = json.loads(
+    (ROOT / "schema/effect-trace-profile.schema.json").read_text(encoding="utf-8")
+)
+TRACE_SCHEMA = json.loads(
+    (ROOT / "schema/effect-trace.schema.json").read_text(encoding="utf-8")
+)
+REPORT_SCHEMA = json.loads(
+    (ROOT / "schema/effect-trace-check.schema.json").read_text(encoding="utf-8")
+)
+PROFILE = json.loads((FIXTURE_DIR / "line_read_profile.json").read_text(encoding="utf-8"))
+TRACE = json.loads((FIXTURE_DIR / "line_read_valid_trace.json").read_text(encoding="utf-8"))
+REPORT = json.loads((FIXTURE_DIR / "line_read_check_report.json").read_text(encoding="utf-8"))
+PROFILE_VALIDATOR = jsonschema.Draft202012Validator(PROFILE_SCHEMA)
+TRACE_VALIDATOR = jsonschema.Draft202012Validator(TRACE_SCHEMA)
+REPORT_VALIDATOR = jsonschema.Draft202012Validator(REPORT_SCHEMA)
+BOUNDARY = PROFILE_SCHEMA["properties"]["boundary"]["const"]
+
+
+def profile() -> dict:
+    return deepcopy(PROFILE)
+
+
+def trace() -> dict:
+    return deepcopy(TRACE)
+
+
+def report() -> dict:
+    return deepcopy(REPORT)
+
+
+def test_schemas_are_valid_and_fixtures_conform() -> None:
+    for validator, fixture in [
+        (PROFILE_VALIDATOR, PROFILE),
+        (TRACE_VALIDATOR, TRACE),
+        (REPORT_VALIDATOR, REPORT),
+    ]:
+        validator.check_schema(validator.schema)
+        validator.validate(fixture)
+
+
+@pytest.mark.parametrize("field", PROFILE_SCHEMA["required"])
+def test_required_profile_information_cannot_disappear(field: str) -> None:
+    record = profile()
+    del record[field]
+    assert not PROFILE_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize("field", TRACE_SCHEMA["required"])
+def test_required_trace_information_cannot_disappear(field: str) -> None:
+    record = trace()
+    del record[field]
+    assert not TRACE_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize(
+    ("record", "validator", "path", "value"),
+    [
+        (profile(), PROFILE_VALIDATOR, "schema_version", "mumei.effect-trace-profile/v2"),
+        (profile(), PROFILE_VALIDATOR, "effect_domain", "network_send.v1"),
+        (profile(), PROFILE_VALIDATOR, "operation", "read_some_lines"),
+        (profile(), PROFILE_VALIDATOR, "boundary", "all executions are deductively proved"),
+        (trace(), TRACE_VALIDATOR, "schema_version", "mumei.effect-trace/v2"),
+        (trace(), TRACE_VALIDATOR, "boundary", "all executions are deductively proved"),
+        (report(), REPORT_VALIDATOR, "schema_version", "mumei.effect-trace-check/v2"),
+        (report(), REPORT_VALIDATOR, "proof_relationship", "deductive_proof"),
+        (report(), REPORT_VALIDATOR, "status", "verified"),
+    ],
+)
+def test_version_domain_boundary_and_proof_vocabulary_fail_closed(
+    record: dict, validator: jsonschema.Draft202012Validator, path: str, value: object
+) -> None:
+    record[path] = value
+    assert not validator.is_valid(record)
+
+
+def test_unknown_top_level_or_nested_fields_fail_closed() -> None:
+    for record, validator in [
+        (profile(), PROFILE_VALIDATOR),
+        (trace(), TRACE_VALIDATOR),
+        (report(), REPORT_VALIDATOR),
+    ]:
+        record["proof_verdict"] = "verified"
+        assert not validator.is_valid(record)
+
+    record = trace()
+    record["events"][0]["proof_verdict"] = "verified"
+    assert not TRACE_VALIDATOR.is_valid(record)
+
+
+def test_trace_fixture_distinguishes_observable_and_internal_events() -> None:
+    visibilities = {event["visibility"] for event in TRACE["events"]}
+    assert visibilities == {"observable", "internal"}
+    observable = [event for event in TRACE["events"] if event["visibility"] == "observable"]
+    assert {event["kind"] for event in observable} == {
+        "file_line_read_request",
+        "file_line_read_response",
+    }
+
+
+def test_profile_separates_always_invariants_from_terminal_postconditions() -> None:
+    assert set(PROFILE["always_invariants"]).isdisjoint(PROFILE["terminal_postconditions"])
+    assert "no_unresolved_requests" in PROFILE["terminal_postconditions"]
+    assert "request_precedes_response" in PROFILE["always_invariants"]
+
+
+@pytest.mark.parametrize(
+    ("state", "procedure", "valid"),
+    [
+        (
+            "available",
+            "mumei evidence check-effect-trace <trace> --profile <profile> --json",
+            True,
+        ),
+        ("available", None, False),
+        ("available", "", False),
+        ("unavailable", None, True),
+        ("unavailable", "consumer can magically recheck", False),
+    ],
+)
+def test_consumer_recheck_procedure_matches_availability(
+    state: str, procedure: object, valid: bool
+) -> None:
+    record = profile()
+    record["consumer_recheck"]["state"] = state
+    record["consumer_recheck"]["procedure"] = procedure
+    assert PROFILE_VALIDATOR.is_valid(record) is valid
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("capture.observation_kind", "deductive_proof"),
+        ("capture.runtime_observed", "yes"),
+        ("termination.kind", "success"),
+        ("events.0.visibility", "external"),
+        ("events.0.sequence", -1),
+    ],
+)
+def test_invalid_trace_fields_are_rejected(path: str, value: object) -> None:
+    record = trace()
+    target = record
+    parts = path.split(".")
+    for part in parts[:-1]:
+        target = target[int(part)] if part.isdigit() else target[part]
+    target[parts[-1]] = value
+    assert not TRACE_VALIDATOR.is_valid(record)
+
+
+def test_checked_report_is_finite_observation_not_deductive_proof() -> None:
+    assert REPORT["status"] == "checked"
+    assert REPORT["runtime_observation_present"] is True
+    assert REPORT["proof_relationship"] == "finite_runtime_observation_not_deductive_proof"
+    assert REPORT["boundary"] == BOUNDARY
+    assert "not that all executions" in REPORT["boundary"]
+
+
+def test_boundary_document_names_out_of_scope_and_recheck() -> None:
+    doc = (ROOT / "docs/EFFECT_TRACE_PROFILE.md").read_text(encoding="utf-8")
+    for phrase in [
+        "not a deductive proof",
+        "OS, filesystem, network, signal, process, loader",
+        "runtime_observed: false",
+        "agent-generated trace",
+        "Consumer-side recheck",
+        "finite_runtime_observation_not_deductive_proof",
+    ]:
+        assert phrase in doc

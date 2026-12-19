@@ -12,6 +12,7 @@ pub mod claimbook;
 pub mod contract_host;
 pub mod controls;
 pub mod cross_spec;
+pub mod effect_trace;
 pub mod emitter;
 pub mod erosion;
 pub mod escalation;

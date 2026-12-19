@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/effect-trace-check.schema.json",
+  "title": "Mumei Effect Trace Check v1",
+  "description": "Static diagnostic emitted by the deterministic finite-trace checker. This is not reusable Evidence, a certificate, deductive proof, acceptance receipt or grade promotion.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "trace_id",
+    "status",
+    "runtime_observation_present",
+    "proof_relationship",
+    "total_event_count",
+    "observable_event_count",
+    "internal_event_count",
+    "failures",
+    "boundary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.effect-trace-check/v1"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "checked",
+        "assumed",
+        "unchecked",
+        "unsupported",
+        "inconsistent"
+      ]
+    },
+    "runtime_observation_present": {
+      "type": "boolean"
+    },
+    "proof_relationship": {
+      "const": "finite_runtime_observation_not_deductive_proof"
+    },
+    "total_event_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "observable_event_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "internal_event_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "boundary": {
+      "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
+    }
+  }
+}
