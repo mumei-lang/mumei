@@ -77,8 +77,9 @@ assumptions, backend identity, evidence pin when present and boundary in the sam
 edge.
 
 Unknown JSON fields, unknown enum values, malformed digests, inconsistent
-recheck availability, empty legacy provenance and overclaim-shaped fields such
-as `verification_verdict` or `all_machine_code_verified` fail closed.
+recheck availability, empty legacy provenance, duplicate JSON object keys and
+overclaim-shaped fields such as `verification_verdict` or
+`all_machine_code_verified` fail closed.
 
 ## Surface projections
 
@@ -88,7 +89,7 @@ Horizon 1 projects three existing surfaces without changing their artifacts:
 |---|---|---|---|
 | Native object acceptance (`mumei.native-evidence-acceptance/v1`/`v2`) | `project_object_acceptance_edge` | `checked_*`, `unchecked_not_translation_validated` | `checked`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; known object/LLVM relations become `refinement`, `equivalence` or `conservative_approximation` |
 | Semantic-contract sidecar (`mumei.semantic-contract/v1`) | `project_semantic_contract_edge` | `disclosed_not_independently_validated`, `compiler_local_fingerprint_not_equivalence`, `not_executed_by_extractor`, `unchecked_not_translation_validated` | `assumed`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; extraction/lowering relations become `identity`, `refinement`, `equivalence` or `conservative_approximation` |
-| Chain coverage matrix (`mumei.chain-coverage/v1`) | `project_chain_coverage_cell` | `verified`, `unknown`, `unchecked`, `not_applicable` | `checked`, `assumed`, `unchecked` or `unsupported`; cell names select the edge and relation kind |
+| Chain coverage matrix (`mumei.chain-coverage/v1`) | `project_chain_coverage_cell` | `verified`, `unknown`, `unchecked`, `not_applicable` | `checked`, `unchecked` or `unsupported`; transformation cell names select the edge and relation kind |
 
 The only v1 `checked_*` validation methods are
 `checked_hir_llvm_model_correspondence`,
@@ -116,8 +117,9 @@ Important mapping rules:
 - sidecar `disclosed_not_independently_validated` means `assumed`, not checked;
 - compiler-local HIR/MIR fingerprints remain `unchecked` identity metadata,
   never semantic equivalence;
-- chain-coverage `verified` on the `source` cell means `assumed` because the
-  matrix pins the producer certificate rather than replaying it;
+- the chain-coverage `source` cell is not projected: it pins source-proof
+  evidence rather than disclosing a transformation relation, so the projection
+  API rejects it instead of fabricating a `source_atom -> specification` edge;
 - chain-coverage `verified` on evidence-backed TV/acceptance cells means
   `checked` only for that cell's own scoped claim;
 - chain-coverage `unknown` and `unchecked` both project to `unchecked` because

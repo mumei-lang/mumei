@@ -232,7 +232,7 @@ fn chain_coverage_projection_maps_unknown_status_and_rejects_unknown_cell_names(
 }
 
 #[test]
-fn chain_source_projection_marks_pinned_certificate_as_explicit_assumption() {
+fn chain_source_cell_is_not_projected_as_a_transformation_edge() {
     let cell: ChainCoverageCell = serde_json::from_value(json!({
         "status": "verified",
         "reason": "producer certificate records verified / unsat; not replayed",
@@ -242,20 +242,10 @@ fn chain_source_projection_marks_pinned_certificate_as_explicit_assumption() {
         "z3_version": null
     }))
     .unwrap();
-    let projected = project_chain_coverage_cell("source", &cell, &chain_test_context()).unwrap();
-    assert_eq!(projected.status, EdgeStatus::Assumed);
     assert_eq!(
-        projected.assumptions,
-        vec!["producer certificate records verified / unsat; not replayed".to_owned()]
+        project_chain_coverage_cell("source", &cell, &chain_test_context()),
+        Err(ProjectionError::NonTransformationCell)
     );
-    assert_eq!(
-        projected.input_domain.as_deref(),
-        Some(r#"{"requires":"true"}"#)
-    );
-    let evidence = projected.evidence.unwrap();
-    assert_eq!(evidence.kind, "proof-cert.json");
-    assert_eq!(evidence.sha256, digest(9));
-    assert_eq!(evidence.entry, "main");
 }
 
 #[test]
@@ -343,6 +333,35 @@ fn projected_edge_roundtrips_through_closed_decode() {
     let edge = valid_projected_edge();
     let bytes = serde_json::to_vec_pretty(&edge).unwrap();
     assert_eq!(decode(&bytes).unwrap(), edge);
+}
+
+#[test]
+fn decode_rejects_duplicate_json_object_keys() {
+    let edge = valid_projected_edge();
+    let text = String::from_utf8(serde_json::to_vec_pretty(&edge).unwrap()).unwrap();
+    let marker = "\"schema_version\": \"mumei.transformation-edge/v1\"";
+    let duplicated = text.replacen(
+        &format!("{marker},"),
+        &format!("{marker},\n  \"schema_version\": \"mumei.transformation-edge/v1\","),
+        1,
+    );
+    assert_ne!(duplicated, text);
+    assert_eq!(
+        decode(duplicated.as_bytes()),
+        Err(RepresentationError::InvalidShape)
+    );
+
+    let nested_marker = "\"node\": \"llvm_ir\"";
+    let nested_duplicated = text.replacen(
+        &format!("{nested_marker},"),
+        &format!("{nested_marker},\n    \"node\": \"llvm_ir\","),
+        1,
+    );
+    assert_ne!(nested_duplicated, text);
+    assert_eq!(
+        decode(nested_duplicated.as_bytes()),
+        Err(RepresentationError::InvalidShape)
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! chain-coverage cells. It does not change producer bytes, producer-internal
 //! meaning, proof verdicts, acceptance decisions or machine-TV coverage.
 
-use crate::{object_acceptance, semantic_contract};
+use crate::{object_acceptance, semantic_contract, strict_json};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -207,6 +207,7 @@ impl std::error::Error for RepresentationError {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectionError {
     UnsupportedVocabulary,
+    NonTransformationCell,
     InconsistentInput,
 }
 
@@ -214,6 +215,9 @@ impl fmt::Display for ProjectionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::UnsupportedVocabulary => "unsupported transformation-edge vocabulary",
+            Self::NonTransformationCell => {
+                "chain coverage cell does not disclose a transformation edge"
+            }
             Self::InconsistentInput => "inconsistent transformation-edge projection input",
         })
     }
@@ -348,6 +352,9 @@ pub fn decode(bytes: &[u8]) -> Result<TransformationEdge, RepresentationError> {
     if !is_json_object(bytes) {
         return Err(RepresentationError::InvalidShape);
     }
+    let strict_root = strict_json::parse(bytes).map_err(|_| RepresentationError::InvalidShape)?;
+    strict_json::reject_unrepresentable_integers(&strict_root)
+        .map_err(|_| RepresentationError::InvalidShape)?;
     let edge: TransformationEdge =
         serde_json::from_slice(bytes).map_err(|_| RepresentationError::InvalidShape)?;
     edge.validate()?;
@@ -722,7 +729,7 @@ fn chain_edge_spec(
     cell_name: &str,
 ) -> Result<(&'static str, &'static str, RelationKind), ProjectionError> {
     match cell_name {
-        "source" => Ok(("source_atom", "specification", RelationKind::Refinement)),
+        "source" => Err(ProjectionError::NonTransformationCell),
         "hir_mir" => Ok(("hir", "mir", RelationKind::Identity)),
         "llvm_tv" => Ok(("source_atom", "llvm_ir", RelationKind::Equivalence)),
         "machine_lift" => Ok(("source_atom", "machine_code", RelationKind::Equivalence)),
@@ -753,9 +760,10 @@ fn domain_string(domain: &Option<serde_json::Value>) -> Option<String> {
 }
 
 /// Projects one public chain-coverage cell shape without changing the matrix
-/// producer. `verified` on the source cell is an assumption because the matrix
-/// pins the producer certificate rather than replaying it; other verified
-/// cells are checked only within their own recorded scope.
+/// producer. The `source` cell is pinned source-proof evidence rather than a
+/// transformation edge, so it is rejected instead of fabricating a relation.
+/// Verified transformation cells are checked only within their own recorded
+/// scope.
 pub fn project_chain_coverage_cell(
     cell_name: &str,
     cell: &ChainCoverageCell,
@@ -778,7 +786,6 @@ pub fn project_chain_coverage_cell(
     }
     let legacy_status = chain_legacy_status_name(cell.status);
     let status = match cell.status {
-        ChainCoverageLegacyStatus::Verified if cell_name == "source" => EdgeStatus::Assumed,
         ChainCoverageLegacyStatus::Verified => EdgeStatus::Checked,
         ChainCoverageLegacyStatus::Unknown | ChainCoverageLegacyStatus::Unchecked => {
             EdgeStatus::Unchecked
@@ -786,11 +793,6 @@ pub fn project_chain_coverage_cell(
         ChainCoverageLegacyStatus::NotApplicable => EdgeStatus::Unsupported,
     };
     let excluded_behavior = if status == EdgeStatus::Unsupported {
-        vec![cell.reason.clone()]
-    } else {
-        Vec::new()
-    };
-    let assumptions = if status == EdgeStatus::Assumed {
         vec![cell.reason.clone()]
     } else {
         Vec::new()
@@ -811,7 +813,7 @@ pub fn project_chain_coverage_cell(
         input_domain: domain_string(&cell.domain),
         evidence: cell.evidence.clone(),
         excluded_behavior,
-        assumptions,
+        assumptions: Vec::new(),
         backend: BackendIdentity {
             toolchain: "mumei-native-chain".to_owned(),
             compiler_version: None,

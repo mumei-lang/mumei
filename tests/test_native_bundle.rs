@@ -5,6 +5,7 @@ use mumei_core::producer_signature;
 use mumei_core::semantic_contract::{extract_pure_i64_module_contracts, RefinedAdmission};
 use mumei_core::transformation_edge::{
     project_chain_coverage_cell, ChainCoverageCell, ChainCoverageContext, EdgeStatus,
+    ProjectionError,
 };
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 use std::{
@@ -1233,18 +1234,25 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
     );
 }
 
+fn chain_context(matrix: &serde_json::Value) -> ChainCoverageContext {
+    ChainCoverageContext {
+        matrix_schema_version: matrix["schema_version"].as_str().unwrap().into(),
+        llvm_version: matrix["llvm_version"].as_str().unwrap().into(),
+        target_triple: matrix["target_triple"].as_str().unwrap().into(),
+    }
+}
+
+fn chain_cell(matrix: &serde_json::Value, atom: &str, stage: &str) -> ChainCoverageCell {
+    serde_json::from_value(matrix["atoms"][atom][stage].clone()).unwrap()
+}
+
 fn project_chain_cell(
     matrix: &serde_json::Value,
     atom: &str,
     stage: &str,
 ) -> mumei_core::transformation_edge::TransformationEdge {
-    let context = ChainCoverageContext {
-        matrix_schema_version: matrix["schema_version"].as_str().unwrap().into(),
-        llvm_version: matrix["llvm_version"].as_str().unwrap().into(),
-        target_triple: matrix["target_triple"].as_str().unwrap().into(),
-    };
-    let cell: ChainCoverageCell =
-        serde_json::from_value(matrix["atoms"][atom][stage].clone()).unwrap();
+    let context = chain_context(matrix);
+    let cell = chain_cell(matrix, atom, stage);
     project_chain_coverage_cell(stage, &cell, &context).unwrap()
 }
 
@@ -1332,7 +1340,6 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert_eq!(row["hir_mir"]["status"], "unchecked");
 
     for stage in [
-        "source",
         "hir_mir",
         "llvm_tv",
         "machine_lift",
@@ -1353,9 +1360,11 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         assert!(!evidence.kind.is_empty());
         assert!(!evidence.entry.is_empty());
     }
+    let context = chain_context(&matrix);
+    let source_cell = chain_cell(&matrix, "main", "source");
     assert_eq!(
-        project_chain_cell(&matrix, "main", "source").status,
-        EdgeStatus::Assumed
+        project_chain_coverage_cell("source", &source_cell, &context),
+        Err(ProjectionError::NonTransformationCell)
     );
     assert_eq!(
         project_chain_cell(&matrix, "main", "hir_mir").status,
