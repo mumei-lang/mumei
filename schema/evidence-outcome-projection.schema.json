@@ -264,7 +264,8 @@
                 "minLength": 1
               },
               "detail": {
-                "type": "string"
+                "type": "string",
+                "description": "Non-secret supplementary detail only; never raw credentials, secret-bearing environment assignments, or environment dumps."
               },
               "outcome_class": {
                 "type": "string",
@@ -274,7 +275,8 @@
                 "type": "string",
                 "minLength": 1
               }
-            }
+            },
+            "description": "Minimal non-secret producer-local outcome detail needed for mapping drift detection. Producers must omit credential values and environment dumps or use redacted/presence markers; if a secret value itself is needed for interpretation, consumers must fail closed."
           },
           "pinned_proposition": {
             "type": "object",
@@ -737,7 +739,8 @@
                     "minLength": 1
                   },
                   "detail": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Non-secret supplementary detail only; never raw credentials, secret-bearing environment assignments, or environment dumps."
                   },
                   "outcome_class": {
                     "type": "string",
@@ -747,7 +750,8 @@
                     "type": "string",
                     "minLength": 1
                   }
-                }
+                },
+                "description": "Minimal non-secret producer-local outcome detail needed for mapping drift detection. Producers must omit credential values and environment dumps or use redacted/presence markers; if a secret value itself is needed for interpretation, consumers must fail closed."
               }
             },
             "allOf": [

@@ -7,6 +7,7 @@ production acceptance, producer authenticity, or deductive proof.
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 
@@ -269,6 +270,30 @@ def test_report_and_certificate_artifact_identities_are_not_interchangeable() ->
     artifact_schema = mixed["artifact_lane_facts"]["artifacts"][0]["schema_version"]
     assert artifact_schema not in cert_entry["producer_artifact_schema_versions"]
     assert not mapping_accepts_row(mixed, mixed["row_facts"][0])
+
+
+def test_producer_detail_hygiene_is_documented_and_fixtures_carry_no_secret_assignments() -> None:
+    text = " ".join((ROOT / "docs/EVIDENCE_OUTCOME_PROJECTION.md").read_text(encoding="utf-8").split())
+    for phrase in [
+        "minimum non-secret outcome detail",
+        "redacted/presence markers",
+        "secret value itself is needed",
+        "must fail closed",
+    ]:
+        assert phrase in text
+
+    secret_assignment = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD)\s*=")
+    for record in FIXTURES.values():
+        details = [row["producer_detail"] for row in record["row_facts"]]
+        details += [
+            lane["producer_detail"]
+            for lane in record["artifact_lane_facts"]["lanes"]
+            if "producer_detail" in lane
+        ]
+        for detail in details:
+            for value in detail.values():
+                if isinstance(value, str):
+                    assert not secret_assignment.search(value)
 
 
 def test_positive_and_negative_are_proposition_relative_not_implementation_verdicts() -> None:

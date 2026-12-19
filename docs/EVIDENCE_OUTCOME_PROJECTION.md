@@ -26,7 +26,13 @@ A conforming projection separates these layers:
    a composite key such as
    `status=failed/outcome_class=refuted/failure_type=postcondition_violated`
    formed from verbatim producer fields; the raw basis remains in the
-   preserved producer detail fields.
+   preserved producer detail fields. This preservation is intentionally not
+   unlimited verbatim capture: store only the minimum non-secret outcome detail
+   needed for mapping drift detection. Credential values, credential-bearing
+   environment assignments, and environment dumps must be omitted or replaced
+   by redacted/presence markers. If a secret value itself is needed for
+   interpretation, the projection is not safely representable and the consumer
+   must fail closed.
 2. **Artifact/lane execution facts** (`artifact_lane_facts`): whether lanes
    ran and whether expected artifacts existed, were missing before rows were
    generated, or contained malformed bytes. Missing artifacts, input errors,
