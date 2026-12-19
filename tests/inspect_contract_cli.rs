@@ -473,7 +473,7 @@ fn refined_type_and_struct_invariants_are_explicit_type_contracts() {
         "types.mm",
         "type Pos = i64 where v > 0;\n\
          struct Guard {\n\
-             lo: i64 where v >= 0,\n\
+             lo: Pos where v >= 0,\n\
              hi: i64 where v > 0,\n\
              invariant: self.lo <= self.hi\n\
          }\n\
@@ -508,6 +508,15 @@ fn refined_type_and_struct_invariants_are_explicit_type_contracts() {
         .unwrap()
         .iter()
         .any(|constraint| constraint["field"] == "lo" && constraint["constraint"] == "v >= 0"));
+    let lo_type_contract = contract["struct_field_type_contracts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field_contract| field_contract["field"] == "lo")
+        .unwrap();
+    assert_eq!(lo_type_contract["type_name"], "Pos");
+    assert_eq!(lo_type_contract["resolution_status"], "resolved");
+    assert_eq!(lo_type_contract["refined_chain"][0]["predicate"], "v > 0");
 }
 
 #[test]
@@ -517,18 +526,33 @@ fn cyclic_refined_type_chains_are_explicit_warnings() {
         "cycle.mm",
         "type A = B where v > 0;\n\
          type B = A where v > 0;\n\
+         struct CyclicHolder {\n\
+             x: A\n\
+         }\n\
          atom cyclic_input(x: A) -> i64\n\
+         requires: true;\n\
+         ensures: result >= 0;\n\
+         body: 0;\n\
+         atom cyclic_struct(h: CyclicHolder) -> i64\n\
          requires: true;\n\
          ensures: result >= 0;\n\
          body: 0;\n",
     );
 
     let report = dir.inspect_json("cycle.mm");
-    let atom = atom(&report, "cyclic_input");
-    let contract = &atom["canonical"]["type_contracts"][0];
+    let cyclic_atom = atom(&report, "cyclic_input");
+    let contract = &cyclic_atom["canonical"]["type_contracts"][0];
     assert_eq!(contract["resolution_status"], "cyclic_refinement");
     assert_eq!(contract["refined_chain"][0]["name"], "A");
-    assert!(warning_codes(atom).contains(&"cyclic_refined_type_contract"));
+    assert!(warning_codes(cyclic_atom).contains(&"cyclic_refined_type_contract"));
+
+    let struct_atom = atom(&report, "cyclic_struct");
+    let struct_contract = &struct_atom["canonical"]["type_contracts"][0];
+    let field_contract = &struct_contract["struct_field_type_contracts"][0];
+    assert_eq!(field_contract["field"], "x");
+    assert_eq!(field_contract["resolution_status"], "cyclic_refinement");
+    assert_eq!(field_contract["refined_chain"][0]["name"], "A");
+    assert!(warning_codes(struct_atom).contains(&"cyclic_refined_type_contract"));
 }
 
 #[test]

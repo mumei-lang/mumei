@@ -131,7 +131,16 @@ pub struct CanonicalTypeContract {
     pub resolution_status: String,
     pub refined_chain: Vec<CanonicalRefinedType>,
     pub struct_field_constraints: Vec<CanonicalStructFieldConstraint>,
+    pub struct_field_type_contracts: Vec<CanonicalStructFieldTypeContract>,
     pub struct_invariants: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CanonicalStructFieldTypeContract {
+    pub field: String,
+    pub type_name: String,
+    pub resolution_status: String,
+    pub refined_chain: Vec<CanonicalRefinedType>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -480,41 +489,14 @@ fn type_contracts(atom: &Atom, module_env: &ModuleEnv) -> Vec<CanonicalTypeContr
 
     uses.into_iter()
         .filter_map(|(type_name, (parameters, applies_to_result))| {
-            let (refined_chain, resolution_status) = match module_env.refined_chain(&type_name) {
-                Ok(chain) => (
-                    chain
-                        .into_iter()
-                        .map(|refined| CanonicalRefinedType {
-                            name: refined.name.clone(),
-                            base_type: refined._base_type.clone(),
-                            operand: refined.operand.clone(),
-                            predicate: refined.predicate_raw.clone(),
-                            unit: refined.unit.clone(),
-                        })
-                        .collect::<Vec<_>>(),
-                    "resolved".to_string(),
-                ),
-                Err(_) => (
-                    module_env
-                        .get_type(&type_name)
-                        .map(|refined| {
-                            vec![CanonicalRefinedType {
-                                name: refined.name.clone(),
-                                base_type: refined._base_type.clone(),
-                                operand: refined.operand.clone(),
-                                predicate: refined.predicate_raw.clone(),
-                                unit: refined.unit.clone(),
-                            }]
-                        })
-                        .unwrap_or_default(),
-                    "cyclic_refinement".to_string(),
-                ),
-            };
-            let (struct_field_constraints, struct_invariants) = module_env
-                .get_struct(&type_name)
-                .map(|sdef| {
-                    (
-                        sdef.fields
+            let (refined_chain, resolution_status) =
+                canonical_refined_chain(module_env, &type_name);
+            let (struct_field_constraints, struct_field_type_contracts, struct_invariants) =
+                module_env
+                    .get_struct(&type_name)
+                    .map(|sdef| {
+                        let field_constraints = sdef
+                            .fields
                             .iter()
                             .filter_map(|field| {
                                 field.constraint.as_ref().map(|constraint| {
@@ -525,13 +507,33 @@ fn type_contracts(atom: &Atom, module_env: &ModuleEnv) -> Vec<CanonicalTypeContr
                                     }
                                 })
                             })
-                            .collect::<Vec<_>>(),
-                        sdef.invariants.clone(),
-                    )
-                })
-                .unwrap_or_default();
+                            .collect::<Vec<_>>();
+                        let field_type_contracts = sdef
+                            .fields
+                            .iter()
+                            .filter_map(|field| {
+                                let (field_refined_chain, field_resolution_status) =
+                                    canonical_refined_chain(module_env, &field.type_name);
+                                (!field_refined_chain.is_empty()).then(|| {
+                                    CanonicalStructFieldTypeContract {
+                                        field: field.name.clone(),
+                                        type_name: field.type_name.clone(),
+                                        resolution_status: field_resolution_status,
+                                        refined_chain: field_refined_chain,
+                                    }
+                                })
+                            })
+                            .collect::<Vec<_>>();
+                        (
+                            field_constraints,
+                            field_type_contracts,
+                            sdef.invariants.clone(),
+                        )
+                    })
+                    .unwrap_or_default();
             if refined_chain.is_empty()
                 && struct_field_constraints.is_empty()
+                && struct_field_type_contracts.is_empty()
                 && struct_invariants.is_empty()
             {
                 return None;
@@ -543,10 +545,47 @@ fn type_contracts(atom: &Atom, module_env: &ModuleEnv) -> Vec<CanonicalTypeContr
                 resolution_status,
                 refined_chain,
                 struct_field_constraints,
+                struct_field_type_contracts,
                 struct_invariants,
             })
         })
         .collect()
+}
+
+fn canonical_refined_chain(
+    module_env: &ModuleEnv,
+    type_name: &str,
+) -> (Vec<CanonicalRefinedType>, String) {
+    match module_env.refined_chain(type_name) {
+        Ok(chain) => (
+            chain
+                .into_iter()
+                .map(|refined| CanonicalRefinedType {
+                    name: refined.name.clone(),
+                    base_type: refined._base_type.clone(),
+                    operand: refined.operand.clone(),
+                    predicate: refined.predicate_raw.clone(),
+                    unit: refined.unit.clone(),
+                })
+                .collect::<Vec<_>>(),
+            "resolved".to_string(),
+        ),
+        Err(_) => (
+            module_env
+                .get_type(type_name)
+                .map(|refined| {
+                    vec![CanonicalRefinedType {
+                        name: refined.name.clone(),
+                        base_type: refined._base_type.clone(),
+                        operand: refined.operand.clone(),
+                        predicate: refined.predicate_raw.clone(),
+                        unit: refined.unit.clone(),
+                    }]
+                })
+                .unwrap_or_default(),
+            "cyclic_refinement".to_string(),
+        ),
+    }
 }
 
 fn canonical_hash(canonical: &CanonicalContract) -> String {
@@ -620,6 +659,19 @@ fn warnings_for(atom: &Atom, canonical: &CanonicalContract) -> Vec<CanonicalCont
                 Some("type_contract".to_string()),
                 Some(type_contract.type_name.clone()),
             ));
+        }
+        for field_contract in &type_contract.struct_field_type_contracts {
+            if field_contract.resolution_status == "cyclic_refinement" {
+                warnings.push(warning(
+                    "cyclic_refined_type_contract",
+                    format!(
+                        "field `{}` of type `{}` used by atom `{}` has a cyclic refined-type chain; only the direct declaration is shown",
+                        field_contract.field, type_contract.type_name, atom.name
+                    ),
+                    Some("type_contract".to_string()),
+                    Some(field_contract.type_name.clone()),
+                ));
+            }
         }
     }
     if canonical.decidable_fragment_status == "outside_z3_stable_fragment" {

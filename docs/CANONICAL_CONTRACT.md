@@ -71,9 +71,10 @@ This is the main surface-vs-elaborated diff in the first implementation slice. F
 `canonical.type_contracts` makes type-induced implicit obligations visible instead of leaving them implicit in the signature:
 
 - refined parameter types are assumptions on those parameters, and refined return types are postconditions on `result`;
-- struct field `where` constraints and cross-field `invariant` clauses are assumptions for struct-typed parameters and implicit postconditions for struct-typed results.
+- for a struct-typed parameter, refined types on fields, field `where` constraints, and cross-field `invariant` clauses are assumptions on that parameter;
+- for a struct-typed result, cross-field `invariant` clauses are implicit postconditions. Field-level constraints and refined field types are still shown as type-contract data because they constrain struct construction and use, but this report does not collapse all of them into a single claimed result postcondition.
 
-Each entry records the type name, parameter/result roles, refined-type chain, struct field constraints, and struct invariants. `resolution_status` is `resolved` for a normal chain; `cyclic_refinement` is reported explicitly when the chain is cyclic. The first slice covers parameter/result interface types; struct literals constructed only inside the body are implementation proof obligations rather than interface contract entries.
+Each entry records the type name, parameter/result roles, refined-type chain, struct field constraints, refined field-type chains, and struct invariants. `resolution_status` is `resolved` for a normal chain; `cyclic_refinement` is reported explicitly when the chain is cyclic. The first slice covers parameter/result interface types; struct literals constructed only inside the body are implementation proof obligations rather than interface contract entries.
 
 ### Semantic mode and logic fragments
 

@@ -83,7 +83,7 @@ fn print_text_report(report: &CanonicalContractReport) {
                 if param.consume {
                     text.push_str(" consume");
                 }
-                if param.reference != "none" {
+                if param.reference != "value" {
                     text.push_str(&format!(" [{}]", param.reference));
                 }
                 if let Some(requires) = &param.fn_contract_requires {
@@ -271,6 +271,20 @@ fn print_text_report(report: &CanonicalContractReport) {
                         "      field {}: {} where {}",
                         constraint.field, constraint.type_name, constraint.constraint
                     );
+                }
+                for field_contract in &contract.struct_field_type_contracts {
+                    println!(
+                        "      field {} type {} [{}]",
+                        field_contract.field,
+                        field_contract.type_name,
+                        field_contract.resolution_status
+                    );
+                    for refined in &field_contract.refined_chain {
+                        println!(
+                            "        refined {} = {} where {} on {}",
+                            refined.name, refined.base_type, refined.predicate, refined.operand
+                        );
+                    }
                 }
                 for invariant in &contract.struct_invariants {
                     println!("      invariant: {invariant}");
