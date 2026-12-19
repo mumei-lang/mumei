@@ -325,6 +325,39 @@ fn simple_bool_and_refinement_chain_are_inside_the_scalar_domain() {
 }
 
 #[test]
+fn imported_refined_type_resolution_is_used_without_listing_imported_atoms() {
+    let dir = TestDir::new("imported_refined");
+    dir.write(
+        "lib.mm",
+        "type Nat = i64 where value >= 0;\n\
+         atom helper(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: x;\n",
+    );
+    dir.write(
+        "main.mm",
+        "import \"lib\" as lib;\n\
+         atom positive(x: Nat) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= 0;\n\
+         body: x;\n",
+    );
+    let report = dir.inspect_json("main.mm");
+    assert_eq!(report["summary"]["total_atoms"], 1);
+    assert_eq!(report["summary"]["checked"], 1);
+    let atom = first_atom(&report);
+    assert_eq!(atom["identity"]["name"], "positive");
+    assert_eq!(atom["status"], "checked");
+    assert!(atom["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == "refinement_domain")
+        .is_some_and(|check| check["status"] == "pass"));
+}
+
+#[test]
 fn comparison_chain_and_parentheses_normalize_without_false_mismatch() {
     let dir = TestDir::new("normalization");
     dir.write(

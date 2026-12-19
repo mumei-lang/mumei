@@ -49,7 +49,7 @@
             "scalar_numeric_widths_other_than_i64",
             "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
             "implicit_return_types_and_spec_metadata_overrides",
-            "expression_blocks_inside_contracts_or_nested_expressions",
+            "expression_blocks",
             "clause_assume_check_modes"
           ]
         }
@@ -223,7 +223,65 @@
             }
           },
           "transformation_edge": {
-            "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json"
+            "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json",
+            "type": "object",
+            "properties": {
+              "from": {
+                "properties": {
+                  "node": {
+                    "const": "source_atom"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "to": {
+                "properties": {
+                  "node": {
+                    "const": "hir"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              },
+              "relation_kind": {
+                "const": "identity"
+              },
+              "bounded_profile": {
+                "const": "mumei.source-hir-pure-scalar/v1"
+              },
+              "input_domain": {
+                "const": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions"
+              },
+              "backend": {
+                "properties": {
+                  "toolchain": {
+                    "const": "mumei-compiler"
+                  }
+                }
+              },
+              "consumer_recheck": {
+                "properties": {
+                  "state": {
+                    "const": "available"
+                  }
+                }
+              },
+              "projection": {
+                "properties": {
+                  "surface": {
+                    "const": "source_hir_correspondence"
+                  },
+                  "surface_schema_version": {
+                    "const": "mumei.source-hir-correspondence/v1"
+                  }
+                }
+              }
+            }
           }
         },
         "allOf": [

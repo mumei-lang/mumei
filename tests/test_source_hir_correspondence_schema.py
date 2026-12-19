@@ -77,6 +77,20 @@ def test_required_report_information_cannot_disappear(field: str) -> None:
         ("atoms.0.identity.hir_fingerprint_scope", "semantic_equivalence_hash"),
         ("atoms.0.checks.0.status", "verified"),
         ("atoms.0.checks.0.name", "solver_verdict"),
+        ("atoms.0.transformation_edge.relation_kind", "equivalence"),
+        ("atoms.0.transformation_edge.bounded_profile", "mumei.universal-ir/v1"),
+        ("atoms.0.transformation_edge.input_domain", "all Mumei fragments"),
+        ("atoms.0.transformation_edge.from.node", "hir"),
+        ("atoms.0.transformation_edge.from.sha256", None),
+        ("atoms.0.transformation_edge.to.node", "source_atom"),
+        ("atoms.0.transformation_edge.to.sha256", None),
+        ("atoms.0.transformation_edge.backend.toolchain", "external-verifier"),
+        ("atoms.0.transformation_edge.consumer_recheck.state", "unavailable"),
+        ("atoms.0.transformation_edge.projection.surface", "semantic_contract_sidecar"),
+        (
+            "atoms.0.transformation_edge.projection.surface_schema_version",
+            "mumei.semantic-contract/v1",
+        ),
     ],
 )
 def test_invalid_fields_are_rejected(path: str, value: object) -> None:
@@ -144,7 +158,15 @@ def test_hash_identity_fields_are_bound_but_not_verdicts() -> None:
     assert edge["to"]["sha256"] == atom["identity"]["hir_fingerprint"]
     assert edge["from"]["identity"] is None
     assert edge["consumer_recheck"]["state"] == "available"
-    assert "inspect-source-hir" in edge["consumer_recheck"]["procedure"]
+    procedure = edge["consumer_recheck"]["procedure"]
+    assert "inspect-source-hir" in procedure
+    for compared in [
+        "atom content hash",
+        "canonical contract hash",
+        "HIR fingerprint",
+        "transformation-edge status",
+    ]:
+        assert compared in procedure
 
 
 def test_docs_pin_hash_non_equivalence_and_fail_closed_statuses() -> None:
@@ -153,4 +175,7 @@ def test_docs_pin_hash_non_equivalence_and_fail_closed_statuses() -> None:
     assert "equal hashes do not prove behavioral equivalence" in docs
     assert "`unchecked` is distinct from `unsupported`" in docs
     assert "mumei inspect-source-hir input.mm --format json" in docs
+    flattened_docs = " ".join(docs.split())
+    assert "correlated compiler bugs are outside its assurance" in flattened_docs
+    assert "does not prove alpha-equivalence" in flattened_docs
     assert "does not implement" in docs

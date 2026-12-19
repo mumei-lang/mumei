@@ -46,7 +46,7 @@ pub const SOURCE_HIR_EXCLUDED_BEHAVIOR: &[&str] = &[
     "scalar_numeric_widths_other_than_i64",
     "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
     "implicit_return_types_and_spec_metadata_overrides",
-    "expression_blocks_inside_contracts_or_nested_expressions",
+    "expression_blocks",
     "clause_assume_check_modes",
 ];
 
@@ -1292,7 +1292,7 @@ fn project_edge(
         consumer_recheck: ConsumerRecheck {
             state: RecheckState::Available,
             procedure: Some(
-                "run `mumei inspect-source-hir <source.mm> --format json` with the same compiler version and compare per-atom status and fingerprints"
+                "run `mumei inspect-source-hir <source.mm> --format json` with the same compiler version and compare per-atom status, atom content hash, canonical contract hash, HIR fingerprint, and transformation-edge status"
                     .to_owned(),
             ),
             reason: "the deterministic checker reruns from source and HIR without producer-supplied verdicts".to_owned(),

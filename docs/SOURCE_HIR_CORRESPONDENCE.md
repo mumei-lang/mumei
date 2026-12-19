@@ -19,8 +19,12 @@ mumei inspect-source-hir input.mm --format json
 Directory input is not supported in this first slice; invoke it once per `.mm`
 file. Atoms declared in the input file are checked; imported atoms and type
 declarations are used as resolution environment but are not themselves listed.
-Impl-block methods are reported under their canonical qualified names (for
-example `Marker::twice`). Atom enumeration uses the source-file item list before
+A type name is used only under the spelling the compiler resolver actually
+resolves; an unresolved qualified spelling remains `unchecked` rather than
+being guessed. Impl-block methods are reported under their canonical qualified
+names (for example `Marker::twice`), and their atom content hashes bind that
+qualified lowering identity rather than the unqualified method name. Atom
+enumeration uses the source-file item list before
 monomorphization can drop unused generic definitions; those generics therefore
 remain visible as `unsupported` instead of disappearing from the report.
 
@@ -49,7 +53,7 @@ The initial excluded behavior includes, among other cases:
 - floats, strings, bitwise/power operators, and other non-scalar or
   unsupported operators;
 - implicit parameter or return types;
-- expression blocks inside contracts or nested expressions;
+- expression blocks (statement blocks nested in the body remain in scope);
 - explicit clause `assume`/`check` modes;
 - semantics/spec-metadata overrides (`source_file` bookkeeping is not an
   override).
@@ -92,12 +96,15 @@ For in-profile atoms the checker performs five deterministic comparisons:
    operators, literals, and variable occurrences correspond.
 
 The negative regression classes are binder capture, contract drop, type or
-refinement erasure, and name-resolution drift. The checker is intentionally a
-comparison/diff inspection layer; it does not duplicate the verifier or solver
-semantics. Parsing, closed-parse normalization, clause splitting, and module
-resolution are shared upstream inputs to the comparison: this edge does not
-independently prove those upstream elaboration steps correct, and consumers
-must not read it as parser or canonical-elaboration validation.
+refinement erasure, and name-resolution drift. Binder capture detection is
+representation-level: HIR does not carry binding-scope identifiers, so the
+checker detects binder renames/collisions and variable-name drift but does not
+prove alpha-equivalence or capture-avoiding substitution semantics. The checker
+is intentionally a comparison/diff inspection layer; it does not duplicate the
+verifier or solver semantics. Parsing, closed-parse normalization, clause
+splitting, and module resolution are shared upstream inputs to the comparison:
+this edge does not independently prove those upstream elaboration steps correct,
+and consumers must not read it as parser or canonical-elaboration validation.
 
 ## Hashes and fingerprints are not semantic-equivalence hashes
 
@@ -160,10 +167,13 @@ mumei inspect-source-hir input.mm --format json
 ```
 
 Use the same compiler version recorded in each embedded edge's
-`backend.compiler_version` and the same source path/content identity, then compare the report schema, per-atom statuses,
-canonical contract hashes, HIR fingerprints, and transformation-edge statuses.
-Because the HIR fingerprint is compiler-local, cross-version fingerprint
-comparison is not a semantic-equivalence check.
+`backend.compiler_version` and the same source content, then compare the report
+schema, per-atom statuses, atom content hashes, canonical contract hashes, HIR
+fingerprints, and transformation-edge statuses. Because the HIR fingerprint is
+compiler-local, cross-version fingerprint comparison is not a
+semantic-equivalence check. This recheck reproduces the deterministic evidence
+and detects producer-side tampering or nondeterminism, but it uses the same
+compiler implementation; correlated compiler bugs are outside its assurance.
 
 Process exit codes mirror the fail-closed result classes:
 

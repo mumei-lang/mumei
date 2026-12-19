@@ -84,6 +84,49 @@ fn pure_scalar_fragment_is_checked_deterministically() {
 }
 
 #[test]
+fn supported_scalar_operator_surface_is_checked() {
+    let fixtures = [
+        (
+            "multiplication",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: x * 2;",
+        ),
+        (
+            "division",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: x / 2;",
+        ),
+        (
+            "remainder",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: x % 2;",
+        ),
+        (
+            "inequality",
+            "atom f(x: i64) -> i64 requires: x != 0; ensures: true; body: x;",
+        ),
+        (
+            "disjunction",
+            "atom f(x: i64) -> i64 requires: x == 0 || x > 0; ensures: true; body: x;",
+        ),
+        (
+            "implication",
+            "atom f(x: i64) -> i64 requires: (x > 0) => (x >= 0); ensures: true; body: x;",
+        ),
+    ];
+    for (name, source) in fixtures {
+        let atom = parse_atom(source);
+        let evidence = check_atom(&atom, &ModuleEnv::new());
+        assert_eq!(evidence.status, CorrespondenceStatus::Checked, "{name}");
+        assert!(
+            evidence
+                .checks
+                .iter()
+                .all(|check| check.status == CheckStatus::Pass),
+            "{name}: {:?}",
+            evidence.checks
+        );
+    }
+}
+
+#[test]
 fn let_binder_mutation_is_reported_as_binder_capture() {
     let (atom, env) = checked_fixture();
     let mut hir = lower_atom_to_hir_with_env(&atom, Some(&env));
@@ -277,6 +320,11 @@ fn unsupported_fragments_are_fail_closed_and_distinct_from_unchecked() {
             "float",
             "atom f(x: i64) -> i64 requires: true; ensures: true; body: { let y = 1.5; x; }",
             "float_literal",
+        ),
+        (
+            "expression block",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: { let y = { x }; y; }",
+            "body_expression_block",
         ),
         (
             "contract if",

@@ -21,7 +21,7 @@
     "async_effects_resources_and_effect_state",
     "clause_assume_check_modes",
     "consumed_or_borrowed_parameters",
-    "expression_blocks_inside_contracts_or_nested_expressions",
+    "expression_blocks",
     "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
     "generics_and_where_bounds",
     "higher_order_function_contracts",
@@ -43,7 +43,7 @@
   },
   "consumer_recheck": {
     "state": "available",
-    "procedure": "run `mumei inspect-source-hir <source.mm> --format json` with the same compiler version and compare per-atom status and fingerprints",
+    "procedure": "run `mumei inspect-source-hir <source.mm> --format json` with the same compiler version and compare per-atom status, atom content hash, canonical contract hash, HIR fingerprint, and transformation-edge status",
     "reason": "the deterministic checker reruns from source and HIR without producer-supplied verdicts"
   },
   "projection": {
