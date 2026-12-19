@@ -220,8 +220,13 @@ Consumers should read `assurance_classification` together with, not instead of,
    of evidence.
 4. Use `canonical_contract_hash` only to correlate the same elaborated contract
    representation across artifacts, not as semantic-equivalence evidence.
-5. Re-check the certificate with `mumei verify-cert` when freshness or chain
-   validity matters.
+5. Re-check the certificate with `mumei verify-cert` when certificate freshness
+   or chain validity matters. `verify-cert` validates the certificate verdict
+   surface; it does not by itself validate assurance classifications or recheck
+   positive structural termination. A consumer projecting current
+   `termination=proven` must re-analyze the current source atom, module
+   environment, and transitive static call closure (as Claim Book does) or
+   treat the producer row as non-current metadata.
 6. Accept the exact v1 schema/boundary pair only as legacy evidence under the
    additive migration rule above: its termination row is never positive
    structural proof.
