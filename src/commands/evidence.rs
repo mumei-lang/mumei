@@ -162,7 +162,7 @@ pub(crate) fn run(command: EvidenceCommand) {
                 "Evidence list acceptance evaluation failed"
             },
         ),
-        EvidenceCommand::CheckTrace {
+        EvidenceCommand::CheckEffectTrace {
             input,
             profile,
             json,

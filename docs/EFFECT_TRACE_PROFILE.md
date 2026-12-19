@@ -5,10 +5,10 @@ schema-versioned way to describe and inspect a finite sequence of effect events.
 The initial supported domain is deliberately small: `single_file_line_read.v1`,
 operation `read_all_lines`.
 
-The checker is deterministic and independent of the trace producer. An
-agent-generated trace is treated exactly like any other untrusted input: it is
-parsed strictly, checked against the closed schema and profile rules, and never
-adopted merely because the producer claims that it is correct.
+The checker is deterministic and does not delegate adoption to the trace
+producer. An agent-generated trace is treated exactly like any other untrusted
+input: it is parsed strictly, checked against the closed schema and profile
+rules, and never adopted merely because the producer claims that it is correct.
 
 ## Boundary
 
@@ -88,7 +88,12 @@ abnormal termination:
 - `no_unresolved_requests`
 
 A profile intentionally chooses its rules. Omitting a rule means the checker
-must not invent that requirement.
+must not invent that requirement. Consequently `checked` is profile-relative:
+when terminal postconditions are omitted, even an empty event sequence can
+satisfy the declared rules vacuously. `checked` is not by itself evidence that
+a `read_all_lines` operation occurred; consumers needing that profile-level
+evidence must pin `eof_observed` together with `response_requires_request` and
+`request_precedes_response`.
 
 ## Termination, incomplete observation and external intervention
 
@@ -166,7 +171,7 @@ Consumers that pin this profile can recheck a trace without executing the
 artifact:
 
 ```bash
-mumei evidence check-trace \
+mumei evidence check-effect-trace \
   tests/fixtures/effect_trace/line_read_valid_trace.json \
   --profile tests/fixtures/effect_trace/line_read_profile.json \
   --json

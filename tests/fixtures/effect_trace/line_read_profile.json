@@ -32,7 +32,7 @@
   },
   "consumer_recheck": {
     "state": "available",
-    "procedure": "mumei evidence check-trace <trace> --profile <profile> --json",
+    "procedure": "mumei evidence check-effect-trace <trace> --profile <profile> --json",
     "reason": "the deterministic checker can recheck schema, ordering and profile rules"
   },
   "boundary": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"

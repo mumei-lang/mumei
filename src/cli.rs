@@ -635,7 +635,7 @@ pub(crate) enum EvidenceCommand {
     #[command(
         long_about = "Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed."
     )]
-    CheckTrace {
+    CheckEffectTrace {
         /// Regular mumei.effect-trace/v1 JSON file (at most 65,536 bytes)
         input: String,
         /// Regular mumei.effect-trace-profile/v1 JSON file (at most 65,536 bytes)

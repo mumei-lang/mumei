@@ -30,7 +30,7 @@ fn profile_json() -> Value {
         },
         "consumer_recheck": {
             "state": "available",
-            "procedure": "mumei evidence check-trace --profile <profile> <trace> --json",
+            "procedure": "mumei evidence check-effect-trace <trace> --profile <profile> --json",
             "reason": "the deterministic checker can recheck schema, ordering and profile rules"
         },
         "boundary": FINITE_OBSERVATION_BOUNDARY
@@ -157,6 +157,78 @@ fn nullable_correlation_fields_are_required_even_when_null() {
         decode_profile(&bytes(&profile)).expect_err("missing procedure field"),
         TraceInputError::InvalidShape
     );
+}
+
+#[test]
+fn duplicate_profile_rules_fail_closed() {
+    for pointer in ["/always_invariants", "/terminal_postconditions"] {
+        let mut profile = profile_json();
+        let rules = profile
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_array_mut()
+            .unwrap();
+        let duplicated = rules[0].clone();
+        rules.push(duplicated);
+        assert_eq!(
+            decode_profile(&bytes(&profile)).expect_err("duplicate profile rule"),
+            TraceInputError::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn inconsistent_consumer_recheck_and_empty_assumptions_fail_closed() {
+    let available_without_procedure =
+        set_path(&profile_json(), "/consumer_recheck/procedure", Value::Null);
+    assert_eq!(
+        decode_profile(&bytes(&available_without_procedure))
+            .expect_err("available recheck needs a procedure"),
+        TraceInputError::InvalidValue
+    );
+
+    let unavailable_with_procedure = set_path(
+        &set_path(
+            &profile_json(),
+            "/consumer_recheck/state",
+            json!("unavailable"),
+        ),
+        "/consumer_recheck/procedure",
+        json!("consumer can magically recheck"),
+    );
+    assert_eq!(
+        decode_profile(&bytes(&unavailable_with_procedure))
+            .expect_err("unavailable recheck cannot name a procedure"),
+        TraceInputError::InvalidValue
+    );
+
+    for pointer in [
+        "/assumptions/os",
+        "/assumptions/runtime",
+        "/assumptions/loader",
+    ] {
+        let profile = set_path(&profile_json(), pointer, json!([]));
+        assert_eq!(
+            decode_profile(&bytes(&profile)).expect_err("empty assumptions fail closed"),
+            TraceInputError::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn empty_trace_satisfaction_is_profile_relative_not_operation_evidence() {
+    let mut profile = profile_json();
+    profile["terminal_postconditions"] = json!([]);
+    let mut trace = valid_trace_json();
+    trace["events"] = json!([]);
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Checked);
+    assert!(report.failures.is_empty());
+
+    profile["terminal_postconditions"] = json!(["eof_observed"]);
+    let report = check(&profile, &trace);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert!(failure_kinds(&report).contains(&"terminal_postcondition_violated"));
 }
 
 #[test]
@@ -350,6 +422,20 @@ fn external_intervention_is_unchecked_not_checked() {
     );
     let report = check(&profile_json(), &trace);
     assert_eq!(report.status, TraceStatus::Unchecked);
+    assert!(failure_kinds(&report).contains(&"external_intervention"));
+}
+
+#[test]
+fn external_intervention_preserves_positive_ordering_contradictions() {
+    let mut trace = mutate_events(&valid_trace_json(), |events| {
+        events.swap(0, 2);
+        events[0]["sequence"] = json!(1);
+        events[2]["sequence"] = json!(3);
+    });
+    trace["termination"]["kind"] = json!("external_intervention");
+    let report = check(&profile_json(), &trace);
+    assert_eq!(report.status, TraceStatus::Inconsistent);
+    assert!(failure_kinds(&report).contains(&"response_before_request"));
     assert!(failure_kinds(&report).contains(&"external_intervention"));
 }
 

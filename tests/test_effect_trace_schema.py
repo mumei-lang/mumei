@@ -123,7 +123,11 @@ def test_profile_separates_always_invariants_from_terminal_postconditions() -> N
 @pytest.mark.parametrize(
     ("state", "procedure", "valid"),
     [
-        ("available", "mumei evidence check-trace <trace> --profile <profile> --json", True),
+        (
+            "available",
+            "mumei evidence check-effect-trace <trace> --profile <profile> --json",
+            True,
+        ),
         ("available", None, False),
         ("available", "", False),
         ("unavailable", None, True),

@@ -24,7 +24,7 @@ fn write_fixture(dir: &tempfile::TempDir, name: &str, value: &Value) -> std::pat
 fn run(trace: &Path, profile: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mumei"))
         .arg("evidence")
-        .arg("check-trace")
+        .arg("check-effect-trace")
         .arg(trace)
         .arg("--profile")
         .arg(profile)
@@ -167,6 +167,20 @@ fn unsupported_effect_fails_closed() {
 }
 
 #[test]
+fn representation_rejection_is_fail_closed_without_a_diagnostic() {
+    let mut trace = trace_value();
+    trace["schema_version"] = json!("mumei.effect-trace/v2");
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = write_fixture(&dir, "trace.json", &trace);
+    let profile_path = write_fixture(&dir, "profile.json", &profile_value());
+    let output = run(&trace_path, &profile_path);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("invalid effect trace or profile representation"));
+}
+
+#[test]
 fn human_output_does_not_echo_producer_controlled_ids() {
     let dir = tempfile::tempdir().unwrap();
     let mut trace = trace_value();
@@ -177,7 +191,7 @@ fn human_output_does_not_echo_producer_controlled_ids() {
     let profile_path = write_fixture(&dir, "profile.json", &profile);
     let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
         .arg("evidence")
-        .arg("check-trace")
+        .arg("check-effect-trace")
         .arg(&trace_path)
         .arg("--profile")
         .arg(&profile_path)
