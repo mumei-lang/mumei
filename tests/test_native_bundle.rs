@@ -4,8 +4,8 @@ use mumei_core::native_bundle::{self, BundleFile, RECORD_FILE};
 use mumei_core::producer_signature;
 use mumei_core::semantic_contract::{extract_pure_i64_module_contracts, RefinedAdmission};
 use mumei_core::transformation_edge::{
-    project_chain_coverage_cell, ChainCoverageCell, ChainCoverageContext, EdgeStatus,
-    ProjectionError,
+    project_chain_coverage_cell, ChainCellRecheckProcedureKind, ChainCoverageCell,
+    ChainCoverageContext, EdgeStatus, ProjectionError, RecheckState,
 };
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 use std::{
@@ -1234,11 +1234,24 @@ fn recheck_machine_tv_reports_good_leaf_and_wrapper_outcomes() {
     );
 }
 
-fn chain_context(matrix: &serde_json::Value) -> ChainCoverageContext {
+fn chain_context(matrix: &serde_json::Value, row_key: &str) -> ChainCoverageContext {
     ChainCoverageContext {
         matrix_schema_version: matrix["schema_version"].as_str().unwrap().into(),
         llvm_version: matrix["llvm_version"].as_str().unwrap().into(),
         target_triple: matrix["target_triple"].as_str().unwrap().into(),
+        native_bundle_build_id: matrix["native_bundle_build_id"].as_str().unwrap().into(),
+        source_closure_sha256: matrix["source_sha256"].as_str().unwrap().into(),
+        source_inputs: matrix["source_inputs"]
+            .as_object()
+            .map(|inputs| {
+                inputs
+                    .iter()
+                    .map(|(name, digest)| (name.clone(), digest.as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        matrix_row_key: row_key.into(),
+        bundle_profile: matrix["bundle_profile"].as_str().unwrap().into(),
     }
 }
 
@@ -1251,7 +1264,7 @@ fn project_chain_cell(
     atom: &str,
     stage: &str,
 ) -> mumei_core::transformation_edge::TransformationEdge {
-    let context = chain_context(matrix);
+    let context = chain_context(matrix, atom);
     let cell = chain_cell(matrix, atom, stage);
     project_chain_coverage_cell(stage, &cell, &context).unwrap()
 }
@@ -1360,7 +1373,7 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         assert!(!evidence.kind.is_empty());
         assert!(!evidence.entry.is_empty());
     }
-    let context = chain_context(&matrix);
+    let context = chain_context(&matrix, "main");
     let source_cell = chain_cell(&matrix, "main", "source");
     assert_eq!(
         project_chain_coverage_cell("source", &source_cell, &context),
@@ -1381,6 +1394,96 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
             EdgeStatus::Checked
         );
     }
+
+    let llvm_projected = project_chain_cell(&matrix, "main", "llvm_tv");
+    assert_eq!(
+        llvm_projected.consumer_recheck.state,
+        RecheckState::Available
+    );
+    let llvm_linkage = llvm_projected.consumer_recheck.linkage.as_ref().unwrap();
+    assert_eq!(
+        llvm_linkage.schema_version,
+        "mumei.chain-cell-recheck-linkage/v1"
+    );
+    assert_eq!(llvm_linkage.matrix_row_key, "main");
+    assert_eq!(llvm_linkage.matrix_cell, "llvm_tv");
+    assert_eq!(llvm_linkage.native_bundle_build_id, id);
+    assert_eq!(
+        llvm_linkage.source_closure_sha256,
+        matrix["source_sha256"].as_str().unwrap()
+    );
+    assert_eq!(
+        llvm_linkage.pinned_evidence,
+        llvm_projected.evidence.clone().unwrap()
+    );
+    assert_eq!(
+        llvm_linkage.procedure_kind,
+        ChainCellRecheckProcedureKind::NativeConsumerEvidenceReplay
+    );
+    assert!(llvm_linkage.command.contains("recheck-evidence"));
+    assert!(llvm_linkage.comparison.contains("not proof"));
+    assert!(llvm_projected
+        .consumer_recheck
+        .procedure
+        .as_deref()
+        .unwrap()
+        .contains(&llvm_linkage.pinned_evidence.sha256));
+
+    let hir_projected = project_chain_cell(&matrix, "main", "hir_mir");
+    assert_eq!(
+        hir_projected.consumer_recheck.state,
+        RecheckState::Unavailable
+    );
+    assert!(hir_projected.consumer_recheck.linkage.is_none());
+    assert!(hir_projected
+        .consumer_recheck
+        .reason
+        .contains("compiler-local"));
+    for (stage, kind) in [
+        (
+            "machine_lift",
+            ChainCellRecheckProcedureKind::MachineTvFreshReplay,
+        ),
+        (
+            "independent_semantics",
+            ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay,
+        ),
+        (
+            "native_acceptance",
+            ChainCellRecheckProcedureKind::ObjectAcceptanceReplay,
+        ),
+    ] {
+        let projected = project_chain_cell(&matrix, "main", stage);
+        assert_eq!(
+            projected.consumer_recheck.state,
+            RecheckState::Available,
+            "{stage}: {}",
+            projected.consumer_recheck.reason
+        );
+        assert_eq!(
+            projected
+                .consumer_recheck
+                .linkage
+                .as_ref()
+                .unwrap()
+                .procedure_kind,
+            kind
+        );
+    }
+
+    let (_, llvm_path, _) = &evidence[0];
+    let replay = cli(&[
+        "native-bundle",
+        "recheck-evidence",
+        bundle,
+        source,
+        llvm_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+    ]);
+    assert_success(&replay);
+    assert!(String::from_utf8_lossy(&replay.stdout)
+        .contains("Saved native Evidence consistent with fresh"));
 
     let (_, machine_path, _) = &evidence[1];
     let mut legacy: serde_json::Value =
@@ -1497,7 +1600,43 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert!(llvm_cell["backend"]["llvm_version"].is_string());
     assert!(llvm_cell["backend"]["target_triple"].is_string());
     assert!(llvm_cell["backend"]["z3_version"].is_string());
-    assert_eq!(llvm_cell["consumer_recheck_state"], "unavailable");
+    assert_eq!(llvm_cell["consumer_recheck_state"], "available");
+    assert!(llvm_cell["consumer_recheck_procedure"]
+        .as_str()
+        .unwrap()
+        .contains("mumei.chain-cell-recheck-linkage/v1"));
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["schema_version"],
+        "mumei.chain-cell-recheck-linkage/v1"
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["matrix_row_key"],
+        "main"
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["matrix_cell"],
+        "llvm_tv"
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["native_bundle_build_id"],
+        id
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["source_closure_sha256"],
+        matrix["source_sha256"]
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["pinned_evidence"],
+        llvm_cell["evidence"]
+    );
+    assert_eq!(
+        llvm_cell["consumer_recheck_linkage"]["procedure_kind"],
+        "native_consumer_evidence_replay"
+    );
+    assert!(llvm_cell["consumer_recheck_linkage"]["command"]
+        .as_str()
+        .unwrap()
+        .contains("recheck-evidence"));
     assert!(llvm_cell["assumptions"]
         .as_array()
         .unwrap()
@@ -1511,7 +1650,11 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert!(llvm_cell["consumer_recheck_reason"]
         .as_str()
         .unwrap()
-        .contains("does not itself provide"));
+        .contains("index into detailed evidence"));
+    assert!(llvm_cell["consumer_recheck_reason"]
+        .as_str()
+        .unwrap()
+        .contains("row/entry only"));
     assert!(llvm_cell["detail"]
         .as_str()
         .unwrap()
@@ -1539,6 +1682,9 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     let markdown = fs::read_to_string(root.path().join("CLAIMBOOK.md")).unwrap();
     assert!(markdown.contains(&matrix_digest));
     assert!(markdown.contains("main:llvm_tv"));
+    assert!(markdown.contains("mumei.chain-cell-recheck-linkage/v1"));
+    assert!(markdown.contains("recheck-evidence"));
+    assert!(markdown.contains("index into detailed evidence"));
     assert!(markdown.contains("source-proof cells are excluded"));
 
     let mut unsupported_matrix = matrix.clone();
@@ -1610,6 +1756,58 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         "projection failed closed as inconsistent_input; the cell is not treated as transformation evidence"
     );
 
+    let mut mismatched_matrix = matrix.clone();
+    mismatched_matrix["atoms"]["main"]["llvm_tv"]["evidence"]["entry"] = serde_json::json!("main");
+    let mismatched_bytes = serde_json::to_vec(&mismatched_matrix).unwrap();
+    let mismatched_digest = native_bundle::sha256(&mismatched_bytes);
+    fs::write(matrix_path, mismatched_bytes).unwrap();
+    let mismatched_pin = ["--chain-coverage", matrix_path, &mismatched_digest];
+    let mut mismatched_claims = vec![
+        "claims",
+        source,
+        "--format",
+        "json",
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--cert",
+        certificate.to_str().unwrap(),
+    ];
+    mismatched_claims.extend(mismatched_pin);
+    assert_success(&cli(&mismatched_claims));
+    let mismatched_book: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
+    let mismatched_llvm = &mismatched_book["summary"]["upper"]["layers"]["llvm_ir"];
+    assert_eq!(mismatched_llvm["status"], "unchecked");
+    assert_ne!(
+        mismatched_llvm["transformation_cells"][0]["status"],
+        "checked"
+    );
+    assert!(mismatched_llvm["transformation_cells"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("inconsistent_input"));
+    assert!(mismatched_llvm["transformation_cells"][0]
+        .get("consumer_recheck_linkage")
+        .is_none());
+
+    let mut wrong_build_matrix = matrix.clone();
+    wrong_build_matrix["native_bundle_build_id"] = serde_json::json!("0".repeat(64));
+    let wrong_build_bytes = serde_json::to_vec(&wrong_build_matrix).unwrap();
+    let wrong_build_digest = native_bundle::sha256(&wrong_build_bytes);
+    fs::write(matrix_path, wrong_build_bytes).unwrap();
+    let wrong_build_check = vec![
+        "native-bundle",
+        "check",
+        bundle,
+        source,
+        "--expected-build-id",
+        &id,
+        "--chain-coverage",
+        matrix_path,
+        &wrong_build_digest,
+    ];
+    assert!(!cli(&wrong_build_check).status.success());
+
     fs::write(matrix_path, "{}").unwrap();
     assert!(!cli(&check).status.success());
     assert!(!cli(&claims).status.success());
@@ -1619,13 +1817,23 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("evidence digest mismatch"));
     fs::remove_file(llvm_path).unwrap();
-    assert!(!cli(&args).status.success());
+    let missing = cli(&args);
+    assert!(
+        !missing.status.success(),
+        "missing evidence artifact was accepted"
+    );
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing component"));
 }
 
 #[test]
 fn chain_coverage_claim_book_rejects_stale_imports() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());
+    let llvm_report = recheck_llvm_json(&source, &bundle, &id);
+    assert_success(&llvm_report);
+    let llvm_path = root.path().join("llvm-evidence.json");
+    fs::write(&llvm_path, &llvm_report.stdout).unwrap();
+    let llvm_digest = native_bundle::sha256(&llvm_report.stdout);
     let output = cli(&[
         "native-bundle",
         "chain-coverage",
@@ -1633,11 +1841,53 @@ fn chain_coverage_claim_book_rejects_stale_imports() {
         source.to_str().unwrap(),
         "--expected-build-id",
         &id,
+        "--llvm-evidence",
+        llvm_path.to_str().unwrap(),
+        &llvm_digest,
     ]);
     assert_success(&output);
+    let matrix_json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let source_inputs = matrix_json["source_inputs"].as_object().unwrap();
+    assert_eq!(source_inputs.len(), 2);
+    for (member, digest) in source_inputs {
+        let path = if member == "app.mm" {
+            source.clone()
+        } else {
+            root.path().join(member)
+        };
+        assert_eq!(
+            digest.as_str().unwrap(),
+            native_bundle::sha256(&fs::read(path).unwrap())
+        );
+    }
+    let projected = project_chain_cell(&matrix_json, "main", "llvm_tv");
+    assert_eq!(projected.consumer_recheck.state, RecheckState::Available);
+    let linkage = projected.consumer_recheck.linkage.as_ref().unwrap();
+    assert_eq!(
+        linkage.source_closure_sha256,
+        matrix_json["source_sha256"].as_str().unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&linkage.source_inputs).unwrap(),
+        matrix_json["source_inputs"]
+    );
+    assert_eq!(linkage.pinned_evidence.sha256, llvm_digest);
+    assert_eq!(
+        linkage.pinned_evidence.entry,
+        "main_source_to_llvm_user_body"
+    );
+    assert_success(&cli(&[
+        "native-bundle",
+        "recheck-evidence",
+        bundle.to_str().unwrap(),
+        source.to_str().unwrap(),
+        llvm_path.to_str().unwrap(),
+        "--expected-build-id",
+        &id,
+    ]));
     let digest = native_bundle::sha256(&output.stdout);
     let matrix = root.path().join("coverage.json");
-    fs::write(&matrix, output.stdout).unwrap();
+    fs::write(&matrix, &output.stdout).unwrap();
     let claims = [
         "claims",
         source.to_str().unwrap(),
@@ -1649,10 +1899,155 @@ fn chain_coverage_claim_book_rejects_stale_imports() {
     ];
     assert_success(&cli(&claims));
 
+    let reject_matrix = |matrix_value: &serde_json::Value, name: &str| {
+        let bytes = serde_json::to_vec_pretty(matrix_value).unwrap();
+        let path = root.path().join(name);
+        fs::write(&path, &bytes).unwrap();
+        let digest = native_bundle::sha256(&bytes);
+        cli(&[
+            "claims",
+            source.to_str().unwrap(),
+            "--out-dir",
+            root.path().to_str().unwrap(),
+            "--chain-coverage",
+            path.to_str().unwrap(),
+            &digest,
+        ])
+    };
+
+    let mut closure_mismatch = matrix_json.clone();
+    closure_mismatch["source_sha256"] = serde_json::json!("0".repeat(64));
+    let rejected_closure = reject_matrix(&closure_mismatch, "coverage-closure-mismatch.json");
+    assert!(
+        !rejected_closure.status.success(),
+        "merged source-closure digest mismatch was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_closure.stderr).contains("Claim Book source closure"));
+
+    let mut missing_member = matrix_json.clone();
+    missing_member["source_inputs"]
+        .as_object_mut()
+        .unwrap()
+        .remove("helpers.mm");
+    let rejected_missing = reject_matrix(&missing_member, "coverage-missing-member.json");
+    assert!(
+        !rejected_missing.status.success(),
+        "missing multifile member pin was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_missing.stderr).contains("Claim Book source closure"));
+
+    let mut extra_member = matrix_json.clone();
+    extra_member["source_inputs"]
+        .as_object_mut()
+        .unwrap()
+        .insert("extra.mm".to_owned(), serde_json::json!("e".repeat(64)));
+    let rejected_extra = reject_matrix(&extra_member, "coverage-extra-member.json");
+    assert!(
+        !rejected_extra.status.success(),
+        "extra multifile member pin was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_extra.stderr).contains("Claim Book source closure"));
+
+    let mutated_helpers = format!("\n{MF_HELPERS}");
+    fs::write(root.path().join("helpers.mm"), &mutated_helpers).unwrap();
+    let mut reconstruction_mismatch = matrix_json.clone();
+    reconstruction_mismatch["source_inputs"]["helpers.mm"] =
+        serde_json::json!(native_bundle::sha256(mutated_helpers.as_bytes()));
+    let rejected_reconstruction = reject_matrix(
+        &reconstruction_mismatch,
+        "coverage-closure-reconstruction-mismatch.json",
+    );
+    assert!(
+        !rejected_reconstruction.status.success(),
+        "multifile closure reconstruction mismatch was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_reconstruction.stderr)
+        .contains("Claim Book source closure"));
+
+    let invalid_helpers =
+        "atom helper(x: i64) -> i64 requires: x > 0; ensures: result == x + 1; body: { x + };\n";
+    fs::write(root.path().join("helpers.mm"), invalid_helpers).unwrap();
+    let mut outside_profile_closure = matrix_json.clone();
+    outside_profile_closure["source_inputs"]["helpers.mm"] =
+        serde_json::json!(native_bundle::sha256(invalid_helpers.as_bytes()));
+    let rejected_outside_profile = reject_matrix(
+        &outside_profile_closure,
+        "coverage-outside-profile-closure.json",
+    );
+    assert!(
+        !rejected_outside_profile.status.success(),
+        "outside-profile multifile closure was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_outside_profile.stderr)
+        .contains("Claim Book source closure"));
+
+    fs::write(root.path().join("helpers.mm"), MF_HELPERS).unwrap();
+    let mut unknown_profile = matrix_json.clone();
+    unknown_profile["bundle_profile"] =
+        serde_json::json!("mumei.native-pure-i64-multifile-linux-x86_64/v999");
+    let rejected_unknown_profile = reject_matrix(&unknown_profile, "coverage-unknown-profile.json");
+    assert!(
+        !rejected_unknown_profile.status.success(),
+        "unknown multifile closure profile was accepted"
+    );
+    assert!(String::from_utf8_lossy(&rejected_unknown_profile.stderr)
+        .contains("Claim Book source closure"));
+
     fs::write(root.path().join("helpers.mm"), format!("\n{MF_HELPERS}")).unwrap();
     let rejected = cli(&claims);
     assert!(!rejected.status.success(), "stale dependency was accepted");
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("Claim Book source closure"));
+}
+
+#[test]
+fn chain_coverage_claim_book_rechecks_bounded_multifile_closure() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("app.mm");
+    let bundle = root.path().join("bundle");
+    fs::write(
+        root.path().join("helpers.mm"),
+        "atom first_sum(arr: [i64]) -> i64 requires: len(arr) == 1; ensures: result == sum(k, 0, 1, arr[k]); body: { arr[0] }\n",
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        "import \"helpers\" as h;\n\natom main() -> i64 requires: true; ensures: result == 0; body: { 0 }",
+    )
+    .unwrap();
+    assert_success(&cli(&[
+        "native-bundle",
+        "build",
+        source.to_str().unwrap(),
+        "-o",
+        bundle.to_str().unwrap(),
+        "--enable-bounded-aggregates",
+    ]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let output = consume(
+        "chain-coverage --enable-bounded-aggregates",
+        &source,
+        &bundle,
+        &id,
+    );
+    assert_success(&output);
+    let matrix_json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(matrix_json["bundle_profile"]
+        .as_str()
+        .unwrap()
+        .ends_with("/v31"));
+
+    let digest = native_bundle::sha256(&output.stdout);
+    let matrix = root.path().join("coverage.json");
+    fs::write(&matrix, &output.stdout).unwrap();
+    assert_success(&cli(&[
+        "claims",
+        source.to_str().unwrap(),
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--chain-coverage",
+        matrix.to_str().unwrap(),
+        &digest,
+    ]));
 }
 
 #[test]

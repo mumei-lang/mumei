@@ -114,13 +114,18 @@ fn projection_cell(cell: &Cell) -> ChainCoverageCell {
 }
 
 fn project_transformation_rows(matrix: &Matrix) -> Vec<TransformationCellSummary> {
-    let context = ChainCoverageContext {
-        matrix_schema_version: matrix.schema_version.clone(),
-        llvm_version: matrix.llvm_version.clone(),
-        target_triple: matrix.target_triple.clone(),
-    };
     let mut projections = Vec::new();
     for (row_key, row) in &matrix.atoms {
+        let context = ChainCoverageContext {
+            matrix_schema_version: matrix.schema_version.clone(),
+            llvm_version: matrix.llvm_version.clone(),
+            target_triple: matrix.target_triple.clone(),
+            native_bundle_build_id: matrix.native_bundle_build_id.clone(),
+            source_closure_sha256: matrix.source_sha256.clone(),
+            source_inputs: matrix.source_inputs.clone(),
+            matrix_row_key: row_key.clone(),
+            bundle_profile: matrix.bundle_profile.clone(),
+        };
         for (cell_name, cell) in [
             ("hir_mir", &row.hir_mir),
             ("llvm_tv", &row.llvm_tv),
@@ -598,6 +603,16 @@ pub(crate) fn claim_reference(
                 matrix.source_inputs.get(name) == Some(&sha256(text.as_bytes()))
             })
         {
+            return Err(mismatch());
+        }
+        let admission = multifile_refined_admission_with_options(
+            &matrix.bundle_profile,
+            matrix.bundle_profile.ends_with("/v31"),
+        )
+        .map_err(|_| mismatch())?;
+        let prepared = prepare_multifile_source(&sources.root, &sources.members, admission)
+            .map_err(|_| mismatch())?;
+        if sha256(prepared.merged.as_bytes()) != matrix.source_sha256 {
             return Err(mismatch());
         }
     }

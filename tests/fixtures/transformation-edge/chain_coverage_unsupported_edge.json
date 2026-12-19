@@ -33,7 +33,7 @@
   "consumer_recheck": {
     "state": "unavailable",
     "procedure": null,
-    "reason": "chain coverage summarizes pinned evidence and does not itself provide a consumer-side recheck procedure for the projected edge"
+    "reason": "no pinned evidence artifact is bound to this chain-coverage cell, so an edge-level consumer recheck cannot be linked"
   },
   "projection": {
     "surface": "chain_coverage_matrix",

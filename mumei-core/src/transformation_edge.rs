@@ -7,12 +7,13 @@
 
 use crate::{object_acceptance, semantic_contract, strict_json};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 pub const SCHEMA_VERSION: &str = "mumei.transformation-edge/v1";
 pub const MAX_INPUT_BYTES: usize = 32_768;
 pub const PROJECTION_BOUNDARY: &str = "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades.";
+pub const CHAIN_CELL_RECHECK_LINKAGE_SCHEMA: &str = "mumei.chain-cell-recheck-linkage/v1";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +139,31 @@ pub struct BackendIdentity {
     pub target_triple: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ChainCellRecheckProcedureKind {
+    NativeConsumerEvidenceReplay,
+    MachineTvFreshReplay,
+    IndependentSemanticsFreshReplay,
+    ObjectAcceptanceReplay,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChainCellRecheckLinkage {
+    pub schema_version: String,
+    pub matrix_row_key: String,
+    pub matrix_cell: String,
+    pub pinned_evidence: EvidenceReference,
+    pub native_bundle_build_id: String,
+    pub source_closure_sha256: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_inputs: BTreeMap<String, String>,
+    pub procedure_kind: ChainCellRecheckProcedureKind,
+    pub command: String,
+    pub comparison: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ConsumerRecheck {
@@ -145,6 +171,8 @@ pub struct ConsumerRecheck {
     #[serde(deserialize_with = "required_nullable_string")]
     pub procedure: Option<String>,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linkage: Option<ChainCellRecheckLinkage>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -270,6 +298,76 @@ fn non_empty(value: &str) -> bool {
     !value.is_empty() && value.trim() == value
 }
 
+fn source_input_pins_valid(source_inputs: &BTreeMap<String, String>) -> bool {
+    source_inputs.len() <= crate::native_bundle::MAX_SOURCE_FILES
+        && source_inputs.iter().all(|(name, digest)| {
+            crate::native_bundle::member_name(name).is_ok_and(|normalized| normalized == *name)
+                && is_digest(digest)
+        })
+}
+
+fn without_control_chars(value: &str) -> bool {
+    value.chars().all(|ch| !ch.is_control())
+}
+
+fn chain_recheck_procedure_binding_valid(
+    cell_name: &str,
+    evidence_kind: &str,
+    procedure_kind: ChainCellRecheckProcedureKind,
+) -> bool {
+    matches!(
+        (cell_name, evidence_kind, procedure_kind),
+        (
+            "llvm_tv",
+            "llvm_tv",
+            ChainCellRecheckProcedureKind::NativeConsumerEvidenceReplay
+        ) | (
+            "machine_lift",
+            "machine_tv",
+            ChainCellRecheckProcedureKind::MachineTvFreshReplay
+        ) | (
+            "independent_semantics",
+            "independent_semantics",
+            ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay,
+        ) | (
+            "machine_lift",
+            "object_acceptance",
+            ChainCellRecheckProcedureKind::ObjectAcceptanceReplay,
+        ) | (
+            "native_acceptance",
+            "object_acceptance",
+            ChainCellRecheckProcedureKind::ObjectAcceptanceReplay,
+        )
+    )
+}
+
+fn chain_recheck_command_valid(
+    procedure_kind: ChainCellRecheckProcedureKind,
+    command: &str,
+) -> bool {
+    if !without_control_chars(command) {
+        return false;
+    }
+    match procedure_kind {
+        ChainCellRecheckProcedureKind::NativeConsumerEvidenceReplay => {
+            let base = "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>";
+            command == base || command == format!("{base} --enable-bounded-aggregates")
+        }
+        ChainCellRecheckProcedureKind::MachineTvFreshReplay => {
+            command
+                == "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json"
+        }
+        ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay => {
+            let base = "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics";
+            command == format!("{base} advisory") || command == format!("{base} required")
+        }
+        ChainCellRecheckProcedureKind::ObjectAcceptanceReplay => {
+            command
+                == "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json"
+        }
+    }
+}
+
 fn optional_non_empty(value: &Option<String>) -> bool {
     value.as_ref().is_none_or(|value| non_empty(value))
 }
@@ -327,6 +425,75 @@ impl TransformationEdge {
             if !non_empty(procedure) {
                 return Err(InvalidValue);
             }
+        }
+        if let Some(linkage) = &self.consumer_recheck.linkage {
+            if self.projection.surface != ProjectionSurface::ChainCoverageMatrix
+                || self.consumer_recheck.state != RecheckState::Available
+                || linkage.schema_version != CHAIN_CELL_RECHECK_LINKAGE_SCHEMA
+                || chain_edge_spec(&linkage.matrix_cell).is_err()
+                || !non_empty(&linkage.matrix_row_key)
+                || !non_empty(&linkage.matrix_cell)
+                || !non_empty(&linkage.pinned_evidence.kind)
+                || !non_empty(&linkage.pinned_evidence.entry)
+                || !non_empty(&linkage.command)
+                || !non_empty(&linkage.comparison)
+                || !without_control_chars(&linkage.comparison)
+                || linkage.comparison
+                    != chain_recheck_comparison_text(
+                        linkage.procedure_kind,
+                        &linkage.pinned_evidence.entry,
+                    )
+                || !chain_recheck_command_valid(linkage.procedure_kind, &linkage.command)
+                || !chain_recheck_procedure_binding_valid(
+                    &linkage.matrix_cell,
+                    &linkage.pinned_evidence.kind,
+                    linkage.procedure_kind,
+                )
+                || !chain_evidence_binding_valid(
+                    &linkage.matrix_cell,
+                    &linkage.matrix_row_key,
+                    &linkage.pinned_evidence,
+                )
+            {
+                return Err(InvalidValue);
+            }
+            for digest in [
+                &linkage.pinned_evidence.sha256,
+                &linkage.native_bundle_build_id,
+                &linkage.source_closure_sha256,
+            ] {
+                if !is_digest(digest) {
+                    return Err(InvalidDigest);
+                }
+            }
+            if !source_input_pins_valid(&linkage.source_inputs) {
+                return Err(InvalidValue);
+            }
+            let expected_procedure = chain_recheck_procedure_text(linkage);
+            if self.consumer_recheck.procedure.as_deref() != Some(expected_procedure.as_str()) {
+                return Err(InconsistentEdge);
+            }
+            let expected_edge_id = edge_id(
+                ProjectionSurface::ChainCoverageMatrix,
+                &self.from.node,
+                &self.to.node,
+                &linkage.matrix_cell,
+            );
+            let chain_shape_consistent = chain_edge_spec(&linkage.matrix_cell)
+                .map(|(from, to, relation)| {
+                    self.from.node == from && self.to.node == to && self.relation_kind == relation
+                })
+                .unwrap_or(false);
+            if self.edge_id != expected_edge_id
+                || !chain_shape_consistent
+                || self.evidence.as_ref() != Some(&linkage.pinned_evidence)
+            {
+                return Err(InconsistentEdge);
+            }
+        } else if self.projection.surface == ProjectionSurface::ChainCoverageMatrix
+            && self.consumer_recheck.state == RecheckState::Available
+        {
+            return Err(InconsistentEdge);
         }
         let legacy = &self.projection.legacy;
         let legacy_values = [
@@ -596,6 +763,7 @@ pub fn project_object_acceptance_edge(
                     .to_owned(),
             ),
             reason: "rechecks the bounded object acceptance route; it does not validate ABI, runtime, OS, loader or all machine code".to_owned(),
+            linkage: None,
         },
         projection: ProjectionMetadata {
             surface: ProjectionSurface::NativeObjectAcceptance,
@@ -704,6 +872,7 @@ pub fn project_semantic_contract_edge(
             state: RecheckState::Unavailable,
             procedure: None,
             reason: "semantic-contract sidecar rechecks hash binding and fresh source obligations only; transformation correspondence remains unavailable at edge level".to_owned(),
+            linkage: None,
         },
         projection: ProjectionMetadata {
             surface: ProjectionSurface::SemanticContractSidecar,
@@ -758,6 +927,11 @@ pub struct ChainCoverageContext {
     pub matrix_schema_version: String,
     pub llvm_version: String,
     pub target_triple: String,
+    pub native_bundle_build_id: String,
+    pub source_closure_sha256: String,
+    pub source_inputs: BTreeMap<String, String>,
+    pub matrix_row_key: String,
+    pub bundle_profile: String,
 }
 
 fn chain_edge_spec(
@@ -794,6 +968,203 @@ fn domain_string(domain: &Option<serde_json::Value>) -> Option<String> {
     })
 }
 
+fn chain_function_entry(row_key: &str) -> String {
+    if row_key == "main" {
+        "__mumei_user_main".to_owned()
+    } else {
+        row_key.to_owned()
+    }
+}
+
+fn chain_evidence_binding_valid(
+    cell_name: &str,
+    row_key: &str,
+    evidence: &EvidenceReference,
+) -> bool {
+    let function_entry = chain_function_entry(row_key);
+    match (cell_name, evidence.kind.as_str()) {
+        ("hir_mir", crate::native_bundle::RECORD_FILE) => evidence.entry == row_key,
+        ("llvm_tv", "llvm_tv") => evidence.entry == format!("{row_key}_source_to_llvm_user_body"),
+        ("machine_lift", "machine_tv" | "object_acceptance")
+        | ("native_acceptance", "object_acceptance") => evidence.entry == function_entry,
+        ("independent_semantics", "independent_semantics") => evidence.entry == function_entry,
+        _ => false,
+    }
+}
+
+fn unavailable_chain_recheck(reason: &str) -> ConsumerRecheck {
+    ConsumerRecheck {
+        state: RecheckState::Unavailable,
+        procedure: None,
+        reason: reason.to_owned(),
+        linkage: None,
+    }
+}
+
+fn chain_recheck_comparison_text(
+    procedure_kind: ChainCellRecheckProcedureKind,
+    entry: &str,
+) -> String {
+    match procedure_kind {
+        ChainCellRecheckProcedureKind::NativeConsumerEvidenceReplay => format!(
+            "require exit 0; successful replay compares the complete pinned report, including obligation `{entry}`. Confirm the trusted build id equals the linkage build id; schema validity or digest equality alone is not proof."
+        ),
+        ChainCellRecheckProcedureKind::MachineTvFreshReplay => format!(
+            "to validate a positive pinned outcome, require the fresh command to succeed; compare schema/build/profile metadata and `functions[\"{entry}\"]` in fresh stdout with the pinned artifact for this row. Missing entries, digest mismatches, unknown/outside-profile outcomes and nonzero exits remain fail-closed."
+        ),
+        ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay => format!(
+            "to validate a positive pinned outcome, require the fresh command to succeed; compare schema/build/mode metadata and `independent_semantics.functions[\"{entry}\"]` in fresh stdout with the pinned artifact for this row. This replays instruction-observable checks only, not source correctness or ABI semantics."
+        ),
+        ChainCellRecheckProcedureKind::ObjectAcceptanceReplay => format!(
+            "to validate positive acceptance, require a consistent evaluated recheck; the command freshly recomputes bounded object acceptance and compares the saved descriptor, whose function entry `{entry}` must remain the matrix entry. Treat mismatch, missing artifact, outside-profile input or a nonzero exit as fail-closed."
+        ),
+    }
+}
+
+fn chain_recheck_procedure_text(linkage: &ChainCellRecheckLinkage) -> String {
+    format!(
+        "{}: verify sha256(<pinned evidence artifact>) equals {}; run `{}`; {}",
+        CHAIN_CELL_RECHECK_LINKAGE_SCHEMA,
+        linkage.pinned_evidence.sha256,
+        linkage.command,
+        linkage.comparison
+    )
+}
+
+fn available_chain_recheck(
+    cell_name: &str,
+    evidence: &EvidenceReference,
+    context: &ChainCoverageContext,
+    procedure_kind: ChainCellRecheckProcedureKind,
+    command: String,
+    reason: &str,
+) -> ConsumerRecheck {
+    let comparison = chain_recheck_comparison_text(procedure_kind, &evidence.entry);
+    let linkage = ChainCellRecheckLinkage {
+        schema_version: CHAIN_CELL_RECHECK_LINKAGE_SCHEMA.to_owned(),
+        matrix_row_key: context.matrix_row_key.clone(),
+        matrix_cell: cell_name.to_owned(),
+        pinned_evidence: evidence.clone(),
+        native_bundle_build_id: context.native_bundle_build_id.clone(),
+        source_closure_sha256: context.source_closure_sha256.clone(),
+        source_inputs: context.source_inputs.clone(),
+        procedure_kind,
+        command: command.clone(),
+        comparison: comparison.clone(),
+    };
+    let procedure = chain_recheck_procedure_text(&linkage);
+    ConsumerRecheck {
+        state: RecheckState::Available,
+        procedure: Some(procedure),
+        reason: reason.to_owned(),
+        linkage: Some(linkage),
+    }
+}
+
+fn chain_consumer_recheck(
+    cell_name: &str,
+    cell: &ChainCoverageCell,
+    context: &ChainCoverageContext,
+) -> ConsumerRecheck {
+    let Some(evidence) = &cell.evidence else {
+        return unavailable_chain_recheck(
+            "no pinned evidence artifact is bound to this chain-coverage cell, so an edge-level consumer recheck cannot be linked",
+        );
+    };
+    let loan_profile =
+        context.bundle_profile == crate::semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE;
+    if loan_profile {
+        return unavailable_chain_recheck(
+            "this matrix profile has no unique existing CLI replay path from the pinned chain-coverage artifact set: ordinary evidence/machine replay lacks caller-memory-store-lift admission and current matrix production does not pin loan object acceptance",
+        );
+    }
+    let bounded_profile = context.bundle_profile.ends_with("/v31");
+    let bounded_flag = if bounded_profile {
+        " --enable-bounded-aggregates"
+    } else {
+        ""
+    };
+    match (cell_name, evidence.kind.as_str()) {
+        ("llvm_tv", "llvm_tv") => {
+            let command = format!(
+                "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>{bounded_flag}"
+            );
+            available_chain_recheck(
+                cell_name,
+                evidence,
+                context,
+                ChainCellRecheckProcedureKind::NativeConsumerEvidenceReplay,
+                command,
+                "recheck procedure index into detailed evidence only: available as bounded native consumer-evidence replay for this row/entry only; it does not validate object/machine code, producer authenticity, proof acceptance, correlated-toolchain-defect independence, or semantic equivalence outside the recorded LLVM profile",
+            )
+        }
+        ("machine_lift", "machine_tv") if !bounded_profile => {
+            let command = "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json".to_owned();
+            available_chain_recheck(
+                cell_name,
+                evidence,
+                context,
+                ChainCellRecheckProcedureKind::MachineTvFreshReplay,
+                command,
+                "recheck procedure index into detailed evidence only: available as fresh machine-TV replay for this row/entry only; it is bounded by the machine-TV profile and does not validate ABI/runtime behavior, all machine code, producer authenticity, correlated-toolchain-defect independence, or matrix-wide correctness",
+            )
+        }
+        ("independent_semantics", "independent_semantics") if !bounded_profile =>
+        {
+            let Some(mode) = cell.profile.as_deref() else {
+                return unavailable_chain_recheck(
+                    "the pinned independent-semantics cell does not disclose the advisory/required mode needed to replay it",
+                );
+            };
+            let cli_mode = match mode {
+                "advisory" | "opt_in_advisory" => "advisory",
+                "required" | "opt_in_required" | "required_fail_closed" => "required",
+                _ => {
+                    return unavailable_chain_recheck(
+                        "the pinned independent-semantics mode is not one of the existing CLI replay modes advisory/required",
+                    );
+                }
+            };
+            let command = format!(
+                "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics {cli_mode}"
+            );
+            available_chain_recheck(
+                cell_name,
+                evidence,
+                context,
+                ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay,
+                command,
+                "recheck procedure index into detailed evidence only: available as fresh independent instruction-observable replay for this row/entry only; it is observational/profile-limited evidence and never a deductive proof of all machine code, runtime behavior, or correlated-toolchain-defect independence",
+            )
+        }
+        ("native_acceptance", "object_acceptance") | ("machine_lift", "object_acceptance")
+            if !bounded_profile =>
+        {
+            let command = "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json".to_owned();
+            available_chain_recheck(
+                cell_name,
+                evidence,
+                context,
+                ChainCellRecheckProcedureKind::ObjectAcceptanceReplay,
+                command,
+                "recheck procedure index into detailed evidence only: available as bounded object-acceptance replay for this row/entry only; it reuses the same toolchain family, so correlated toolchain defects, producer authenticity, ABI/runtime behavior and matrix-wide correctness remain outside the claim",
+            )
+        }
+        ("hir_mir", crate::native_bundle::RECORD_FILE) => unavailable_chain_recheck(
+            "HIR/MIR fingerprints are compiler-local identity metadata; no existing CLI independently replays a HIR-to-MIR transformation correspondence for this cell",
+        ),
+        ("machine_lift", "machine_tv")
+        | ("independent_semantics", "independent_semantics")
+        | ("native_acceptance", "object_acceptance")
+        | ("machine_lift", "object_acceptance") => unavailable_chain_recheck(
+            "the existing object/machine replay CLI does not expose the bounded-aggregate admission needed for this matrix profile, so the cell remains without an edge-level consumer recheck",
+        ),
+        _ => unavailable_chain_recheck(
+            "no existing CLI provides an independent edge-level replay for this pinned evidence kind and transformation cell",
+        ),
+    }
+}
+
 /// Projects one public chain-coverage cell shape without changing the matrix
 /// producer. The `source` cell is pinned source-proof evidence rather than a
 /// transformation edge, so it is rejected instead of fabricating a relation.
@@ -811,6 +1182,11 @@ pub fn project_chain_coverage_cell(
         || context.matrix_schema_version != "mumei.chain-coverage/v1"
         || !non_empty(&context.llvm_version)
         || !non_empty(&context.target_triple)
+        || !non_empty(&context.matrix_row_key)
+        || !non_empty(&context.bundle_profile)
+        || !is_digest(&context.native_bundle_build_id)
+        || !is_digest(&context.source_closure_sha256)
+        || !source_input_pins_valid(&context.source_inputs)
         || cell.evidence.as_ref().is_some_and(|evidence| {
             !non_empty(&evidence.kind)
                 || !non_empty(&evidence.entry)
@@ -818,6 +1194,11 @@ pub fn project_chain_coverage_cell(
         })
     {
         return Err(ProjectionError::InconsistentInput);
+    }
+    if let Some(evidence) = &cell.evidence {
+        if !chain_evidence_binding_valid(cell_name, &context.matrix_row_key, evidence) {
+            return Err(ProjectionError::InconsistentInput);
+        }
     }
     let legacy_status = chain_legacy_status_name(cell.status);
     let status = match cell.status {
@@ -839,12 +1220,7 @@ pub fn project_chain_coverage_cell(
     };
     finish_edge(TransformationEdge {
         schema_version: SCHEMA_VERSION.to_owned(),
-        edge_id: edge_id(
-            ProjectionSurface::ChainCoverageMatrix,
-            from,
-            to,
-            cell_name,
-        ),
+        edge_id: edge_id(ProjectionSurface::ChainCoverageMatrix, from, to, cell_name),
         from: endpoint(from, None),
         to: endpoint(to, None),
         relation_kind,
@@ -864,11 +1240,7 @@ pub fn project_chain_coverage_cell(
             z3_version: cell.z3_version.clone(),
             target_triple: Some(context.target_triple.clone()),
         },
-        consumer_recheck: ConsumerRecheck {
-            state: RecheckState::Unavailable,
-            procedure: None,
-            reason: "chain coverage summarizes pinned evidence and does not itself provide a consumer-side recheck procedure for the projected edge".to_owned(),
-        },
+        consumer_recheck: chain_consumer_recheck(cell_name, cell, context),
         projection: ProjectionMetadata {
             surface: ProjectionSurface::ChainCoverageMatrix,
             surface_schema_version: context.matrix_schema_version.clone(),

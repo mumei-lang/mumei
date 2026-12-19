@@ -3422,6 +3422,61 @@ input domain, exclusions, backend identity and consumer-recheck boundary, and
 does not promote any cell, sidecar, descriptor, certificate or machine-code
 claim.
 
+#### Transformation-cell consumer recheck linkage
+
+Projection of a chain-coverage matrix can disclose a schema-versioned
+`mumei.chain-cell-recheck-linkage/v1` object under the transformation edge's
+`consumer_recheck.linkage`. This is additive projection metadata: the matrix
+producer, matrix schema, evidence bytes and acceptance semantics are unchanged.
+The linkage preserves the matrix row key, transformation cell name, pinned
+evidence kind/digest/entry, native-bundle build ID and matrix source-closure
+digest (`source_closure_sha256`, copied from the matrix `source_sha256` field;
+for multifile bundles this is the merged closure source digest) plus any
+multifile source-input member digests, then names a closed procedure kind, an
+existing CLI command template and the canonical comparison the consumer must
+perform; the comparison is bound to the procedure kind and pinned entry rather
+than being a free-form approval or acceptance decision. The member pins
+preserve the original input closure composition without inventing a new
+identity key. Claim Book consumption rechecks both the member digests and the
+closure by rebuilding it through the same multifile admission/preparation
+route as the producer for multifile inputs; either mismatch or an
+outside-profile closure is fail-closed input. It never re-keys atoms
+or evidence entries: LLVM evidence remains `<atom>_source_to_llvm_user_body`,
+and function evidence remains keyed by the matrix's object symbol
+(`__mumei_user_main` for `main`, otherwise the atom name).
+
+The availability mapping is deliberately narrow:
+
+| Matrix cell / pinned evidence | Consumer procedure |
+|---|---|
+| `llvm_tv` / `llvm_tv` | `mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>`; bounded-aggregate matrices add `--enable-bounded-aggregates` |
+| `machine_lift` / `machine_tv` | fresh `mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json`, comparing this row's `functions[entry]` with the pinned artifact |
+| `independent_semantics` / `independent_semantics` | fresh `mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics advisory|required`, comparing this row's independent-observables entry |
+| `machine_lift` or `native_acceptance` / `object_acceptance` | `mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json` against the pinned descriptor |
+
+`hir_mir` is compiler-local identity metadata and remains recheck-unavailable.
+Missing evidence, unsupported evidence kinds, malformed digests, missing
+artifacts, row/entry mismatches and outside-profile inputs never become
+`checked`. Ordinary object/machine replay for bounded-aggregate v31 matrices
+also remains unavailable because the current object/machine replay CLI does not
+expose the corresponding admission flag. Single-writable-loan matrices likewise
+remain recheck-unavailable: current matrix production does not pin loan object
+acceptance, ordinary evidence/machine replay does not expose
+caller-memory-store-lift admission, and the pinned artifact set therefore does
+not determine a unique existing replay path. Do not broaden the producer or
+the machine-TV target scope to fill those gaps. An `available` recheck means
+only that the existing procedure can be independently rerun or inspected for
+that row/entry. An outside-profile or otherwise negative cell can therefore carry
+procedure availability as a negative inspection path while its transformation
+status remains `unsupported` or `unchecked`; availability does not mean that
+the rerun succeeded, and finite replay, hash equality, schema validity or an
+external tool exit code is not promoted to deductive proof. The procedure is
+an index into detailed evidence, not a replacement for an acceptance decision
+or a matrix-wide, backend-wide, all-machine-code or semantic-equivalence
+claim. The expected build ID still
+needs a separately trusted channel; same-toolchain recomputation does not
+exclude correlated compiler/toolchain defects or prove producer authenticity.
+
 ### First native consumer Evidence producer
 
 `mumei native-bundle recheck-llvm <bundle> <source> --expected-build-id <trusted-id> --json`

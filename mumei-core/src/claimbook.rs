@@ -9,7 +9,8 @@ use crate::observe::ObservationResult;
 use crate::parser::{ClauseTrustMode, TrustLevel};
 use crate::proof_cert::{self, status, AtomCertificate, ProofCertificate};
 use crate::transformation_edge::{
-    BackendIdentity, EvidenceReference, ProjectionError, TransformationEdge,
+    BackendIdentity, ChainCellRecheckLinkage, EvidenceReference, ProjectionError,
+    TransformationEdge,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,6 +223,10 @@ pub struct TransformationCellSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer_recheck_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_recheck_procedure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_recheck_linkage: Option<ChainCellRecheckLinkage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer_recheck_reason: Option<String>,
 }
 
@@ -254,6 +259,8 @@ impl TransformationCellSummary {
             assumptions: edge.assumptions,
             backend: Some(edge.backend),
             consumer_recheck_state: Some(edge.consumer_recheck.state.as_str().to_string()),
+            consumer_recheck_procedure: edge.consumer_recheck.procedure,
+            consumer_recheck_linkage: edge.consumer_recheck.linkage,
             consumer_recheck_reason: Some(edge.consumer_recheck.reason),
         }
     }
@@ -283,6 +290,8 @@ impl TransformationCellSummary {
             assumptions: Vec::new(),
             backend: None,
             consumer_recheck_state: None,
+            consumer_recheck_procedure: None,
+            consumer_recheck_linkage: None,
             consumer_recheck_reason: None,
         }
     }
@@ -2299,11 +2308,25 @@ fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
                 })
                 .unwrap_or_default();
             let recheck = match (&cell.consumer_recheck_state, &cell.consumer_recheck_reason) {
-                (Some(state), Some(reason)) => format!(
-                    " consumer recheck {}: {};",
-                    markdown_inline_untrusted(state),
-                    markdown_inline_untrusted(reason)
-                ),
+                (Some(state), Some(reason)) => {
+                    let linkage_detail = cell
+                        .consumer_recheck_linkage
+                        .as_ref()
+                        .map(|linkage| {
+                            format!(
+                                " linkage `{}` command `{}`;",
+                                markdown_inline_untrusted(&linkage.schema_version),
+                                markdown_inline_untrusted(&linkage.command)
+                            )
+                        })
+                        .unwrap_or_default();
+                    format!(
+                        " consumer recheck {}:{} {};",
+                        markdown_inline_untrusted(state),
+                        linkage_detail,
+                        markdown_inline_untrusted(reason)
+                    )
+                }
                 _ => String::new(),
             };
             markdown.push_str(&format!(
@@ -2832,6 +2855,8 @@ mod tests {
             assumptions: Vec::new(),
             backend: None,
             consumer_recheck_state: Some("unavailable".to_string()),
+            consumer_recheck_procedure: None,
+            consumer_recheck_linkage: None,
             consumer_recheck_reason: Some("test recheck unavailable".to_string()),
         }
     }
