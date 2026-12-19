@@ -71,6 +71,11 @@ V1_1_COMMANDS = {"audit"}
 V1_1_STATE_KINDS = {"audit_evidence_tier", "migration_execution_state"}
 V1_1_DETAIL_FIELDS = {"evidence_tier", "verification_basis"}
 V1_1_MECHANISMS = {"llm_influenced_extraction"}
+V1_PRODUCER_ARTIFACTS = {
+    "mumei.verify-report/v1",
+    "mumei.proof-cert/v1.0",
+    "mumei.proof-cert/v1.1",
+}
 
 AUDIT_COMPOSITE_BASES = {"z3"}
 AUDIT_TIER_BASIS_MATRIX = {
@@ -169,6 +174,7 @@ def validate_mapping_version_compatibility(mapping: dict) -> None:
         assert revision in {CORE_MAP_V1, CORE_MAP_V1_1}
 
     if version == MAPPING_V1:
+        assert set(mapping["supported_producer_artifact_schema_versions"]) <= V1_PRODUCER_ARTIFACTS
         for state in mapping["states"]:
             assert state["command"] not in V1_1_COMMANDS
             assert state["state_kind"] not in V1_1_STATE_KINDS
@@ -257,6 +263,7 @@ def test_v1_projection_and_registry_shapes_remain_valid_legacy_subsets() -> None
     registry["states"] = [
         state for state in registry["states"] if state["command"] != "audit"
     ]
+    registry["supported_producer_artifact_schema_versions"] = sorted(V1_PRODUCER_ARTIFACTS)
     MAPPING_VALIDATOR.validate(registry)
     validate_mapping_version_compatibility(registry)
 
