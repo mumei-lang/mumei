@@ -142,6 +142,7 @@ The complete CLI command table is in [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md), M
 | [Architecture](docs/ARCHITECTURE.md) | Compiler internals and repository structure |
 | [Verifier Specification](docs/VERIFIER_SPEC.md) | Declarative rules for what `mumei verify` decides: phases, outcomes, trust modes, trust boundaries, exit codes |
 | [Report Schema](docs/REPORT_SCHEMA.md) | `report.json`, semantic feedback, and rich diagnostics JSON |
+| [Canonical Contract Inspection](docs/CANONICAL_CONTRACT.md) | Read-only canonical elaborated contract report, warnings, and hash boundary |
 | [Cross-Spec Verification](docs/CROSS_SPEC_GUIDE.md) | System-wide contract consistency, invariants, and dependency cycles |
 | [Toolchain](docs/TOOLCHAIN.md) | CLI commands, package management, CI/release |
 | [Onboarding Guide](docs/ONBOARDING.md) | Gradual path from existing code and natural language to `.mm` |

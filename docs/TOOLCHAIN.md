@@ -23,6 +23,7 @@
 | `mumei setup` | ✅ | Download & configure Z3 + LLVM into `~/.mumei/toolchains/` |
 | `mumei inspect` | ✅ | Inspect development environment (Z3, LLVM, std library, toolchains) |
 | `mumei inspect <file> --ai` | ✅ | Structured JSON inspection report for AI agents |
+| [`mumei inspect-contract <file>`](CANONICAL_CONTRACT.md) | ✅ | Read-only canonical elaborated contract report (text or JSON) without running Z3 |
 | `mumei infer-effects <file>` | ✅ | Infer required effects (JSON output for MCP) |
 | `mumei infer-contracts <file>` | ✅ | Infer contracts for all atoms (JSON output) |
 | `mumei repl` | ✅ | Interactive REPL; supports `:verify-spec <path|inline>` and `:verify-code <path>` via `mumei-agent` JSON output |

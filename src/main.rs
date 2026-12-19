@@ -157,6 +157,9 @@ fn run(cli: Cli) {
                 commands::inspect::cmd_inspect();
             }
         }
+        Some(Command::InspectContract { input, format }) => {
+            commands::inspect_contract::cmd_inspect_contract(&input, &format);
+        }
         Some(Command::Setup { force }) => setup::run(force),
         Some(Command::Add {
             dep,

@@ -34,6 +34,15 @@ mumei run src/main.mm --emit llvm-ir -o dist/app
 
 `atom main()` must be present and take no parameters. Its integer or floating-point result is converted to the process exit code. Runtime support includes channel helpers, named resource mutex lookup, and default effect-handler stubs for compiled `perform Effect.operation(...)` calls.
 
+## `mumei inspect-contract`
+
+```bash
+mumei inspect-contract src/main.mm
+mumei inspect-contract src/main.mm --format json
+```
+
+`inspect-contract` is a read-only view of canonical elaborated contracts after parsing, resolution, monomorphization, clause splitting, clause-mode classification, quantifier extraction, and HIR lowering. It does not run Z3 or write proof evidence. Use it to review surface-vs-elaborated contract differences, semantic mode, logic-fragment classification, and warnings such as trivial or empty contracts. The schema and honesty boundary are documented in [Canonical elaborated contract inspection](CANONICAL_CONTRACT.md).
+
 ## `mumei verify`
 
 ```bash
