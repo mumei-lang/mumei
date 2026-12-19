@@ -121,7 +121,12 @@ Important mapping rules:
   evidence rather than disclosing a transformation relation, so the projection
   API rejects it instead of fabricating a `source_atom -> specification` edge;
 - chain-coverage `verified` on evidence-backed TV/acceptance cells means
-  `checked` only for that cell's own scoped claim;
+  `checked` only for that cell's own scoped claim, and only when the cell also
+  carries pinned evidence, a bounded profile, and an input domain; missing
+  positive-evidence scope is malformed projection input rather than a checked
+  edge;
+- chain-coverage digest pins identify artifact bytes, not producer intent or
+  truth, so chain projections carry explicit unverified-producer assumptions;
 - chain-coverage `unknown` and `unchecked` both project to `unchecked` because
   neither is positive scoped evidence; the legacy value remains in
   `projection.legacy.status`;
@@ -146,7 +151,9 @@ Consumers that do use it must apply these rules:
 5. inconsistent input is represented as `status: inconsistent` when the source
    surface explicitly says so, otherwise malformed input is rejected;
 6. a missing profile/domain is explicit null, not a fabricated unrestricted
-   domain;
+   domain; for a chain-coverage `verified` cell that absence also makes the
+   positive projection inconsistent input because a checked chain cell must be
+   scoped and evidence-backed;
 7. legacy strings stay available under `projection.legacy` for audit and
    migration, but consumers must not treat them as a second competing status
    vocabulary.

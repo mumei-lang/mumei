@@ -314,6 +314,8 @@ in the JSON and Markdown reports. The file digest and source binding must
 match, including every explicitly imported source in a multifile bundle.
 The reference does not affect claim grades, evidence acceptance or
 the trusted base, and the Claim Book does not run any of the native checks.
+It does project the matrix's transformation cells into the additive upper
+summary described below; this projection is reporting only.
 
 ## Assurance upper summary
 
@@ -345,12 +347,46 @@ conservative:
 
 The layer table separates source contracts from HIR, LLVM IR, object code,
 executable code, and runtime observation. A linked native chain coverage matrix
-makes those transformation layers visible as `unchecked` with a consumer
-recheck obligation; the Claim Book does not execute or revalidate native checks.
-Without linked transformation evidence those layers are `unsupported` by this
-artifact. Runtime observations can make observational contradictions visible as
-`inconsistent`, but supporting observations remain `unchecked` because finite
-observation is not proof.
+projects only its transformation cells into that table. `hir_mir` feeds `hir`,
+`llvm_tv` feeds `llvm_ir`, and `machine_lift`, `independent_semantics`, and
+`native_acceptance` feed `object`. The matrix's pinned `source` cell is not a
+transformation edge and is never projected as one; because the current matrix
+has no executable-target transformation edge, `executable` remains unsupported
+unless a future edge provides scoped evidence. Without linked transformation
+evidence the transformation layers are `unsupported` by this artifact.
+
+Each non-empty transformation layer carries row-scoped `transformation_cells`
+entries keyed by matrix row and cell. In the current chain-coverage producer
+that row key is the certificate atom name, so the row/cell pair preserves the
+atom-to-pinned-evidence-entry correspondence without rebinding it. Their
+status applies only to that row/cell and its recorded bounded profile or input
+domain; it is never a matrix-wide, all-machine-code, backend-wide, or
+semantic-equivalence claim. Cells carrying
+`unchecked`, unsupported/outside-profile, or not-applicable evidence remain
+fail-closed and are never promoted. A verified chain-coverage cell is projected
+as `checked` only when it also carries pinned evidence, a bounded profile, and
+an input domain; missing scope or evidence makes the projection inconsistent
+input rather than a positive claim. Projection input that cannot be represented
+as a valid edge is disclosed as a fail-closed projection error rather than
+dropped or upgraded. Valid edge entries preserve the transformation-edge
+schema version, edge identifier, relation kind, endpoints, bounded
+profile/domain, evidence reference, excluded behavior, assumptions, backend
+toolchain identity, and consumer-recheck state/reason; projection errors disclose
+only the fail-closed row/cell outcome rather than treating malformed input as
+evidence. The digest pins identify bytes only; matrix
+and pinned-evidence producer authenticity remain explicit unverified assumptions
+rather than correctness evidence. In particular, chain-coverage projections
+currently report consumer recheck as unavailable because the matrix summarizes
+pinned evidence but does not itself provide an edge-level recheck procedure.
+The upper-summary version remains v2 because `transformation_cells` is an
+additive optional field and no existing v2 field is renamed or removed. The
+summary does not replace the pinned matrix, evidence reports, certificate, or
+other detailed evidence needed for an acceptance decision.
+Mixed rows use the same fail-closed rollup as the assurance properties: a
+checked cell plus an unchecked or unsupported cell does not make the whole
+layer checked. Runtime observations can make observational contradictions
+visible as `inconsistent`, but supporting observations remain `unchecked`
+because finite observation is not proof.
 
 The property table projects per-atom `mumei.assurance-classification/v1`
 entries from the certificate into termination, progress, resource-failure,
@@ -413,8 +449,10 @@ freshness itself is not a correctness proof.
 `claims`, certificates, trust inventory, native coverage matrices, and other
 linked evidence for acceptance decisions. In particular, a target counted as
 `checked` is checked only for the source-contract claim represented by the
-Claim Book; the summary never claims that all HIR, LLVM IR, machine code,
-termination, progress, or runtime behavior has been verified.
+Claim Book, and a transformation cell counted as `checked` is checked only for
+that matrix row/cell within its recorded bounded profile; the summary never
+claims that all HIR, LLVM IR, machine code, executable behavior, termination,
+progress, or runtime behavior has been verified.
 
 ## JSON
 

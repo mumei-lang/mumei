@@ -19,7 +19,10 @@
   "excluded_behavior": [
     "outside_profile: cyclic_control_flow"
   ],
-  "assumptions": [],
+  "assumptions": [
+    "matrix_producer_authenticity_unverified",
+    "pinned_evidence_producer_authenticity_unverified"
+  ],
   "backend": {
     "toolchain": "mumei-native-chain",
     "compiler_version": null,
