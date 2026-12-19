@@ -632,8 +632,11 @@ fn trust_gate_requires_an_exact_valid_approval_without_changing_claims() {
     assert!(accepted.status.success(), "{accepted:?}");
     let approved = json_report(&book_path);
     assert_eq!(approved["trust_gate"]["added"][0]["approved"], true);
-    for key in ["claims", "summary", "certificate_integrity", "trusted_base"] {
+    for key in ["claims", "certificate_integrity", "trusted_base"] {
         assert_eq!(approved[key], original[key]);
+    }
+    for key in ["by_effective_grade", "by_freshness", "total"] {
+        assert_eq!(approved["summary"][key], original["summary"][key]);
     }
     let markdown = std::fs::read_to_string(dir.path().join("CLAIMBOOK.md")).unwrap();
     assert!(markdown.contains("## Trust Gate"));
@@ -1389,6 +1392,188 @@ fn certified_atoms_have_grades_freshness_and_deterministic_json() {
 }
 
 #[test]
+fn upper_summary_separates_checked_assumed_unchecked_and_unsupported_layers() {
+    let dir = fresh_dir("upper_summary_states");
+    let source = copy_fixture(&dir, "claimbook_upper_states.mm", "main.mm");
+    certify(&dir, &source);
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "both", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let upper = &report["summary"]["upper"];
+    assert_eq!(upper["schema"], "mumei.claimbook-upper-summary/v1");
+    assert_eq!(
+        upper["source_contract_claims"]["checked"]["targets"],
+        json!(["verified_value"])
+    );
+    assert_eq!(
+        upper["source_contract_claims"]["assumed"]["targets"],
+        json!(["trusted_value"])
+    );
+    assert_eq!(
+        upper["source_contract_claims"]["unchecked"]["targets"],
+        json!(["failing_value"])
+    );
+    assert_eq!(
+        upper["source_contract_claims"]["unsupported"]["targets"],
+        json!(["unsupported_semantics"])
+    );
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        assert_eq!(upper["layers"][layer]["status"], "unsupported", "{layer}");
+    }
+    assert_eq!(
+        upper["layers"]["runtime_observation"]["status"],
+        "unsupported"
+    );
+    for property in ["termination", "progress", "resource_failure"] {
+        assert_eq!(
+            upper["termination_progress_resource"][property]["status"], "unsupported",
+            "{property}"
+        );
+    }
+    assert_eq!(upper["trust_boundaries"]["count"], 1);
+    assert_eq!(upper["freshness"]["status"], "fresh");
+    assert_eq!(upper["consumer_recheck"]["status"], "available");
+    assert_eq!(upper["consumer_recheck"]["input"], "main.mm");
+    assert!(upper["boundary"]
+        .as_str()
+        .expect("boundary string")
+        .contains("does not replace detailed evidence"));
+
+    let markdown = std::fs::read_to_string(out_dir.join("CLAIMBOOK.md")).expect("read Markdown");
+    assert!(markdown.contains("## Assurance upper summary"));
+    assert!(markdown.contains("| checked | 1 |"));
+    assert!(markdown.contains("| assumed | 1 |"));
+    assert!(markdown.contains("| unchecked | 1 |"));
+    assert!(markdown.contains("| hir | unsupported |"));
+    assert!(markdown.contains("does not replace detailed evidence"));
+}
+
+#[test]
+fn upper_summary_marks_stale_freshness_without_mixing_it_into_checked_claims() {
+    let dir = fresh_dir("upper_summary_stale");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    certify(&dir, &source);
+    let original = std::fs::read_to_string(&source).expect("read source");
+    let drifted = original.replacen(
+        "ensures: result == x;\n  body: x;",
+        "ensures: result >= x;\n  body: x;",
+        1,
+    );
+    assert_ne!(original, drifted);
+    std::fs::write(&source, drifted).expect("write drifted source");
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "both", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = json_report(&out_dir.join("claimbook.json"));
+    let upper = &report["summary"]["upper"];
+    assert_eq!(upper["freshness"]["status"], "stale");
+    assert_eq!(upper["freshness"]["by_freshness"]["drifted"], 1);
+    let unchecked = upper["source_contract_claims"]["unchecked"]["targets"]
+        .as_array()
+        .expect("unchecked targets");
+    assert!(unchecked.iter().any(|target| target == "verified_value"));
+    assert!(unchecked.iter().any(|target| target == "failing_value"));
+    assert_eq!(
+        upper["source_contract_claims"]["checked"]["targets"],
+        json!([])
+    );
+    assert_eq!(
+        upper["source_contract_claims"]["assumed"]["targets"],
+        json!(["trusted_value"])
+    );
+    let markdown = std::fs::read_to_string(out_dir.join("CLAIMBOOK.md")).expect("read Markdown");
+    assert!(markdown.contains("Freshness: stale."));
+}
+
+#[test]
+fn upper_summary_distinguishes_dependency_freshness_from_source_freshness() {
+    let dir = fresh_dir("upper_summary_dependency");
+    let source = write_source(
+        &dir,
+        "main.mm",
+        "atom callee(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: x;\n\n\
+         atom caller(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: callee(x);\n",
+    );
+    certify(&dir, &source);
+    let out_dir = dir.join("report");
+    let out_dir_arg = out_dir.to_string_lossy().into_owned();
+    let initial_output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        initial_output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&initial_output.stdout),
+        String::from_utf8_lossy(&initial_output.stderr)
+    );
+    let initial = json_report(&out_dir.join("claimbook.json"));
+    let initial_dependency = &initial["summary"]["upper"]["dependency_freshness"];
+    assert_eq!(initial_dependency["status"], "fresh");
+    assert_eq!(
+        initial_dependency["states"]["fresh"]["targets"],
+        json!(["caller"])
+    );
+    assert_eq!(
+        initial_dependency["states"]["not_applicable"]["targets"],
+        json!(["callee"])
+    );
+
+    let original = std::fs::read_to_string(&source).expect("read source");
+    let edited = original.replacen("ensures: result == x;", "ensures: result >= x;", 1);
+    assert_ne!(original, edited);
+    std::fs::write(&source, edited).expect("write dependency edit");
+    let stale_output = claims(
+        &dir,
+        Path::new("main.mm"),
+        &["--format", "json", "--out-dir", &out_dir_arg],
+    );
+    assert!(
+        stale_output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&stale_output.stdout),
+        String::from_utf8_lossy(&stale_output.stderr)
+    );
+    let stale = json_report(&out_dir.join("claimbook.json"));
+    let dependency = &stale["summary"]["upper"]["dependency_freshness"];
+    assert_eq!(dependency["status"], "stale");
+    assert_eq!(dependency["states"]["stale"]["targets"], json!(["caller"]));
+    assert_eq!(
+        dependency["states"]["not_applicable"]["targets"],
+        json!(["callee"])
+    );
+    assert_eq!(stale["summary"]["upper"]["freshness"]["status"], "stale");
+}
+
+#[test]
 fn source_edits_new_atoms_removed_atoms_and_certificate_edits_are_reported() {
     let dir = fresh_dir("freshness");
     let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
@@ -1595,6 +1780,18 @@ fn observations_lift_g2_gate_claims_and_reject_invalid_harvests() {
     );
     assert_eq!(identity["observation"]["status"], "supported");
     assert_eq!(report["summary"]["by_observation"]["supported"], 1);
+    assert_eq!(
+        report["summary"]["upper"]["layers"]["runtime_observation"]["status"],
+        "unchecked"
+    );
+    assert_eq!(
+        report["summary"]["upper"]["source_contract_claims"]["checked"]["targets"],
+        json!([])
+    );
+    assert_eq!(
+        report["summary"]["upper"]["source_contract_claims"]["unchecked"]["targets"],
+        json!(["identity"])
+    );
 
     let markdown_dir = dir.join("markdown-report");
     let markdown_dir_arg = markdown_dir.to_string_lossy().into_owned();
@@ -1642,6 +1839,14 @@ fn observations_lift_g2_gate_claims_and_reject_invalid_harvests() {
     let identity = atom(&rejected_report, "identity");
     assert_eq!(identity["grade"], "G0");
     assert_eq!(identity["observation"]["status"], "contradicted");
+    assert_eq!(
+        rejected_report["summary"]["upper"]["layers"]["runtime_observation"]["status"],
+        "inconsistent"
+    );
+    assert_eq!(
+        rejected_report["summary"]["upper"]["source_contract_claims"]["inconsistent"]["targets"],
+        json!(["identity"])
+    );
 
     let missing_harvest = dir.join("missing.json");
     let missing_harvest_arg = missing_harvest.to_string_lossy().into_owned();

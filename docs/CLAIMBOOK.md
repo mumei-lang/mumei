@@ -315,6 +315,56 @@ match, including every explicitly imported source in a multifile bundle.
 The reference does not affect claim grades, evidence acceptance or
 the trusted base, and the Claim Book does not run any of the native checks.
 
+## Assurance upper summary
+
+`summary.upper` is a schema-versioned upper projection
+(`mumei.claimbook-upper-summary/v1`) intended as a first human and machine
+orientation layer. It is additive: it does not change claim grades, evidence
+acceptance, solver verdicts, gates, or exit codes.
+
+The upper summary classifies each source-contract target into the assurance
+vocabulary `checked`, `assumed`, `unchecked`, `unsupported`, or
+`inconsistent`, and records the target objects in each state. The projection is
+conservative:
+
+- fresh, complete G3+ evidence is `checked`;
+- fresh, complete G1 evidence is `assumed`;
+- stale, incomplete, failed, uncertified, or observation-only claims are
+  `unchecked` (observations are not deductive correctness proof);
+- a fresh claim whose certificate records an unsatisfiable specification, or a
+  claim contradicted by attached runtime observation evidence, is
+  `inconsistent`;
+- an atom declaring a semantics mode outside the verifier's supported model is
+  `unsupported`; incapacity is never treated as an unchecked solver result or
+  as evidence either way.
+
+The layer table separates source contracts from HIR, LLVM IR, object code,
+executable code, and runtime observation. A linked native chain coverage matrix
+makes those transformation layers visible as `unchecked` with a consumer
+recheck obligation; the Claim Book does not execute or revalidate native checks.
+Without linked transformation evidence those layers are `unsupported` by this
+artifact. Runtime observations can make observational contradictions visible as
+`inconsistent`, but supporting observations remain `unchecked` because finite
+observation is not proof. Termination, progress, and resource-failure
+properties are `unsupported` until machine-checkable evidence for those
+properties is represented in the Claim Book.
+
+The upper summary also reports trust-boundary count and provenance,
+freshness/staleness, dependency freshness, toolchain identity, and the
+consumer-side recheck entrypoint (`mumei verify-cert <certificate> <input>
+--strict`). Dependency freshness is separate from source freshness:
+`dependency_unchecked` certificates do not establish that current dependency
+contracts match the checked evidence. Freshness remains evidence-currency
+metadata: a stale result is not treated as current correctness evidence, and
+freshness itself is not a correctness proof.
+
+**The upper summary does not replace detailed evidence.** Consumers must use
+`claims`, certificates, trust inventory, native coverage matrices, and other
+linked evidence for acceptance decisions. In particular, a target counted as
+`checked` is checked only for the source-contract claim represented by the
+Claim Book; the summary never claims that all HIR, LLVM IR, machine code,
+termination, progress, or runtime behavior has been verified.
+
 ## JSON
 
 The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
@@ -341,7 +391,57 @@ The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
   "summary": {
     "by_effective_grade": {"G0": 0, "G1": 0, "G2": 0, "G3": 0, "G4": 1, "G5": 0},
     "by_freshness": {"fresh": 1, "drifted": 0, "uncertified": 0},
-    "total": 1
+    "total": 1,
+    "upper": {
+      "schema": "mumei.claimbook-upper-summary/v1",
+      "boundary": "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence",
+      "headline": "source-contract targets: 1 checked, 0 assumed, 0 unchecked, 0 unsupported, 0 inconsistent; non-source layers and progress properties are projected separately and do not upgrade these source-contract counts",
+      "source_contract_claims": {
+        "checked": {"count": 1, "targets": ["increment"]},
+        "assumed": {"count": 0, "targets": []},
+        "unchecked": {"count": 0, "targets": []},
+        "unsupported": {"count": 0, "targets": []},
+        "inconsistent": {"count": 0, "targets": []}
+      },
+      "layers": {
+        "source": {"status": "checked", "detail": "source-contract claim states: checked=1, assumed=0, unchecked=0, unsupported=0, inconsistent=0"},
+        "hir": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "llvm_ir": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "object": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "executable": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "runtime_observation": {"status": "unsupported", "detail": "no runtime observation evidence is attached to this Claim Book artifact"}
+      },
+      "termination_progress_resource": {
+        "termination": {"status": "unsupported", "detail": "no machine-checked termination classification is present"},
+        "progress": {"status": "unsupported", "detail": "no machine-checked progress classification is present"},
+        "resource_failure": {"status": "unsupported", "detail": "no machine-checked resource-failure classification is present"}
+      },
+      "trust_boundaries": {"count": 0, "source": "trusted_base_projection", "detail": "projected from trusted atoms, assumed clauses, and kernel axioms"},
+      "freshness": {
+        "status": "fresh",
+        "detail": "freshness is evidence currency, not correctness; fresh=1, drifted=0, uncertified=0",
+        "by_freshness": {"fresh": 1, "drifted": 0, "uncertified": 0}
+      },
+      "dependency_freshness": {
+        "status": "not_applicable",
+        "detail": "dependency freshness is separate from source freshness",
+        "states": {
+          "fresh": {"count": 0, "targets": []},
+          "stale": {"count": 0, "targets": []},
+          "unchecked": {"count": 0, "targets": []},
+          "unavailable": {"count": 0, "targets": []},
+          "not_applicable": {"count": 1, "targets": ["increment"]}
+        }
+      },
+      "toolchain": {"mumei_version": "0.6.22", "z3_version": "4.14.1", "translator_versions": [], "bridge_lemma_hashes": []},
+      "consumer_recheck": {
+        "status": "available",
+        "entrypoint": "mumei verify-cert <certificate> <input> --strict",
+        "input": "src/main.mm",
+        "certificate": "src/main.proof.json",
+        "detail": "consumer recheck remains required for acceptance; this summary is an index into detailed evidence, not an independent checker verdict"
+      }
+    }
   },
   "claims": [{
     "atom": "increment",
