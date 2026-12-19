@@ -8,6 +8,9 @@ use crate::controls::ControlsAtomReport;
 use crate::observe::ObservationResult;
 use crate::parser::{ClauseTrustMode, TrustLevel};
 use crate::proof_cert::{self, status, AtomCertificate, ProofCertificate};
+use crate::transformation_edge::{
+    BackendIdentity, EvidenceReference, ProjectionError, TransformationEdge,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -184,6 +187,105 @@ pub struct AssuranceLayerSummary {
     pub detail: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub states: Option<BTreeMap<String, AssuranceStateTargets>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transformation_cells: Vec<TransformationCellSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransformationCellSummary {
+    pub row_key: String,
+    pub cell: String,
+    pub status: String,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transformation_edge_schema_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounded_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<EvidenceReference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_behavior: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_recheck_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_recheck_reason: Option<String>,
+}
+
+impl TransformationCellSummary {
+    pub fn from_chain_edge(row_key: &str, cell: &str, edge: TransformationEdge) -> Self {
+        let status = edge.status.as_str();
+        let detail = match status {
+            "checked" => "checked only for this matrix row and cell within the recorded bounded profile according to the pinned evidence; the Claim Book does not revalidate it and does not generalize it to the matrix, all machine code, or semantic equivalence",
+            "assumed" => "this row/cell rests on disclosed assumptions and is not independent validation",
+            "unchecked" => "this row/cell is not established and is not promoted",
+            "unsupported" => "this row/cell is outside the applicable profile or not applicable; absence of evidence remains fail-closed",
+            "inconsistent" => "this row/cell carries negative evidence within its recorded scope",
+            _ => "unrecognized transformation-edge state; fail-closed",
+        }
+        .to_string();
+        Self {
+            row_key: row_key.to_string(),
+            cell: cell.to_string(),
+            status: status.to_string(),
+            detail,
+            transformation_edge_schema_version: Some(edge.schema_version),
+            edge_id: Some(edge.edge_id),
+            relation_kind: Some(edge.relation_kind.as_str().to_string()),
+            from: Some(edge.from.node),
+            to: Some(edge.to.node),
+            bounded_profile: edge.bounded_profile,
+            input_domain: edge.input_domain,
+            evidence: edge.evidence,
+            excluded_behavior: edge.excluded_behavior,
+            assumptions: edge.assumptions,
+            backend: Some(edge.backend),
+            consumer_recheck_state: Some(edge.consumer_recheck.state.as_str().to_string()),
+            consumer_recheck_reason: Some(edge.consumer_recheck.reason),
+        }
+    }
+
+    pub fn projection_error(row_key: &str, cell: &str, error: ProjectionError) -> Self {
+        let (status, kind) = match error {
+            ProjectionError::UnsupportedVocabulary => ("unsupported", "unsupported_vocabulary"),
+            ProjectionError::NonTransformationCell => ("unsupported", "non_transformation_cell"),
+            ProjectionError::InconsistentInput => ("unchecked", "inconsistent_input"),
+        };
+        Self {
+            row_key: row_key.to_string(),
+            cell: cell.to_string(),
+            status: status.to_string(),
+            detail: format!(
+                "projection failed closed as {kind}; the cell is not treated as transformation evidence"
+            ),
+            transformation_edge_schema_version: None,
+            edge_id: None,
+            relation_kind: None,
+            from: None,
+            to: None,
+            bounded_profile: None,
+            input_domain: None,
+            evidence: None,
+            excluded_behavior: Vec::new(),
+            assumptions: Vec::new(),
+            backend: None,
+            consumer_recheck_state: None,
+            consumer_recheck_reason: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -291,6 +393,7 @@ struct ClaimBookRecomputation {
     source_dependencies: BTreeMap<String, Vec<String>>,
     dependency_freshness: BTreeMap<String, String>,
     unsupported_semantics: BTreeSet<String>,
+    transformation_cells: Vec<TransformationCellSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1079,6 +1182,7 @@ pub fn create_claimbook(
             source_dependencies,
             dependency_freshness,
             unsupported_semantics,
+            transformation_cells: Vec::new(),
         },
     };
     recompute_claimbook_derived_fields(&mut book);
@@ -1105,10 +1209,14 @@ fn empty_upper_summary() -> ClaimBookUpperSummary {
             states: None,
             status: "unchecked".to_string(),
             detail: "upper summary has not been recomputed from detailed claims".to_string(),
+            transformation_cells: Vec::new(),
         },
     );
     for layer in ["hir", "llvm_ir", "object", "executable"] {
-        layers.insert(layer.to_string(), transformation_layer_summary(None));
+        layers.insert(
+            layer.to_string(),
+            transformation_layer_summary(None, layer, Vec::new()),
+        );
     }
     layers.insert(
         "runtime_observation".to_string(),
@@ -1117,6 +1225,7 @@ fn empty_upper_summary() -> ClaimBookUpperSummary {
             status: "unsupported".to_string(),
             detail: "no runtime observation evidence is attached to this Claim Book artifact"
                 .to_string(),
+            transformation_cells: Vec::new(),
         },
     );
     ClaimBookUpperSummary {
@@ -1303,23 +1412,65 @@ fn upper_property_rollup_status(states: &BTreeMap<String, AssuranceStateTargets>
     }
 }
 
+fn transformation_cell_layer(cell: &str) -> Option<&'static str> {
+    match cell {
+        "hir_mir" => Some("hir"),
+        "llvm_tv" => Some("llvm_ir"),
+        "machine_lift" | "independent_semantics" | "native_acceptance" => Some("object"),
+        _ => None,
+    }
+}
+
 fn transformation_layer_summary(
     chain_coverage: Option<&ChainCoverageReference>,
+    layer: &str,
+    cells: Vec<TransformationCellSummary>,
 ) -> AssuranceLayerSummary {
-    match chain_coverage {
-        Some(coverage) => AssuranceLayerSummary {
-            states: None,
-            status: "unchecked".to_string(),
-            detail: format!(
-                "native chain coverage reference `{}` is linked, but the Claim Book does not execute or revalidate those native checks; consumer recheck is required",
-                coverage.path
-            ),
-        },
-        None => AssuranceLayerSummary {
+    let Some(coverage) = chain_coverage else {
+        return AssuranceLayerSummary {
             states: None,
             status: "unsupported".to_string(),
-            detail: "no transformation-edge evidence is linked into this Claim Book artifact".to_string(),
-        },
+            detail: "no transformation-edge evidence is linked into this Claim Book artifact"
+                .to_string(),
+            transformation_cells: Vec::new(),
+        };
+    };
+    if cells.is_empty() {
+        return AssuranceLayerSummary {
+            states: None,
+            status: "unsupported".to_string(),
+            detail: format!(
+                "linked chain coverage `{}` discloses no transformation cells for the {layer} layer; pinned source-proof cells are not transformation edges",
+                coverage.path
+            ),
+            transformation_cells: Vec::new(),
+        };
+    }
+
+    let mut states = empty_state_targets();
+    for cell in &cells {
+        let state = if upper_state_order().contains(&cell.status.as_str()) {
+            cell.status.as_str()
+        } else {
+            "unchecked"
+        };
+        let entry = states
+            .get_mut(state)
+            .expect("upper assurance state is initialized");
+        entry.count += 1;
+        entry
+            .targets
+            .push(format!("{}:{}", cell.row_key, cell.cell));
+    }
+    let status = upper_property_rollup_status(&states);
+    let state_detail = upper_state_detail(&states);
+    AssuranceLayerSummary {
+        states: non_empty_state_targets(states),
+        status,
+        detail: format!(
+            "row-scoped chain-coverage projection only: {state_detail}; source-proof cells are excluded, evidence pins/profiles/recheck limits are per transformation cell, and no matrix-wide, all-machine-code, or semantic-equivalence claim is made"
+        ),
+        transformation_cells: cells,
     }
 }
 
@@ -1330,6 +1481,7 @@ fn observation_layer_summary(book: &ClaimBook) -> AssuranceLayerSummary {
             status: "unsupported".to_string(),
             detail: "no runtime observation evidence is attached to this Claim Book artifact"
                 .to_string(),
+            transformation_cells: Vec::new(),
         };
     };
     let contradicted = by_observation.get("contradicted").copied().unwrap_or(0);
@@ -1344,6 +1496,7 @@ fn observation_layer_summary(book: &ClaimBook) -> AssuranceLayerSummary {
         detail: format!(
             "runtime observations are observational evidence rather than deductive correctness proof; counts: {detail_counts}"
         ),
+        transformation_cells: Vec::new(),
     }
 }
 
@@ -1464,6 +1617,7 @@ fn unsupported_assurance_summary(property: &str) -> AssuranceLayerSummary {
         detail: format!(
             "this Claim Book artifact does not carry a machine-checked {property} classification; absence from the summary is not evidence"
         ),
+        transformation_cells: Vec::new(),
     }
 }
 
@@ -1656,6 +1810,7 @@ fn assurance_property_summary(book: &ClaimBook, property: &str) -> AssuranceLaye
         },
         detail,
         states: non_empty_state_targets(states),
+        transformation_cells: Vec::new(),
     }
 }
 
@@ -1685,12 +1840,20 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
                 "source-contract claim states: {}",
                 upper_state_detail(&states)
             ),
+            transformation_cells: Vec::new(),
         },
     );
     for layer in ["hir", "llvm_ir", "object", "executable"] {
+        let layer_cells = book
+            .recomputation
+            .transformation_cells
+            .iter()
+            .filter(|cell| transformation_cell_layer(&cell.cell) == Some(layer))
+            .cloned()
+            .collect();
         layers.insert(
             layer.to_string(),
-            transformation_layer_summary(book.chain_coverage.as_ref()),
+            transformation_layer_summary(book.chain_coverage.as_ref(), layer, layer_cells),
         );
     }
     layers.insert(
@@ -1754,6 +1917,14 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
             },
         },
     }
+}
+
+pub fn attach_transformation_cells(
+    book: &mut ClaimBook,
+    transformation_cells: Vec<TransformationCellSummary>,
+) {
+    book.recomputation.transformation_cells = transformation_cells;
+    refresh_upper_summary(book);
 }
 
 pub fn refresh_upper_summary(book: &mut ClaimBook) {
@@ -2007,6 +2178,20 @@ pub fn render_markdown(book: &ClaimBook) -> String {
     markdown
 }
 
+fn markdown_inline_untrusted(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            '|' => "\\|".to_string(),
+            '`' => "\\`".to_string(),
+            '&' => "&amp;".to_string(),
+            '<' => "&lt;".to_string(),
+            ch if ch.is_control() => " ".to_string(),
+            ch => ch.to_string(),
+        })
+        .collect()
+}
+
 fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
     let upper = &book.summary.upper;
     markdown.push_str("## Assurance upper summary\n\n");
@@ -2026,8 +2211,117 @@ fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
         markdown.push_str(&format!(
             "| {layer} | {} | {} |\n",
             summary.status,
-            summary.detail.replace('|', "\\|")
+            markdown_inline_untrusted(&summary.detail)
         ));
+    }
+    for layer in ["hir", "llvm_ir", "object", "executable"] {
+        let Some(summary) = upper.layers.get(layer) else {
+            continue;
+        };
+        if summary.transformation_cells.is_empty() {
+            continue;
+        }
+        markdown.push_str(&format!("\nTransformation cells for `{layer}`:\n"));
+        for cell in &summary.transformation_cells {
+            let relation = match (&cell.relation_kind, &cell.from, &cell.to) {
+                (Some(kind), Some(from), Some(to)) => format!(
+                    " {} `{}` -> `{}`;",
+                    markdown_inline_untrusted(kind),
+                    markdown_inline_untrusted(from),
+                    markdown_inline_untrusted(to)
+                ),
+                _ => String::new(),
+            };
+            let evidence = cell
+                .evidence
+                .as_ref()
+                .map(|evidence| {
+                    format!(
+                        " evidence `{}` entry `{}` sha256 `{}`;",
+                        markdown_inline_untrusted(&evidence.kind),
+                        markdown_inline_untrusted(&evidence.entry),
+                        markdown_inline_untrusted(&evidence.sha256)
+                    )
+                })
+                .unwrap_or_default();
+            let profile = cell
+                .bounded_profile
+                .as_ref()
+                .map(|profile| format!(" profile `{}`;", markdown_inline_untrusted(profile)))
+                .unwrap_or_default();
+            let input_domain = cell
+                .input_domain
+                .as_ref()
+                .map(|domain| format!(" input domain `{}`;", markdown_inline_untrusted(domain)))
+                .unwrap_or_default();
+            let excluded = if cell.excluded_behavior.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " excluded behavior: {};",
+                    cell.excluded_behavior
+                        .iter()
+                        .map(|value| markdown_inline_untrusted(value))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            };
+            let assumptions = if cell.assumptions.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " assumptions: {};",
+                    cell.assumptions
+                        .iter()
+                        .map(|value| markdown_inline_untrusted(value))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            };
+            let backend = cell
+                .backend
+                .as_ref()
+                .map(|backend| {
+                    let mut parts = vec![markdown_inline_untrusted(&backend.toolchain)];
+                    if let Some(llvm_version) = &backend.llvm_version {
+                        parts.push(format!("llvm {}", markdown_inline_untrusted(llvm_version)));
+                    }
+                    if let Some(z3_version) = &backend.z3_version {
+                        parts.push(format!("z3 {}", markdown_inline_untrusted(z3_version)));
+                    }
+                    if let Some(target_triple) = &backend.target_triple {
+                        parts.push(format!(
+                            "target {}",
+                            markdown_inline_untrusted(target_triple)
+                        ));
+                    }
+                    format!(" backend {};", parts.join(", "))
+                })
+                .unwrap_or_default();
+            let recheck = match (&cell.consumer_recheck_state, &cell.consumer_recheck_reason) {
+                (Some(state), Some(reason)) => format!(
+                    " consumer recheck {}: {};",
+                    markdown_inline_untrusted(state),
+                    markdown_inline_untrusted(reason)
+                ),
+                _ => String::new(),
+            };
+            markdown.push_str(&format!(
+                "- `{}:{}` {}:{}{}{}{}{}{}{}{} {}\n",
+                markdown_inline_untrusted(&cell.row_key),
+                markdown_inline_untrusted(&cell.cell),
+                markdown_inline_untrusted(&cell.status),
+                relation,
+                evidence,
+                profile,
+                input_domain,
+                excluded,
+                assumptions,
+                backend,
+                recheck,
+                markdown_inline_untrusted(&cell.detail)
+            ));
+        }
     }
     markdown.push_str("\n| Property | Status | Detail |\n|---|---|---|\n");
     for property in ASSURANCE_UPPER_PROPERTIES {
@@ -2434,6 +2728,7 @@ mod tests {
                 source_dependencies: BTreeMap::new(),
                 dependency_freshness: BTreeMap::new(),
                 unsupported_semantics: BTreeSet::new(),
+                transformation_cells: Vec::new(),
             },
         };
         recompute_claimbook_derived_fields(&mut book);
@@ -2513,6 +2808,82 @@ mod tests {
             verdict,
             detail: String::new(),
         }
+    }
+
+    fn synthetic_transformation_cell(
+        row_key: &str,
+        cell: &str,
+        status: &str,
+    ) -> TransformationCellSummary {
+        TransformationCellSummary {
+            row_key: row_key.to_string(),
+            cell: cell.to_string(),
+            status: status.to_string(),
+            detail: "test projection".to_string(),
+            transformation_edge_schema_version: None,
+            edge_id: None,
+            relation_kind: None,
+            from: None,
+            to: None,
+            bounded_profile: Some("bounded-test".to_string()),
+            input_domain: None,
+            evidence: None,
+            excluded_behavior: Vec::new(),
+            assumptions: Vec::new(),
+            backend: None,
+            consumer_recheck_state: Some("unavailable".to_string()),
+            consumer_recheck_reason: Some("test recheck unavailable".to_string()),
+        }
+    }
+
+    #[test]
+    fn markdown_transformation_cell_text_escapes_untrusted_markup_and_controls() {
+        assert_eq!(
+            markdown_inline_untrusted("row|`x`\n<script>"),
+            "row\\|\\`x\\` &lt;script>"
+        );
+    }
+
+    #[test]
+    fn transformation_layers_are_row_scoped_and_fail_closed() {
+        assert_eq!(transformation_cell_layer("source"), None);
+        assert_eq!(transformation_cell_layer("hir_mir"), Some("hir"));
+        assert_eq!(transformation_cell_layer("llvm_tv"), Some("llvm_ir"));
+        assert_eq!(transformation_cell_layer("machine_lift"), Some("object"));
+
+        let mut book = claimbook_with_claims(vec![claim(
+            "sample",
+            SealGrade::G4,
+            Freshness::Fresh,
+            &[],
+            &[],
+        )]);
+        book.chain_coverage = Some(ChainCoverageReference {
+            schema_version: "mumei.chain-coverage/v1".to_string(),
+            path: "coverage.json".to_string(),
+            sha256: "0".repeat(64),
+            native_bundle_build_id: "bundle".to_string(),
+        });
+        attach_transformation_cells(
+            &mut book,
+            vec![
+                synthetic_transformation_cell("main", "machine_lift", "checked"),
+                synthetic_transformation_cell("main", "native_acceptance", "unsupported"),
+            ],
+        );
+        let object = &book.summary.upper.layers["object"];
+        assert_eq!(object.status, "unchecked");
+        assert_eq!(
+            object.states.as_ref().unwrap()["checked"].targets,
+            vec!["main:machine_lift"]
+        );
+        assert_eq!(
+            object.states.as_ref().unwrap()["unsupported"].targets,
+            vec!["main:native_acceptance"]
+        );
+        assert!(object.detail.contains("no matrix-wide"));
+        assert!(book.summary.upper.layers["hir"].status == "unsupported");
+        assert!(book.summary.upper.layers["executable"].status == "unsupported");
     }
 
     #[test]

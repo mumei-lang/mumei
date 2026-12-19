@@ -24,6 +24,18 @@ pub enum RelationKind {
     Observation,
 }
 
+impl RelationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Equivalence => "equivalence",
+            Self::Refinement => "refinement",
+            Self::ConservativeApproximation => "conservative_approximation",
+            Self::Identity => "identity",
+            Self::Observation => "observation",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EdgeStatus {
@@ -32,6 +44,18 @@ pub enum EdgeStatus {
     Unchecked,
     Unsupported,
     Inconsistent,
+}
+
+impl EdgeStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Checked => "checked",
+            Self::Assumed => "assumed",
+            Self::Unchecked => "unchecked",
+            Self::Unsupported => "unsupported",
+            Self::Inconsistent => "inconsistent",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -47,6 +71,15 @@ pub enum ProjectionSurface {
 pub enum RecheckState {
     Available,
     Unavailable,
+}
+
+impl RecheckState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 fn required_nullable_string<'de, D: Deserializer<'de>>(
@@ -792,6 +825,11 @@ pub fn project_chain_coverage_cell(
         }
         ChainCoverageLegacyStatus::NotApplicable => EdgeStatus::Unsupported,
     };
+    if status == EdgeStatus::Checked
+        && (cell.evidence.is_none() || cell.profile.is_none() || cell.domain.is_none())
+    {
+        return Err(ProjectionError::InconsistentInput);
+    }
     let excluded_behavior = if status == EdgeStatus::Unsupported {
         vec![cell.reason.clone()]
     } else {
@@ -813,7 +851,10 @@ pub fn project_chain_coverage_cell(
         input_domain: domain_string(&cell.domain),
         evidence: cell.evidence.clone(),
         excluded_behavior,
-        assumptions: Vec::new(),
+        assumptions: vec![
+            "matrix_producer_authenticity_unverified".to_owned(),
+            "pinned_evidence_producer_authenticity_unverified".to_owned(),
+        ],
         backend: BackendIdentity {
             toolchain: "mumei-native-chain".to_owned(),
             compiler_version: None,

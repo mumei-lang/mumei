@@ -255,7 +255,7 @@ fn chain_coverage_projection_rejects_malformed_evidence_identity() {
         "reason": "pinned evidence",
         "evidence": {"kind": "llvm_tv", "sha256": "not-a-digest", "entry": "main"},
         "profile": "llvm-profile",
-        "domain": null,
+        "domain": {"requires": "true"},
         "z3_version": null
     }))
     .unwrap();
@@ -263,6 +263,57 @@ fn chain_coverage_projection_rejects_malformed_evidence_identity() {
         project_chain_coverage_cell("llvm_tv", &cell, &chain_test_context()),
         Err(ProjectionError::InconsistentInput)
     );
+}
+
+#[test]
+fn chain_coverage_verified_evidence_backed_cell_projects_checked_scoped() {
+    let cell: ChainCoverageCell = serde_json::from_value(json!({
+        "status": "verified",
+        "reason": "pinned scoped evidence",
+        "evidence": {"kind": "llvm_tv", "sha256": digest(8), "entry": "main_obligation"},
+        "profile": "llvm-profile",
+        "domain": {"requires": "true"},
+        "z3_version": "z3-test"
+    }))
+    .unwrap();
+    let projected = project_chain_coverage_cell("llvm_tv", &cell, &chain_test_context()).unwrap();
+    assert_eq!(projected.status, EdgeStatus::Checked);
+    assert_eq!(projected.relation_kind, RelationKind::Equivalence);
+    assert_eq!(projected.bounded_profile.as_deref(), Some("llvm-profile"));
+    assert!(projected.evidence.is_some());
+    assert!(projected
+        .assumptions
+        .iter()
+        .any(|assumption| assumption == "matrix_producer_authenticity_unverified"));
+    assert!(projected
+        .assumptions
+        .iter()
+        .any(|assumption| assumption == "pinned_evidence_producer_authenticity_unverified"));
+}
+
+#[test]
+fn chain_coverage_verified_cells_require_scoped_pinned_evidence() {
+    for (field, value) in [
+        ("evidence", json!(null)),
+        ("profile", json!(null)),
+        ("domain", json!(null)),
+    ] {
+        let mut cell = json!({
+            "status": "verified",
+            "reason": "pinned scoped evidence",
+            "evidence": {"kind": "llvm_tv", "sha256": digest(8), "entry": "main_obligation"},
+            "profile": "llvm-profile",
+            "domain": {"requires": "true"},
+            "z3_version": null
+        });
+        cell[field] = value;
+        let cell: ChainCoverageCell = serde_json::from_value(cell).unwrap();
+        assert_eq!(
+            project_chain_coverage_cell("llvm_tv", &cell, &chain_test_context()),
+            Err(ProjectionError::InconsistentInput),
+            "{field}"
+        );
+    }
 }
 
 #[test]

@@ -1448,19 +1448,167 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
     assert_eq!(book["chain_coverage"]["sha256"], matrix_digest);
     assert_eq!(book["chain_coverage"]["native_bundle_build_id"], id);
-    for layer in ["hir", "llvm_ir", "object", "executable"] {
-        assert_eq!(
-            book["summary"]["upper"]["layers"][layer]["status"], "unchecked",
-            "{layer}"
-        );
-    }
+    let layers = &book["summary"]["upper"]["layers"];
+    assert_eq!(layers["hir"]["status"], "unchecked");
+    assert_eq!(layers["llvm_ir"]["status"], "checked");
+    assert_eq!(layers["object"]["status"], "checked");
+    assert_eq!(layers["executable"]["status"], "unsupported");
+    assert_eq!(
+        layers["hir"]["transformation_cells"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        layers["llvm_ir"]["transformation_cells"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        layers["object"]["transformation_cells"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(layers["executable"]["transformation_cells"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    let llvm_cell = &layers["llvm_ir"]["transformation_cells"][0];
+    assert_eq!(llvm_cell["row_key"], "main");
+    assert_eq!(llvm_cell["cell"], "llvm_tv");
+    assert_eq!(llvm_cell["status"], "checked");
+    assert_eq!(
+        llvm_cell["transformation_edge_schema_version"],
+        "mumei.transformation-edge/v1"
+    );
+    assert_eq!(llvm_cell["relation_kind"], "equivalence");
+    assert_eq!(llvm_cell["from"], "source_atom");
+    assert_eq!(llvm_cell["to"], "llvm_ir");
+    assert_eq!(llvm_cell["evidence"]["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        llvm_cell["evidence"]["entry"],
+        "main_source_to_llvm_user_body"
+    );
+    assert!(llvm_cell["bounded_profile"].is_string());
+    assert!(llvm_cell["backend"]["llvm_version"].is_string());
+    assert!(llvm_cell["backend"]["target_triple"].is_string());
+    assert!(llvm_cell["backend"]["z3_version"].is_string());
+    assert_eq!(llvm_cell["consumer_recheck_state"], "unavailable");
+    assert!(llvm_cell["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|assumption| assumption == "matrix_producer_authenticity_unverified"));
+    assert!(llvm_cell["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|assumption| assumption == "pinned_evidence_producer_authenticity_unverified"));
+    assert!(llvm_cell["consumer_recheck_reason"]
+        .as_str()
+        .unwrap()
+        .contains("does not itself provide"));
+    assert!(llvm_cell["detail"]
+        .as_str()
+        .unwrap()
+        .contains("does not generalize it to the matrix"));
+    let all_cells = layers
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|layer| {
+            layer["transformation_cells"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    assert!(all_cells.iter().all(|cell| cell["cell"] != "source"));
+    assert!(layers["hir"]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("source-proof cells are excluded"));
     assert_eq!(
         book["summary"]["upper"]["consumer_recheck"]["chain_coverage"],
         matrix_path
     );
-    assert!(fs::read_to_string(root.path().join("CLAIMBOOK.md"))
+    let markdown = fs::read_to_string(root.path().join("CLAIMBOOK.md")).unwrap();
+    assert!(markdown.contains(&matrix_digest));
+    assert!(markdown.contains("main:llvm_tv"));
+    assert!(markdown.contains("source-proof cells are excluded"));
+
+    let mut unsupported_matrix = matrix.clone();
+    unsupported_matrix["atoms"]["main"]["machine_lift"]["status"] =
+        serde_json::json!("not_applicable");
+    unsupported_matrix["atoms"]["main"]["machine_lift"]["reason"] =
+        serde_json::json!("not_applicable outside_profile for regression coverage");
+    let unsupported_bytes = serde_json::to_vec(&unsupported_matrix).unwrap();
+    let unsupported_digest = native_bundle::sha256(&unsupported_bytes);
+    fs::write(matrix_path, unsupported_bytes).unwrap();
+    let unsupported_pin = ["--chain-coverage", matrix_path, &unsupported_digest];
+    let mut unsupported_claims = vec![
+        "claims",
+        source,
+        "--format",
+        "both",
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--cert",
+        certificate.to_str().unwrap(),
+    ];
+    unsupported_claims.extend(unsupported_pin);
+    assert_success(&cli(&unsupported_claims));
+    let unsupported_book: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
+    let unsupported_object = &unsupported_book["summary"]["upper"]["layers"]["object"];
+    assert_eq!(unsupported_object["status"], "unchecked");
+    let machine_cell = unsupported_object["transformation_cells"]
+        .as_array()
         .unwrap()
-        .contains(&matrix_digest));
+        .iter()
+        .find(|cell| cell["cell"] == "machine_lift")
+        .unwrap();
+    assert_eq!(machine_cell["status"], "unsupported");
+    assert!(machine_cell["excluded_behavior"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|reason| reason.as_str().unwrap().contains("outside_profile")));
+    assert!(unsupported_object["detail"]
+        .as_str()
+        .unwrap()
+        .contains("no matrix-wide"));
+
+    let mut inconsistent_matrix = matrix.clone();
+    inconsistent_matrix["llvm_version"] = serde_json::json!("");
+    let inconsistent_bytes = serde_json::to_vec(&inconsistent_matrix).unwrap();
+    let inconsistent_digest = native_bundle::sha256(&inconsistent_bytes);
+    fs::write(matrix_path, inconsistent_bytes).unwrap();
+    let inconsistent_pin = ["--chain-coverage", matrix_path, &inconsistent_digest];
+    let mut inconsistent_claims = vec![
+        "claims",
+        source,
+        "--format",
+        "json",
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--cert",
+        certificate.to_str().unwrap(),
+    ];
+    inconsistent_claims.extend(inconsistent_pin);
+    assert_success(&cli(&inconsistent_claims));
+    let inconsistent_book: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
+    let inconsistent_llvm = &inconsistent_book["summary"]["upper"]["layers"]["llvm_ir"];
+    assert_eq!(inconsistent_llvm["status"], "unchecked");
+    assert_eq!(
+        inconsistent_llvm["transformation_cells"][0]["detail"],
+        "projection failed closed as inconsistent_input; the cell is not treated as transformation evidence"
+    );
 
     fs::write(matrix_path, "{}").unwrap();
     assert!(!cli(&check).status.success());
@@ -1553,6 +1701,54 @@ fn chain_coverage_excludes_ordinary_tv_for_single_writable_loan() {
         project_chain_cell(&matrix, "main", "native_acceptance").status,
         EdgeStatus::Unchecked
     );
+
+    let matrix_path = root.path().join("coverage.json");
+    fs::write(&matrix_path, &output.stdout).unwrap();
+    let matrix_digest = native_bundle::sha256(&output.stdout);
+    let certificate = Path::new(bundle).join("proof-cert.json");
+    assert_success(&cli(&[
+        "claims",
+        source,
+        "--format",
+        "json",
+        "--out-dir",
+        root.path().to_str().unwrap(),
+        "--cert",
+        certificate.to_str().unwrap(),
+        "--chain-coverage",
+        matrix_path.to_str().unwrap(),
+        &matrix_digest,
+    ]));
+    let book: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.path().join("claimbook.json")).unwrap()).unwrap();
+    let layers = &book["summary"]["upper"]["layers"];
+    assert_eq!(layers["object"]["status"], "unchecked");
+    assert_eq!(layers["llvm_ir"]["status"], "unsupported");
+    let object_rows = layers["object"]["transformation_cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cell| cell["row_key"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        object_rows,
+        std::collections::BTreeSet::from(["loan_write", "main"])
+    );
+    let loan_machine = layers["object"]["transformation_cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["row_key"] == "loan_write" && cell["cell"] == "machine_lift")
+        .unwrap();
+    assert_eq!(loan_machine["status"], "unsupported");
+    assert!(loan_machine["excluded_behavior"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|reason| reason
+            .as_str()
+            .unwrap()
+            .contains("single writable loan profile")));
 }
 
 #[test]
