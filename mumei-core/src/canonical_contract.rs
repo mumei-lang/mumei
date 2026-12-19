@@ -6,14 +6,14 @@ use crate::verification::contract_view::{
     caller_requires_obligation, contract_view, dropped_conjuncts, ContractView,
 };
 use crate::verification::fragment::{
-    atom_requires_bitvector_semantics, detect_logic_fragment_tags, is_outside_decidable_fragment,
-    unsupported_semantics_value,
+    atom_requires_bitvector_semantics_in_module, detect_logic_fragment_tags,
+    is_outside_decidable_fragment, unsupported_semantics_value,
 };
 use crate::verification::spec_validation::strip_wrapping_parens;
 use crate::verification::ModuleEnv;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const CANONICAL_CONTRACT_REPORT_SCHEMA: &str = "mumei.canonical-contract-report/v1";
 pub const CANONICAL_CONTRACT_BOUNDARY: &str = "read-only elaborated contract inspection; no solver verdict, proof acceptance, termination proof, progress claim, semantic equivalence, or certificate validation";
@@ -69,7 +69,14 @@ pub struct SurfaceCover {
 pub struct SurfaceEffect {
     pub name: String,
     pub negated: bool,
-    pub params: Vec<String>,
+    pub params: Vec<SurfaceEffectParam>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct SurfaceEffectParam {
+    pub value: String,
+    pub refinement: Option<String>,
+    pub is_constant: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -77,8 +84,8 @@ pub struct CanonicalContract {
     pub signature: CanonicalSignature,
     pub clauses: Vec<CanonicalClause>,
     pub quantifiers: Vec<CanonicalQuantifier>,
-    pub requires_text: String,
-    pub ensures_text: String,
+    pub hir_requires_text: String,
+    pub hir_ensures_text: String,
     pub caller_requires_obligation: String,
     pub verification_views: VerificationViews,
     pub decreases: Option<String>,
@@ -87,6 +94,7 @@ pub struct CanonicalContract {
     pub effect_pre: BTreeMap<String, String>,
     pub effect_post: BTreeMap<String, String>,
     pub resources: Vec<String>,
+    pub type_contracts: Vec<CanonicalTypeContract>,
     pub consumed_params: Vec<String>,
     pub max_unroll: Option<usize>,
     pub str_bound: Option<usize>,
@@ -101,10 +109,45 @@ pub struct CanonicalContract {
 #[derive(Debug, Serialize, Clone)]
 pub struct CanonicalSignature {
     pub name: String,
+    pub type_params: Vec<String>,
+    pub where_bounds: Vec<CanonicalTypeParamBound>,
     pub params: Vec<CanonicalParam>,
     pub return_type: Option<String>,
     pub inferred_return_type: Option<String>,
     pub is_async: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CanonicalTypeParamBound {
+    pub param: String,
+    pub bounds: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CanonicalTypeContract {
+    pub type_name: String,
+    pub parameters: Vec<String>,
+    pub applies_to_result: bool,
+    pub resolution_status: String,
+    pub refined_chain: Vec<CanonicalRefinedType>,
+    pub struct_field_constraints: Vec<CanonicalStructFieldConstraint>,
+    pub struct_invariants: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CanonicalRefinedType {
+    pub name: String,
+    pub base_type: String,
+    pub operand: String,
+    pub predicate: String,
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CanonicalStructFieldConstraint {
+    pub field: String,
+    pub type_name: String,
+    pub constraint: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -233,7 +276,11 @@ pub fn canonical_contract_atom_with_name(
             params: effect
                 .params
                 .iter()
-                .map(|param| param.value.clone())
+                .map(|param| SurfaceEffectParam {
+                    value: param.value.clone(),
+                    refinement: param.refinement.clone(),
+                    is_constant: param.is_constant,
+                })
                 .collect(),
         })
         .collect::<Vec<_>>();
@@ -248,6 +295,7 @@ pub fn canonical_contract_atom_with_name(
         .into_iter()
         .collect::<BTreeMap<_, _>>();
     let verification_views = verification_views(atom);
+    let type_contracts = type_contracts(atom, module_env);
     let logic_fragment_tags = detect_logic_fragment_tags(atom, module_env);
     let decidable_fragment_status = if is_outside_decidable_fragment(&logic_fragment_tags) {
         "outside_z3_stable_fragment"
@@ -258,13 +306,22 @@ pub fn canonical_contract_atom_with_name(
     let unsupported_semantics = unsupported_semantics_value(atom).map(str::to_string);
     let semantic_mode = if unsupported_semantics.is_some() {
         "unsupported".to_string()
-    } else if atom_requires_bitvector_semantics(atom) {
+    } else if atom_requires_bitvector_semantics_in_module(atom, module_env) {
         "bitvec".to_string()
     } else {
         "int".to_string()
     };
     let signature = CanonicalSignature {
         name: hir.signature.name.clone(),
+        type_params: atom.type_params.clone(),
+        where_bounds: atom
+            .where_bounds
+            .iter()
+            .map(|bound| CanonicalTypeParamBound {
+                param: bound.param.clone(),
+                bounds: bound.bounds.clone(),
+            })
+            .collect(),
         params: hir
             .signature
             .params
@@ -297,8 +354,8 @@ pub fn canonical_contract_atom_with_name(
         signature,
         clauses,
         quantifiers,
-        requires_text: hir.contract.requires_text.clone(),
-        ensures_text: hir.contract.ensures_text.clone(),
+        hir_requires_text: hir.contract.requires_text.clone(),
+        hir_ensures_text: hir.contract.ensures_text.clone(),
         caller_requires_obligation: caller_requires_obligation(atom),
         verification_views,
         decreases: atom.decreases.clone(),
@@ -307,6 +364,7 @@ pub fn canonical_contract_atom_with_name(
         effect_pre: effect_pre.clone(),
         effect_post: effect_post.clone(),
         resources: atom.resources.clone(),
+        type_contracts,
         consumed_params: atom.consumed_names(),
         max_unroll: atom.max_unroll,
         str_bound: atom.str_bound,
@@ -406,9 +464,95 @@ fn verification_views(atom: &Atom) -> VerificationViews {
     }
 }
 
+fn type_contracts(atom: &Atom, module_env: &ModuleEnv) -> Vec<CanonicalTypeContract> {
+    let mut uses: BTreeMap<String, (BTreeSet<String>, bool)> = BTreeMap::new();
+    for param in &atom.params {
+        if let Some(type_name) = &param.type_name {
+            uses.entry(type_name.clone())
+                .or_default()
+                .0
+                .insert(param.name.clone());
+        }
+    }
+    if let Some(return_type) = &atom.return_type {
+        uses.entry(return_type.clone()).or_default().1 = true;
+    }
+
+    uses.into_iter()
+        .filter_map(|(type_name, (parameters, applies_to_result))| {
+            let (refined_chain, resolution_status) = match module_env.refined_chain(&type_name) {
+                Ok(chain) => (
+                    chain
+                        .into_iter()
+                        .map(|refined| CanonicalRefinedType {
+                            name: refined.name.clone(),
+                            base_type: refined._base_type.clone(),
+                            operand: refined.operand.clone(),
+                            predicate: refined.predicate_raw.clone(),
+                            unit: refined.unit.clone(),
+                        })
+                        .collect::<Vec<_>>(),
+                    "resolved".to_string(),
+                ),
+                Err(_) => (
+                    module_env
+                        .get_type(&type_name)
+                        .map(|refined| {
+                            vec![CanonicalRefinedType {
+                                name: refined.name.clone(),
+                                base_type: refined._base_type.clone(),
+                                operand: refined.operand.clone(),
+                                predicate: refined.predicate_raw.clone(),
+                                unit: refined.unit.clone(),
+                            }]
+                        })
+                        .unwrap_or_default(),
+                    "cyclic_refinement".to_string(),
+                ),
+            };
+            let (struct_field_constraints, struct_invariants) = module_env
+                .get_struct(&type_name)
+                .map(|sdef| {
+                    (
+                        sdef.fields
+                            .iter()
+                            .filter_map(|field| {
+                                field.constraint.as_ref().map(|constraint| {
+                                    CanonicalStructFieldConstraint {
+                                        field: field.name.clone(),
+                                        type_name: field.type_name.clone(),
+                                        constraint: constraint.clone(),
+                                    }
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                        sdef.invariants.clone(),
+                    )
+                })
+                .unwrap_or_default();
+            if refined_chain.is_empty()
+                && struct_field_constraints.is_empty()
+                && struct_invariants.is_empty()
+            {
+                return None;
+            }
+            Some(CanonicalTypeContract {
+                type_name,
+                parameters: parameters.into_iter().collect(),
+                applies_to_result,
+                resolution_status,
+                refined_chain,
+                struct_field_constraints,
+                struct_invariants,
+            })
+        })
+        .collect()
+}
+
 fn canonical_hash(canonical: &CanonicalContract) -> String {
-    let bytes =
-        serde_json::to_vec(canonical).expect("canonical contract representation serializes");
+    let value =
+        serde_json::to_value(canonical).expect("canonical contract representation serializes");
+    let bytes = serde_json::to_vec(&value).expect("canonical JSON value serializes");
     let digest = Sha256::digest(&bytes);
     hex::encode(digest)
 }
@@ -424,12 +568,13 @@ fn warnings_for(atom: &Atom, canonical: &CanonicalContract) -> Vec<CanonicalCont
         && atom.effect_post.is_empty()
         && atom.invariant.is_none()
         && atom.resources.is_empty()
+        && canonical.type_contracts.is_empty()
         && atom.decreases.is_none();
     if empty_contract {
         warnings.push(warning(
             "empty_effective_contract",
             format!(
-                "atom `{}` has no effective pre/post/cover/effect/resource/termination obligation beyond `true`",
+                "atom `{}` has no effective pre/post/cover/effect/resource/type/termination obligation beyond `true`",
                 atom.name
             ),
             None,
@@ -463,6 +608,19 @@ fn warnings_for(atom: &Atom, canonical: &CanonicalContract) -> Vec<CanonicalCont
             Some("semantics".to_string()),
             Some(value.clone()),
         ));
+    }
+    for type_contract in &canonical.type_contracts {
+        if type_contract.resolution_status == "cyclic_refinement" {
+            warnings.push(warning(
+                "cyclic_refined_type_contract",
+                format!(
+                    "type `{}` used by atom `{}` has a cyclic refined-type chain; only the direct declaration is shown",
+                    type_contract.type_name, atom.name
+                ),
+                Some("type_contract".to_string()),
+                Some(type_contract.type_name.clone()),
+            ));
+        }
     }
     if canonical.decidable_fragment_status == "outside_z3_stable_fragment" {
         warnings.push(warning(
@@ -639,6 +797,21 @@ mod tests {
         let param = &i64_report.canonical.signature.params[1];
         assert_eq!(param.fn_contract_requires.as_deref(), Some("x >= 0"));
         assert_eq!(param.fn_contract_ensures.as_deref(), Some("result >= 0"));
+    }
+
+    #[test]
+    fn signature_preserves_type_params_and_bounds() {
+        let atom = parse_first_atom(
+            "atom max_val<T: Comparable>(a: T, b: T) requires: true; ensures: true; body: a;",
+        );
+        let env = ModuleEnv::new();
+        let report = canonical_contract_atom(&atom, &env);
+        assert_eq!(report.canonical.signature.type_params, vec!["T"]);
+        assert_eq!(report.canonical.signature.where_bounds[0].param, "T");
+        assert_eq!(
+            report.canonical.signature.where_bounds[0].bounds,
+            vec!["Comparable"]
+        );
     }
 
     #[test]

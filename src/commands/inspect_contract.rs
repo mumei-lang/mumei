@@ -75,14 +75,32 @@ fn print_text_report(report: &CanonicalContractReport) {
             .params
             .iter()
             .map(|param| {
-                format!(
+                let mut text = format!(
                     "{}: {}",
                     param.name,
                     param.type_name.as_deref().unwrap_or("<inferred>")
-                )
+                );
+                if param.consume {
+                    text.push_str(" consume");
+                }
+                if param.reference != "none" {
+                    text.push_str(&format!(" [{}]", param.reference));
+                }
+                if let Some(requires) = &param.fn_contract_requires {
+                    text.push_str(&format!(" contract requires {requires}"));
+                }
+                if let Some(ensures) = &param.fn_contract_ensures {
+                    text.push_str(&format!(" contract ensures {ensures}"));
+                }
+                text
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let generics = if atom.canonical.signature.type_params.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", atom.canonical.signature.type_params.join(", "))
+        };
         let return_type = atom
             .canonical
             .signature
@@ -90,7 +108,10 @@ fn print_text_report(report: &CanonicalContractReport) {
             .as_deref()
             .or(atom.canonical.signature.inferred_return_type.as_deref())
             .unwrap_or("<inferred>");
-        println!("  signature: ({}) -> {}", params, return_type);
+        println!("  signature: {generics}({}) -> {}", params, return_type);
+        for bound in &atom.canonical.signature.where_bounds {
+            println!("    where {}: {}", bound.param, bound.bounds.join(" + "));
+        }
         println!("  surface requires: {}", atom.surface.requires);
         println!("  surface ensures: {}", atom.surface.ensures);
         println!(
@@ -98,6 +119,27 @@ fn print_text_report(report: &CanonicalContractReport) {
             atom.canonical.caller_requires_obligation
         );
         println!("  semantic mode: {}", atom.canonical.semantic_mode);
+        if let Some(value) = &atom.canonical.unsupported_semantics_value {
+            println!("  unsupported semantics value: {value}");
+        }
+        if let Some(max_unroll) = atom.canonical.max_unroll {
+            println!("  max unroll: {max_unroll}");
+        }
+        if let Some(str_bound) = atom.canonical.str_bound {
+            println!("  string reasoning bound: {str_bound}");
+        }
+        if let Some(invariant) = &atom.canonical.invariant {
+            println!("  invariant: {invariant}");
+        }
+        if !atom.canonical.consumed_params.is_empty() {
+            println!(
+                "  consumed params: {}",
+                atom.canonical.consumed_params.join(", ")
+            );
+        }
+        if !atom.canonical.resources.is_empty() {
+            println!("  resources: {}", atom.canonical.resources.join(", "));
+        }
         println!("  trust level: {}", atom.canonical.trust_level);
         if !atom.canonical.trust_boundaries.is_empty() {
             println!(
@@ -172,12 +214,68 @@ fn print_text_report(report: &CanonicalContractReport) {
                     if effect.params.is_empty() {
                         format!("{negation}{}", effect.name)
                     } else {
-                        format!("{negation}{}({})", effect.name, effect.params.join(", "))
+                        format!(
+                            "{negation}{}({})",
+                            effect.name,
+                            effect
+                                .params
+                                .iter()
+                                .map(|param| param.value.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     }
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
             println!("  effects: {effects}");
+        }
+        if !atom.canonical.effect_pre.is_empty() {
+            println!("  effect pre-state overrides:");
+            for (effect, state) in &atom.canonical.effect_pre {
+                println!("    - {effect}: {state}");
+            }
+        }
+        if !atom.canonical.effect_post.is_empty() {
+            println!("  effect post-state requirements:");
+            for (effect, state) in &atom.canonical.effect_post {
+                println!("    - {effect}: {state}");
+            }
+        }
+        if !atom.canonical.type_contracts.is_empty() {
+            println!("  type contracts:");
+            for contract in &atom.canonical.type_contracts {
+                let mut roles = contract.parameters.clone();
+                if contract.applies_to_result {
+                    roles.push("result".to_string());
+                }
+                println!(
+                    "    - {} ({}) [{}]",
+                    contract.type_name,
+                    roles.join(", "),
+                    contract.resolution_status
+                );
+                for refined in &contract.refined_chain {
+                    let unit = refined
+                        .unit
+                        .as_deref()
+                        .map(|value| format!(", unit: {value}"))
+                        .unwrap_or_default();
+                    println!(
+                        "      refined {} = {} where {} on {}{}",
+                        refined.name, refined.base_type, refined.predicate, refined.operand, unit
+                    );
+                }
+                for constraint in &contract.struct_field_constraints {
+                    println!(
+                        "      field {}: {} where {}",
+                        constraint.field, constraint.type_name, constraint.constraint
+                    );
+                }
+                for invariant in &contract.struct_invariants {
+                    println!("      invariant: {invariant}");
+                }
+            }
         }
         if !atom
             .canonical

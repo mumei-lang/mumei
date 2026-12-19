@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,6 +110,11 @@ fn json_report_splits_clauses_and_stably_hashes_canonical_contract() {
         "elaborated_representation_not_semantic_equivalence"
     );
     assert_eq!(atom["canonical_contract_hash"].as_str().unwrap().len(), 64);
+    let canonical_bytes = serde_json::to_vec(&atom["canonical"]).unwrap();
+    assert_eq!(
+        atom["canonical_contract_hash"].as_str().unwrap(),
+        hex::encode(Sha256::digest(&canonical_bytes))
+    );
     assert_eq!(atom["canonical"]["semantic_mode"], "int");
     assert_eq!(
         atom["canonical"]["decidable_fragment_status"],
@@ -405,6 +411,151 @@ fn unlowerable_clauses_are_reported_instead_of_silently_dropped() {
         .any(|clause| clause["kind"] == "requires" && clause["lowering_status"] == "unlowerable"));
     assert!(warning_codes(atom).contains(&"unlowerable_clause"));
     assert_eq!(report["summary"]["unlowerable_clauses"], 1);
+}
+
+#[test]
+fn semantic_mode_includes_transitive_bitvector_callees() {
+    let dir = TestDir::new("semantic-mode");
+    dir.write(
+        "semantic_mode.mm",
+        "atom callee(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= 0;\n\
+         semantics: bitvec;\n\
+         body: x;\n\
+         atom caller(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= 0;\n\
+         body: callee(x);\n",
+    );
+
+    let report = dir.inspect_json("semantic_mode.mm");
+    assert_eq!(
+        atom(&report, "callee")["canonical"]["semantic_mode"],
+        "bitvec"
+    );
+    assert_eq!(
+        atom(&report, "caller")["canonical"]["semantic_mode"],
+        "bitvec"
+    );
+}
+
+#[test]
+fn imports_stay_environment_only_while_their_semantics_apply() {
+    let dir = TestDir::new("imports");
+    dir.write(
+        "lib.mm",
+        "atom helper(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= 0;\n\
+         semantics: bitvec;\n\
+         body: x;\n",
+    );
+    dir.write(
+        "main.mm",
+        "import \"./lib.mm\" as lib;\n\
+         atom useit(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= 0;\n\
+         body: lib::helper(x);\n",
+    );
+
+    let report = dir.inspect_json("main.mm");
+    assert_eq!(report["summary"]["total_atoms"], 1);
+    assert_eq!(report["atoms"][0]["name"], "useit");
+    assert_eq!(report["atoms"][0]["canonical"]["semantic_mode"], "bitvec");
+}
+
+#[test]
+fn refined_type_and_struct_invariants_are_explicit_type_contracts() {
+    let dir = TestDir::new("type-contracts");
+    dir.write(
+        "types.mm",
+        "type Pos = i64 where v > 0;\n\
+         struct Guard {\n\
+             lo: i64 where v >= 0,\n\
+             hi: i64 where v > 0,\n\
+             invariant: self.lo <= self.hi\n\
+         }\n\
+         atom refine(input: Pos) -> Pos\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: input;\n\
+         atom use_guard(g: Guard) -> Guard\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: g;\n",
+    );
+
+    let report = dir.inspect_json("types.mm");
+    let refine = atom(&report, "refine");
+    let pos = &refine["canonical"]["type_contracts"][0];
+    assert_eq!(pos["type_name"], "Pos");
+    assert_eq!(pos["parameters"][0], "input");
+    assert_eq!(pos["applies_to_result"], true);
+    assert_eq!(pos["resolution_status"], "resolved");
+    assert_eq!(pos["refined_chain"][0]["predicate"], "v > 0");
+    assert!(!warning_codes(refine).contains(&"empty_effective_contract"));
+
+    let guard = atom(&report, "use_guard");
+    let contract = &guard["canonical"]["type_contracts"][0];
+    assert_eq!(contract["type_name"], "Guard");
+    assert_eq!(contract["parameters"][0], "g");
+    assert_eq!(contract["applies_to_result"], true);
+    assert_eq!(contract["struct_invariants"][0], "self.lo <= self.hi");
+    assert!(contract["struct_field_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|constraint| constraint["field"] == "lo" && constraint["constraint"] == "v >= 0"));
+}
+
+#[test]
+fn cyclic_refined_type_chains_are_explicit_warnings() {
+    let dir = TestDir::new("cyclic-types");
+    dir.write(
+        "cycle.mm",
+        "type A = B where v > 0;\n\
+         type B = A where v > 0;\n\
+         atom cyclic_input(x: A) -> i64\n\
+         requires: true;\n\
+         ensures: result >= 0;\n\
+         body: 0;\n",
+    );
+
+    let report = dir.inspect_json("cycle.mm");
+    let atom = atom(&report, "cyclic_input");
+    let contract = &atom["canonical"]["type_contracts"][0];
+    assert_eq!(contract["resolution_status"], "cyclic_refinement");
+    assert_eq!(contract["refined_chain"][0]["name"], "A");
+    assert!(warning_codes(atom).contains(&"cyclic_refined_type_contract"));
+}
+
+#[test]
+fn parameterized_effects_preserve_value_and_constant_metadata() {
+    let dir = TestDir::new("effect-params");
+    dir.write(
+        "effect_params.mm",
+        "effect SafeFileRead(path: Str) where starts_with(path, \"/tmp/\");\n\
+         atom read_path(path: Str) -> i64\n\
+         effects: [SafeFileRead(path)];\n\
+         requires: true;\n\
+         ensures: result >= 0;\n\
+         body: 0;\n\
+         atom read_fixed(path: Str) -> i64\n\
+         effects: [SafeFileRead(\"fixed\")];\n\
+         requires: true;\n\
+         ensures: result >= 0;\n\
+         body: 0;\n",
+    );
+
+    let report = dir.inspect_json("effect_params.mm");
+    let variable = &atom(&report, "read_path")["canonical"]["effects"][0]["params"][0];
+    assert_eq!(variable["value"], "path");
+    assert_eq!(variable["is_constant"], false);
+    let constant = &atom(&report, "read_fixed")["canonical"]["effects"][0]["params"][0];
+    assert_eq!(constant["value"], "fixed");
+    assert_eq!(constant["is_constant"], true);
 }
 
 #[test]
