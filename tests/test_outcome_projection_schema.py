@@ -186,7 +186,10 @@ def test_mapping_covers_the_representative_verify_and_verify_cert_states_exactly
     assert all(command in {"verify", "verify-cert"} for command, _, _ in keys)
     supported = set(MAPPING["supported_producer_artifact_schema_versions"])
     for state in MAPPING["states"]:
-        assert set(state["producer_artifact_schema_versions"]) <= supported
+        if state["row_presence"] == "row_fact":
+            assert set(state["producer_artifact_schema_versions"]) <= supported
+        else:
+            assert "producer_artifact_schema_versions" not in state
 
 
 def test_mapped_fixture_rows_and_lanes_follow_the_registered_projection() -> None:

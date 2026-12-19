@@ -46,8 +46,7 @@
           "state_kind",
           "local_state",
           "row_presence",
-          "notes",
-          "producer_artifact_schema_versions"
+          "notes"
         ],
         "properties": {
           "command": {

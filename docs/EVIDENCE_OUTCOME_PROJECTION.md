@@ -25,7 +25,7 @@ A conforming projection separates these layers:
    vocabulary. When one producer field is insufficient, `local_outcome` may be
    a composite key such as
    `status=failed/outcome_class=refuted/failure_type=postcondition_violated`
-   formed from verbatim producer fields; the raw basis remains in the
+   formed from verbatim producer fields; those raw field values remain in the
    preserved producer detail fields. This preservation is intentionally not
    unlimited verbatim capture: store only the minimum non-secret outcome detail
    needed for mapping drift detection. Credential values, credential-bearing
@@ -186,9 +186,9 @@ module-summary and per-atom report shapes as separate artifacts;
 for the documented report family. Splitting those artifact identities is
 #1819/#1827-side follow-up work, and detail outside the representative mapping
 must fail closed rather than be coerced into the nearest state. Each mapping
-entry also pins the producer artifact schema versions whose shape it may
-interpret, so report and proof-certificate identities are not interchangeable
-even when their local status strings overlap.
+row-mapping entry also pins the producer artifact schema versions whose shape
+it may interpret, so report and proof-certificate identities are not
+interchangeable even when their local status strings overlap.
 
 ### `mumei verify` exit and aggregate result states
 
