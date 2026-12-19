@@ -15,10 +15,16 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "mumei.evidence-outcome-mapping/v1"
+      "enum": [
+        "mumei.evidence-outcome-mapping/v1",
+        "mumei.evidence-outcome-mapping/v1.1"
+      ]
     },
     "shared_taxonomy_version": {
-      "const": "mumei.evidence-outcome-taxonomy/v1"
+      "enum": [
+        "mumei.evidence-outcome-taxonomy/v1",
+        "mumei.evidence-outcome-taxonomy/v1.1"
+      ]
     },
     "mapping_revision": {
       "type": "string",

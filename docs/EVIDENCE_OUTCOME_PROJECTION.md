@@ -1,17 +1,20 @@
 # Three-layer evidence outcome projection
 
 `schema/evidence-outcome-projection.schema.json` defines
-`mumei.evidence-outcome-projection/v1`, the small mumei-owned slice of the
-cross-repo outcome projection contract tracked by #1826. The schema is a
+`mumei.evidence-outcome-projection/v1.1`, the small mumei-owned slice of the
+cross-repo outcome projection contract tracked by #1826, while retaining the
+unchanged v1 shape as a legacy validation subset. The schema is a
 representation contract only. It does not verify implementation correctness,
 find implementation defects, approve a change, accept a release, prove host or
 semantic equivalence, prove producer authenticity, or turn a finite replay,
 hash equality, or an external tool exit code into deductive proof.
 
-The mumei slice intentionally covers only representative mappings for
-`mumei verify` exit/result states, `mumei verify` atom result states, and
-`mumei verify-cert` certificate states. It does not implement the mumei-agent,
-mumei-lean, or mumei-demo mappings and does not complete #1826.
+The mumei slice intentionally covers representative mappings for
+`mumei verify` exit/result states, `mumei verify` atom result states,
+`mumei verify-cert` certificate states, the mumei-agent audit evidence tiers
+listed below, and migration `ready_for_human_review` packaging. It does not
+change mumei-agent, mumei-lean, or mumei-demo producers, does not implement
+their broader mappings, and does not complete #1826.
 
 ## Three layers that must not be flattened
 
@@ -140,10 +143,12 @@ says nothing about proposition correctness.
 
 Every projection carries:
 
-- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1`). In this
-  minimal slice, that identifier pins the synchronized closed enum vocabulary
-  in the projection and mapping schemas plus the meanings in this document;
-- projection `schema_version` (`mumei.evidence-outcome-projection/v1`);
+- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1.1` for the
+  current audit/migration slice). That identifier pins the synchronized closed
+  enum vocabulary in the projection and mapping schemas plus the meanings in
+  this document;
+- projection `schema_version` (`mumei.evidence-outcome-projection/v1.1` for
+  projections using the current registry);
 - producer artifact schema version;
 - producer tool name/version;
 - producer semantics version;
@@ -334,24 +339,37 @@ the detail unmapped or fail closed.
 
 ## Additive-compatible and breaking changes
 
-A change is additive-compatible only when a consumer that does not use the new
-information can still interpret every existing required field and taxonomy
-value with unchanged meaning. Examples are a newly registered mapping entry for
-previously unknown producer-local detail in a new mapping revision, or
-explanatory producer detail carried outside the closed projection artifact and
-not needed for interpretation. A consumer that does not support the revision
-carrying the addition must still fail closed rather than silently applying the
-old mapping. The audit/migration entries use mapping revision
-`mumei.core-outcome-map/v1.1`; they do not change the interpretation of the
-v1 verify/verify-cert entries. Because the projection taxonomy is closed, a
-consumer that does not know the added state kinds or
-`llm_influenced_extraction` mechanism must fail closed on rows using them
-rather than coerce them into a nearest value.
+A change is additive-compatible only when every existing required field and
+taxonomy value keeps its prior meaning for a consumer that explicitly supports
+both versions. Minor versioning does **not** mean a v1-only consumer can read
+a v1.1 artifact: because the schema and taxonomy are closed, a v1-only
+consumer must reject the v1.1 version identifiers rather than parse them and
+coerce unfamiliar values into a nearest enum.
 
-The current v1 projection schema is closed: unknown top-level or nested fields
-are not an extension mechanism. Adding a required field, adding a field that
-changes interpretation, or relying on unknown fields is breaking even if the
-producer considers the field optional.
+The audit/migration slice required closed-vocabulary and closed-structure
+extensions, so it is explicitly minor-versioned as:
+
+- projection schema `mumei.evidence-outcome-projection/v1.1`;
+- mapping schema `mumei.evidence-outcome-mapping/v1.1`;
+- shared taxonomy `mumei.evidence-outcome-taxonomy/v1.1`;
+- mapping revision `mumei.core-outcome-map/v1.1`.
+
+The v1.1 extensions are the audit command/state kinds, migration execution
+state kind, `llm_influenced_extraction`, structured audit `evidence_tier` /
+`verification_basis` producer detail, and per-state producer-tool overrides in
+the mapping registry. They do not change the interpretation of the v1
+verify/verify-cert entries. A v1 projection or v1 registry that uses only the
+old fields, values, and `mumei.core-outcome-map/v1` remains a valid legacy
+subset under the v1.1 schemas. Conversely, a v1-labelled artifact that carries
+v1.1 commands, state kinds, fields, mechanisms, or per-state producer overrides
+is version-inconsistent and fails closed even if the unified v1/v1.1 JSON
+Schema can structurally parse it. Version consistency is therefore a required
+consumer-side consistency rule in addition to JSON Schema validation.
+
+Adding a required field, adding a field that changes interpretation, relying
+on unknown fields, or adding closed taxonomy vocabulary without a versioned
+consumer-visible compatibility boundary is breaking even if the producer
+considers the field optional.
 
 Breaking changes include:
 

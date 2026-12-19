@@ -59,6 +59,19 @@ EXPECTED_FIXTURES = {
     "verify_input_error_lane",
     "verify_internal_error_lane",
 }
+PROJECTION_V1 = "mumei.evidence-outcome-projection/v1"
+PROJECTION_V1_1 = "mumei.evidence-outcome-projection/v1.1"
+MAPPING_V1 = "mumei.evidence-outcome-mapping/v1"
+MAPPING_V1_1 = "mumei.evidence-outcome-mapping/v1.1"
+TAXONOMY_V1 = "mumei.evidence-outcome-taxonomy/v1"
+TAXONOMY_V1_1 = "mumei.evidence-outcome-taxonomy/v1.1"
+CORE_MAP_V1 = "mumei.core-outcome-map/v1"
+CORE_MAP_V1_1 = "mumei.core-outcome-map/v1.1"
+V1_1_COMMANDS = {"audit"}
+V1_1_STATE_KINDS = {"audit_evidence_tier", "migration_execution_state"}
+V1_1_DETAIL_FIELDS = {"evidence_tier", "verification_basis"}
+V1_1_MECHANISMS = {"llm_influenced_extraction"}
+
 AUDIT_COMPOSITE_BASES = {"z3"}
 AUDIT_TIER_BASIS_MATRIX = {
     "verified_defect_evidence": {"native-replay", "deterministic-static-analysis", "z3", "body-port"},
@@ -87,6 +100,7 @@ def fixture(name: str = "verify_atom_verified") -> dict:
 
 def validate_projection_contract(record: dict) -> None:
     PROJECTION_VALIDATOR.validate(record)
+    validate_projection_version_compatibility(record)
     artifact_list = record["artifact_lane_facts"]["artifacts"]
     artifact_ids = [artifact["artifact_id"] for artifact in artifact_list]
     assert len(artifact_ids) == len(set(artifact_ids))
@@ -113,6 +127,54 @@ def validate_projection_contract(record: dict) -> None:
                 assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
             if basis in AUDIT_COMPOSITE_BASES:
                 assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
+
+
+def validate_projection_version_compatibility(record: dict) -> None:
+    version = record["schema_version"]
+    taxonomy = record["provenance"]["shared_taxonomy_version"]
+    revision = record["provenance"]["mapping_revision"]
+    if version == PROJECTION_V1:
+        assert taxonomy == TAXONOMY_V1
+        assert revision == CORE_MAP_V1
+    else:
+        assert version == PROJECTION_V1_1
+        assert taxonomy == TAXONOMY_V1_1
+        assert revision in {CORE_MAP_V1, CORE_MAP_V1_1}
+
+    details = [row["producer_detail"] for row in record["row_facts"]]
+    details += [
+        lane["producer_detail"]
+        for lane in record["artifact_lane_facts"]["lanes"]
+        if "producer_detail" in lane
+    ]
+    if version == PROJECTION_V1:
+        for detail in details:
+            assert detail["command"] not in V1_1_COMMANDS
+            assert detail["state_kind"] not in V1_1_STATE_KINDS
+            assert not V1_1_DETAIL_FIELDS.intersection(detail)
+        for row in record["row_facts"]:
+            assert not V1_1_MECHANISMS.intersection(row["production_mechanisms"])
+
+
+def validate_mapping_version_compatibility(mapping: dict) -> None:
+    version = mapping["schema_version"]
+    taxonomy = mapping["shared_taxonomy_version"]
+    revision = mapping["mapping_revision"]
+    if version == MAPPING_V1:
+        assert taxonomy == TAXONOMY_V1
+        assert revision == CORE_MAP_V1
+    else:
+        assert version == MAPPING_V1_1
+        assert taxonomy == TAXONOMY_V1_1
+        assert revision in {CORE_MAP_V1, CORE_MAP_V1_1}
+
+    if version == MAPPING_V1:
+        for state in mapping["states"]:
+            assert state["command"] not in V1_1_COMMANDS
+            assert state["state_kind"] not in V1_1_STATE_KINDS
+            assert "producer_tool_name" not in state
+            projection = state.get("projection", {})
+            assert not V1_1_MECHANISMS.intersection(projection.get("production_mechanisms", []))
 
 
 def change(record: dict, path: str, value: object) -> dict:
@@ -153,6 +215,9 @@ def test_schemas_are_valid_and_all_projection_fixtures_conform() -> None:
     PROJECTION_VALIDATOR.check_schema(PROJECTION_SCHEMA)
     MAPPING_VALIDATOR.check_schema(MAPPING_SCHEMA)
     MAPPING_VALIDATOR.validate(MAPPING)
+    validate_mapping_version_compatibility(MAPPING)
+    assert MAPPING["schema_version"] == MAPPING_V1_1
+    assert MAPPING["shared_taxonomy_version"] == TAXONOMY_V1_1
     assert set(FIXTURES) == EXPECTED_FIXTURES
     for record in FIXTURES.values():
         validate_projection_contract(record)
@@ -176,6 +241,57 @@ def test_shared_taxonomy_is_synchronized_between_projection_and_mapping_schemas(
     mapping_lane = MAPPING_SCHEMA["properties"]["states"]["items"]["properties"]["lane_projection"]["properties"]
     for field in ["execution_state", "failure_classes"]:
         assert lane_schema[field] == mapping_lane[field], field
+
+
+def test_v1_projection_and_registry_shapes_remain_valid_legacy_subsets() -> None:
+    projection = fixture("verify_atom_verified")
+    projection["schema_version"] = PROJECTION_V1
+    projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1
+    projection["provenance"]["mapping_revision"] = CORE_MAP_V1
+    validate_projection_contract(projection)
+
+    registry = deepcopy(MAPPING)
+    registry["schema_version"] = MAPPING_V1
+    registry["shared_taxonomy_version"] = TAXONOMY_V1
+    registry["mapping_revision"] = CORE_MAP_V1
+    registry["states"] = [
+        state for state in registry["states"] if state["command"] != "audit"
+    ]
+    MAPPING_VALIDATOR.validate(registry)
+    validate_mapping_version_compatibility(registry)
+
+
+def test_v1_versioned_extensions_fail_closed_instead_of_nearest_enum_interpretation() -> None:
+    projection = fixture("verify_atom_verified")
+    projection["schema_version"] = PROJECTION_V1
+    projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1
+    projection["provenance"]["mapping_revision"] = CORE_MAP_V1
+    detail = projection["row_facts"][0]["producer_detail"]
+    detail["command"] = "audit"
+    detail["state_kind"] = "audit_evidence_tier"
+    detail["evidence_tier"] = "llm_hypothesis"
+    detail["verification_basis"] = "z3"
+    assert PROJECTION_VALIDATOR.is_valid(projection)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(projection)
+
+    registry = deepcopy(MAPPING)
+    registry["schema_version"] = MAPPING_V1
+    registry["shared_taxonomy_version"] = TAXONOMY_V1
+    registry["mapping_revision"] = CORE_MAP_V1
+    MAPPING_VALIDATOR.validate(registry)
+    with pytest.raises(AssertionError):
+        validate_mapping_version_compatibility(registry)
+
+
+def test_v1_1_projection_requires_the_v1_1_shared_taxonomy() -> None:
+    projection = fixture("audit_llm_hypothesis_composite")
+    assert projection["schema_version"] == PROJECTION_V1_1
+    assert projection["provenance"]["shared_taxonomy_version"] == TAXONOMY_V1_1
+    projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1
+    assert PROJECTION_VALIDATOR.is_valid(projection)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(projection)
 
 
 def test_mapping_covers_the_representative_states_exactly() -> None:
@@ -1046,7 +1162,7 @@ def test_docs_state_versioning_fail_closed_and_repo_boundaries() -> None:
         "not evidence of implementation correctness",
         "not evidence of defect absence",
         "finite replay, hash equality, or an external tool exit code",
-        "does not implement the mumei-agent, mumei-lean, or mumei-demo mappings",
+        "does not implement their broader mappings",
         "#1819/#1827",
         "#1826 follow-up work",
     ]:

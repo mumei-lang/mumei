@@ -1,6 +1,6 @@
 {
-  "schema_version": "mumei.evidence-outcome-mapping/v1",
-  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
+  "schema_version": "mumei.evidence-outcome-mapping/v1.1",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.1",
   "mapping_revision": "mumei.core-outcome-map/v1.1",
   "producer_tool_name": "mumei",
   "supported_producer_artifact_schema_versions": [

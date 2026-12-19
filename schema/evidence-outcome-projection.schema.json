@@ -16,7 +16,10 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "mumei.evidence-outcome-projection/v1"
+      "enum": [
+        "mumei.evidence-outcome-projection/v1",
+        "mumei.evidence-outcome-projection/v1.1"
+      ]
     },
     "projection_id": {
       "type": "string",
@@ -35,7 +38,10 @@
       ],
       "properties": {
         "shared_taxonomy_version": {
-          "const": "mumei.evidence-outcome-taxonomy/v1"
+          "enum": [
+            "mumei.evidence-outcome-taxonomy/v1",
+            "mumei.evidence-outcome-taxonomy/v1.1"
+          ]
         },
         "producer_artifact_schema_version": {
           "type": "string",
