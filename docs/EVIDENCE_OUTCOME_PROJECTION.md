@@ -364,8 +364,14 @@ old fields, values, and `mumei.core-outcome-map/v1` remains a valid legacy
 subset under the v1.1 schemas. Conversely, a v1-labelled artifact that carries
 v1.1 commands, state kinds, fields, mechanisms, or per-state producer overrides
 is version-inconsistent and fails closed even if the unified v1/v1.1 JSON
-Schema can structurally parse it. Version consistency is therefore a required
-consumer-side consistency rule in addition to JSON Schema validation.
+Schema can structurally parse it. Revision consistency is also conditional on
+content: a v1.1 projection or registry may pin `mumei.core-outcome-map/v1`
+only when it uses solely the legacy v1 subset. Any audit/migration command or
+state kind, structured audit detail, `llm_influenced_extraction`, per-state
+producer override, or audit/migration producer artifact identity requires
+`mumei.core-outcome-map/v1.1`, including when the extension appears only in
+lane producer detail. Version and revision consistency are therefore required
+consumer-side consistency rules in addition to JSON Schema validation.
 
 Adding a required field, adding a field that changes interpretation, relying
 on unknown fields, or adding closed taxonomy vocabulary without a versioned
