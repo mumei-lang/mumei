@@ -138,7 +138,7 @@
       "state_kind": "json_status",
       "local_state": "unverifiable",
       "row_presence": "no_row_fact",
-      "notes": "Special aggregate run status for all-unverifiable runs; outside-model/inconclusive lane evidence only, not defect absence.",
+      "notes": "Special aggregate run status when verification is inconclusive with unverifiable atoms and no failed atoms; outside-model/inconclusive lane evidence only, not defect absence.",
       "lane_projection": {
         "execution_state": "partial",
         "failure_classes": [

@@ -199,7 +199,9 @@ per-claim evidence rows. They determine representative lane execution/failure
 state only; whether a concrete lane produced row facts remains a fact of that
 lane and is not inferred from the exit code. The mapping covers exit codes `0`
 through `5` and aggregate summary statuses `passed`, `failed`, `inconclusive`,
-`unverifiable`, `input_error`, and `internal_error`. Aggregate `passed` and the
+`unverifiable`, `input_error`, and `internal_error`. `unverifiable` is the
+special run status for an inconclusive run with unverifiable atoms and no
+failed atoms. Aggregate `passed` and the
 verification-report `status=success` string are different vocabularies and are
 not interchangeable. Exit-code lane detail therefore carries only the exit
 state; report or aggregate status detail must use their distinct state kinds:
