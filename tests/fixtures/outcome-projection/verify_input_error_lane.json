@@ -35,7 +35,6 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_4",
           "exit_code": 4,
-          "status": "input_error",
           "detail": "input could not be parsed"
         }
       }

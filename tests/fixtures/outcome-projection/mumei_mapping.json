@@ -97,9 +97,9 @@
     {
       "command": "verify",
       "state_kind": "json_status",
-      "local_state": "success",
+      "local_state": "passed",
       "row_presence": "no_row_fact",
-      "notes": "Top-level verify report status success is lane execution evidence only; outcome_class=passed is separate detail and neither replaces atom rows.",
+      "notes": "Aggregate summary status passed is lane execution evidence only; it neither replaces atom rows nor is the report schema success string.",
       "lane_projection": {
         "execution_state": "completed",
         "failure_classes": [
@@ -126,6 +126,19 @@
       "local_state": "inconclusive",
       "row_presence": "no_row_fact",
       "notes": "Inconclusive status is neither defect evidence nor defect absence.",
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "unverifiable",
+      "row_presence": "no_row_fact",
+      "notes": "Special aggregate run status for all-unverifiable runs; outside-model/inconclusive lane evidence only, not defect absence.",
       "lane_projection": {
         "execution_state": "partial",
         "failure_classes": [

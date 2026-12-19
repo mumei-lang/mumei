@@ -36,7 +36,6 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_5",
           "exit_code": 5,
-          "status": "internal_error",
           "detail": "verifier internal error"
         }
       }

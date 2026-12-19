@@ -66,8 +66,7 @@
           "command": "verify",
           "state_kind": "exit_code",
           "local_outcome": "exit_3",
-          "exit_code": 3,
-          "status": "inconclusive"
+          "exit_code": 3
         }
       }
     ]

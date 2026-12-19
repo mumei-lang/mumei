@@ -198,24 +198,28 @@ Exit codes and aggregate JSON statuses are primarily lane/artifact facts, not
 per-claim evidence rows. They determine representative lane execution/failure
 state only; whether a concrete lane produced row facts remains a fact of that
 lane and is not inferred from the exit code. The mapping covers exit codes `0`
-through `5` and top-level statuses `success`, `failed`, `inconclusive`,
-`input_error`, and `internal_error`. `passed` is `outcome_class` detail; this
-contract does not register it as a `json_status` value:
+through `5` and aggregate summary statuses `passed`, `failed`, `inconclusive`,
+`unverifiable`, `input_error`, and `internal_error`. Aggregate `passed` and the
+verification-report `status=success` string are different vocabularies and are
+not interchangeable. Exit-code lane detail therefore carries only the exit
+state; report or aggregate status detail must use their distinct state kinds:
 
 | Producer state | Projection treatment |
 | --- | --- |
-| exit `0` / `success` | lane completed; positive support requires pinned atom rows |
-| exit `1` / `failed` | lane completed; negative support requires pinned atom rows |
+| exit `0` / aggregate `passed` | lane completed; positive support requires pinned atom rows |
+| exit `1` / aggregate `failed` | lane completed; negative support requires pinned atom rows |
 | exit `2` | usage error lane state |
-| exit `3` / `inconclusive` | partial/inconclusive lane state, not defect absence |
-| exit `4` / `input_error` | input/extraction lane failure |
-| exit `5` / `internal_error` | operational lane failure |
+| exit `3` / aggregate `inconclusive` or `unverifiable` | partial/inconclusive lane state, not defect absence |
+| exit `4` / aggregate `input_error` | input/extraction lane failure |
+| exit `5` / aggregate `internal_error` | operational lane failure |
 
 ### `mumei verify` report-result states
 
 Verification-report rows use the actual report fields `status`,
 `outcome_class`, and, when present, `failure_type`. These states belong to the
-`mumei.verify-report/v1` artifact identity. They must not be reinterpreted as
+`mumei.verify-report/v1` artifact identity. Report `status=success` is not an
+aggregate `json_status`; aggregate summary output uses `passed` for the
+corresponding verified run. These states must not be reinterpreted as
 proof-certificate atom statuses or aggregate verdicts.
 
 | Report-result detail | Row projection |

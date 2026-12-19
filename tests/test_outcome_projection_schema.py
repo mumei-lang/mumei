@@ -46,6 +46,8 @@ EXPECTED_FIXTURES = {
     "verify_report_failed_ambiguous",
     "verify_report_postcondition_refuted",
     "verify_report_success",
+    "verify_summary_passed_lane",
+    "verify_summary_unverifiable_lane",
     "verify_input_error_lane",
     "verify_internal_error_lane",
 }
@@ -149,13 +151,13 @@ def test_shared_taxonomy_is_synchronized_between_projection_and_mapping_schemas(
 
 def test_mapping_covers_the_representative_verify_and_verify_cert_states_exactly() -> None:
     keys = set(MAPPING_BY_KEY)
-    assert len(keys) == len(MAPPING["states"]) == 30
+    assert len(keys) == len(MAPPING["states"]) == 31
     assert {
         ("verify", "exit_code", f"exit_{code}") for code in range(6)
     } <= keys
     assert {
         ("verify", "json_status", state)
-        for state in ["success", "failed", "inconclusive", "input_error", "internal_error"]
+        for state in ["passed", "failed", "inconclusive", "unverifiable", "input_error", "internal_error"]
     } <= keys
     assert {
         ("verify", "report_result", state)
@@ -245,15 +247,32 @@ def test_row_facts_reference_declared_source_artifacts() -> None:
         validate_projection_contract(record)
 
 
-def test_actual_verify_report_success_shape_is_mapped_and_passed_is_not_json_status() -> None:
+def test_actual_verify_report_success_shape_is_mapped_and_success_is_not_json_status() -> None:
     row = FIXTURES["verify_report_success"]["row_facts"][0]
     detail = row["producer_detail"]
     assert detail["status"] == "success"
     assert detail["outcome_class"] == "passed"
     entry = MAPPING_BY_KEY[mapping_key(detail)]
     assert entry["projection"]["claim_outcome"] == "positive"
-    assert ("verify", "json_status", "passed") not in MAPPING_BY_KEY
-    assert ("verify", "json_status", "success") in MAPPING_BY_KEY
+    assert ("verify", "json_status", "success") not in MAPPING_BY_KEY
+    assert ("verify", "json_status", "passed") in MAPPING_BY_KEY
+    assert ("verify", "json_status", "unverifiable") in MAPPING_BY_KEY
+
+
+def test_exit_code_lane_detail_does_not_mix_report_or_aggregate_status_vocabularies() -> None:
+    for name, record in FIXTURES.items():
+        for lane in record["artifact_lane_facts"]["lanes"]:
+            detail = lane.get("producer_detail") or {}
+            if detail.get("state_kind") == "exit_code":
+                assert "status" not in detail, (name, detail)
+                assert "outcome_class" not in detail, (name, detail)
+                assert "failure_type" not in detail, (name, detail)
+
+    passed = FIXTURES["verify_summary_passed_lane"]["artifact_lane_facts"]["lanes"][0]
+    assert passed["producer_detail"]["state_kind"] == "json_status"
+    assert passed["producer_detail"]["status"] == "passed"
+    unverifiable = FIXTURES["verify_summary_unverifiable_lane"]["artifact_lane_facts"]["lanes"][0]
+    assert unverifiable["producer_detail"]["status"] == "unverifiable"
 
 
 def test_actual_postcondition_refutation_shape_is_the_negative_representative() -> None:
@@ -827,7 +846,7 @@ def test_exit_and_aggregate_result_states_are_lane_facts_not_claim_rows() -> Non
         (
             "verify",
             "json_status",
-            ["success", "failed", "inconclusive", "input_error", "internal_error"],
+            ["passed", "failed", "inconclusive", "unverifiable", "input_error", "internal_error"],
         ),
     ]:
         for state in states:

@@ -66,9 +66,7 @@
           "command": "verify",
           "state_kind": "exit_code",
           "local_outcome": "exit_0",
-          "exit_code": 0,
-          "status": "success",
-          "outcome_class": "passed"
+          "exit_code": 0
         }
       }
     ]
