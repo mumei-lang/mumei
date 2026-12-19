@@ -297,6 +297,14 @@ pub(crate) enum Command {
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
     },
+    /// Check bounded source-to-HIR representation correspondence without running the solver
+    InspectSourceHir {
+        /// Input .mm file
+        input: String,
+        /// Output format: text or json (default: text)
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+    },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {
         /// Force re-download even if already installed

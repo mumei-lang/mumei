@@ -44,6 +44,7 @@ def test_schema_is_valid_and_all_projected_surface_fixtures_conform() -> None:
         "object_acceptance_edge",
         "semantic_contract_edge",
         "chain_coverage_unsupported_edge",
+        "source_hir_correspondence_edge",
     }
     for fixture in FIXTURES.values():
         VALIDATOR.validate(fixture)

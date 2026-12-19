@@ -325,7 +325,8 @@
           "enum": [
             "native_object_acceptance",
             "semantic_contract_sidecar",
-            "chain_coverage_matrix"
+            "chain_coverage_matrix",
+            "source_hir_correspondence"
           ]
         },
         "surface_schema_version": {

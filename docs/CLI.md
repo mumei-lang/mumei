@@ -43,6 +43,15 @@ mumei inspect-contract src/main.mm --format json
 
 `inspect-contract` is a read-only view of canonical elaborated contracts after parsing, resolution, monomorphization, clause splitting, clause-mode classification, quantifier extraction, and HIR lowering. It does not run Z3 or write proof evidence. Use it to review surface-vs-elaborated contract differences, semantic mode, logic-fragment classification, and warnings such as trivial or empty contracts. The schema and honesty boundary are documented in [Canonical elaborated contract inspection](CANONICAL_CONTRACT.md).
 
+## `mumei inspect-source-hir`
+
+```bash
+mumei inspect-source-hir src/main.mm
+mumei inspect-source-hir src/main.mm --format json
+```
+
+`inspect-source-hir` is a read-only deterministic checker for the bounded `mumei.source-hir-pure-scalar/v1` source→HIR representation-correspondence profile. It does not run Z3, write proof evidence, verify MIR/LLVM, or establish semantic equivalence. JSON reports use schema `mumei.source-hir-correspondence/v1` and embed one `mumei.transformation-edge/v1` projection per atom. Outside-profile atoms remain `unsupported`; incomplete evidence remains `unchecked`. Exit codes are `0` when at least one atom is present and all atoms are checked, `1` when any atom is inconsistent, and `3` when no atom is present or evidence is unchecked or unsupported. The exact profile, hash-identity boundary, and consumer recheck procedure are documented in [Source→HIR correspondence profile](SOURCE_HIR_CORRESPONDENCE.md).
+
 ## `mumei verify`
 
 ```bash

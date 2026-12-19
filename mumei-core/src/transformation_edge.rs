@@ -40,6 +40,7 @@ pub enum ProjectionSurface {
     NativeObjectAcceptance,
     SemanticContractSidecar,
     ChainCoverageMatrix,
+    SourceHirCorrespondence,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -470,6 +471,7 @@ fn edge_id(surface: ProjectionSurface, from: &str, to: &str, relation: &str) -> 
         ProjectionSurface::NativeObjectAcceptance => "native_object_acceptance",
         ProjectionSurface::SemanticContractSidecar => "semantic_contract_sidecar",
         ProjectionSurface::ChainCoverageMatrix => "chain_coverage_matrix",
+        ProjectionSurface::SourceHirCorrespondence => "source_hir_correspondence",
     };
     format!("{surface}:{from}->{to}:{relation}")
 }

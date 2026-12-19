@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/source-hir-correspondence.schema.json",
+  "title": "Mumei source-to-HIR correspondence report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "boundary",
+    "file",
+    "profile",
+    "atoms",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.source-hir-correspondence/v1"
+    },
+    "boundary": {
+      "const": "read-only bounded source-to-HIR representation correspondence evidence; it is not semantic equivalence, a solver verdict, proof acceptance, termination evidence, runtime correctness evidence, or certificate validation"
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "input_domain",
+        "excluded_behavior"
+      ],
+      "properties": {
+        "name": {
+          "const": "mumei.source-hir-pure-scalar/v1"
+        },
+        "input_domain": {
+          "const": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions"
+        },
+        "excluded_behavior": {
+          "const": [
+            "generics_and_where_bounds",
+            "async_effects_resources_and_effect_state",
+            "consumed_or_borrowed_parameters",
+            "higher_order_function_contracts",
+            "quantifiers_invariants_decreases_and_trusted_or_unverified_atoms",
+            "assignments_loops_arrays_structs_enums_unions_matches_and_atom_calls",
+            "scalar_numeric_widths_other_than_i64",
+            "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
+            "implicit_return_types_and_spec_metadata_overrides",
+            "expression_blocks_inside_contracts_or_nested_expressions",
+            "clause_assume_check_modes"
+          ]
+        }
+      }
+    },
+    "atoms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "identity",
+          "admission",
+          "status",
+          "checks",
+          "transformation_edge"
+        ],
+        "properties": {
+          "identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "atom_content_hash",
+              "canonical_contract_hash",
+              "canonical_contract_hash_algorithm",
+              "canonical_contract_hash_scope",
+              "hir_fingerprint",
+              "hir_fingerprint_algorithm",
+              "hir_fingerprint_scope"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "atom_content_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "canonical_contract_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "canonical_contract_hash_algorithm": {
+                "const": "sha256(canonical-contract-json-v1)"
+              },
+              "canonical_contract_hash_scope": {
+                "const": "elaborated_representation_not_semantic_equivalence"
+              },
+              "hir_fingerprint": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "hir_fingerprint_algorithm": {
+                "const": "sha256(hir-lowered-representation-debug-v1)"
+              },
+              "hir_fingerprint_scope": {
+                "const": "compiler_local_hir_representation_not_semantic_equivalence"
+              }
+            }
+          },
+          "admission": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "reasons",
+              "unavailable_reasons"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "in_profile",
+                  "outside_profile"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "unavailable_reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "checked",
+              "unchecked",
+              "unsupported",
+              "inconsistent"
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "status",
+                "detail",
+                "mismatches"
+              ],
+              "properties": {
+                "name": {
+                  "enum": [
+                    "identity_binding",
+                    "signature",
+                    "refinement_domain",
+                    "contract_clauses",
+                    "body"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "not_checked"
+                  ]
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mismatches": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "path",
+                      "expected",
+                      "actual"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "binder_capture",
+                          "contract_drop",
+                          "type_erasure",
+                          "refinement_erasure",
+                          "name_resolution_drift",
+                          "shape_mismatch",
+                          "identity_mismatch"
+                        ]
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "expected": {
+                        "type": "string"
+                      },
+                      "actual": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "transformation_edge": {
+            "$ref": "https://mumei-lang.org/schema/transformation-edge.schema.json"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "admission": {
+                  "properties": {
+                    "status": {
+                      "const": "outside_profile"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              },
+              "required": [
+                "admission"
+              ]
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "const": "unsupported"
+                },
+                "checks": {
+                  "maxItems": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "admission": {
+                  "properties": {
+                    "status": {
+                      "const": "in_profile"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              },
+              "required": [
+                "admission"
+              ]
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "checked",
+                    "unchecked",
+                    "inconsistent"
+                  ]
+                },
+                "checks": {
+                  "minItems": 5,
+                  "maxItems": 5
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "checked"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "checks": {
+                  "items": {
+                    "properties": {
+                      "status": {
+                        "const": "pass"
+                      }
+                    }
+                  }
+                },
+                "transformation_edge": {
+                  "properties": {
+                    "status": {
+                      "const": "checked"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "unchecked"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "transformation_edge": {
+                  "properties": {
+                    "status": {
+                      "const": "unchecked"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "unsupported"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "transformation_edge": {
+                  "properties": {
+                    "status": {
+                      "const": "unsupported"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "inconsistent"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "checks": {
+                  "contains": {
+                    "properties": {
+                      "status": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                },
+                "transformation_edge": {
+                  "properties": {
+                    "status": {
+                      "const": "inconsistent"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_atoms",
+        "checked",
+        "unchecked",
+        "unsupported",
+        "inconsistent"
+      ],
+      "properties": {
+        "total_atoms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchecked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unsupported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inconsistent": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

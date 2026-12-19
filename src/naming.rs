@@ -107,7 +107,19 @@ fn collect_flags(
     path.pop();
 }
 
+// Command construction is close to the test thread stack limit; collect it in
+// a larger worker stack so the naming gate does not depend on that limit.
 fn command_flags() -> BTreeSet<(String, String)> {
+    std::thread::Builder::new()
+        .name("naming-command-flags".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(command_flags_in_current_thread)
+        .expect("spawn naming command collector")
+        .join()
+        .expect("naming command collector completes")
+}
+
+fn command_flags_in_current_thread() -> BTreeSet<(String, String)> {
     let mut command = Cli::command();
     command.build();
     let mut flags = BTreeSet::new();
