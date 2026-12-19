@@ -3,7 +3,7 @@
   "projection_id": "verify-atom-verified",
   "provenance": {
     "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
-    "producer_artifact_schema_version": "mumei.verify-report/v1",
+    "producer_artifact_schema_version": "mumei.proof-cert/v1.1",
     "producer_tool": {
       "name": "mumei",
       "version": "0.7.6"
@@ -39,17 +39,17 @@
         "proposition_id": "correctness:verify:inc",
         "statement": "for every input x satisfying the pinned requires clauses x >= 0 and x < 100, the result satisfies the pinned ensures clause result == x + 1 within the declared integer model"
       },
-      "source_artifact_id": "verify-report"
+      "source_artifact_id": "proof-cert"
     }
   ],
   "artifact_lane_facts": {
     "artifacts": [
       {
-        "artifact_id": "verify-report",
+        "artifact_id": "proof-cert",
         "expected": true,
         "state": "present",
         "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "schema_version": "mumei.verify-report/v1"
+        "schema_version": "mumei.proof-cert/v1.1"
       }
     ],
     "lanes": [

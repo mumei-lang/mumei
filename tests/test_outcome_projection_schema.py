@@ -64,11 +64,14 @@ def fixture(name: str = "verify_atom_verified") -> dict:
 
 def validate_projection_contract(record: dict) -> None:
     PROJECTION_VALIDATOR.validate(record)
-    artifact_ids = {
-        artifact["artifact_id"] for artifact in record["artifact_lane_facts"]["artifacts"]
+    artifacts = {
+        artifact["artifact_id"]: artifact
+        for artifact in record["artifact_lane_facts"]["artifacts"]
     }
     for row in record["row_facts"]:
-        assert row["source_artifact_id"] in artifact_ids
+        artifact = artifacts.get(row["source_artifact_id"])
+        assert artifact is not None
+        assert artifact["state"] == "present"
 
 
 def change(record: dict, path: str, value: object) -> dict:
@@ -275,6 +278,31 @@ def test_verify_cert_unproven_is_not_automatic_refutation() -> None:
     assert "evidence_insufficient" in projection["not_established_reasons"]
 
 
+def test_positive_or_negative_requires_content_evidence_not_metadata_or_declaration() -> None:
+    for outcome, fixture_name in [
+        ("positive", "verify_atom_verified"),
+        ("negative", "verify_atom_failed"),
+    ]:
+        for mechanism in [
+            "producer_declaration",
+            "certificate_recheck",
+            "hash_equality",
+            "external_tool_exit_code",
+        ]:
+            record = fixture(fixture_name)
+            row = record["row_facts"][0]
+            assert row["claim_outcome"] == outcome
+            row["production_mechanisms"] = [mechanism]
+            assert not PROJECTION_VALIDATOR.is_valid(record), (outcome, mechanism)
+
+
+def test_positive_or_negative_causes_cannot_be_not_applicable() -> None:
+    for fixture_name in ["verify_atom_verified", "verify_atom_failed"]:
+        record = fixture(fixture_name)
+        record["row_facts"][0]["production_causes"] = ["not_applicable"]
+        assert not PROJECTION_VALIDATOR.is_valid(record)
+
+
 def test_finite_replay_hash_or_exit_code_alone_is_not_universal_positive_evidence() -> None:
     for mechanism in ["finite_replay", "hash_equality", "external_tool_exit_code"]:
         record = fixture("verify_atom_verified")
@@ -460,6 +488,20 @@ def test_lane_only_projections_do_not_claim_row_mapping_evaluation() -> None:
     assert not PROJECTION_VALIDATOR.is_valid(record)
 
 
+def test_rows_cannot_be_sourced_from_missing_malformed_or_failed_artifacts() -> None:
+    for fixture_name in [
+        "artifact_missing_before_rows",
+        "malformed_bytes_consumer_validation",
+        "verify_internal_error_lane",
+    ]:
+        record = fixture(fixture_name)
+        row = fixture("verify_atom_verified")["row_facts"][0]
+        row["source_artifact_id"] = "verify-report"
+        record["row_facts"] = [row]
+        with pytest.raises(AssertionError):
+            validate_projection_contract(record)
+
+
 def test_missing_artifact_and_lane_failure_do_not_become_row_negative_evidence() -> None:
     for name, artifact_state, lane_state in [
         ("artifact_missing_before_rows", "missing_before_row_generation", "blocked"),
@@ -480,7 +522,16 @@ def test_malformed_artifact_bytes_are_consumer_validation_not_row_negative_evide
     assert record["row_facts"] == []
     assert record["artifact_lane_facts"]["artifacts"][0]["state"] == "malformed_bytes"
     assert record["consumer_evaluation"]["validation_outcome"] == "rejected_malformed"
-    assert record["consumer_evaluation"]["evaluation_basis"]["validation"] == "consumer_schema_validation"
+    assert record["consumer_evaluation"]["evaluation_basis"]["validation"] == "consumer_artifact_validation"
+
+
+def test_expected_artifact_generation_failure_is_fail_closed_not_validation_acceptance() -> None:
+    record = FIXTURES["verify_internal_error_lane"]
+    assert record["consumer_evaluation"]["validation_outcome"] == "fail_closed"
+    assert (
+        record["consumer_evaluation"]["evaluation_basis"]["validation"]
+        == "consumer_artifact_validation"
+    )
 
 
 def test_lane_failure_cannot_be_projected_as_fully_produced_rows() -> None:

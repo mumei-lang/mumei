@@ -116,9 +116,11 @@ strings cannot self-certify the corresponding consumer-side evaluation. The
 regression fixtures include both the non-promoting valid projection and
 invalid self-certified evaluation shapes.
 
-`validation_outcome=accepted` means structural/verifier validation acceptance
-only. It is not policy acceptance, trust admission, correctness approval, or
-production acceptance.
+`validation_outcome=accepted` means structural/verifier/artifact validation
+acceptance only. It is not policy acceptance, trust admission, correctness
+approval, or production acceptance. `consumer_artifact_validation` records
+that artifact presence, shape, or byte validation formed the basis; it still
+says nothing about proposition correctness.
 
 ## Required provenance and fail-closed handling
 
@@ -135,9 +137,9 @@ Every projection carries:
 - consumer policy revision.
 
 Consumers must also apply cross-field consistency checks that JSON Schema
-cannot express: a row's `source_artifact_id` must name a declared artifact,
-and a pinned mapping revision must cover the preserved producer-local detail
-before that detail is interpreted. Consumers fail closed when:
+cannot express: a row's `source_artifact_id` must name a declared artifact in
+`present` state, and a pinned mapping revision must cover the preserved
+producer-local detail before that detail is interpreted. Consumers fail closed when:
 
 - producer-local detail has no entry in the pinned mapping revision
   (`mapping_state=fail_closed_unknown_producer_detail`);
@@ -192,20 +194,22 @@ through `5` and aggregate statuses `passed`, `failed`, `inconclusive`,
 ### `mumei verify` atom result states
 
 These atom/result states are producer-local outcome detail exposed by verify
-result artifacts, including the proof certificate that `mumei verify
---proof-cert` can emit. Trust and skipped states therefore use the certificate
-artifact line rather than being reinterpreted as aggregate report verdicts.
+result artifacts. The positive/trust/non-executed certificate states below come
+from the proof certificate that `mumei verify --proof-cert` can emit, while the
+failure rows come from the verification report because that is where the
+producer exposes `failure_type` detail. They must not be reinterpreted as
+aggregate report verdicts.
 
-| Atom state | Row projection |
-| --- | --- |
-| `verified` | proposition-relative `positive`, universal within the declared model |
-| `failed` | `unsupported` without additional failure-type detail; never automatic negative evidence |
-| `failed/postcondition_violated` | proposition-relative `negative` with finite witness scope |
-| `skipped` | `not_checked`; no correctness or defect-absence evidence |
-| `trusted` | `trust_declared`; a trust declaration, not positive correctness evidence |
-| `escalation_candidate` | `not_established`, partial/inconclusive |
-| `unknown` | `not_established`, partial/inconclusive |
-| `unverifiable` | `out_of_scope`; outside the checked model, not defect absence |
+| Atom state | Producer artifact detail | Row projection |
+| --- | --- | --- |
+| `verified` | proof-certificate atom status | proposition-relative `positive`, universal within the declared model |
+| `failed` | verification-report atom status | `unsupported` without additional failure-type detail; never automatic negative evidence |
+| `failed/postcondition_violated` | verification-report atom status plus `failure_type` | proposition-relative `negative` with finite witness scope |
+| `skipped` | proof-certificate atom status | `not_checked`; no correctness or defect-absence evidence |
+| `trusted` | proof-certificate atom status | `trust_declared`; a trust declaration, not positive correctness evidence |
+| `escalation_candidate` | proof-certificate atom status | `not_established`, partial/inconclusive |
+| `unknown` | proof-certificate atom status | `not_established`, partial/inconclusive |
+| `unverifiable` | proof-certificate atom status | `out_of_scope`; outside the checked model, not defect absence |
 
 ### `mumei verify-cert` states
 
@@ -237,10 +241,11 @@ the detail unmapped or fail closed.
 A change is additive-compatible only when a consumer that does not use the new
 information can still interpret every existing required field and taxonomy
 value with unchanged meaning. Examples are a newly registered mapping entry for
-previously unknown producer-local detail, or explanatory producer detail that
-is explicitly outside the closed projection schema and is not needed for
-interpretation. A consumer that does not support the revision carrying the
-addition must still fail closed rather than silently applying the old mapping.
+previously unknown producer-local detail in a new mapping revision, or
+explanatory producer detail carried outside the closed projection artifact and
+not needed for interpretation. A consumer that does not support the revision
+carrying the addition must still fail closed rather than silently applying the
+old mapping.
 
 The current v1 projection schema is closed: unknown top-level or nested fields
 are not an extension mechanism. Adding a required field, adding a field that

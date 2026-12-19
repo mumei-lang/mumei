@@ -165,7 +165,7 @@
       "state_kind": "atom_status",
       "local_state": "verified",
       "row_presence": "row_fact",
-      "notes": "Positive support for the pinned proposition only.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; positive support for the pinned proposition only.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",
@@ -185,7 +185,7 @@
       "state_kind": "atom_status",
       "local_state": "failed/postcondition_violated",
       "row_presence": "row_fact",
-      "notes": "A finite counterexample witness for a postcondition violation refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
+      "notes": "Verification-report atom status plus failure_type detail. A finite counterexample witness for a postcondition violation refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",
@@ -220,14 +220,14 @@
           "unsupported_producer_detail"
         ]
       },
-      "notes": "Generic failed status is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. Without failure-type detail it must not become negative evidence."
+      "notes": "Verification-report atom status. Generic failed status is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. Without failure-type detail it must not become negative evidence."
     },
     {
       "command": "verify",
       "state_kind": "atom_status",
       "local_state": "skipped",
       "row_presence": "row_fact",
-      "notes": "Skipped obligations are not correctness or defect-absence evidence.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; skipped obligations are not correctness or defect-absence evidence.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",
@@ -250,7 +250,7 @@
       "state_kind": "atom_status",
       "local_state": "trusted",
       "row_presence": "row_fact",
-      "notes": "Trusted atoms are trust declarations, not positive correctness evidence.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; trusted atoms are trust declarations, not positive correctness evidence.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "trust_declaration",
@@ -272,7 +272,7 @@
       "state_kind": "atom_status",
       "local_state": "escalation_candidate",
       "row_presence": "row_fact",
-      "notes": "Escalation candidacy is inconclusive and external exit status is not deductive proof.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; escalation candidacy is inconclusive and external exit status is not deductive proof.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",
@@ -294,7 +294,7 @@
       "state_kind": "atom_status",
       "local_state": "unknown",
       "row_presence": "row_fact",
-      "notes": "Solver unknown is inconclusive.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; solver unknown is inconclusive.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",
@@ -316,7 +316,7 @@
       "state_kind": "atom_status",
       "local_state": "unverifiable",
       "row_presence": "row_fact",
-      "notes": "Unverifiable obligations are outside the checked model, not defect absence.",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; unverifiable obligations are outside the checked model, not defect absence.",
       "projection": {
         "row_role": "claim",
         "claim_kind": "correctness_proposition",

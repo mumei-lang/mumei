@@ -51,7 +51,7 @@
       "none"
     ],
     "evaluation_basis": {
-      "validation": "consumer_schema_validation",
+      "validation": "consumer_artifact_validation",
       "binding": "not_evaluated",
       "freshness": "not_evaluated",
       "independence": "unavailable",

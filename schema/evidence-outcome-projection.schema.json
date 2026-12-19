@@ -318,10 +318,27 @@
                       "const": "none"
                     }
                   },
-                  "minItems": 1
+                  "minItems": 1,
+                  "contains": {
+                    "enum": [
+                      "solver_deduction",
+                      "solver_model_witness",
+                      "checker_adjudication",
+                      "external_proof_bridge",
+                      "finite_replay",
+                      "runtime_observation",
+                      "static_analysis",
+                      "manual_review_package"
+                    ]
+                  }
                 },
                 "production_causes": {
-                  "minItems": 1
+                  "minItems": 1,
+                  "not": {
+                    "contains": {
+                      "const": "not_applicable"
+                    }
+                  }
                 }
               }
             }
@@ -855,6 +872,7 @@
             "validation": {
               "enum": [
                 "consumer_schema_validation",
+                "consumer_artifact_validation",
                 "verifier_recheck",
                 "producer_declaration",
                 "not_evaluated"
@@ -925,6 +943,7 @@
                   "validation": {
                     "enum": [
                       "consumer_schema_validation",
+                      "consumer_artifact_validation",
                       "verifier_recheck"
                     ]
                   }
