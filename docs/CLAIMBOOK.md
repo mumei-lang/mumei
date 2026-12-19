@@ -327,10 +327,12 @@ vocabulary `checked`, `assumed`, `unchecked`, `unsupported`, or
 `inconsistent`, and records the target objects in each state. The projection is
 conservative:
 
-- fresh, complete G3+ evidence is `checked`;
+- fresh, complete G3+ evidence whose dependency contracts are freshly
+  established (or absent) is `checked`;
 - fresh, complete G1 evidence is `assumed`;
-- stale, incomplete, failed, uncertified, or observation-only claims are
-  `unchecked` (observations are not deductive correctness proof);
+- stale, incomplete, failed, uncertified, dependency-unchecked, or
+  observation-only claims are `unchecked` (observations are not deductive
+  correctness proof);
 - a fresh claim whose certificate records an unsatisfiable specification, or a
   claim contradicted by attached runtime observation evidence, is
   `inconsistent`;

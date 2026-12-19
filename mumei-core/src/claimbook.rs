@@ -1037,10 +1037,26 @@ fn empty_state_targets() -> BTreeMap<String, AssuranceStateTargets> {
         .collect()
 }
 
+fn dependency_state_for_claim<'a>(
+    claim: &Claim,
+    dependency_freshness: &'a BTreeMap<String, String>,
+) -> &'a str {
+    let fallback = if claim.dependencies.is_empty() {
+        "not_applicable"
+    } else {
+        "unavailable"
+    };
+    dependency_freshness
+        .get(&claim.atom)
+        .map(String::as_str)
+        .unwrap_or(fallback)
+}
+
 fn claim_upper_state(
     claim: &Claim,
     unsatisfiable_specs: &BTreeSet<String>,
     unsupported_semantics: &BTreeSet<String>,
+    dependency_freshness: &BTreeMap<String, String>,
 ) -> &'static str {
     if claim
         .observation
@@ -1062,6 +1078,12 @@ fn claim_upper_state(
         return "unchecked";
     }
     if claim.effective_grade >= SealGrade::G3 {
+        if !matches!(
+            dependency_state_for_claim(claim, dependency_freshness),
+            "fresh" | "not_applicable"
+        ) {
+            return "unchecked";
+        }
         return "checked";
     }
     if claim.effective_grade == SealGrade::G1 {
@@ -1190,17 +1212,7 @@ fn dependency_freshness_upper_summary(book: &ClaimBook) -> DependencyFreshnessUp
         })
         .collect::<BTreeMap<_, _>>();
     for claim in &book.claims {
-        let fallback = if claim.dependencies.is_empty() {
-            "not_applicable"
-        } else {
-            "unavailable"
-        };
-        let state = book
-            .recomputation
-            .dependency_freshness
-            .get(&claim.atom)
-            .map(String::as_str)
-            .unwrap_or(fallback);
+        let state = dependency_state_for_claim(claim, &book.recomputation.dependency_freshness);
         let key = if states.contains_key(state) {
             state
         } else {
@@ -1271,6 +1283,7 @@ fn build_upper_summary(book: &ClaimBook) -> ClaimBookUpperSummary {
             claim,
             &book.recomputation.unsatisfiable_specs,
             &book.recomputation.unsupported_semantics,
+            &book.recomputation.dependency_freshness,
         );
         let entry = states
             .get_mut(state)
@@ -2955,6 +2968,33 @@ mod tests {
         assert_eq!(
             dependency_freshness_state(None, false, CertificateIntegrity::Absent, true),
             "not_applicable"
+        );
+    }
+
+    #[test]
+    fn dependency_unchecked_prevents_checked_upper_state_without_erasing_trust_assumption() {
+        let mut checked = claim("caller", SealGrade::G4, Freshness::Fresh, &["callee"], &[]);
+        checked.effective_grade = SealGrade::G4;
+        checked.effective_grade_label = SealGrade::G4.label().to_string();
+        let empty = BTreeSet::new();
+        let dependencies = BTreeMap::from([("caller".to_string(), "unchecked".to_string())]);
+        assert_eq!(
+            claim_upper_state(&checked, &empty, &empty, &dependencies),
+            "unchecked"
+        );
+        let dependencies = BTreeMap::from([("caller".to_string(), "fresh".to_string())]);
+        assert_eq!(
+            claim_upper_state(&checked, &empty, &empty, &dependencies),
+            "checked"
+        );
+
+        let mut assumed = claim("trusted", SealGrade::G1, Freshness::Fresh, &["callee"], &[]);
+        assumed.effective_grade = SealGrade::G1;
+        assumed.effective_grade_label = SealGrade::G1.label().to_string();
+        let dependencies = BTreeMap::from([("trusted".to_string(), "unavailable".to_string())]);
+        assert_eq!(
+            claim_upper_state(&assumed, &empty, &empty, &dependencies),
+            "assumed"
         );
     }
 

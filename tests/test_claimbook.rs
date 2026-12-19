@@ -1546,6 +1546,10 @@ fn upper_summary_distinguishes_dependency_freshness_from_source_freshness() {
         initial_dependency["states"]["not_applicable"]["targets"],
         json!(["callee"])
     );
+    assert_eq!(
+        initial["summary"]["upper"]["source_contract_claims"]["checked"]["targets"],
+        json!(["callee", "caller"])
+    );
 
     let original = std::fs::read_to_string(&source).expect("read source");
     let edited = original.replacen("ensures: result == x;", "ensures: result >= x;", 1);
