@@ -17,6 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const CANONICAL_CONTRACT_REPORT_SCHEMA: &str = "mumei.canonical-contract-report/v1";
 pub const CANONICAL_CONTRACT_BOUNDARY: &str = "read-only elaborated contract inspection; no solver verdict, proof acceptance, termination proof, progress claim, semantic equivalence, or certificate validation";
+pub const CANONICAL_CONTRACT_HASH_ALGORITHM: &str = "sha256(canonical-contract-json-v1)";
+pub const CANONICAL_CONTRACT_HASH_SCOPE: &str =
+    "elaborated_representation_not_semantic_equivalence";
 
 #[derive(Debug, Serialize)]
 pub struct CanonicalContractReport {
@@ -412,9 +415,8 @@ pub fn canonical_contract_atom_with_name(
         surface,
         canonical,
         canonical_contract_hash,
-        canonical_contract_hash_algorithm: "sha256(canonical-contract-json-v1)".to_string(),
-        canonical_contract_hash_scope: "elaborated_representation_not_semantic_equivalence"
-            .to_string(),
+        canonical_contract_hash_algorithm: CANONICAL_CONTRACT_HASH_ALGORITHM.to_string(),
+        canonical_contract_hash_scope: CANONICAL_CONTRACT_HASH_SCOPE.to_string(),
         atom_content_hash: hir.meta.content_hash,
         warnings,
     }

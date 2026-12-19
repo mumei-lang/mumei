@@ -107,7 +107,7 @@ fn lookup_proof_store(
     let z3_version = proof_cert::get_z3_version();
     let key = resolver::ProofStore::key(proof_hash, &z3_version);
     match store.lookup(&key, proof_hash, &z3_version) {
-        resolver::StoreLookup::Hit(entry) => Some(entry),
+        resolver::StoreLookup::Hit(entry) => Some(*entry),
         resolver::StoreLookup::Invalid(reason) => {
             eprintln!("proof store entry for '{}' ignored: {reason}", atom.name);
             None
@@ -558,7 +558,7 @@ pub(crate) fn cmd_build(
                                 &module_env,
                                 &verification_config,
                             ) {
-                                Ok((_, cover_results)) => {
+                                Ok((_, cover_results, assurance_metadata)) => {
                                     println!(
                                         "  ⚖️  [2/3] Verification: Passed. Logic verified with Z3."
                                     );
@@ -595,6 +595,7 @@ pub(crate) fn cmd_build(
                                             skipped_clauses: 0,
                                             inferred_invariants: Vec::new(),
                                             cover_results,
+                                            assurance: Some(assurance_metadata),
                                         },
                                     );
                                     if !matches!(
@@ -811,7 +812,7 @@ pub(crate) fn cmd_build(
                             &module_env,
                             &verification_config,
                         ) {
-                            Ok((_, cover_results)) => {
+                            Ok((_, cover_results, assurance_metadata)) => {
                                 println!(
                                     "  ⚖️  [2/3] Verification: Passed. Logic verified with Z3."
                                 );
@@ -847,6 +848,7 @@ pub(crate) fn cmd_build(
                                         skipped_clauses: 0,
                                         inferred_invariants: Vec::new(),
                                         cover_results,
+                                        assurance: Some(assurance_metadata),
                                     },
                                 );
                                 if !matches!(

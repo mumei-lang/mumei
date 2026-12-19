@@ -25,6 +25,8 @@ pub struct SpecValidationResult {
     pub is_satisfiable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contradiction_details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contradiction_kind: Option<String>,
     pub trace_id: Option<String>,
     pub spec_metadata: HashMap<String, String>,
     pub traceability_hash: String,
@@ -62,6 +64,7 @@ impl SpecValidationResult {
             status: "unsatisfiable".to_string(),
             is_satisfiable: false,
             contradiction_details: Some(contradiction_details.clone()),
+            contradiction_kind: Some(contradiction.kind.clone()),
             trace_id: trace_id.clone(),
             spec_metadata: spec_metadata.clone(),
             traceability_hash: calculate_traceability_hash(atom),
@@ -570,6 +573,7 @@ pub fn check_spec_satisfiability_with_timeout(
             status: "unknown_fragment".to_string(),
             is_satisfiable: true,
             contradiction_details: None,
+            contradiction_kind: None,
             trace_id: trace_id.clone(),
             spec_metadata: spec_metadata.clone(),
             traceability_hash: calculate_traceability_hash(atom),
@@ -840,6 +844,7 @@ pub fn check_spec_satisfiability_with_timeout(
         },
         is_satisfiable: true,
         contradiction_details: None,
+        contradiction_kind: None,
         trace_id: trace_id.clone(),
         spec_metadata: spec_metadata.clone(),
         traceability_hash: calculate_traceability_hash(atom),

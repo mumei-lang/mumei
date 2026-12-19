@@ -378,6 +378,8 @@ pub struct VerificationCacheEntry {
     pub inferred_invariants: Vec<crate::verification::invariant_inference::InferredInvariant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cover_results: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assurance: Option<crate::verification::VerificationAssuranceMetadata>,
 }
 
 impl VerificationCacheEntry {
@@ -2109,6 +2111,7 @@ pub fn migrate_old_cache(base_dir: &Path) {
                         skipped_clauses: 0,
                         inferred_invariants: Vec::new(),
                         cover_results: Vec::new(),
+                        assurance: None,
                     },
                 );
             }

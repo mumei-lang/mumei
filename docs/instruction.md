@@ -225,6 +225,7 @@ Mumei caches verification results per-atom in `.mumei/cache/verification_cache.j
 | `docs/EDITORS.md` | Editor configuration (Neovim, Helix, Emacs, Sublime Text, Zed) |
 | `docs/LSP_INTEGRATION.md` | LSP CodeLens, intent drift, spec-code mapping |
 | `docs/PROOF_CERTIFICATE.md` | Proof certificate format and verification |
+| `docs/ASSURANCE_CLASSIFICATION.md` | Machine-readable assurance/progress evidence classification and consumer honesty boundary |
 | `docs/REPORT_SCHEMA.md` | `report.json` output schema for AI agent consumption |
 | `docs/STDLIB_METRICS.md` | Standard library proof health metrics (auto-updated by CI) |
 | `docs/STRUCTURED_FEEDBACK_SCHEMA.md` | Structured semantic feedback schema |

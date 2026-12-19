@@ -92,6 +92,96 @@
       "type": "string",
       "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown", "unverifiable"]
     },
+    "assuranceAttribute": {
+      "type": "object",
+      "required": ["status", "basis"],
+      "additionalProperties": true,
+      "properties": {
+        "status": { "enum": ["proven", "rejected", "trusted", "not_checked", "unknown", "not_claimed", "exists", "impossible", "vacuous", "not_vacuous", "may_satisfy_contract", "ruled_out", "allowed", "outside_model"] },
+        "basis": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" }
+      }
+    },
+    "partialCorrectnessAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["proven", "rejected", "trusted", "not_checked", "unknown"] } } }
+      ]
+    },
+    "terminationAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["proven", "not_claimed", "unknown"] } } }
+      ]
+    },
+    "successWitnessAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["exists", "not_checked", "impossible", "unknown"] } } }
+      ]
+    },
+    "vacuityAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["vacuous", "not_vacuous", "unknown", "not_checked"] } } }
+      ]
+    },
+    "resourceExhaustionAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["may_satisfy_contract", "ruled_out", "outside_model"] } } }
+      ]
+    },
+    "panicAbortAttribute": {
+      "allOf": [
+        { "$ref": "#/$defs/assuranceAttribute" },
+        { "properties": { "status": { "enum": ["allowed", "ruled_out", "outside_model"] } } }
+      ]
+    },
+    "coverAssurance": {
+      "type": "object",
+      "required": ["clause", "status", "basis"],
+      "additionalProperties": true,
+      "properties": {
+        "clause": { "type": "string" },
+        "label": { "type": ["string", "null"] },
+        "status": { "enum": ["reached", "unreachable", "unknown", "not_checked"] },
+        "basis": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" }
+      }
+    },
+    "assuranceClassification": {
+      "type": "object",
+      "required": ["schema", "boundary", "atom_identity", "partial_correctness", "termination", "success_witness", "vacuity", "resource_exhaustion", "panic_abort", "covers"],
+      "additionalProperties": true,
+      "properties": {
+        "schema": { "const": "mumei.assurance-classification/v1" },
+        "boundary": { "const": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior" },
+        "atom_identity": {
+          "type": "object",
+          "required": ["name", "content_hash", "proof_hash", "canonical_contract_hash", "canonical_contract_hash_algorithm", "canonical_contract_hash_scope"],
+          "additionalProperties": true,
+          "properties": {
+            "name": { "type": "string" },
+            "content_hash": { "type": "string" },
+            "proof_hash": { "type": "string" },
+            "canonical_contract_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "canonical_contract_hash_algorithm": { "const": "sha256(canonical-contract-json-v1)" },
+            "canonical_contract_hash_scope": { "const": "elaborated_representation_not_semantic_equivalence" }
+          }
+        },
+        "partial_correctness": { "$ref": "#/$defs/partialCorrectnessAttribute" },
+        "termination": { "$ref": "#/$defs/terminationAttribute" },
+        "success_witness": { "$ref": "#/$defs/successWitnessAttribute" },
+        "vacuity": { "$ref": "#/$defs/vacuityAttribute" },
+        "resource_exhaustion": { "$ref": "#/$defs/resourceExhaustionAttribute" },
+        "panic_abort": { "$ref": "#/$defs/panicAbortAttribute" },
+        "covers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/coverAssurance" }
+        }
+      }
+    },
     "atomCertificate": {
       "type": "object",
       "required": ["name", "z3_check_result", "content_hash", "status"],
@@ -111,6 +201,10 @@
         "spec_validation_result": {
           "type": ["object", "null"],
           "additionalProperties": true
+        },
+        "assurance_classification": {
+          "description": "Conservative machine-readable classification of partial correctness, progress reachability evidence, vacuity evidence, and out-of-model resource/panic claims. It never upgrades the atom verification verdict.",
+          "$ref": "#/$defs/assuranceClassification"
         },
         "proof_hash": { "type": "string" },
         "dependencies": {

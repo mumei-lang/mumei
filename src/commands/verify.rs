@@ -850,6 +850,7 @@ pub(crate) struct VerifyOptions<'a> {
 struct VerifyContext<'a> {
     module_env: &'a mut verification::ModuleEnv,
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
+    error_cover_results: &'a mut std::collections::HashMap<String, Vec<serde_json::Value>>,
     proof_store: Option<&'a resolver::ProofStore>,
     reused_atoms: &'a mut std::collections::HashSet<String>,
     verification_reuse: &'a mut std::collections::HashMap<String, proof_cert::VerificationReuse>,
@@ -893,6 +894,77 @@ fn first_error_line(error_text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or("verification failed")
         .to_string()
+}
+
+struct AssuranceRefreshInputs<'a> {
+    atom_refs: &'a [&'a parser::Atom],
+    module_env: &'a verification::ModuleEnv,
+    verification_cache: &'a std::collections::HashMap<String, resolver::VerificationCacheEntry>,
+    error_cover_results: &'a std::collections::HashMap<String, Vec<serde_json::Value>>,
+    diagnostics: &'a [verification::Diagnostic],
+    failure_diagnostics: &'a [verification::Diagnostic],
+    vacuity_check_enabled: bool,
+}
+
+fn refresh_assurance_classification(
+    cert: &mut proof_cert::ProofCertificate,
+    inputs: AssuranceRefreshInputs<'_>,
+) {
+    let AssuranceRefreshInputs {
+        atom_refs,
+        module_env,
+        verification_cache,
+        error_cover_results,
+        diagnostics,
+        failure_diagnostics,
+        vacuity_check_enabled,
+    } = inputs;
+    for atom_cert in &mut cert.atoms {
+        let Some(source_atom) = atom_refs
+            .iter()
+            .copied()
+            .find(|atom| atom.name == atom_cert.name)
+        else {
+            continue;
+        };
+        let cache_entry = verification_cache.get(&atom_cert.name);
+        let empty_cover_results: &[serde_json::Value] = &[];
+        let cover_results = error_cover_results
+            .get(&atom_cert.name)
+            .map(Vec::as_slice)
+            .or_else(|| cache_entry.map(|entry| entry.cover_results.as_slice()))
+            .unwrap_or(empty_cover_results);
+        let failure_type = failure_diagnostics
+            .iter()
+            .chain(diagnostics.iter())
+            .filter(|diagnostic| diagnostic.atom == atom_cert.name)
+            .find_map(|diagnostic| diagnostic.failure_type.as_deref());
+        let messages = failure_diagnostics
+            .iter()
+            .chain(diagnostics.iter())
+            .filter(|diagnostic| diagnostic.atom == atom_cert.name)
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        atom_cert.assurance_classification = Some(mumei_core::assurance::classify_atom_assurance(
+            mumei_core::assurance::AssuranceSubject {
+                atom: source_atom,
+                module_env,
+                content_hash: &atom_cert.content_hash,
+                proof_hash: &atom_cert.proof_hash,
+                z3_result: &atom_cert.z3_check_result,
+                verification_status: &atom_cert.status,
+                spec_validation: atom_cert.spec_validation_result.as_ref(),
+            },
+            mumei_core::assurance::AssuranceEvidence {
+                cover_results,
+                verification_metadata: cache_entry.and_then(|entry| entry.assurance.as_ref()),
+                failure_message: (!messages.is_empty()).then_some(messages.as_str()),
+                failure_type,
+                vacuity_check_enabled: Some(vacuity_check_enabled),
+            },
+        ));
+    }
 }
 
 fn failure_classification_for_diagnostic(
@@ -1205,6 +1277,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         let key = resolver::ProofStore::key(&proof_hash, &z3_version);
         match store.lookup(&key, &proof_hash, &z3_version) {
             resolver::StoreLookup::Hit(entry) => {
+                let entry = *entry;
                 ctx.verification_cache
                     .insert(name.to_string(), entry.clone());
                 ctx.reused_atoms.insert(name.to_string());
@@ -1308,7 +1381,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         ctx.module_env,
         atom_verification_config,
     ) {
-        Ok((inferred, cover_results)) => {
+        Ok((inferred, cover_results, assurance_metadata)) => {
             collect_unchecked_trusted_cover(atom, ctx);
             if !unproven_imports.is_empty() {
                 let strict_prelude = ctx.strict_imports
@@ -1408,6 +1481,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     skipped_clauses: 0,
                     inferred_invariants: inferred,
                     cover_results,
+                    assurance: Some(assurance_metadata),
                 },
             );
             if !matches!(
@@ -1574,6 +1648,14 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             let report = report_cleared
                 .then(|| read_atom_report(ctx.output_dir, name))
                 .flatten();
+            if let Some(results) = report
+                .as_ref()
+                .and_then(|report| report.get("cover_results"))
+                .and_then(serde_json::Value::as_array)
+            {
+                ctx.error_cover_results
+                    .insert(name.to_string(), results.clone());
+            }
             let feedback = structured_feedback_for_error(
                 report.as_ref(),
                 &atom.span,
@@ -2343,6 +2425,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // Feature 2: Migrate old cache and load enhanced verification cache
     resolver::migrate_old_cache(cache_base_dir);
     let mut verification_cache = resolver::load_verification_cache(cache_base_dir);
+    let mut error_cover_results: std::collections::HashMap<String, Vec<serde_json::Value>> =
+        std::collections::HashMap::new();
 
     for item in &items {
         match item {
@@ -2410,6 +2494,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 let mut ctx = VerifyContext {
                     module_env: &mut module_env,
                     verification_cache: &mut verification_cache,
+                    error_cover_results: &mut error_cover_results,
                     proof_store: proof_store.as_ref(),
                     reused_atoms: &mut reused_from_store,
                     verification_reuse: &mut verification_reuse,
@@ -2451,6 +2536,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     let mut ctx = VerifyContext {
                         module_env: &mut module_env,
                         verification_cache: &mut verification_cache,
+                        error_cover_results: &mut error_cover_results,
                         proof_store: proof_store.as_ref(),
                         reused_atoms: &mut reused_from_store,
                         verification_reuse: &mut verification_reuse,
@@ -2802,6 +2888,20 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 print_escalation_bundle_summary(&bundle);
             }
         }
+
+        refresh_assurance_classification(
+            &mut cert,
+            AssuranceRefreshInputs {
+                atom_refs: &atom_refs,
+                module_env: &module_env,
+                verification_cache: &verification_cache,
+                error_cover_results: &error_cover_results,
+                diagnostics: &diagnostics,
+                failure_diagnostics: &failure_diagnostics,
+                vacuity_check_enabled: verification_config.enable_vacuity_check,
+            },
+        );
+        proof_cert::refresh_certificate_integrity(&mut cert);
 
         if generate_proof_cert {
             match proof_cert::save_certificate(&cert, &cert_path) {

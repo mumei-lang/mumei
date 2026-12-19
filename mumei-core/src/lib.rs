@@ -3,6 +3,7 @@
 #![allow(clippy::new_without_default)]
 
 pub mod adapter_manifest;
+pub mod assurance;
 pub mod ast;
 pub mod attempt_schedule;
 pub mod canonical_contract;
