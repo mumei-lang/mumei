@@ -310,7 +310,6 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 
 Dependency hashes cover resolved transitive callee contracts, including signature unit tags and effect pre/post states; effect definitions referenced by the atom or resolved callees, including their `parent` and `includes` closure; and refined types or structs referenced directly by an atom's signature, including unit tags. Qualified callees are keyed by their qualified registered name, such as `atom:lib::f` or `atom:Point::get`. Certificates that recorded a bare `atom:<name>` key for a qualified call are still checked against the bare-name resolution, so they keep the coverage they had when they were produced. They do not include a callee's trust level, which is enforced by that callee's own certificate status. They do not yet cover refined types nested inside generics or struct fields, or types referenced only in bodies. If a callee cannot be resolved in the importer's environment, the atom is reported as `dependency_unchecked`, never `dependency_changed`. `proof_hash` remains an internal proof-cache fingerprint and is intentionally not compared for import freshness; it hashes callee effect pre/post states so proof-cache entries are invalidated when those contracts change.
 
-
 ### Assurance classification migration
 
 `assurance_classification` has its own schema version independent of the

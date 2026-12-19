@@ -415,10 +415,11 @@ exact versioned basis `mumei.structural-termination/loop-free-static-dag/v1`
 and is independently re-analyzed against the current source atom, module
 environment, and transitive static call closure; a producer claim whose closure
 no longer satisfies that profile is unusable rather than projected.
-Structural termination is independent of the partial-correctness verdict: once
-its embedded basis matches exactly and the current closure reanalysis succeeds,
-it may project even when partial correctness failed or remains unknown, without
-upgrading either one. Its meaning and outer boundary are defined by
+Structural termination is independent of the partial-correctness verdict:
+within those freshness and identity gates, once its embedded basis matches
+exactly and the current closure reanalysis succeeds, it may project even when
+partial correctness failed or remains unknown, without upgrading either one.
+Its meaning and outer boundary are defined by
 [Assurance Classification](ASSURANCE_CLASSIFICATION.md); in particular it is
 not a time/resource bound, panic/abort claim, OS/runtime/loader behavior claim,
 type/encoding/compile-time well-formedness proof, or semantic-equivalence
