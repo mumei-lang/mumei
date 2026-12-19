@@ -3413,6 +3413,15 @@ or `--caller-memory-store-lift` for an existing single writable loan bundle,
 never both. Ordinary Machine-TV evidence is not admitted for either profile;
 ordinary LLVM TV does not apply to the single writable loan profile.
 
+Chain-coverage cells, object-acceptance transformation entries and
+semantic-contract transformation relations can be projected into the shared
+`mumei.transformation-edge/v1` vocabulary described in
+[TRANSFORMATION_EDGE_VOCABULARY.md](TRANSFORMATION_EDGE_VOCABULARY.md). That
+projection is representation metadata only: it preserves the scoped profile,
+input domain, exclusions, backend identity and consumer-recheck boundary, and
+does not promote any cell, sidecar, descriptor, certificate or machine-code
+claim.
+
 ### First native consumer Evidence producer
 
 `mumei native-bundle recheck-llvm <bundle> <source> --expected-build-id <trusted-id> --json`

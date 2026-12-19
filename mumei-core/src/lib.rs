@@ -41,6 +41,7 @@ pub mod semantic_contract;
 pub mod source_evidence;
 mod strict_json;
 pub mod structured_feedback;
+pub mod transformation_edge;
 pub mod trust_boundary;
 pub mod verification;
 pub mod verification_evidence;

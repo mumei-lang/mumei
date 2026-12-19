@@ -1,0 +1,690 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/transformation-edge.schema.json",
+  "title": "Mumei transformation edge projection",
+  "description": "Representation-only projection vocabulary for transformation edges. This schema does not validate transformation truth, machine-code correctness, producer authenticity, certificate promotion, or semantic equivalence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "edge_id",
+    "from",
+    "to",
+    "relation_kind",
+    "status",
+    "bounded_profile",
+    "input_domain",
+    "evidence",
+    "excluded_behavior",
+    "assumptions",
+    "backend",
+    "consumer_recheck",
+    "projection",
+    "boundary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.transformation-edge/v1"
+    },
+    "edge_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "from": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "sha256",
+        "identity"
+      ],
+      "properties": {
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "to": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "sha256",
+        "identity"
+      ],
+      "properties": {
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "relation_kind": {
+      "enum": [
+        "equivalence",
+        "refinement",
+        "conservative_approximation",
+        "identity",
+        "observation"
+      ]
+    },
+    "status": {
+      "enum": [
+        "checked",
+        "assumed",
+        "unchecked",
+        "unsupported",
+        "inconsistent"
+      ]
+    },
+    "bounded_profile": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "input_domain": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sha256",
+            "entry"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "entry": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "excluded_behavior": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "toolchain",
+        "compiler_version",
+        "llvm_version",
+        "z3_version",
+        "target_triple"
+      ],
+      "properties": {
+        "toolchain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compiler_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "llvm_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z3_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_triple": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "consumer_recheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "procedure",
+        "reason"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        },
+        "procedure": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "available"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "procedure": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "procedure": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "surface",
+        "surface_schema_version",
+        "legacy"
+      ],
+      "properties": {
+        "surface": {
+          "enum": [
+            "native_object_acceptance",
+            "semantic_contract_sidecar",
+            "chain_coverage_matrix"
+          ]
+        },
+        "surface_schema_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "legacy": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "relation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "validation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "result": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "boundary": {
+      "const": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unsupported"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "excluded_behavior": {
+                "contains": {
+                  "pattern": "unsupported|outside_profile|not_applicable"
+                }
+              }
+            },
+            "required": [
+              "excluded_behavior"
+            ]
+          },
+          {
+            "properties": {
+              "assumptions": {
+                "contains": {
+                  "pattern": "unsupported|outside_profile|not_applicable"
+                }
+              }
+            },
+            "required": [
+              "assumptions"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "relation"
+                    ],
+                    "properties": {
+                      "relation": {
+                        "pattern": "unsupported|outside_profile|not_applicable"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "validation"
+                    ],
+                    "properties": {
+                      "validation": {
+                        "pattern": "unsupported|outside_profile|not_applicable"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "result"
+                    ],
+                    "properties": {
+                      "result": {
+                        "pattern": "unsupported|outside_profile|not_applicable"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "status"
+                    ],
+                    "properties": {
+                      "status": {
+                        "pattern": "unsupported|outside_profile|not_applicable"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "reason"
+                    ],
+                    "properties": {
+                      "reason": {
+                        "pattern": "unsupported|outside_profile|not_applicable"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "inconsistent"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "excluded_behavior": {
+                "contains": {
+                  "pattern": "inconsistent"
+                }
+              }
+            },
+            "required": [
+              "excluded_behavior"
+            ]
+          },
+          {
+            "properties": {
+              "assumptions": {
+                "contains": {
+                  "pattern": "inconsistent"
+                }
+              }
+            },
+            "required": [
+              "assumptions"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "relation"
+                    ],
+                    "properties": {
+                      "relation": {
+                        "pattern": "inconsistent"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "validation"
+                    ],
+                    "properties": {
+                      "validation": {
+                        "pattern": "inconsistent"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "result"
+                    ],
+                    "properties": {
+                      "result": {
+                        "pattern": "inconsistent"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "status"
+                    ],
+                    "properties": {
+                      "status": {
+                        "pattern": "inconsistent"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          {
+            "properties": {
+              "projection": {
+                "properties": {
+                  "legacy": {
+                    "required": [
+                      "reason"
+                    ],
+                    "properties": {
+                      "reason": {
+                        "pattern": "inconsistent"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "legacy"
+                ]
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
