@@ -8,7 +8,7 @@
       "name": "mumei-agent",
       "version": "0.1.0"
     },
-    "producer_semantics_version": "mumei-agent.audit-tier-validation/v1",
+    "producer_semantics_version": "mumei.audit-tier-validation/v1",
     "mapping_revision": "mumei.core-outcome-map/v1.1",
     "consumer_policy_revision": "consumer-policy/example-v1"
   },

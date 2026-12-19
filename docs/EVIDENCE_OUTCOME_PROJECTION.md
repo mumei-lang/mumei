@@ -286,12 +286,13 @@ and separates extraction/environment lane failure from row-level findings:
 operational facts, while lane `lane_state` extraction/environment failures
 remain artifact/lane execution facts.
 `mumei.audit-findings/v1` is the pinned artifact identity for these rows. The
-fixture semantics version is `mumei-agent.audit-tier-validation/v1`; the
-canonical effective producer-semantics identity remains #1819/#1827 follow-up
-work. Rows preserve `evidence_tier` and `verification_basis` as non-secret producer
-detail, and the consumer consistency oracle rejects missing, mismatched, or
-contradictory tier/basis metadata using the same fail-closed compatibility
-matrix instead of guessing which field is authoritative. Bare tier states remain conservative; composite
+fixture semantics version is the upstream fail-closed tier validation contract
+`mumei.audit-tier-validation/v1`; the canonical effective runtime/evidence
+identity remains #1819/#1827 follow-up work. Rows preserve `evidence_tier` and
+`verification_basis` as non-secret producer detail, and the consumer
+consistency oracle rejects missing, mismatched, or contradictory tier/basis
+metadata using the same fail-closed compatibility matrix instead of guessing
+which field is authoritative. Bare tier states remain conservative; composite
 `tier/verification_basis=...` states are registered only where the preserved
 basis justifies the more precise mechanism and scope. When such a composite is
 registered, a row carrying that basis must use it exactly; bare use of the

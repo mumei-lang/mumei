@@ -258,6 +258,15 @@ def test_shared_taxonomy_is_synchronized_between_projection_and_mapping_schemas(
         assert lane_schema[field] == mapping_lane[field], field
 
 
+def test_audit_fixtures_pin_the_upstream_audit_semantics_version_exactly() -> None:
+    for name in EXPECTED_FIXTURES:
+        if not name.startswith("audit_"):
+            continue
+        assert FIXTURES[name]["provenance"]["producer_semantics_version"] == (
+            "mumei.audit-tier-validation/v1"
+        )
+
+
 def test_v1_projection_and_registry_shapes_remain_valid_legacy_subsets() -> None:
     projection = fixture("verify_atom_verified")
     projection["schema_version"] = PROJECTION_V1
