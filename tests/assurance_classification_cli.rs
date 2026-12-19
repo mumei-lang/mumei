@@ -643,6 +643,33 @@ fn imported_dotted_static_call_closure_is_positive_structural_evidence() {
 }
 
 #[test]
+fn missing_import_certificate_is_not_structural_termination_evidence() {
+    let dir = TestDir::new("termination_missing_import_certificate");
+    std::fs::write(
+        dir.path().join("dep.mm"),
+        "atom leaf(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: x;\n",
+    )
+    .expect("write dependency fixture");
+    dir.write(
+        "import \"dep\" as dep;\n\
+         atom root(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: result == x;\n\
+         body: dep.leaf(x);\n",
+    );
+    let (_output, certificate) = dir.verify_certificate(&[]);
+    let classification = atom_assurance(certificate_atom(&certificate, "root"));
+    assert_eq!(classification["termination"]["status"], "not_claimed");
+    assert!(classification["termination"]["detail"]
+        .as_str()
+        .expect("termination detail")
+        .contains("unproven_import_boundary"));
+}
+
+#[test]
 fn imported_dotted_transitive_loop_is_not_structural_termination_evidence() {
     let dir = TestDir::new("termination_imported_dotted_transitive_loop");
     std::fs::write(

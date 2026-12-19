@@ -107,10 +107,11 @@ call that the verifier treats as a primitive,
 temporal witness, quantifier, or bounded aggregate does not become inspectable
 user-atom evidence merely because a user atom happens to share its name; bounded
 `sum`/`count` user atoms count only when the verifier's arity rule resolves the
-call to that atom. Trusted, unverified, extern-backed, assumed-clause, and
-effect-state-assumption boundaries block positive promotion. Contract
-expressions are scanned conservatively as dependency surfaces even though
-contracts are not themselves runtime execution evidence.
+call to that atom. Trusted, unverified, certificate-missing or otherwise
+unproven-import, extern-backed, assumed-clause, and effect-state-assumption
+boundaries block positive promotion. Contract expressions are scanned
+conservatively as dependency surfaces even though contracts are not themselves
+runtime execution evidence.
 
 Within that explicitly modeled pure structural semantics, `termination=proven`
 is a first-class total-termination proof: normal evaluation cannot loop or

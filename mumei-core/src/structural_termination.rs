@@ -218,6 +218,9 @@ fn scan_atom_surface(atom: &Atom, module_env: &ModuleEnv) -> Scan {
     if atom.trust_level == TrustLevel::Unverified {
         scan.reason("unverified_atom");
     }
+    if module_env.unproven_imports.contains_key(&atom.name) {
+        scan.reason("unproven_import_boundary");
+    }
     for boundary in classify_trust_boundaries(atom, &module_env.extern_blocks) {
         scan.reason(format!("trusted_or_assumed_boundary:{}", boundary.as_str()));
     }
@@ -647,6 +650,27 @@ mod tests {
             .reasons
             .iter()
             .any(|reason| reason.starts_with("unresolved_or_uninspectable_call:missing")));
+    }
+
+    #[test]
+    fn unproven_import_boundary_is_outside_profile_with_reason() {
+        let mut leaf =
+            atom("atom leaf(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
+        leaf.name = "dep::leaf".to_string();
+        let root = atom(
+            "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: dep.leaf(x);\n",
+        );
+        let mut env = env_with(&[&leaf, &root]);
+        env.unproven_imports.insert(
+            "dep::leaf".to_string(),
+            crate::verification::UnprovenImport::Dependency,
+        );
+        let assessment = assess_structural_termination(&root, &env);
+        assert!(!assessment.proven);
+        assert!(assessment
+            .reasons
+            .iter()
+            .any(|reason| reason == "unproven_import_boundary"));
     }
 
     #[test]
