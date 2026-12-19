@@ -39,6 +39,7 @@ pub mod registry;
 pub mod resolver;
 pub mod semantic_contract;
 pub mod source_evidence;
+pub mod source_hir_correspondence;
 mod strict_json;
 pub mod structured_feedback;
 pub mod transformation_edge;

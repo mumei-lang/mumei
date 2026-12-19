@@ -623,11 +623,43 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
+    // Reference rendering is close to the test thread's default stack limit;
+    // use a larger worker stack so adding top-level commands does not make the
+    // documentation test depend on that limit.
+    fn with_large_stack<T, F>(name: &str, work: F) -> T
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(work)
+            .expect("spawn CLI reference worker")
+            .join()
+            .expect("CLI reference worker completes")
+    }
+
+    fn render_cli_reference_with_large_stack() -> String {
+        with_large_stack("cli-reference-renderer", render_cli_reference)
+    }
+
+    fn built_cli_command_with_large_stack() -> ClapCommand {
+        with_large_stack("cli-command-builder", || {
+            let mut command = Cli::command();
+            command.build();
+            command
+        })
+    }
+
     #[test]
     fn reference_docs_are_current_or_regenerated() {
         let root = root();
         let references = [
-            ("docs/CLI_REFERENCE.md", render_cli_reference()),
+            (
+                "docs/CLI_REFERENCE.md",
+                render_cli_reference_with_large_stack(),
+            ),
             ("docs/ENV_REFERENCE.md", render_env_reference()),
         ];
         for (relative, rendered) in references {
@@ -932,9 +964,8 @@ mod tests {
 
     #[test]
     fn every_visible_cli_subcommand_has_a_section_and_verify_lists_all_options() {
-        let rendered = render_cli_reference();
-        let mut command = Cli::command();
-        command.build();
+        let rendered = render_cli_reference_with_large_stack();
+        let mut command = built_cli_command_with_large_stack();
         let mut rows = Vec::new();
         collect_commands(&mut command, String::new(), &mut rows);
         for (path, _, _) in &rows {
@@ -974,8 +1005,7 @@ mod tests {
 
     #[test]
     fn every_visible_verify_option_has_a_heading_in_the_requested_order() {
-        let mut command = Cli::command();
-        command.build();
+        let mut command = built_cli_command_with_large_stack();
         let verify = command.find_subcommand_mut("verify").unwrap();
         let expected = [
             ("profile", "Profile and strictness"),
@@ -1039,8 +1069,8 @@ mod tests {
 
     #[test]
     fn output_is_deterministic_and_contains_no_terminal_ansi() {
-        let first = render_cli_reference();
-        assert_eq!(first, render_cli_reference());
+        let first = render_cli_reference_with_large_stack();
+        assert_eq!(first, render_cli_reference_with_large_stack());
         assert!(!first.contains('\u{1b}'));
     }
 }
