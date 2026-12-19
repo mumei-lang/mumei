@@ -7,8 +7,10 @@ use crate::verification::{ModuleEnv, SpecValidationResult, VerificationAssurance
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const ASSURANCE_CLASSIFICATION_SCHEMA: &str = "mumei.assurance-classification/v1";
-pub const ASSURANCE_CLASSIFICATION_BOUNDARY: &str = "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior";
+pub const ASSURANCE_CLASSIFICATION_SCHEMA_V1: &str = "mumei.assurance-classification/v1";
+pub const ASSURANCE_CLASSIFICATION_BOUNDARY_V1: &str = "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior";
+pub const ASSURANCE_CLASSIFICATION_SCHEMA: &str = "mumei.assurance-classification/v2";
+pub const ASSURANCE_CLASSIFICATION_BOUNDARY: &str = "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior";
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AssuranceEvidence<'a> {
@@ -194,7 +196,12 @@ fn partial_correctness_with_failure_context(
     partial_correctness(z3_result, verification_status)
 }
 
-fn termination(failure_message: Option<&str>, failure_type: Option<&str>) -> AssuranceAttribute {
+fn termination(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    failure_message: Option<&str>,
+    failure_type: Option<&str>,
+) -> AssuranceAttribute {
     if failure_type == Some(crate::verification::FAILURE_TERMINATION_MEASURE_VIOLATED)
         || failure_message
             .is_some_and(|message| contains_ascii_case_insensitive(message, "termination measure"))
@@ -208,10 +215,28 @@ fn termination(failure_message: Option<&str>, failure_type: Option<&str>) -> Ass
             ),
         );
     }
+    let assessment = crate::structural_termination::assess_structural_termination(atom, module_env);
+    if assessment.proven {
+        return attribute(
+            "proven",
+            crate::structural_termination::STRUCTURAL_TERMINATION_BASIS,
+            Some(crate::structural_termination::positive_evidence_detail(
+                &assessment.closure,
+            )),
+        );
+    }
+    let reasons = if assessment.reasons.is_empty() {
+        "outside_profile".to_string()
+    } else {
+        assessment.reasons.join(";")
+    };
     attribute(
         "not_claimed",
-        "termination_not_first_class_evidence",
-        Some("this certificate does not promote individual decreases/loop-measure checks into a total termination claim".to_string()),
+        "structural_termination_outside_profile",
+        Some(format!(
+            "outside {}; reasons={reasons}",
+            crate::structural_termination::STRUCTURAL_TERMINATION_BASIS
+        )),
     )
 }
 
@@ -471,7 +496,12 @@ pub fn classify_atom_assurance(
             canonical_contract_hash_scope: CANONICAL_CONTRACT_HASH_SCOPE.to_string(),
         },
         partial_correctness,
-        termination: termination(evidence.failure_message, evidence.failure_type),
+        termination: termination(
+            atom,
+            module_env,
+            evidence.failure_message,
+            evidence.failure_type,
+        ),
         success_witness,
         vacuity: vacuity(spec_validation, evidence),
         resource_exhaustion: attribute(
@@ -604,7 +634,11 @@ mod tests {
         );
         assert_eq!(classification.covers[0].status, "reached");
         assert_eq!(classification.success_witness.status, "exists");
-        assert_eq!(classification.termination.status, "not_claimed");
+        assert_eq!(classification.termination.status, "proven");
+        assert_eq!(
+            classification.termination.basis,
+            crate::structural_termination::STRUCTURAL_TERMINATION_BASIS
+        );
         assert_eq!(classification.resource_exhaustion.status, "outside_model");
     }
 
@@ -651,18 +685,26 @@ mod tests {
     }
 
     #[test]
-    fn solver_resource_limit_is_inconclusive_not_rejection() {
+    fn solver_timeout_and_resource_limit_are_inconclusive_not_rejection_or_termination_refutation()
+    {
         let atom =
             atom("atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n");
         let module_env = ModuleEnv::new();
-        let mut subject = subject(&atom, &module_env);
-        subject.z3_result = status::Z3_RESOURCE_LIMIT;
-        subject.verification_status = status::FAILED;
-        let classification = classify_atom_assurance(subject, AssuranceEvidence::default());
-        assert_eq!(classification.partial_correctness.status, "unknown");
-        assert_eq!(
-            classification.partial_correctness.basis,
-            "solver_inconclusive"
-        );
+        for z3_result in [status::Z3_TIMEOUT, status::Z3_RESOURCE_LIMIT] {
+            let mut subject = subject(&atom, &module_env);
+            subject.z3_result = z3_result;
+            subject.verification_status = status::FAILED;
+            let classification = classify_atom_assurance(subject, AssuranceEvidence::default());
+            assert_eq!(classification.partial_correctness.status, "unknown");
+            assert_eq!(
+                classification.partial_correctness.basis,
+                "solver_inconclusive"
+            );
+            assert_eq!(classification.termination.status, "proven");
+            assert_ne!(classification.success_witness.status, "exists");
+            assert!(classification.covers.is_empty());
+            assert_eq!(classification.resource_exhaustion.status, "outside_model");
+            assert_eq!(classification.panic_abort.status, "outside_model");
+        }
     }
 }

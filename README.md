@@ -159,7 +159,7 @@ The complete CLI command table is in [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md), M
 | [Plugin Guide](docs/PLUGIN_GUIDE.md) | Emitter plugin development |
 | [HIR Emitter Design](docs/HIR_EMITTER_DESIGN.md) | Design for making HIR the single input to every emitter |
 | [Proof Certificate](docs/PROOF_CERTIFICATE.md) | Proof certificate schema and usage |
-| [Assurance Classification](docs/ASSURANCE_CLASSIFICATION.md) | Machine-readable progress, vacuity, resource, and panic/abort evidence boundaries |
+| [Assurance Classification](docs/ASSURANCE_CLASSIFICATION.md) | Machine-readable structural termination, progress, vacuity, resource, and panic/abort evidence boundaries |
 | [Spec Guide](docs/SPEC_GUIDE.md) | Spec-writing guidelines for Z3-decidable fragments |
 | [Lemma Export](docs/LEMMA_EXPORT.md) | Design spec for exporting `ensures` as triggered quantified facts |
 | [FFI](docs/FFI.md) | Foreign function interface (Rust/C) |

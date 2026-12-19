@@ -229,8 +229,8 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
   "requires": "x >= 0",
   "ensures": "result >= x",
   "assurance_classification": {
-    "schema": "mumei.assurance-classification/v1",
-    "boundary": "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+    "schema": "mumei.assurance-classification/v2",
+    "boundary": "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior",
     "atom_identity": {
       "name": "add",
       "content_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -240,7 +240,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
       "canonical_contract_hash_scope": "elaborated_representation_not_semantic_equivalence"
     },
     "partial_correctness": { "status": "proven", "basis": "existing_verification_status" },
-    "termination": { "status": "not_claimed", "basis": "termination_not_first_class_evidence" },
+    "termination": { "status": "not_claimed", "basis": "structural_termination_outside_profile" },
     "success_witness": { "status": "not_checked", "basis": "no_positive_reachability_evidence" },
     "vacuity": { "status": "not_checked", "basis": "vacuity_check_not_requested" },
     "resource_exhaustion": { "status": "outside_model", "basis": "runtime_resources_not_modeled" },
@@ -290,7 +290,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `effects` | `Vec<String>` | Declared effect names |
 | `requires` | `String` | Precondition contract text |
 | `ensures` | `String` | Postcondition contract text |
-| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v1` classification of partial correctness, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
+| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
 | `forall_constraints` | `Vec<QuantifierConstraint>` | Quantifier (`forall`/`exists`) constraints extracted from `requires` at parse time — `requires` renders each quantified conjunct as `true`, so this structured form (`{q_type, var, start, end, condition}`) is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step verification condition needs). |
 | `z3_result_class` | `String` | Normalized solver class used for Lean routing; only `unknown` is a Lean candidate, and `sat` / `unsat` classes are not candidates. |
 | `escalation_reason` | `Option<String>` | Reason a Z3-`unknown` obligation is routed to Lean |
@@ -309,6 +309,25 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 ### Dependency freshness coverage limits
 
 Dependency hashes cover resolved transitive callee contracts, including signature unit tags and effect pre/post states; effect definitions referenced by the atom or resolved callees, including their `parent` and `includes` closure; and refined types or structs referenced directly by an atom's signature, including unit tags. Qualified callees are keyed by their qualified registered name, such as `atom:lib::f` or `atom:Point::get`. Certificates that recorded a bare `atom:<name>` key for a qualified call are still checked against the bare-name resolution, so they keep the coverage they had when they were produced. They do not include a callee's trust level, which is enforced by that callee's own certificate status. They do not yet cover refined types nested inside generics or struct fields, or types referenced only in bodies. If a callee cannot be resolved in the importer's environment, the atom is reported as `dependency_unchecked`, never `dependency_changed`. `proof_hash` remains an internal proof-cache fingerprint and is intentionally not compared for import freshness; it hashes callee effect pre/post states so proof-cache entries are invalidated when those contracts change.
+
+### Assurance classification migration
+
+`assurance_classification` has its own schema version independent of the
+top-level proof-certificate `version`. v2 gives `termination=proven` a precise
+meaning only for `mumei.structural-termination/loop-free-static-dag/v1`; v1
+reserved that vocabulary without defining a producer. Existing certificate
+content hashes, proof hashes and verdict rechecking are unchanged. The exact v1
+schema/boundary pair remains accepted for the non-positive evidence v1 already
+defined, but v1 never projects positive termination; a reserved v1
+`termination=proven` spelling is treated conservatively as unknown. Positive
+termination requires regenerating current v2 assurance evidence.
+
+Dependency freshness remains contract-oriented: it does not claim that every
+callee body byte is part of the caller's proof dependency. Positive structural
+termination evidence therefore is not trusted from the producer alone. Claim
+Book projection re-analyzes the current source atom and transitive static call
+closure, including callee body structure and trust boundaries, before
+projecting `termination=proven`.
 
 ## Retry Budget Policy Schema (P8-G)
 

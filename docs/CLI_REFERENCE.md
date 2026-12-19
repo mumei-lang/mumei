@@ -1232,7 +1232,7 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | `--proof-store` | false | — | Reuse Z3-verified proofs from the opt-in local proof store |
 | `--escalate-lean` | false | — | Escalate Z3 unknown obligations to Lean 4 via mumei-lean bridge |
 | `--allow-lean-verified` | false | — | PR 2: Accept mumei-lean-emitted certificates (`z3_check_result == "lean_verified"`) as proven during import resolution. Off by default for backwards compatibility |
-| `--proof-cert` | false | — | Generate Z3 proof certificate (.proof.json) |
+| `--proof-cert` | false | — | Generate Z3 proof certificate (.proof.json) with assurance-classification/v2 metadata; positive termination uses only mumei.structural-termination/loop-free-static-dag/v1 |
 | `--ieee754-f64` | false | — | Opt-in IEEE 754 (binary64) verification for `f64`: encode `f64` as Z3 `Float(11,53)` with round-nearest-even FP arithmetic instead of the default exact-rational `Real` encoding. Models rounding so e.g. `0.1 + 0.2 != 0.3` holds. Default off (keeps `Real` semantics) |
 | `--bitvec-i64` | false | — | Opt-in bit-vector verification for `i64`: encode `i64` as Z3 `BV(64)` so `&`, `\|`, `^`, `<<`, `>>` have real bit semantics and `+`, `-`, `*` wrap in two's complement like machine arithmetic, instead of the default unbounded `Int` encoding. Default off (keeps `Int` semantics and existing proof certificates) |
 | `--check-i64-overflow` | false | — | Opt-in fixed-width check under the default `Int` encoding: reject a body `+`, `-` or `*` whose `i64` operands give a result outside the `i64` range, where compiled code would wrap or panic. Contracts keep unbounded arithmetic. Default off |

@@ -1519,11 +1519,15 @@ fn upper_summary_projects_cover_success_progress_and_outside_model_boundaries() 
         .as_str()
         .expect("progress detail")
         .contains("reached=1"));
-    assert_eq!(properties["termination"]["status"], "unchecked");
+    assert_eq!(properties["termination"]["status"], "checked");
+    assert_eq!(
+        properties["termination"]["states"]["checked"]["targets"],
+        json!(["pick"])
+    );
     assert!(properties["termination"]["detail"]
         .as_str()
         .expect("termination detail")
-        .contains("not_claimed=1"));
+        .contains("proven=1"));
     assert_eq!(properties["resource_failure"]["status"], "unsupported");
     assert_eq!(properties["panic_abort"]["status"], "unsupported");
     assert_eq!(properties["vacuity"]["status"], "unchecked");
