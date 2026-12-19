@@ -227,6 +227,30 @@ fn contradictory_spec_is_vacuous_and_success_witness_impossible_without_false_co
 }
 
 #[test]
+fn contradictory_postcondition_is_impossible_but_not_vacuity_evidence() {
+    let dir = TestDir::new("ensures_contradiction");
+    dir.write(
+        "atom impossible_post(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: false;\n\
+         body: x;\n",
+    );
+    let (output, certificate) = dir.verify_certificate(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let classification = atom_assurance(certificate_atom(&certificate, "impossible_post"));
+    assert_eq!(
+        classification["partial_correctness"]["status"],
+        "not_checked"
+    );
+    assert_eq!(classification["success_witness"]["status"], "impossible");
+    assert_eq!(classification["vacuity"]["status"], "not_checked");
+    assert_eq!(
+        classification["vacuity"]["basis"],
+        "spec_validation_failed_before_vacuity"
+    );
+}
+
+#[test]
 fn unreachable_cover_is_progress_failure_not_postcondition_counterexample() {
     let dir = TestDir::new("cover_unreachable");
     dir.write(

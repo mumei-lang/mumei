@@ -95,6 +95,10 @@ fn spec_validation_is_contradictory(validation: &SpecValidationResult) -> bool {
         )
 }
 
+fn spec_validation_requires_unsat(validation: &SpecValidationResult) -> bool {
+    !validation.is_satisfiable && validation.contradiction_kind.as_deref() == Some("requires_unsat")
+}
+
 fn partial_correctness(z3_result: &str, verification_status: &str) -> AssuranceAttribute {
     if matches!(
         z3_result,
@@ -352,11 +356,11 @@ fn vacuity(
     spec_validation: Option<&SpecValidationResult>,
     evidence: AssuranceEvidence<'_>,
 ) -> AssuranceAttribute {
-    if spec_validation.is_some_and(spec_validation_is_contradictory) {
+    if spec_validation.is_some_and(spec_validation_requires_unsat) {
         return attribute(
             "vacuous",
             "contradictory_requires",
-            Some("an unsatisfiable specification makes postcondition evidence vacuous".to_string()),
+            Some("unsatisfiable preconditions make postcondition evidence vacuous".to_string()),
         );
     }
     if let Some(kind) = spec_validation.and_then(|validation| {

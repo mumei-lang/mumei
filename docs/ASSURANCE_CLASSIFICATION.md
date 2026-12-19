@@ -98,7 +98,7 @@ This slice does not implement full termination proving or a termination evidence
 
 | Status | Meaning |
 |---|---|
-| `vacuous` | The specification is contradictory, or mutation negative controls found a surviving behavior mutant. |
+| `vacuous` | The precondition is contradictory, or mutation negative controls found a surviving behavior mutant. An unsatisfiable postcondition is impossible-specification evidence, not vacuity evidence. |
 | `not_vacuous` | Every mutation tested by `--enable-vacuity-check` was killed. This is scoped mutation evidence, not universal non-vacuity proof. |
 | `unknown` | Some mutation results were unanalyzable, so non-vacuity is not established. |
 | `not_checked` | Vacuity checking was not requested or no machine-readable mutation summary is available. |
