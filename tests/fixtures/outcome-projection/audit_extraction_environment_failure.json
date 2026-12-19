@@ -48,10 +48,8 @@
         ],
         "producer_detail": {
           "command": "audit",
-          "state_kind": "audit_evidence_tier",
-          "local_outcome": "environment",
-          "evidence_tier": "environment",
-          "verification_basis": "operational",
+          "state_kind": "lane_state",
+          "local_outcome": "environment_failed",
           "detail": "tool startup failure before findings"
         }
       }

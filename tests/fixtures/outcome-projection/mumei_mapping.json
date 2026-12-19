@@ -831,19 +831,27 @@
       "command": "audit",
       "state_kind": "audit_evidence_tier",
       "local_state": "environment",
-      "row_presence": "no_row_fact",
-      "notes": "Environment rows are operational lane facts; nothing about the audited implementation was learned.",
+      "row_presence": "row_fact",
+      "notes": "Environment rows are operational facts outside implementation correctness propositions; nothing about the audited implementation was learned.",
       "producer_artifact_schema_versions": [
         "mumei.audit-findings/v1"
       ],
-      "lane_projection": {
-        "execution_state": "operational_failure",
-        "failure_classes": [
-          "operational_failure",
-          "environment"
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "operational_failure"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
         ]
-      },
-      "producer_tool_name": "mumei-agent"
+      }
     },
     {
       "command": "audit",

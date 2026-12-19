@@ -277,8 +277,9 @@ original proof assumptions or trust boundaries.
 Audit tiers are producer-local evidence-provenance states, not severity or CI
 acceptance verdicts. The registry keeps that distinction proposition-relative
 and separates extraction/environment lane failure from row-level findings:
-an `unsupported_extraction` row is an extraction-coverage fact, while a lane
-`lane_state` extraction failure remains an artifact/lane execution fact.
+`unsupported_extraction` and `environment` rows are extraction-coverage or
+operational facts, while lane `lane_state` extraction/environment failures
+remain artifact/lane execution facts.
 `mumei.audit-findings/v1` is the pinned artifact identity for these rows. The
 fixture semantics version is `mumei-agent.audit-tier-validation/v1`; the
 canonical effective producer-semantics identity remains #1819/#1827 follow-up
@@ -296,7 +297,7 @@ detail fails closed rather than borrowing the nearest tier interpretation.
 | `llm_hypothesis` | `unsupported` for an implementation correctness proposition; the bare state is mechanism-conservative, while `llm_hypothesis/verification_basis=z3` registers composite `llm_influenced_extraction` plus `solver_model_witness` detail without flattening |
 | `spec_quality` | lane-summary operational fact, `out_of_scope` for implementation correctness |
 | `unsupported_extraction` | lane-summary extraction-coverage fact, `out_of_scope` for implementation correctness; never defect evidence or defect absence |
-| `environment` | operational/environment lane failure; nothing about the implementation was learned |
+| `environment` | lane-summary operational environment fact, `out_of_scope` for implementation correctness; nothing about the implementation was learned |
 | `spec_refinement_candidate` | reserved lane-summary state, `out_of_scope` for implementation correctness |
 
 The `llm_hypothesis/verification_basis=z3` fixture records solver-backed

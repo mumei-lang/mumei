@@ -32,6 +32,7 @@ PROJECTION_VALIDATOR = jsonschema.Draft202012Validator(PROJECTION_SCHEMA)
 MAPPING_VALIDATOR = jsonschema.Draft202012Validator(MAPPING_SCHEMA)
 EXPECTED_FIXTURES = {
     "artifact_missing_before_rows",
+    "audit_environment_out_of_scope",
     "audit_extraction_environment_failure",
     "audit_llm_hypothesis_composite",
     "audit_spec_quality_out_of_scope",
@@ -384,15 +385,18 @@ def test_audit_failures_are_lane_facts_and_migration_ready_is_packaging_not_posi
     assert extraction["projection"]["claim_outcome"] == "out_of_scope"
     assert extraction["projection"]["production_causes"] == ["extraction_failure"]
     assert "evidence_insufficient" in extraction["projection"]["not_established_reasons"]
-    assert environment["row_presence"] == "no_row_fact"
-    assert "environment" in environment["lane_projection"]["failure_classes"]
+    assert environment["row_presence"] == "row_fact"
+    assert environment["projection"]["claim_outcome"] == "out_of_scope"
+    assert environment["projection"]["production_causes"] == ["operational_failure"]
 
     extraction_row = FIXTURES["audit_unsupported_extraction_out_of_scope"]["row_facts"][0]
     assert extraction_row["claim_outcome"] == "out_of_scope"
+    environment_row = FIXTURES["audit_environment_out_of_scope"]["row_facts"][0]
+    assert environment_row["claim_outcome"] == "out_of_scope"
     failure_fixture = FIXTURES["audit_extraction_environment_failure"]
     assert failure_fixture["row_facts"] == []
     assert failure_fixture["artifact_lane_facts"]["artifacts"][0]["state"] == "generation_failed"
-    assert failure_fixture["artifact_lane_facts"]["lanes"][0]["producer_detail"]["state_kind"] == "lane_state"
+    assert all(lane["producer_detail"]["state_kind"] == "lane_state" for lane in failure_fixture["artifact_lane_facts"]["lanes"])
 
     ready = MAPPING_BY_KEY[("audit", "migration_execution_state", "ready_for_human_review")]
     assert ready["row_presence"] == "no_row_fact"
@@ -808,6 +812,7 @@ def test_duplicate_identity_values_fail_closed_in_consumer_consistency_oracle() 
 def test_rows_cannot_be_sourced_from_missing_malformed_or_failed_artifacts() -> None:
     for fixture_name in [
         "artifact_missing_before_rows",
+    "audit_environment_out_of_scope",
     "audit_extraction_environment_failure",
     "audit_llm_hypothesis_composite",
     "audit_spec_quality_out_of_scope",
