@@ -605,6 +605,16 @@ pub(crate) fn claim_reference(
         {
             return Err(mismatch());
         }
+        let admission = multifile_refined_admission_with_options(
+            &matrix.bundle_profile,
+            matrix.bundle_profile.ends_with("/v31"),
+        )
+        .map_err(|_| mismatch())?;
+        let prepared = prepare_multifile_source(&sources.root, &sources.members, admission)
+            .map_err(|_| mismatch())?;
+        if sha256(prepared.merged.as_bytes()) != matrix.source_sha256 {
+            return Err(mismatch());
+        }
     }
     Ok(Some((reference, project_transformation_rows(&matrix))))
 }

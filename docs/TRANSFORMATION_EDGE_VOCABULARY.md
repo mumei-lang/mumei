@@ -23,11 +23,11 @@ exact boundary string is pinned in the schema and in every projected record:
 
 `consumer_recheck` is separate from `status`: an edge can record a producer-side
 checked result while no consumer-side recheck is available, and a recheck can
-be available even when the producer-side cell remains unchecked. Availability
-means that an existing consumer CLI can independently rerun or compare the
-cell-scoped evidence; it does not mean that rerun succeeds, upgrades the edge,
-or validates anything outside the edge profile. When a recheck is unavailable,
-`procedure` is explicit null and `reason` says why.
+be available even when the producer-side cell remains unchecked or unsupported.
+Availability means that an existing consumer CLI can independently rerun or
+compare the cell-scoped evidence; it does not mean that rerun succeeds,
+upgrades the edge, or validates anything outside the edge profile. When a
+recheck is unavailable, `procedure` is explicit null and `reason` says why.
 
 ## Common vocabulary
 
@@ -69,13 +69,18 @@ matrix cell, exact pinned evidence kind/digest/entry, native-bundle build ID,
 matrix source-closure digest (`source_closure_sha256`, copied from the matrix
 `source_sha256` field; for multifile bundles this is the merged closure source
 digest) plus any multifile source-input member digests, a closed procedure
-kind, a command template and the comparison the consumer must perform. The
-member pins preserve the original input closure composition without inventing
-a new identity key. The linkage does not re-key rows or evidence
-entries: LLVM rows use `<atom>_source_to_llvm_user_body`, while machine,
-independent-semantics and acceptance rows use the object symbol already used
-by the matrix (`__mumei_user_main` for atom `main`, otherwise the atom name).
-A row/entry mismatch, malformed digest, unavailable artifact or outside-profile
+kind, a command template and the canonical comparison the consumer must
+perform; the comparison is bound to the procedure kind and pinned entry rather
+than being a free-form approval or acceptance decision. The member pins
+preserve the original input closure composition without inventing a new
+identity key. Claim Book consumption rechecks both member digests and the
+closure by rebuilding it through the same multifile admission/preparation
+route as the producer for multifile inputs. The linkage does not re-key rows
+or evidence entries: LLVM rows use `<atom>_source_to_llvm_user_body`,
+while machine, independent-semantics and acceptance rows use the object symbol
+already used by the matrix (`__mumei_user_main` for atom `main`, otherwise the
+atom name).
+A row/entry mismatch, malformed digest, missing artifact or outside-profile
 input is inconsistent or fail-closed input, never a `checked` recheck result.
 The linkage is an index into detailed evidence and existing CLI behavior, not
 a replacement for an acceptance decision, matrix-wide correctness, deductive
@@ -164,8 +169,12 @@ Important mapping rules:
   `recheck-evidence`, ordinary machine/independent observables through
   `recheck-machine-tv`, and object acceptance through
   `recheck-object-acceptance`); HIR/MIR compiler-local identity, missing
-  evidence, unsupported evidence kinds and object/machine profiles without a
-  corresponding CLI admission remain `unavailable` with explicit reasons;
+  evidence and object/machine profiles without a corresponding CLI admission
+  remain `unavailable` with explicit reasons. Single-writable-loan matrices also
+  remain unavailable: current matrix production does not pin loan object
+  acceptance, and the pinned artifact set does not determine a unique existing
+  replay path for that admission. Evidence kinds that do not match the
+  row/cell binding are inconsistent projection input, not an availability state;
 - chain-coverage `unknown` and `unchecked` both project to `unchecked` because
   neither is positive scoped evidence; the legacy value remains in
   `projection.legacy.status`;

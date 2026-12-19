@@ -377,11 +377,11 @@ schema-versioned `consumer_recheck.linkage` object
 (`mumei.chain-cell-recheck-linkage/v1`) with the matrix row key, cell, pinned
 evidence reference, native-bundle build ID, matrix source-closure digest plus
 any multifile source-input member digests (together the matrix's closure
-binding),
-procedure kind, command template and comparison rule. Projection errors disclose
-only the fail-closed row/cell outcome rather than treating malformed input as
-evidence. The digest pins identify bytes only; matrix
-and pinned-evidence producer authenticity remain explicit unverified assumptions
+binding, rechecked against the current merged closure for multifile inputs),
+procedure kind, command template and canonical comparison rule. Projection
+errors disclose only the fail-closed row/cell outcome rather than treating
+malformed input as evidence. The digest pins identify bytes only; matrix and
+pinned-evidence producer authenticity remain explicit unverified assumptions
 rather than correctness evidence. Recheck availability means only that the
 indexed existing CLI procedure can be rerun or inspected for that row/entry.
 It does not mean the rerun succeeded, and it never replaces acceptance,

@@ -153,6 +153,11 @@ def test_chain_available_recheck_linkage_is_schema_versioned_and_bounded() -> No
     assert linkage["schema_version"] == "mumei.chain-cell-recheck-linkage/v1"
     assert linkage["procedure_kind"] == "native_consumer_evidence_replay"
     assert linkage["pinned_evidence"] == fixture["evidence"]
+    assert recheck["procedure"] == (
+        "mumei.chain-cell-recheck-linkage/v1: verify sha256(<pinned evidence artifact>) "
+        f"equals {linkage['pinned_evidence']['sha256']}; run `{linkage['command']}`; "
+        f"{linkage['comparison']}"
+    )
     assert "matrix-wide" not in recheck["procedure"]
     assert "not proof" in recheck["procedure"]
 
@@ -160,6 +165,10 @@ def test_chain_available_recheck_linkage_is_schema_versioned_and_bounded() -> No
 def test_chain_available_recheck_requires_linkage_and_unavailable_cannot_carry_one() -> None:
     record = edge("chain_coverage_available_edge")
     del record["consumer_recheck"]["linkage"]
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_available_edge")
+    record["consumer_recheck"]["linkage"] = None
     assert not VALIDATOR.is_valid(record)
 
     record = edge("chain_coverage_available_edge")
@@ -178,6 +187,7 @@ def test_chain_available_recheck_requires_linkage_and_unavailable_cannot_carry_o
         ("consumer_recheck.linkage.schema_version", "mumei.chain-cell-recheck-linkage/v2"),
         ("consumer_recheck.linkage.matrix_row_key", ""),
         ("consumer_recheck.linkage.matrix_cell", "source"),
+        ("consumer_recheck.linkage.matrix_cell", "hir_mir"),
         ("consumer_recheck.linkage.pinned_evidence.sha256", "A" * 64),
         ("consumer_recheck.linkage.native_bundle_build_id", "0" * 63),
         ("consumer_recheck.linkage.source_closure_sha256", "Z" * 64),
@@ -200,8 +210,66 @@ def test_recheck_linkage_command_must_match_closed_procedure_kind() -> None:
     assert not VALIDATOR.is_valid(record)
 
     record = edge("chain_coverage_available_edge")
+    linkage = record["consumer_recheck"]["linkage"]
+    linkage["procedure_kind"] = "machine_tv_fresh_replay"
+    linkage["command"] = (
+        "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> "
+        "--expected-build-id <trusted-native-bundle-build-id> --json"
+    )
+    assert not VALIDATOR.is_valid(record)
+
+    record = edge("chain_coverage_available_edge")
     record["consumer_recheck"]["linkage"]["command"] += " --enable-bounded-aggregates"
     VALIDATOR.validate(record)
+
+
+def test_recheck_linkage_accepts_each_closed_command_with_its_bound_cell() -> None:
+    cases = [
+        (
+            "llvm_tv",
+            "llvm_tv",
+            "native_consumer_evidence_replay",
+            "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id>",
+        ),
+        (
+            "llvm_tv",
+            "llvm_tv",
+            "native_consumer_evidence_replay",
+            "mumei native-bundle recheck-evidence <bundle-dir> <source.mm> <pinned-llvm-evidence.json> --expected-build-id <trusted-native-bundle-build-id> --enable-bounded-aggregates",
+        ),
+        (
+            "machine_lift",
+            "machine_tv",
+            "machine_tv_fresh_replay",
+            "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json",
+        ),
+        (
+            "independent_semantics",
+            "independent_semantics",
+            "independent_semantics_fresh_replay",
+            "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics advisory",
+        ),
+        (
+            "independent_semantics",
+            "independent_semantics",
+            "independent_semantics_fresh_replay",
+            "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics required",
+        ),
+        (
+            "native_acceptance",
+            "object_acceptance",
+            "object_acceptance_replay",
+            "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json",
+        ),
+    ]
+    for matrix_cell, evidence_kind, procedure_kind, command in cases:
+        record = edge("chain_coverage_available_edge")
+        linkage = record["consumer_recheck"]["linkage"]
+        linkage["matrix_cell"] = matrix_cell
+        linkage["pinned_evidence"]["kind"] = evidence_kind
+        linkage["procedure_kind"] = procedure_kind
+        linkage["command"] = command
+        VALIDATOR.validate(record)
 
 
 def test_recheck_linkage_preserves_optional_source_input_digest_pins() -> None:
@@ -213,6 +281,8 @@ def test_recheck_linkage_preserves_optional_source_input_digest_pins() -> None:
     linkage["source_inputs"] = {"helpers.mm": "not-a-digest"}
     assert not VALIDATOR.is_valid(record)
     linkage["source_inputs"] = {"": "c" * 64}
+    assert not VALIDATOR.is_valid(record)
+    linkage["source_inputs"] = {f"helpers-{index}.mm": "c" * 64 for index in range(65)}
     assert not VALIDATOR.is_valid(record)
 
 

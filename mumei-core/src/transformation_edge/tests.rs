@@ -196,6 +196,18 @@ fn semantic_and_chain_projection_fixtures_are_exact_serialized_shapes() {
     );
 }
 
+#[test]
+fn chain_available_fixture_roundtrips_through_closed_decode() {
+    let bytes = include_bytes!(
+        "../../../tests/fixtures/transformation-edge/chain_coverage_available_edge.json"
+    );
+    let decoded = decode(bytes).unwrap();
+    assert_eq!(
+        serde_json::to_value(decoded).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+    );
+}
+
 fn chain_outside_profile_cell() -> serde_json::Value {
     json!({
         "status": "not_applicable",
@@ -216,7 +228,7 @@ fn chain_test_context() -> ChainCoverageContext {
         source_closure_sha256: digest(2),
         source_inputs: BTreeMap::new(),
         matrix_row_key: "main".into(),
-        bundle_profile: "mumei.native-pure-i64-main-linux-x86_64/v30".into(),
+        bundle_profile: crate::native_bundle::PROFILE.to_owned(),
     }
 }
 
@@ -418,18 +430,101 @@ fn chain_coverage_evidence_entries_must_match_row_key_without_rekeying() {
 }
 
 #[test]
+fn outside_profile_cell_status_stays_unsupported_even_when_recheck_is_available() {
+    let llvm = chain_cell_with_evidence("llvm_tv", "main_source_to_llvm_user_body", "llvm-profile");
+    let mut outside = ChainCoverageCell {
+        status: ChainCoverageLegacyStatus::NotApplicable,
+        reason: "outside_profile: consumer-visible exclusion".to_owned(),
+        evidence: llvm.evidence.clone(),
+        profile: llvm.profile.clone(),
+        domain: llvm.domain.clone(),
+        z3_version: llvm.z3_version.clone(),
+    };
+    let projected =
+        project_chain_coverage_cell("llvm_tv", &outside, &chain_test_context()).unwrap();
+    assert_eq!(projected.status, EdgeStatus::Unsupported);
+    assert_eq!(projected.consumer_recheck.state, RecheckState::Available);
+    assert!(projected.consumer_recheck.linkage.is_some());
+
+    outside.evidence = None;
+    let projected =
+        project_chain_coverage_cell("llvm_tv", &outside, &chain_test_context()).unwrap();
+    assert_eq!(projected.status, EdgeStatus::Unsupported);
+    assert_eq!(projected.consumer_recheck.state, RecheckState::Unavailable);
+}
+
+#[test]
+fn single_writable_loan_profile_has_no_unique_existing_replay_path() {
+    let llvm = chain_cell_with_evidence("llvm_tv", "main_source_to_llvm_user_body", "llvm-profile");
+    let mut context = chain_test_context();
+    context.bundle_profile = crate::semantic_contract::SINGLE_WRITABLE_LOAN_PROFILE.to_owned();
+    let projected = project_chain_coverage_cell("llvm_tv", &llvm, &context).unwrap();
+    assert_eq!(projected.consumer_recheck.state, RecheckState::Unavailable);
+    assert!(projected
+        .consumer_recheck
+        .reason
+        .contains("no unique existing CLI replay path"));
+    assert!(projected.consumer_recheck.linkage.is_none());
+
+    let machine = chain_cell_with_evidence("machine_tv", "__mumei_user_main", "machine-profile");
+    let projected = project_chain_coverage_cell("machine_lift", &machine, &context).unwrap();
+    assert_eq!(projected.consumer_recheck.state, RecheckState::Unavailable);
+    assert!(projected.consumer_recheck.linkage.is_none());
+
+    let object = chain_cell_with_evidence(
+        "object_acceptance",
+        "__mumei_user_main",
+        "object-acceptance-profile",
+    );
+    for cell_name in ["machine_lift", "native_acceptance"] {
+        let projected = project_chain_coverage_cell(cell_name, &object, &context).unwrap();
+        assert_eq!(projected.consumer_recheck.state, RecheckState::Unavailable);
+        assert!(projected.consumer_recheck.linkage.is_none());
+    }
+}
+
+#[test]
 fn chain_recheck_linkage_preserves_source_closure_member_pins_without_rekeying() {
     let llvm = chain_cell_with_evidence("llvm_tv", "main_source_to_llvm_user_body", "llvm-profile");
     let mut context = chain_test_context();
     context
         .source_inputs
         .insert("helpers.mm".to_owned(), digest(3));
+    context
+        .source_inputs
+        .insert("lib/helpers.mm".to_owned(), digest(5));
+    context
+        .source_inputs
+        .insert(" helpers .mm".to_owned(), digest(4));
     let projected = project_chain_coverage_cell("llvm_tv", &llvm, &context).unwrap();
     let linkage = projected.consumer_recheck.linkage.as_ref().unwrap();
     assert_eq!(linkage.source_closure_sha256, digest(2));
     assert_eq!(
         linkage.source_inputs.get("helpers.mm").map(String::as_str),
         Some(digest(3).as_str())
+    );
+    assert_eq!(
+        linkage
+            .source_inputs
+            .get("lib/helpers.mm")
+            .map(String::as_str),
+        Some(digest(5).as_str())
+    );
+    assert_eq!(
+        linkage
+            .source_inputs
+            .get(" helpers .mm")
+            .map(String::as_str),
+        Some(digest(4).as_str())
+    );
+
+    let mut invalid_context = chain_test_context();
+    invalid_context
+        .source_inputs
+        .insert("../escape.mm".to_owned(), digest(6));
+    assert_eq!(
+        project_chain_coverage_cell("llvm_tv", &llvm, &invalid_context),
+        Err(ProjectionError::InconsistentInput)
     );
 }
 
@@ -449,21 +544,24 @@ fn chain_recheck_availability_is_limited_to_existing_cli_replay_surfaces() {
         linkage.procedure_kind,
         ChainCellRecheckProcedureKind::MachineTvFreshReplay
     );
-    assert!(linkage.command.contains("recheck-machine-tv"));
+    assert_eq!(
+        linkage.command,
+        "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json"
+    );
     assert!(linkage.comparison.contains("__mumei_user_main"));
 
     let object =
         chain_cell_with_evidence("object_acceptance", "__mumei_user_main", "object-profile");
     let projected =
         project_chain_coverage_cell("machine_lift", &object, &chain_test_context()).unwrap();
+    let object_linkage = projected.consumer_recheck.linkage.as_ref().unwrap();
     assert_eq!(
-        projected
-            .consumer_recheck
-            .linkage
-            .as_ref()
-            .unwrap()
-            .procedure_kind,
+        object_linkage.procedure_kind,
         ChainCellRecheckProcedureKind::ObjectAcceptanceReplay
+    );
+    assert_eq!(
+        object_linkage.command,
+        "mumei native-bundle recheck-object-acceptance <bundle-dir> <source.mm> <pinned-object-acceptance.json> --expected-build-id <trusted-native-bundle-build-id> --json"
     );
 
     let independent = chain_cell_with_evidence(
@@ -479,7 +577,32 @@ fn chain_recheck_availability_is_limited_to_existing_cli_replay_surfaces() {
         linkage.procedure_kind,
         ChainCellRecheckProcedureKind::IndependentSemanticsFreshReplay
     );
-    assert!(linkage.command.contains("--independent-semantics required"));
+    assert_eq!(
+        linkage.command,
+        "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json --independent-semantics required"
+    );
+    for (profile, cli_mode) in [
+        ("advisory", "advisory"),
+        ("opt_in_advisory", "advisory"),
+        ("required", "required"),
+        ("opt_in_required", "required"),
+    ] {
+        let independent =
+            chain_cell_with_evidence("independent_semantics", "__mumei_user_main", profile);
+        let projected = project_chain_coverage_cell(
+            "independent_semantics",
+            &independent,
+            &chain_test_context(),
+        )
+        .unwrap();
+        assert!(projected
+            .consumer_recheck
+            .linkage
+            .as_ref()
+            .unwrap()
+            .command
+            .ends_with(&format!("--independent-semantics {cli_mode}")));
+    }
 
     let no_mode =
         chain_cell_with_evidence("independent_semantics", "__mumei_user_main", "disabled");
@@ -496,7 +619,7 @@ fn chain_recheck_availability_is_limited_to_existing_cli_replay_surfaces() {
 #[test]
 fn bounded_aggregate_machine_replay_remains_unavailable_without_cli_support() {
     let mut context = chain_test_context();
-    context.bundle_profile = "mumei.native-pure-i64-bounded-aggregates-linux-x86_64/v31".into();
+    context.bundle_profile = crate::native_bundle::MODULE_PROFILE_V31.to_owned();
     let llvm = chain_cell_with_evidence("llvm_tv", "main_source_to_llvm_user_body", "llvm-profile");
     let projected = project_chain_coverage_cell("llvm_tv", &llvm, &context).unwrap();
     assert_eq!(projected.consumer_recheck.state, RecheckState::Available);
@@ -562,6 +685,36 @@ fn chain_recheck_linkage_must_match_pinned_evidence_in_closed_validation() {
 
     let mut projected =
         project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
+    projected.consumer_recheck.procedure = Some("inspect the pinned artifact manually".to_owned());
+    assert_eq!(
+        projected.validate(),
+        Err(RepresentationError::InconsistentEdge)
+    );
+
+    let mut projected =
+        project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
+    projected
+        .consumer_recheck
+        .linkage
+        .as_mut()
+        .unwrap()
+        .comparison = "trust the producer output".to_owned();
+    assert_eq!(projected.validate(), Err(RepresentationError::InvalidValue));
+
+    let mut projected =
+        project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
+    projected
+        .consumer_recheck
+        .linkage
+        .as_mut()
+        .unwrap()
+        .procedure_kind = ChainCellRecheckProcedureKind::MachineTvFreshReplay;
+    projected.consumer_recheck.linkage.as_mut().unwrap().command =
+        "mumei native-bundle recheck-machine-tv <bundle-dir> <source.mm> --expected-build-id <trusted-native-bundle-build-id> --json".to_owned();
+    assert_eq!(projected.validate(), Err(RepresentationError::InvalidValue));
+
+    let mut projected =
+        project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
     projected
         .consumer_recheck
         .linkage
@@ -570,6 +723,23 @@ fn chain_recheck_linkage_must_match_pinned_evidence_in_closed_validation() {
         .pinned_evidence
         .kind = "machine_tv".to_owned();
     assert_eq!(projected.validate(), Err(RepresentationError::InvalidValue));
+
+    let mut projected =
+        project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
+    projected.to.node = "machine_code".to_owned();
+    projected.edge_id = "chain_coverage_matrix:source_atom->machine_code:llvm_tv".to_owned();
+    assert_eq!(
+        projected.validate(),
+        Err(RepresentationError::InconsistentEdge)
+    );
+
+    let mut projected =
+        project_chain_coverage_cell("llvm_tv", &llvm, &chain_test_context()).unwrap();
+    projected.relation_kind = RelationKind::Identity;
+    assert_eq!(
+        projected.validate(),
+        Err(RepresentationError::InconsistentEdge)
+    );
 }
 
 #[test]

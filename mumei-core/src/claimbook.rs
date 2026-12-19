@@ -2309,12 +2309,12 @@ fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
                 .unwrap_or_default();
             let recheck = match (&cell.consumer_recheck_state, &cell.consumer_recheck_reason) {
                 (Some(state), Some(reason)) => {
-                    let procedure = cell
+                    let linkage_detail = cell
                         .consumer_recheck_linkage
                         .as_ref()
                         .map(|linkage| {
                             format!(
-                                " procedure `{}` command `{}`;",
+                                " linkage `{}` command `{}`;",
                                 markdown_inline_untrusted(&linkage.schema_version),
                                 markdown_inline_untrusted(&linkage.command)
                             )
@@ -2323,7 +2323,7 @@ fn append_upper_summary_markdown(markdown: &mut String, book: &ClaimBook) {
                     format!(
                         " consumer recheck {}:{} {};",
                         markdown_inline_untrusted(state),
-                        procedure,
+                        linkage_detail,
                         markdown_inline_untrusted(reason)
                     )
                 }

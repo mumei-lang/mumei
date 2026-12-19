@@ -307,7 +307,6 @@
                 },
                 "matrix_cell": {
                   "enum": [
-                    "hir_mir",
                     "llvm_tv",
                     "machine_lift",
                     "independent_semantics",
@@ -370,6 +369,7 @@
                 },
                 "source_inputs": {
                   "type": "object",
+                  "maxProperties": 64,
                   "additionalProperties": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$"
@@ -478,6 +478,135 @@
                       "command"
                     ]
                   }
+                },
+                {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "matrix_cell": {
+                          "const": "llvm_tv"
+                        },
+                        "procedure_kind": {
+                          "const": "native_consumer_evidence_replay"
+                        },
+                        "pinned_evidence": {
+                          "properties": {
+                            "kind": {
+                              "const": "llvm_tv"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "matrix_cell",
+                        "procedure_kind",
+                        "pinned_evidence"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "matrix_cell": {
+                          "const": "machine_lift"
+                        },
+                        "procedure_kind": {
+                          "const": "machine_tv_fresh_replay"
+                        },
+                        "pinned_evidence": {
+                          "properties": {
+                            "kind": {
+                              "const": "machine_tv"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "matrix_cell",
+                        "procedure_kind",
+                        "pinned_evidence"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "matrix_cell": {
+                          "const": "machine_lift"
+                        },
+                        "procedure_kind": {
+                          "const": "object_acceptance_replay"
+                        },
+                        "pinned_evidence": {
+                          "properties": {
+                            "kind": {
+                              "const": "object_acceptance"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "matrix_cell",
+                        "procedure_kind",
+                        "pinned_evidence"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "matrix_cell": {
+                          "const": "independent_semantics"
+                        },
+                        "procedure_kind": {
+                          "const": "independent_semantics_fresh_replay"
+                        },
+                        "pinned_evidence": {
+                          "properties": {
+                            "kind": {
+                              "const": "independent_semantics"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "matrix_cell",
+                        "procedure_kind",
+                        "pinned_evidence"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "matrix_cell": {
+                          "const": "native_acceptance"
+                        },
+                        "procedure_kind": {
+                          "const": "object_acceptance_replay"
+                        },
+                        "pinned_evidence": {
+                          "properties": {
+                            "kind": {
+                              "const": "object_acceptance"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "matrix_cell",
+                        "procedure_kind",
+                        "pinned_evidence"
+                      ]
+                    }
+                  ]
                 }
               ]
             },
