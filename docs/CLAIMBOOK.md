@@ -418,11 +418,15 @@ no longer satisfies that profile is unusable rather than projected.
 Structural termination is independent of the partial-correctness verdict: once
 its embedded basis matches exactly and the current closure reanalysis succeeds,
 it may project even when partial correctness failed or remains unknown, without
-upgrading either one. Other proof-dependent positive evidence (a ruled-out
-resource/panic row or an existing success witness) is projected only when the
-consumer-side certificate check accepts the atom as proven. A success witness
-of `exists` is also rejected unless the same classification reports proven
-partial correctness and at least one reached cover.
+upgrading either one. Its meaning and outer boundary are defined by
+[Assurance Classification](ASSURANCE_CLASSIFICATION.md); in particular it is
+not a time/resource bound, panic/abort claim, OS/runtime/loader behavior claim,
+type/encoding/compile-time well-formedness proof, or semantic-equivalence
+claim. Other proof-dependent positive evidence (a ruled-out resource/panic row
+or an existing success witness) is projected only when the consumer-side
+certificate check accepts the atom as proven. A success witness of `exists` is
+also rejected unless the same classification reports proven partial correctness
+and at least one reached cover.
 
 A missing classification is `unsupported`; stale, malformed,
 identity-mismatched, or unrecognized-vocabulary evidence is fail-closed and
