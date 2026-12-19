@@ -1,0 +1,90 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1",
+  "projection_id": "verify-cert-changed",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
+    "producer_artifact_schema_version": "mumei.proof-cert/v1.1",
+    "producer_tool": {
+      "name": "mumei",
+      "version": "0.7.6"
+    },
+    "producer_semantics_version": "mumei.verifier-policy/79",
+    "mapping_revision": "mumei.core-outcome-map/v1",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [
+    {
+      "row_id": "verify-cert:main.mm:inc",
+      "row_role": "claim",
+      "claim_kind": "certificate_evidence",
+      "outcome_meaning": "proposition_relative_support_refutation",
+      "claim_outcome": "not_established",
+      "evidence_scope": "none",
+      "production_mechanisms": [
+        "certificate_recheck",
+        "hash_equality"
+      ],
+      "production_causes": [
+        "certificate_mismatch"
+      ],
+      "not_established_reasons": [
+        "stale_evidence"
+      ],
+      "producer_detail": {
+        "command": "verify-cert",
+        "state_kind": "certificate_status",
+        "local_outcome": "changed",
+        "exit_code": 1,
+        "status": "changed",
+        "detail": "source differs from certificate"
+      },
+      "pinned_proposition": {
+        "proposition_id": "evidence-binding:verify-cert:inc",
+        "statement": "the pinned certificate evidence for inc is bound to the current source artifact and usable as evidence-chain input"
+      },
+      "source_artifact_id": "proof-cert"
+    }
+  ],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "proof-cert",
+        "expected": true,
+        "state": "present",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "schema_version": "mumei.proof-cert/v1.1"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "verify-cert-main",
+        "execution_state": "completed",
+        "row_claim_outcome_effect": "row_facts_produced",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "mapped",
+    "binding_evaluation": "mismatched",
+    "freshness_evaluation": "stale",
+    "validation_outcome": "rejected_binding",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "verifier_recheck",
+      "binding": "consumer_recomputed_binding",
+      "freshness": "consumer_recomputed_freshness",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}

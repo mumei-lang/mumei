@@ -1,0 +1,1470 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/evidence-outcome-projection.schema.json",
+  "title": "Three-layer evidence outcome projection",
+  "description": "Versioned projection contract separating row/claim facts, artifact/lane execution facts, and consumer evaluation. Positive and negative are proposition-relative support/refutation only; the schema does not validate implementation correctness, defect verdicts, approval, production acceptance, host or semantic equivalence, deductive proof, or producer authenticity.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "projection_id",
+    "provenance",
+    "row_facts",
+    "artifact_lane_facts",
+    "consumer_evaluation",
+    "boundary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.evidence-outcome-projection/v1"
+    },
+    "projection_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shared_taxonomy_version",
+        "producer_artifact_schema_version",
+        "producer_tool",
+        "producer_semantics_version",
+        "mapping_revision",
+        "consumer_policy_revision"
+      ],
+      "properties": {
+        "shared_taxonomy_version": {
+          "const": "mumei.evidence-outcome-taxonomy/v1"
+        },
+        "producer_artifact_schema_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "producer_tool": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "producer_semantics_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mapping_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumer_policy_revision": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "row_facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "row_id",
+          "source_artifact_id",
+          "row_role",
+          "claim_kind",
+          "pinned_proposition",
+          "outcome_meaning",
+          "claim_outcome",
+          "evidence_scope",
+          "production_mechanisms",
+          "production_causes",
+          "not_established_reasons",
+          "producer_detail"
+        ],
+        "properties": {
+          "row_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "row_role": {
+            "enum": [
+              "claim",
+              "positive_control",
+              "negative_control",
+              "evidence_link",
+              "lane_summary"
+            ]
+          },
+          "claim_kind": {
+            "enum": [
+              "correctness_proposition",
+              "trust_declaration",
+              "certificate_evidence",
+              "operational_fact"
+            ]
+          },
+          "outcome_meaning": {
+            "const": "proposition_relative_support_refutation"
+          },
+          "claim_outcome": {
+            "enum": [
+              "positive",
+              "negative",
+              "unsupported",
+              "not_established",
+              "out_of_scope",
+              "not_checked",
+              "trust_declared"
+            ]
+          },
+          "evidence_scope": {
+            "enum": [
+              "universal_within_declared_model",
+              "finite_witness",
+              "finite_observation",
+              "bounded",
+              "partial",
+              "none",
+              "not_checked"
+            ]
+          },
+          "production_mechanisms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "solver_deduction",
+                "solver_model_witness",
+                "checker_adjudication",
+                "external_proof_bridge",
+                "certificate_recheck",
+                "hash_equality",
+                "finite_replay",
+                "runtime_observation",
+                "external_tool_exit_code",
+                "producer_declaration",
+                "static_analysis",
+                "manual_review_package",
+                "none"
+              ]
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "production_causes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "contract_satisfied",
+                "contract_violated",
+                "solver_unsat",
+                "solver_sat_counterexample",
+                "evidence_insufficient",
+                "checker_inconclusive",
+                "solver_unknown",
+                "solver_timeout",
+                "solver_resource_limit",
+                "solver_spurious_candidate",
+                "skipped_clause",
+                "trust_boundary",
+                "certificate_match",
+                "certificate_mismatch",
+                "dependency_changed",
+                "dependency_unchecked",
+                "stale_translator",
+                "axiom_rejected",
+                "missing_atom",
+                "input_error",
+                "internal_error",
+                "artifact_missing",
+                "malformed_bytes",
+                "operational_failure",
+                "extraction_failure",
+                "unsupported_profile",
+                "outside_declared_model",
+                "not_checked",
+                "not_applicable"
+              ]
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "not_established_reasons": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "solver_inconclusive",
+                "checker_inconclusive",
+                "evidence_insufficient",
+                "outside_declared_model",
+                "not_checked",
+                "missing_evidence",
+                "stale_evidence",
+                "trust_boundary",
+                "artifact_missing",
+                "malformed_artifact",
+                "operational_failure",
+                "input_error",
+                "internal_error",
+                "dependency_uncertain",
+                "axiom_rejected",
+                "unsupported_producer_detail",
+                "unsupported_version",
+                "not_applicable"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "producer_detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "command",
+              "state_kind",
+              "local_outcome"
+            ],
+            "properties": {
+              "command": {
+                "enum": [
+                  "verify",
+                  "verify-cert"
+                ]
+              },
+              "state_kind": {
+                "enum": [
+                  "exit_code",
+                  "json_status",
+                  "atom_status",
+                  "certificate_status",
+                  "artifact_state",
+                  "lane_state"
+                ]
+              },
+              "local_outcome": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Producer-local outcome detail preserved verbatim enough for mapping drift detection."
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          },
+          "pinned_proposition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "proposition_id",
+              "statement"
+            ],
+            "properties": {
+              "proposition_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": "Concrete proposition pinned by the producer artifact; positive and negative are relative only to this proposition."
+          },
+          "source_artifact_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Artifact id in artifact_lane_facts.artifacts that carries this producer row."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "claim_outcome": {
+                  "enum": [
+                    "positive",
+                    "negative"
+                  ]
+                }
+              },
+              "required": [
+                "claim_outcome"
+              ]
+            },
+            "then": {
+              "properties": {
+                "not_established_reasons": {
+                  "maxItems": 0
+                },
+                "production_mechanisms": {
+                  "not": {
+                    "contains": {
+                      "const": "none"
+                    }
+                  },
+                  "minItems": 1
+                },
+                "production_causes": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "claim_outcome": {
+                  "enum": [
+                    "not_established",
+                    "unsupported",
+                    "out_of_scope",
+                    "not_checked"
+                  ]
+                }
+              },
+              "required": [
+                "claim_outcome"
+              ]
+            },
+            "then": {
+              "properties": {
+                "not_established_reasons": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "claim_outcome": {
+                  "const": "trust_declared"
+                }
+              },
+              "required": [
+                "claim_outcome"
+              ]
+            },
+            "then": {
+              "properties": {
+                "claim_kind": {
+                  "const": "trust_declaration"
+                },
+                "evidence_scope": {
+                  "enum": [
+                    "none",
+                    "not_checked"
+                  ]
+                },
+                "production_mechanisms": {
+                  "contains": {
+                    "const": "producer_declaration"
+                  },
+                  "not": {
+                    "contains": {
+                      "enum": [
+                        "solver_deduction",
+                        "solver_model_witness",
+                        "checker_adjudication",
+                        "external_proof_bridge",
+                        "certificate_recheck",
+                        "hash_equality",
+                        "finite_replay"
+                      ]
+                    }
+                  },
+                  "maxItems": 1
+                },
+                "not_established_reasons": {
+                  "contains": {
+                    "const": "trust_boundary"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "claim_kind": {
+                  "const": "trust_declaration"
+                }
+              },
+              "required": [
+                "claim_kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "claim_outcome": {
+                  "const": "trust_declared"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "allOf": [
+                {
+                  "properties": {
+                    "claim_outcome": {
+                      "const": "positive"
+                    }
+                  },
+                  "required": [
+                    "claim_outcome"
+                  ]
+                },
+                {
+                  "properties": {
+                    "evidence_scope": {
+                      "const": "universal_within_declared_model"
+                    }
+                  },
+                  "required": [
+                    "evidence_scope"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "properties": {
+                "production_mechanisms": {
+                  "contains": {
+                    "enum": [
+                      "solver_deduction",
+                      "checker_adjudication",
+                      "external_proof_bridge"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "production_mechanisms": {
+                  "contains": {
+                    "const": "none"
+                  }
+                }
+              },
+              "required": [
+                "production_mechanisms"
+              ]
+            },
+            "then": {
+              "properties": {
+                "production_mechanisms": {
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "production_causes": {
+                  "contains": {
+                    "const": "not_applicable"
+                  }
+                }
+              },
+              "required": [
+                "production_causes"
+              ]
+            },
+            "then": {
+              "properties": {
+                "production_causes": {
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "not_established_reasons": {
+                  "contains": {
+                    "const": "not_applicable"
+                  }
+                }
+              },
+              "required": [
+                "not_established_reasons"
+              ]
+            },
+            "then": {
+              "properties": {
+                "not_established_reasons": {
+                  "maxItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "uniqueItems": false
+    },
+    "artifact_lane_facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifacts",
+        "lanes"
+      ],
+      "properties": {
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifact_id",
+              "expected",
+              "state"
+            ],
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expected": {
+                "type": "boolean"
+              },
+              "state": {
+                "enum": [
+                  "present",
+                  "missing_before_row_generation",
+                  "malformed_bytes",
+                  "absent_not_expected",
+                  "generation_failed"
+                ]
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "schema_version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "present",
+                        "malformed_bytes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "sha256"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "lane_id",
+              "execution_state",
+              "row_claim_outcome_effect",
+              "failure_classes"
+            ],
+            "properties": {
+              "lane_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "execution_state": {
+                "enum": [
+                  "completed",
+                  "partial",
+                  "operational_failure",
+                  "input_error",
+                  "usage_error",
+                  "blocked",
+                  "not_run"
+                ]
+              },
+              "row_claim_outcome_effect": {
+                "enum": [
+                  "none",
+                  "partial_rows_only",
+                  "row_facts_produced"
+                ]
+              },
+              "failure_classes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "usage_error",
+                    "input_error",
+                    "internal_error",
+                    "artifact_missing",
+                    "malformed_bytes",
+                    "operational_failure",
+                    "extraction_failure",
+                    "dependency_missing",
+                    "environment",
+                    "timeout",
+                    "tool_error",
+                    "artifact_write_failure",
+                    "manual_routing",
+                    "operational_fallback",
+                    "none"
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "producer_detail": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "command",
+                  "state_kind",
+                  "local_outcome"
+                ],
+                "properties": {
+                  "command": {
+                    "enum": [
+                      "verify",
+                      "verify-cert"
+                    ]
+                  },
+                  "state_kind": {
+                    "enum": [
+                      "exit_code",
+                      "json_status",
+                      "atom_status",
+                      "certificate_status",
+                      "artifact_state",
+                      "lane_state"
+                    ]
+                  },
+                  "local_outcome": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Producer-local outcome detail preserved verbatim enough for mapping drift detection."
+                  },
+                  "exit_code": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "execution_state": {
+                      "enum": [
+                        "operational_failure",
+                        "input_error",
+                        "usage_error",
+                        "blocked",
+                        "not_run"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "execution_state"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "row_claim_outcome_effect": {
+                      "enum": [
+                        "none",
+                        "partial_rows_only"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "failure_classes": {
+                      "contains": {
+                        "const": "none"
+                      }
+                    }
+                  },
+                  "required": [
+                    "failure_classes"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "failure_classes": {
+                      "maxItems": 1
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "consumer_evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mapping_state",
+        "binding_evaluation",
+        "freshness_evaluation",
+        "validation_outcome",
+        "independence_evaluation",
+        "policy_disposition",
+        "trust_admission",
+        "policy_effects",
+        "evaluation_basis"
+      ],
+      "properties": {
+        "mapping_state": {
+          "enum": [
+            "mapped",
+            "fail_closed_unknown_producer_detail",
+            "fail_closed_unsupported_version",
+            "fail_closed_malformed_projection",
+            "not_evaluated"
+          ]
+        },
+        "binding_evaluation": {
+          "enum": [
+            "matched",
+            "mismatched",
+            "not_evaluated",
+            "unavailable"
+          ]
+        },
+        "freshness_evaluation": {
+          "enum": [
+            "current",
+            "stale",
+            "not_evaluated",
+            "unavailable"
+          ]
+        },
+        "validation_outcome": {
+          "enum": [
+            "accepted",
+            "rejected_malformed",
+            "rejected_binding",
+            "fail_closed",
+            "not_evaluated"
+          ]
+        },
+        "independence_evaluation": {
+          "enum": [
+            "independent",
+            "same_producer",
+            "correlated_toolchain",
+            "not_evaluated",
+            "unavailable"
+          ]
+        },
+        "policy_disposition": {
+          "enum": [
+            "accepted",
+            "rejected",
+            "report_only",
+            "requires_review",
+            "not_evaluated"
+          ]
+        },
+        "trust_admission": {
+          "enum": [
+            "admitted",
+            "not_admitted",
+            "not_evaluated"
+          ]
+        },
+        "policy_effects": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "ci_block",
+              "ci_report_only",
+              "human_review_required",
+              "baseline_suppression",
+              "finding_suppression",
+              "trust_expansion",
+              "trust_expansion_rejected",
+              "none"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "evaluation_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "validation",
+            "binding",
+            "freshness",
+            "independence",
+            "policy",
+            "trust"
+          ],
+          "properties": {
+            "validation": {
+              "enum": [
+                "consumer_schema_validation",
+                "verifier_recheck",
+                "producer_declaration",
+                "not_evaluated"
+              ]
+            },
+            "binding": {
+              "enum": [
+                "consumer_recomputed_binding",
+                "producer_declaration",
+                "not_evaluated",
+                "unavailable"
+              ]
+            },
+            "freshness": {
+              "enum": [
+                "consumer_recomputed_freshness",
+                "producer_declaration",
+                "not_evaluated",
+                "unavailable"
+              ]
+            },
+            "independence": {
+              "enum": [
+                "consumer_independent_check",
+                "third_party_attestation",
+                "producer_declaration",
+                "not_evaluated",
+                "unavailable"
+              ]
+            },
+            "policy": {
+              "enum": [
+                "consumer_policy_engine",
+                "producer_declaration",
+                "not_evaluated"
+              ]
+            },
+            "trust": {
+              "enum": [
+                "consumer_trust_policy",
+                "producer_declaration",
+                "not_evaluated"
+              ]
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "validation_outcome": {
+                "enum": [
+                  "accepted",
+                  "rejected_malformed",
+                  "rejected_binding"
+                ]
+              }
+            },
+            "required": [
+              "validation_outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "validation": {
+                    "enum": [
+                      "consumer_schema_validation",
+                      "verifier_recheck"
+                    ]
+                  }
+                },
+                "required": [
+                  "validation"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "binding_evaluation": {
+                "enum": [
+                  "matched",
+                  "mismatched"
+                ]
+              }
+            },
+            "required": [
+              "binding_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "binding": {
+                    "enum": [
+                      "consumer_recomputed_binding"
+                    ]
+                  }
+                },
+                "required": [
+                  "binding"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "freshness_evaluation": {
+                "enum": [
+                  "current",
+                  "stale"
+                ]
+              }
+            },
+            "required": [
+              "freshness_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "freshness": {
+                    "enum": [
+                      "consumer_recomputed_freshness"
+                    ]
+                  }
+                },
+                "required": [
+                  "freshness"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "independence_evaluation": {
+                "enum": [
+                  "independent",
+                  "same_producer",
+                  "correlated_toolchain"
+                ]
+              }
+            },
+            "required": [
+              "independence_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "independence": {
+                    "enum": [
+                      "consumer_independent_check",
+                      "third_party_attestation"
+                    ]
+                  }
+                },
+                "required": [
+                  "independence"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "policy_disposition": {
+                "enum": [
+                  "accepted",
+                  "rejected",
+                  "report_only",
+                  "requires_review"
+                ]
+              }
+            },
+            "required": [
+              "policy_disposition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "policy": {
+                    "enum": [
+                      "consumer_policy_engine"
+                    ]
+                  }
+                },
+                "required": [
+                  "policy"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "trust_admission": {
+                "enum": [
+                  "admitted",
+                  "not_admitted"
+                ]
+              }
+            },
+            "required": [
+              "trust_admission"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "trust": {
+                    "enum": [
+                      "consumer_trust_policy"
+                    ]
+                  }
+                },
+                "required": [
+                  "trust"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mapping_state": {
+                "enum": [
+                  "fail_closed_unknown_producer_detail",
+                  "fail_closed_unsupported_version",
+                  "fail_closed_malformed_projection"
+                ]
+              }
+            },
+            "required": [
+              "mapping_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "validation_outcome": {
+                "not": {
+                  "const": "accepted"
+                }
+              },
+              "policy_disposition": {
+                "not": {
+                  "const": "accepted"
+                }
+              },
+              "trust_admission": {
+                "not": {
+                  "const": "admitted"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "validation_outcome": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "validation_outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "validation": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "validation"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "binding_evaluation": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "binding_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "binding": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "binding"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "binding_evaluation": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "binding_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "binding": {
+                    "const": "unavailable"
+                  }
+                },
+                "required": [
+                  "binding"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "freshness_evaluation": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "freshness_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "freshness": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "freshness"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "freshness_evaluation": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "freshness_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "freshness": {
+                    "const": "unavailable"
+                  }
+                },
+                "required": [
+                  "freshness"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "independence_evaluation": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "independence_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "independence": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "independence"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "independence_evaluation": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "independence_evaluation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "independence": {
+                    "const": "unavailable"
+                  }
+                },
+                "required": [
+                  "independence"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "policy_disposition": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "policy_disposition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "policy": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "policy"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "trust_admission": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "trust_admission"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evaluation_basis": {
+                "properties": {
+                  "trust": {
+                    "const": "not_evaluated"
+                  }
+                },
+                "required": [
+                  "trust"
+                ]
+              }
+            },
+            "required": [
+              "evaluation_basis"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "policy_effects": {
+                "contains": {
+                  "const": "none"
+                }
+              }
+            },
+            "required": [
+              "policy_effects"
+            ]
+          },
+          "then": {
+            "properties": {
+              "policy_effects": {
+                "maxItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "boundary": {
+      "const": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "row_facts": {
+            "maxItems": 0
+          }
+        },
+        "required": [
+          "row_facts"
+        ]
+      },
+      "then": {
+        "properties": {
+          "consumer_evaluation": {
+            "properties": {
+              "mapping_state": {
+                "const": "not_evaluated"
+              }
+            },
+            "required": [
+              "mapping_state"
+            ]
+          }
+        },
+        "required": [
+          "consumer_evaluation"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,543 @@
+{
+  "schema_version": "mumei.evidence-outcome-mapping/v1",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
+  "mapping_revision": "mumei.core-outcome-map/v1",
+  "producer_tool_name": "mumei",
+  "supported_producer_artifact_schema_versions": [
+    "mumei.verify-report/v1",
+    "mumei.proof-cert/v1.0",
+    "mumei.proof-cert/v1.1"
+  ],
+  "states": [
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_0",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate verified exit is lane execution evidence only; row-level positive support requires pinned atom rows.",
+      "exit_code": 0,
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_1",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate rejection is lane execution evidence only and is not converted into defect verdicts without pinned rows.",
+      "exit_code": 1,
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_2",
+      "row_presence": "no_row_fact",
+      "notes": "Usage error occurs before claim evaluation and is fail-closed lane state.",
+      "exit_code": 2,
+      "lane_projection": {
+        "execution_state": "usage_error",
+        "failure_classes": [
+          "usage_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_3",
+      "row_presence": "no_row_fact",
+      "notes": "Inconclusive exit is not negative evidence and not defect absence.",
+      "exit_code": 3,
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_4",
+      "row_presence": "no_row_fact",
+      "notes": "Input errors are lane/input facts, not row-level refutation.",
+      "exit_code": 4,
+      "lane_projection": {
+        "execution_state": "input_error",
+        "failure_classes": [
+          "input_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_5",
+      "row_presence": "no_row_fact",
+      "notes": "Internal errors are operational lane failures, not row-level outcomes.",
+      "exit_code": 5,
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "operational_failure",
+          "internal_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "passed",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate passed status is lane execution evidence only; it does not replace atom rows.",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "failed",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate failed status is lane execution evidence only and needs pinned proposition rows for negative support.",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "inconclusive",
+      "row_presence": "no_row_fact",
+      "notes": "Inconclusive status is neither defect evidence nor defect absence.",
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "input_error",
+      "row_presence": "no_row_fact",
+      "notes": "Input error is a lane/input fact.",
+      "lane_projection": {
+        "execution_state": "input_error",
+        "failure_classes": [
+          "input_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "internal_error",
+      "row_presence": "no_row_fact",
+      "notes": "Internal error is an operational lane failure.",
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "operational_failure",
+          "internal_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "verified",
+      "row_presence": "row_fact",
+      "notes": "Positive support for the pinned proposition only.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_satisfied"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "failed/postcondition_violated",
+      "row_presence": "row_fact",
+      "notes": "A finite counterexample witness for a postcondition violation refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "failed",
+      "row_presence": "row_fact",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "unsupported_producer_detail"
+        ]
+      },
+      "notes": "Generic failed status is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. Without failure-type detail it must not become negative evidence."
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "skipped",
+      "row_presence": "row_fact",
+      "notes": "Skipped obligations are not correctness or defect-absence evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_checked",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "skipped_clause",
+          "not_checked"
+        ],
+        "not_established_reasons": [
+          "not_checked"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "trusted",
+      "row_presence": "row_fact",
+      "notes": "Trusted atoms are trust declarations, not positive correctness evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "trust_declaration",
+        "claim_outcome": "trust_declared",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "trust_boundary"
+        ],
+        "not_established_reasons": [
+          "trust_boundary"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "escalation_candidate",
+      "row_presence": "row_fact",
+      "notes": "Escalation candidacy is inconclusive and external exit status is not deductive proof.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "checker_inconclusive"
+        ],
+        "not_established_reasons": [
+          "checker_inconclusive"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "unknown",
+      "row_presence": "row_fact",
+      "notes": "Solver unknown is inconclusive.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "solver_unknown"
+        ],
+        "not_established_reasons": [
+          "solver_inconclusive"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "unverifiable",
+      "row_presence": "row_fact",
+      "notes": "Unverifiable obligations are outside the checked model, not defect absence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "outside_declared_model",
+          "not_checked"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "not_checked"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "proven",
+      "row_presence": "row_fact",
+      "notes": "Certificate recheck binds existing proof evidence; hash equality is not itself deductive proof.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication",
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "contract_satisfied",
+          "certificate_match"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "trusted",
+      "row_presence": "row_fact",
+      "notes": "A trusted certificate row is a trust declaration, not positive correctness evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "trust_declaration",
+        "claim_outcome": "trust_declared",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "trust_boundary"
+        ],
+        "not_established_reasons": [
+          "trust_boundary"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "changed",
+      "row_presence": "row_fact",
+      "notes": "Changed source invalidates the pinned binding and is not negative proposition evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "certificate_mismatch"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "dependency_changed",
+      "row_presence": "row_fact",
+      "notes": "Dependency drift is a binding/freshness fact, not a defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "dependency_changed"
+        ],
+        "not_established_reasons": [
+          "dependency_uncertain",
+          "stale_evidence"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "dependency_unchecked",
+      "row_presence": "row_fact",
+      "notes": "Unchecked dependency freshness remains not established.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "dependency_unchecked"
+        ],
+        "not_established_reasons": [
+          "dependency_uncertain",
+          "not_checked"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "stale_translator",
+      "row_presence": "row_fact",
+      "notes": "Stale translator evidence is not positive or negative proposition evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "stale_translator"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "unproven",
+      "row_presence": "row_fact",
+      "notes": "Unproven means the certificate did not establish the proposition; it is not automatic refutation.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "axiom_rejected",
+      "row_presence": "row_fact",
+      "notes": "Rejected bridge evidence is not positive evidence and not a row-level defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "external_proof_bridge",
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "axiom_rejected"
+        ],
+        "not_established_reasons": [
+          "axiom_rejected"
+        ]
+      }
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "missing",
+      "row_presence": "row_fact",
+      "notes": "A missing atom is missing evidence, not proposition refutation.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "missing_atom"
+        ],
+        "not_established_reasons": [
+          "missing_evidence"
+        ]
+      }
+    }
+  ]
+}
