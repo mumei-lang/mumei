@@ -50,7 +50,11 @@ endpoint binds only what the source surface already pinned. Chain-coverage
 `evidence` references are preserved as evidence-report identities only; they
 do not authenticate the report producer or make the matrix itself a recheck
 procedure. `entry` is an opaque surface-local key (for example an atom,
-obligation or symbol), not a trusted filesystem path.
+obligation or symbol), not a trusted filesystem path. Projection never invents
+instance identity that the source cell does not carry: a chain-coverage edge
+must therefore be consumed together with the matrix row key or pinned evidence
+entry it was projected from; the v1 edge is not a standalone replacement for
+the matrix.
 
 `relation_kind` describes the intended scoped relationship only; `status`
 describes the evidence state for that relationship. In v1 those words mean:
@@ -69,7 +73,8 @@ describes the evidence state for that relationship. In v1 those words mean:
 | `inconsistent` | the source surface explicitly records conflicting or inconsistent evidence |
 
 A `checked` status is still bounded by the exact profile, domain, exclusions,
-assumptions, backend identity, evidence pin and boundary in the same edge.
+assumptions, backend identity, evidence pin when present and boundary in the same
+edge.
 
 Unknown JSON fields, unknown enum values, malformed digests, inconsistent
 recheck availability, empty legacy provenance and overclaim-shaped fields such
@@ -82,16 +87,22 @@ Horizon 1 projects three existing surfaces without changing their artifacts:
 | Source surface | Projection entry point | Legacy examples | Common projection |
 |---|---|---|---|
 | Native object acceptance (`mumei.native-evidence-acceptance/v1`/`v2`) | `project_object_acceptance_edge` | `checked_*`, `unchecked_not_translation_validated` | `checked`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; known object/LLVM relations become `refinement`, `equivalence` or `conservative_approximation` |
-| Semantic-contract sidecar (`mumei.semantic-contract/v1`) | `project_semantic_contract_edge` | `disclosed_not_independently_validated`, `compiler_local_fingerprint_not_equivalence`, `not_executed_by_extractor`, `unchecked_not_translation_validated` | `checked`, `assumed`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; extraction/lowering relations become `identity`, `refinement`, `equivalence` or `conservative_approximation` |
+| Semantic-contract sidecar (`mumei.semantic-contract/v1`) | `project_semantic_contract_edge` | `disclosed_not_independently_validated`, `compiler_local_fingerprint_not_equivalence`, `not_executed_by_extractor`, `unchecked_not_translation_validated` | `assumed`, `unchecked`, `unsupported` or `inconsistent` according to the explicit validation table; extraction/lowering relations become `identity`, `refinement`, `equivalence` or `conservative_approximation` |
 | Chain coverage matrix (`mumei.chain-coverage/v1`) | `project_chain_coverage_cell` | `verified`, `unknown`, `unchecked`, `not_applicable` | `checked`, `assumed`, `unchecked` or `unsupported`; cell names select the edge and relation kind |
 
 The only v1 `checked_*` validation methods are
 `checked_hir_llvm_model_correspondence`,
 `checked_llvm_ir_object_model_correspondence`,
 `checked_object_link_correspondence` and
-`checked_source_machine_tv_within_profile`. A future producer string such as
-`checked_<new-method>` is unknown vocabulary and fails closed until the
-projection table and migration rule are updated.
+`checked_source_machine_tv_within_profile`. In object-acceptance descriptors
+they can project to `checked` only with the descriptor's recorded outcome or
+validated source-machine-TV consistency. In semantic-contract sidecars the
+same strings only name the method declared by the native profile; because the
+sidecar carries no per-edge outcome, they project to `unchecked` rather than
+`checked`. A future producer string such as `checked_<new-method>` is unknown
+vocabulary and fails closed until the projection table and migration rule are
+updated.
+
 Semantic contracts do not have a separate input-domain field; their projection
 uses the first input-representability assumption as `input_domain` and keeps
 it in `assumptions` as well.
@@ -99,7 +110,9 @@ it in `assumptions` as well.
 Important mapping rules:
 
 - object-acceptance `checked_*` means `checked` only inside the descriptor's
-  recorded object/profile boundary;
+  recorded object/profile boundary and outcome model;
+- semantic-contract `checked_*` method names remain `unchecked` because the
+  sidecar does not carry their outcomes;
 - sidecar `disclosed_not_independently_validated` means `assumed`, not checked;
 - compiler-local HIR/MIR fingerprints remain `unchecked` identity metadata,
   never semantic equivalence;
@@ -123,10 +136,11 @@ Consumers that do use it must apply these rules:
 1. exact schema version `mumei.transformation-edge/v1` is required;
 2. relation and validation strings are mapped only through the explicit tables
    implemented in core;
-3. unknown relation or validation vocabulary is a projection error, not an
-   unchecked edge;
-4. unsupported and outside-profile vocabulary is represented as
+3. unknown positive relation or validation vocabulary is a projection error,
+   not an unchecked edge;
+4. explicit unsupported and outside-profile vocabulary is represented as
    `status: unsupported` and must carry an explicit exclusion or legacy reason;
+   it is never treated as unknown positive vocabulary;
 5. inconsistent input is represented as `status: inconsistent` when the source
    surface explicitly says so, otherwise malformed input is rejected;
 6. a missing profile/domain is explicit null, not a fabricated unrestricted

@@ -120,30 +120,29 @@ fn whole_surface_projection_helpers_cover_object_and_semantic_edges() {
 }
 
 #[test]
-fn native_semantic_contract_transformations_project_as_bounded_checked_edges() {
+fn native_semantic_contract_method_strings_do_not_become_checked_edges() {
     let mut contract = semantic_contract();
     contract.emit_native_object_transformations();
     contract.emit_native_hir_llvm_transformation();
     let edges = project_semantic_contract(&contract).unwrap();
     assert_eq!(edges.len(), 9);
-    for edge in edges.iter().filter(|edge| {
-        edge.projection
-            .legacy
-            .validation
-            .as_deref()
-            .is_some_and(|validation| validation.starts_with("checked_"))
-    }) {
-        assert_eq!(edge.status, EdgeStatus::Checked);
+    let method_only_edges: Vec<_> = edges
+        .iter()
+        .filter(|edge| {
+            edge.projection
+                .legacy
+                .validation
+                .as_deref()
+                .is_some_and(|validation| validation.starts_with("checked_"))
+        })
+        .collect();
+    assert_eq!(method_only_edges.len(), 4);
+    for edge in method_only_edges {
+        assert_eq!(edge.status, EdgeStatus::Unchecked);
         assert_eq!(edge.bounded_profile.as_deref(), Some(contract.profile));
         assert!(!edge.excluded_behavior.is_empty());
     }
-    assert_eq!(
-        edges
-            .iter()
-            .filter(|edge| edge.status == EdgeStatus::Checked)
-            .count(),
-        4
-    );
+    assert!(!edges.iter().any(|edge| edge.status == EdgeStatus::Checked));
 }
 
 #[test]
@@ -301,6 +300,20 @@ fn unsupported_legacy_validation_projects_as_unsupported_never_checked() {
     let projected = project_object_acceptance_edge(&descriptor, &edge).unwrap();
     assert_eq!(projected.status, EdgeStatus::Unsupported);
     assert_ne!(projected.status, EdgeStatus::Checked);
+}
+
+#[test]
+fn object_checked_method_with_unchecked_result_remains_unchecked() {
+    let mut descriptor = object_descriptor();
+    let mut edge = descriptor.object_translation.transformations[0].clone();
+    edge.result = Some("unchecked_not_translation_validated".into());
+    descriptor.object_translation.transformations[0] = edge.clone();
+    let projected = project_object_acceptance_edge(&descriptor, &edge).unwrap();
+    assert_eq!(projected.status, EdgeStatus::Unchecked);
+    assert_eq!(
+        projected.projection.legacy.validation.as_deref(),
+        Some("checked_llvm_ir_object_model_correspondence")
+    );
 }
 
 #[test]

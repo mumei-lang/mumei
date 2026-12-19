@@ -417,10 +417,17 @@ fn validation_status(
     if known_unchecked || result.is_some_and(|value| value.starts_with("unchecked")) {
         return Ok(EdgeStatus::Unchecked);
     }
-    if CHECKED_VALIDATIONS.contains(&validation)
-        && result.is_none_or(|value| value == "checked_correspondence")
-    {
-        return Ok(EdgeStatus::Checked);
+    if CHECKED_VALIDATIONS.contains(&validation) {
+        if surface == ProjectionSurface::SemanticContractSidecar {
+            // In semantic contracts these strings name the validation method
+            // the native profile declares; the sidecar carries no per-edge
+            // outcome. Object-acceptance descriptors carry the outcome in
+            // `result` or the validated source-machine-TV consistency rule.
+            return Ok(EdgeStatus::Unchecked);
+        }
+        if result.is_none_or(|value| value == "checked_correspondence") {
+            return Ok(EdgeStatus::Checked);
+        }
     }
     Err(ProjectionError::UnsupportedVocabulary)
 }
