@@ -244,6 +244,7 @@
                 "enum": [
                   "exit_code",
                   "json_status",
+                  "report_result",
                   "atom_status",
                   "certificate_status",
                   "artifact_state",
@@ -264,6 +265,14 @@
               },
               "detail": {
                 "type": "string"
+              },
+              "outcome_class": {
+                "type": "string",
+                "minLength": 1
+              },
+              "failure_type": {
+                "type": "string",
+                "minLength": 1
               }
             }
           },
@@ -327,8 +336,7 @@
                       "external_proof_bridge",
                       "finite_replay",
                       "runtime_observation",
-                      "static_analysis",
-                      "manual_review_package"
+                      "static_analysis"
                     ]
                   }
                 },
@@ -605,6 +613,29 @@
                     "sha256"
                   ]
                 }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "missing_before_row_generation",
+                        "absent_not_expected",
+                        "generation_failed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "sha256"
+                    ]
+                  }
+                }
               }
             ]
           }
@@ -686,6 +717,7 @@
                     "enum": [
                       "exit_code",
                       "json_status",
+                      "report_result",
                       "atom_status",
                       "certificate_status",
                       "artifact_state",
@@ -706,6 +738,14 @@
                   },
                   "detail": {
                     "type": "string"
+                  },
+                  "outcome_class": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "failure_type": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 }
               }

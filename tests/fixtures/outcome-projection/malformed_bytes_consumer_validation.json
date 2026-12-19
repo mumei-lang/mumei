@@ -36,8 +36,9 @@
           "state_kind": "lane_state",
           "local_outcome": "malformed_bytes",
           "exit_code": 0,
-          "status": "passed",
-          "detail": "artifact bytes malformed at consumer validation"
+          "status": "success",
+          "detail": "artifact bytes malformed at consumer validation",
+          "outcome_class": "passed"
         }
       }
     ]

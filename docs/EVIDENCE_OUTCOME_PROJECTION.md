@@ -23,8 +23,10 @@ A conforming projection separates these layers:
    detail is preserved in
    `producer_detail`; the projection does not replace the producer's local
    vocabulary. When one producer field is insufficient, `local_outcome` may be
-   a composite key such as `failed/postcondition_violated` formed from
-   verbatim producer fields; the raw basis remains in `detail`.
+   a composite key such as
+   `status=failed/outcome_class=refuted/failure_type=postcondition_violated`
+   formed from verbatim producer fields; the raw basis remains in the
+   preserved producer detail fields.
 2. **Artifact/lane execution facts** (`artifact_lane_facts`): whether lanes
    ran and whether expected artifacts existed, were missing before rows were
    generated, or contained malformed bytes. Missing artifacts, input errors,
@@ -84,12 +86,18 @@ Evidence scope is separate from outcome:
 - `none` / `not_checked`: no usable evidence or no check performed.
 
 Finite or partial evidence is not promoted to universal correctness evidence.
-A finite witness can refute a pinned universal proposition without becoming
-an implementation-defect verdict. Conversely, generic `failed` is ambiguous in
-the current producer vocabulary: it can accompany a postcondition witness, a
-solver-inconclusive failure, or an input/encoding failure. Only the more
-detailed `failed/postcondition_violated` representative state is mapped to
-proposition-relative `negative`; coarse `failed` remains `unsupported`.
+`manual_review_package` may record that review material was packaged, but it is
+not sufficient content evidence for a `positive` or `negative` row by itself;
+future human-review evidence needs a separate careful vocabulary and consumer
+attestation rather than promotion through packaging. A finite witness can
+refute a pinned universal proposition without becoming an implementation-defect
+verdict. Conversely, generic `status=failed` is
+ambiguous in the current producer vocabulary: it can accompany a
+postcondition witness, a solver-inconclusive failure, or an input/encoding
+failure. Only the detailed verification-report composite
+`status=failed/outcome_class=refuted/failure_type=postcondition_violated` is
+mapped to proposition-relative `negative`; coarse `status=failed` remains
+`unsupported` for a pinned correctness proposition.
 
 ## Trust declarations and consumer-side evaluation
 
@@ -101,8 +109,8 @@ policy acceptance, and validation.
 `evaluation_basis` makes this boundary machine-checkable. Evaluated consumer
 results cannot be based on `producer_declaration`:
 
-- accepted/rejected validation requires consumer schema validation or a
-  verifier recheck;
+- accepted/rejected validation requires consumer schema validation, consumer
+  artifact validation, or a verifier recheck;
 - matched/mismatched binding requires consumer-recomputed binding;
 - current/stale freshness requires consumer-recomputed freshness;
 - independence/correlation evaluation requires consumer-independent checking
@@ -171,7 +179,10 @@ module-summary and per-atom report shapes as separate artifacts;
 `mumei.verify-report/v1` is therefore only this contract's conservative pin
 for the documented report family. Splitting those artifact identities is
 #1819/#1827-side follow-up work, and detail outside the representative mapping
-must fail closed rather than be coerced into the nearest state.
+must fail closed rather than be coerced into the nearest state. Each mapping
+entry also pins the producer artifact schema versions whose shape it may
+interpret, so report and proof-certificate identities are not interchangeable
+even when their local status strings overlap.
 
 ### `mumei verify` exit and aggregate result states
 
@@ -179,37 +190,49 @@ Exit codes and aggregate JSON statuses are primarily lane/artifact facts, not
 per-claim evidence rows. They determine representative lane execution/failure
 state only; whether a concrete lane produced row facts remains a fact of that
 lane and is not inferred from the exit code. The mapping covers exit codes `0`
-through `5` and aggregate statuses `passed`, `failed`, `inconclusive`,
-`input_error`, and `internal_error`:
+through `5` and top-level statuses `success`, `failed`, `inconclusive`,
+`input_error`, and `internal_error`. `passed` is `outcome_class` detail; this
+contract does not register it as a `json_status` value:
 
 | Producer state | Projection treatment |
 | --- | --- |
-| exit `0` / `passed` | lane completed; positive support requires pinned atom rows |
+| exit `0` / `success` | lane completed; positive support requires pinned atom rows |
 | exit `1` / `failed` | lane completed; negative support requires pinned atom rows |
 | exit `2` | usage error lane state |
 | exit `3` / `inconclusive` | partial/inconclusive lane state, not defect absence |
 | exit `4` / `input_error` | input/extraction lane failure |
 | exit `5` / `internal_error` | operational lane failure |
 
-### `mumei verify` atom result states
+### `mumei verify` report-result states
 
-These atom/result states are producer-local outcome detail exposed by verify
-result artifacts. The positive/trust/non-executed certificate states below come
-from the proof certificate that `mumei verify --proof-cert` can emit, while the
-failure rows come from the verification report because that is where the
-producer exposes `failure_type` detail. They must not be reinterpreted as
-aggregate report verdicts.
+Verification-report rows use the actual report fields `status`,
+`outcome_class`, and, when present, `failure_type`. These states belong to the
+`mumei.verify-report/v1` artifact identity. They must not be reinterpreted as
+proof-certificate atom statuses or aggregate verdicts.
 
-| Atom state | Producer artifact detail | Row projection |
-| --- | --- | --- |
-| `verified` | proof-certificate atom status | proposition-relative `positive`, universal within the declared model |
-| `failed` | verification-report atom status | `unsupported` without additional failure-type detail; never automatic negative evidence |
-| `failed/postcondition_violated` | verification-report atom status plus `failure_type` | proposition-relative `negative` with finite witness scope |
-| `skipped` | proof-certificate atom status | `not_checked`; no correctness or defect-absence evidence |
-| `trusted` | proof-certificate atom status | `trust_declared`; a trust declaration, not positive correctness evidence |
-| `escalation_candidate` | proof-certificate atom status | `not_established`, partial/inconclusive |
-| `unknown` | proof-certificate atom status | `not_established`, partial/inconclusive |
-| `unverifiable` | proof-certificate atom status | `out_of_scope`; outside the checked model, not defect absence |
+| Report-result detail | Row projection |
+| --- | --- |
+| `status=success/outcome_class=passed` | proposition-relative `positive`, universal within the declared model |
+| `status=failed/outcome_class=refuted/failure_type=postcondition_violated` | proposition-relative `negative` with finite witness scope |
+| `status=failed` without sufficient outcome/failure detail | `unsupported`; never automatic negative evidence |
+
+### `mumei verify --proof-cert` atom statuses
+
+These atom statuses belong to proof-certificate artifacts emitted during
+verification. The mapping registry scopes them to `mumei.proof-cert/v1.0` and
+`mumei.proof-cert/v1.1`; the same local status string in a verify-report
+artifact is outside the mapping and must fail closed rather than borrow the
+certificate interpretation.
+
+| Certificate atom status | Row projection |
+| --- | --- |
+| `verified` | proposition-relative `positive`, universal within the declared model |
+| `failed` | `unsupported` without verification-report outcome/failure detail; never automatic negative evidence |
+| `skipped` | `not_checked`; no correctness or defect-absence evidence |
+| `trusted` | `trust_declared`; a trust declaration, not positive correctness evidence |
+| `escalation_candidate` | `not_established`, partial/inconclusive |
+| `unknown` | `not_established`, partial/inconclusive |
+| `unverifiable` | `out_of_scope`; outside the checked model, not defect absence |
 
 ### `mumei verify-cert` states
 

@@ -34,8 +34,9 @@
         "state_kind": "atom_status",
         "local_outcome": "future_unknown_state",
         "exit_code": 0,
-        "status": "passed",
-        "detail": "future producer detail unknown to this mapping"
+        "status": "success",
+        "detail": "future producer detail unknown to this mapping",
+        "outcome_class": "passed"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:verify:inc",
@@ -67,7 +68,8 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_0",
           "exit_code": 0,
-          "status": "passed"
+          "status": "success",
+          "outcome_class": "passed"
         }
       }
     ]

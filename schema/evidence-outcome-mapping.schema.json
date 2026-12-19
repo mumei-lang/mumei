@@ -46,7 +46,8 @@
           "state_kind",
           "local_state",
           "row_presence",
-          "notes"
+          "notes",
+          "producer_artifact_schema_versions"
         ],
         "properties": {
           "command": {
@@ -59,6 +60,7 @@
             "enum": [
               "exit_code",
               "json_status",
+              "report_result",
               "atom_status",
               "certificate_status"
             ]
@@ -219,6 +221,55 @@
               {
                 "if": {
                   "properties": {
+                    "claim_outcome": {
+                      "enum": [
+                        "positive",
+                        "negative"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "claim_outcome"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "production_mechanisms": {
+                      "contains": {
+                        "enum": [
+                          "solver_deduction",
+                          "solver_model_witness",
+                          "checker_adjudication",
+                          "external_proof_bridge",
+                          "finite_replay",
+                          "runtime_observation",
+                          "static_analysis"
+                        ]
+                      },
+                      "not": {
+                        "contains": {
+                          "const": "none"
+                        }
+                      },
+                      "minItems": 1
+                    },
+                    "production_causes": {
+                      "minItems": 1,
+                      "not": {
+                        "contains": {
+                          "const": "not_applicable"
+                        }
+                      }
+                    },
+                    "not_established_reasons": {
+                      "maxItems": 0
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
                     "production_mechanisms": {
                       "contains": {
                         "const": "none"
@@ -329,6 +380,16 @@
           "notes": {
             "type": "string",
             "minLength": 1
+          },
+          "producer_artifact_schema_versions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Producer artifact schema versions whose row/local-state shape this entry may interpret. Detail from any other artifact identity must remain unmapped or fail closed."
           }
         },
         "allOf": [

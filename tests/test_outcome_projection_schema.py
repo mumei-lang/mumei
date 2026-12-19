@@ -35,8 +35,6 @@ EXPECTED_FIXTURES = {
     "self_certification_strings_not_promoted",
     "unknown_detail_fail_closed",
     "unsupported_producer_version_fail_closed",
-    "verify_atom_failed",
-    "verify_atom_failed_ambiguous",
     "verify_atom_trusted",
     "verify_atom_unknown",
     "verify_atom_verified",
@@ -44,6 +42,9 @@ EXPECTED_FIXTURES = {
     "verify_cert_proven",
     "verify_cert_trusted",
     "verify_cert_unproven",
+    "verify_report_failed_ambiguous",
+    "verify_report_postcondition_refuted",
+    "verify_report_success",
     "verify_input_error_lane",
     "verify_internal_error_lane",
 }
@@ -93,6 +94,21 @@ MAPPING_BY_KEY = {
 }
 
 
+def mapping_accepts_row(record: dict, row: dict) -> bool:
+    entry = MAPPING_BY_KEY.get(mapping_key(row["producer_detail"]))
+    if entry is None or entry["row_presence"] != "row_fact":
+        return False
+    artifacts = {
+        artifact["artifact_id"]: artifact
+        for artifact in record["artifact_lane_facts"]["artifacts"]
+    }
+    artifact = artifacts.get(row["source_artifact_id"])
+    return (
+        artifact is not None
+        and artifact["schema_version"] in entry["producer_artifact_schema_versions"]
+    )
+
+
 def test_schemas_are_valid_and_all_projection_fixtures_conform() -> None:
     PROJECTION_VALIDATOR.check_schema(PROJECTION_SCHEMA)
     MAPPING_VALIDATOR.check_schema(MAPPING_SCHEMA)
@@ -124,20 +140,27 @@ def test_shared_taxonomy_is_synchronized_between_projection_and_mapping_schemas(
 
 def test_mapping_covers_the_representative_verify_and_verify_cert_states_exactly() -> None:
     keys = set(MAPPING_BY_KEY)
-    assert len(keys) == len(MAPPING["states"]) == 28
+    assert len(keys) == len(MAPPING["states"]) == 30
     assert {
         ("verify", "exit_code", f"exit_{code}") for code in range(6)
     } <= keys
     assert {
         ("verify", "json_status", state)
-        for state in ["passed", "failed", "inconclusive", "input_error", "internal_error"]
+        for state in ["success", "failed", "inconclusive", "input_error", "internal_error"]
+    } <= keys
+    assert {
+        ("verify", "report_result", state)
+        for state in [
+            "status=success/outcome_class=passed",
+            "status=failed/outcome_class=refuted/failure_type=postcondition_violated",
+            "status=failed",
+        ]
     } <= keys
     assert {
         ("verify", "atom_status", state)
         for state in [
             "verified",
             "failed",
-            "failed/postcondition_violated",
             "skipped",
             "trusted",
             "escalation_candidate",
@@ -160,6 +183,9 @@ def test_mapping_covers_the_representative_verify_and_verify_cert_states_exactly
         ]
     } <= keys
     assert all(command in {"verify", "verify-cert"} for command, _, _ in keys)
+    supported = set(MAPPING["supported_producer_artifact_schema_versions"])
+    for state in MAPPING["states"]:
+        assert set(state["producer_artifact_schema_versions"]) <= supported
 
 
 def test_mapped_fixture_rows_and_lanes_follow_the_registered_projection() -> None:
@@ -176,6 +202,7 @@ def test_mapped_fixture_rows_and_lanes_follow_the_registered_projection() -> Non
             entry = MAPPING_BY_KEY.get(mapping_key(detail))
             assert entry is not None, (name, detail)
             assert entry["row_presence"] == "row_fact"
+            assert mapping_accepts_row(record, row), (name, detail)
             for key in ROW_PROJECTION_KEYS:
                 assert row[key] == entry["projection"][key], (name, key)
         for lane in record["artifact_lane_facts"]["lanes"]:
@@ -206,9 +233,47 @@ def test_row_facts_reference_declared_source_artifacts() -> None:
         validate_projection_contract(record)
 
 
+def test_actual_verify_report_success_shape_is_mapped_and_passed_is_not_json_status() -> None:
+    row = FIXTURES["verify_report_success"]["row_facts"][0]
+    detail = row["producer_detail"]
+    assert detail["status"] == "success"
+    assert detail["outcome_class"] == "passed"
+    entry = MAPPING_BY_KEY[mapping_key(detail)]
+    assert entry["projection"]["claim_outcome"] == "positive"
+    assert ("verify", "json_status", "passed") not in MAPPING_BY_KEY
+    assert ("verify", "json_status", "success") in MAPPING_BY_KEY
+
+
+def test_actual_postcondition_refutation_shape_is_the_negative_representative() -> None:
+    row = FIXTURES["verify_report_postcondition_refuted"]["row_facts"][0]
+    detail = row["producer_detail"]
+    assert detail["status"] == "failed"
+    assert detail["outcome_class"] == "refuted"
+    assert detail["failure_type"] == "postcondition_violated"
+    assert row["claim_outcome"] == "negative"
+    assert row["source_artifact_id"] == "verify-report"
+
+
+def test_report_and_certificate_artifact_identities_are_not_interchangeable() -> None:
+    cert_entry = MAPPING_BY_KEY[("verify", "atom_status", "verified")]
+    report_entry = MAPPING_BY_KEY[("verify", "report_result", "status=success/outcome_class=passed")]
+    assert "mumei.proof-cert/v1.1" in cert_entry["producer_artifact_schema_versions"]
+    assert "mumei.verify-report/v1" not in cert_entry["producer_artifact_schema_versions"]
+    assert report_entry["producer_artifact_schema_versions"] == ["mumei.verify-report/v1"]
+
+    mixed = fixture("verify_atom_verified")
+    mixed["provenance"]["producer_artifact_schema_version"] = "mumei.verify-report/v1"
+    mixed["artifact_lane_facts"]["artifacts"][0]["artifact_id"] = "verify-report"
+    mixed["artifact_lane_facts"]["artifacts"][0]["schema_version"] = "mumei.verify-report/v1"
+    mixed["row_facts"][0]["source_artifact_id"] = "verify-report"
+    artifact_schema = mixed["artifact_lane_facts"]["artifacts"][0]["schema_version"]
+    assert artifact_schema not in cert_entry["producer_artifact_schema_versions"]
+    assert not mapping_accepts_row(mixed, mixed["row_facts"][0])
+
+
 def test_positive_and_negative_are_proposition_relative_not_implementation_verdicts() -> None:
     positive = fixture("verify_atom_verified")["row_facts"][0]
-    negative = fixture("verify_atom_failed")["row_facts"][0]
+    negative = fixture("verify_report_postcondition_refuted")["row_facts"][0]
     assert positive["claim_outcome"] == "positive"
     assert positive["outcome_meaning"] == "proposition_relative_support_refutation"
     assert positive["evidence_scope"] == "universal_within_declared_model"
@@ -220,7 +285,7 @@ def test_positive_and_negative_are_proposition_relative_not_implementation_verdi
         "approval",
         "production_acceptance",
     ]:
-        record = fixture("verify_atom_failed")
+        record = fixture("verify_report_postcondition_refuted")
         record["row_facts"][0][forbidden] = True
         assert not PROJECTION_VALIDATOR.is_valid(record), forbidden
 
@@ -265,7 +330,7 @@ def test_generic_verify_failed_status_is_not_automatic_negative_evidence() -> No
     assert projection["claim_outcome"] != "negative"
     assert "unsupported_producer_detail" in projection["not_established_reasons"]
 
-    negative = MAPPING_BY_KEY[("verify", "atom_status", "failed/postcondition_violated")]["projection"]
+    negative = MAPPING_BY_KEY[("verify", "report_result", "status=failed/outcome_class=refuted/failure_type=postcondition_violated")]["projection"]
     assert negative["claim_outcome"] == "negative"
     assert negative["evidence_scope"] == "finite_witness"
 
@@ -281,7 +346,7 @@ def test_verify_cert_unproven_is_not_automatic_refutation() -> None:
 def test_positive_or_negative_requires_content_evidence_not_metadata_or_declaration() -> None:
     for outcome, fixture_name in [
         ("positive", "verify_atom_verified"),
-        ("negative", "verify_atom_failed"),
+        ("negative", "verify_report_postcondition_refuted"),
     ]:
         for mechanism in [
             "producer_declaration",
@@ -297,10 +362,34 @@ def test_positive_or_negative_requires_content_evidence_not_metadata_or_declarat
 
 
 def test_positive_or_negative_causes_cannot_be_not_applicable() -> None:
-    for fixture_name in ["verify_atom_verified", "verify_atom_failed"]:
+    for fixture_name in ["verify_atom_verified", "verify_report_postcondition_refuted"]:
         record = fixture(fixture_name)
         record["row_facts"][0]["production_causes"] = ["not_applicable"]
         assert not PROJECTION_VALIDATOR.is_valid(record)
+
+
+def test_missing_absent_or_failed_artifacts_cannot_carry_content_digest() -> None:
+    for fixture_name in [
+        "artifact_missing_before_rows",
+        "verify_input_error_lane",
+        "verify_internal_error_lane",
+    ]:
+        record = fixture(fixture_name)
+        record["artifact_lane_facts"]["artifacts"][0]["sha256"] = "0" * 64
+        assert not PROJECTION_VALIDATOR.is_valid(record), fixture_name
+
+
+def test_manual_review_package_alone_is_not_positive_or_negative_content_evidence() -> None:
+    for outcome, fixture_name in [
+        ("positive", "verify_atom_verified"),
+        ("negative", "verify_report_postcondition_refuted"),
+    ]:
+        record = fixture(fixture_name)
+        row = record["row_facts"][0]
+        assert row["claim_outcome"] == outcome
+        row["evidence_scope"] = "finite_observation" if outcome == "positive" else "finite_witness"
+        row["production_mechanisms"] = ["manual_review_package"]
+        assert not PROJECTION_VALIDATOR.is_valid(record), outcome
 
 
 def test_finite_replay_hash_or_exit_code_alone_is_not_universal_positive_evidence() -> None:
@@ -566,7 +655,7 @@ def test_positive_rows_cannot_carry_not_established_reasons_or_none_mechanism() 
 
 
 def test_unproven_and_ambiguous_failed_fixtures_remain_not_established() -> None:
-    for name in ["verify_atom_failed_ambiguous", "verify_cert_unproven"]:
+    for name in ["verify_report_failed_ambiguous", "verify_cert_unproven"]:
         row = FIXTURES[name]["row_facts"][0]
         assert row["claim_outcome"] in {"not_established", "unsupported"}
         assert row["claim_outcome"] not in {"positive", "negative"}
@@ -671,7 +760,7 @@ def test_exit_and_aggregate_result_states_are_lane_facts_not_claim_rows() -> Non
         (
             "verify",
             "json_status",
-            ["passed", "failed", "inconclusive", "input_error", "internal_error"],
+            ["success", "failed", "inconclusive", "input_error", "internal_error"],
         ),
     ]:
         for state in states:

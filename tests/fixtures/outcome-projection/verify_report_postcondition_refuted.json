@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.evidence-outcome-projection/v1",
-  "projection_id": "verify-atom-failed-ambiguous",
+  "projection_id": "verify-report-postcondition-refuted",
   "provenance": {
     "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
     "producer_artifact_schema_version": "mumei.verify-report/v1",
@@ -14,28 +14,28 @@
   },
   "row_facts": [
     {
-      "row_id": "verify:main.mm:inc",
+      "row_id": "verify-report:main.mm:inc",
       "row_role": "claim",
       "claim_kind": "correctness_proposition",
       "outcome_meaning": "proposition_relative_support_refutation",
-      "claim_outcome": "unsupported",
-      "evidence_scope": "partial",
+      "claim_outcome": "negative",
+      "evidence_scope": "finite_witness",
       "production_mechanisms": [
         "checker_adjudication"
       ],
       "production_causes": [
-        "not_applicable"
+        "contract_violated"
       ],
-      "not_established_reasons": [
-        "unsupported_producer_detail"
-      ],
+      "not_established_reasons": [],
       "producer_detail": {
         "command": "verify",
-        "state_kind": "atom_status",
-        "local_outcome": "failed",
+        "state_kind": "report_result",
+        "local_outcome": "status=failed/outcome_class=refuted/failure_type=postcondition_violated",
         "exit_code": 1,
         "status": "failed",
-        "detail": "status=failed; no failure-type detail available to distinguish counterexample, solver-inconclusive, input, or encoding failure"
+        "outcome_class": "refuted",
+        "failure_type": "postcondition_violated",
+        "detail": "single-atom verify report with postcondition counterexample"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:verify:inc",
@@ -67,7 +67,8 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_1",
           "exit_code": 1,
-          "status": "failed"
+          "status": "failed",
+          "outcome_class": "refuted"
         }
       }
     ]

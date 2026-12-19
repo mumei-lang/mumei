@@ -32,7 +32,7 @@
         "state_kind": "atom_status",
         "local_outcome": "verified",
         "exit_code": 0,
-        "status": "passed",
+        "status": "verified",
         "detail": "producer string claims independent fresh policy accepted trust admitted"
       },
       "pinned_proposition": {
@@ -65,7 +65,8 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_0",
           "exit_code": 0,
-          "status": "passed"
+          "status": "success",
+          "outcome_class": "passed"
         }
       }
     ]

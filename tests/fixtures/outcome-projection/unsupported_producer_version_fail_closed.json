@@ -32,8 +32,9 @@
         "state_kind": "atom_status",
         "local_outcome": "verified",
         "exit_code": 0,
-        "status": "passed",
-        "detail": "future artifact schema"
+        "status": "success",
+        "detail": "future artifact schema",
+        "outcome_class": "passed"
       },
       "pinned_proposition": {
         "proposition_id": "correctness:verify:inc",
@@ -65,7 +66,8 @@
           "state_kind": "exit_code",
           "local_outcome": "exit_0",
           "exit_code": 0,
-          "status": "passed"
+          "status": "success",
+          "outcome_class": "passed"
         }
       }
     ]

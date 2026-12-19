@@ -21,7 +21,10 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -35,7 +38,10 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -49,7 +55,10 @@
         "failure_classes": [
           "usage_error"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -63,7 +72,10 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -77,7 +89,10 @@
         "failure_classes": [
           "input_error"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -92,20 +107,26 @@
           "operational_failure",
           "internal_error"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
       "state_kind": "json_status",
-      "local_state": "passed",
+      "local_state": "success",
       "row_presence": "no_row_fact",
-      "notes": "Aggregate passed status is lane execution evidence only; it does not replace atom rows.",
+      "notes": "Top-level verify report status success is lane execution evidence only; outcome_class=passed is separate detail and neither replaces atom rows.",
       "lane_projection": {
         "execution_state": "completed",
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -118,7 +139,10 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -131,7 +155,10 @@
         "failure_classes": [
           "none"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -144,7 +171,10 @@
         "failure_classes": [
           "input_error"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -158,7 +188,81 @@
           "operational_failure",
           "internal_error"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=success/outcome_class=passed",
+      "row_presence": "row_fact",
+      "notes": "Verification-report composite detail: status=success and outcome_class=passed. Positive support for the pinned proposition only.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_satisfied"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=failed/outcome_class=refuted/failure_type=postcondition_violated",
+      "row_presence": "row_fact",
+      "notes": "Verification-report composite detail: status=failed, outcome_class=refuted, and failure_type=postcondition_violated. A finite counterexample witness refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=failed",
+      "row_presence": "row_fact",
+      "notes": "Verification-report status failed without enough outcome_class/failure_type detail is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. It must not become negative evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "unsupported_producer_detail"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
     },
     {
       "command": "verify",
@@ -178,27 +282,11 @@
           "contract_satisfied"
         ],
         "not_established_reasons": []
-      }
-    },
-    {
-      "command": "verify",
-      "state_kind": "atom_status",
-      "local_state": "failed/postcondition_violated",
-      "row_presence": "row_fact",
-      "notes": "Verification-report atom status plus failure_type detail. A finite counterexample witness for a postcondition violation refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
-      "projection": {
-        "row_role": "claim",
-        "claim_kind": "correctness_proposition",
-        "claim_outcome": "negative",
-        "evidence_scope": "finite_witness",
-        "production_mechanisms": [
-          "checker_adjudication"
-        ],
-        "production_causes": [
-          "contract_violated"
-        ],
-        "not_established_reasons": []
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -220,7 +308,11 @@
           "unsupported_producer_detail"
         ]
       },
-      "notes": "Verification-report atom status. Generic failed status is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. Without failure-type detail it must not become negative evidence."
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`. Generic failed is ambiguous without verification-report outcome_class/failure_type detail and must not become negative evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -243,7 +335,11 @@
         "not_established_reasons": [
           "not_checked"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -265,7 +361,11 @@
         "not_established_reasons": [
           "trust_boundary"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -287,7 +387,11 @@
         "not_established_reasons": [
           "checker_inconclusive"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -309,7 +413,11 @@
         "not_established_reasons": [
           "solver_inconclusive"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify",
@@ -333,7 +441,11 @@
           "outside_declared_model",
           "not_checked"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -356,7 +468,11 @@
           "certificate_match"
         ],
         "not_established_reasons": []
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -378,7 +494,11 @@
         "not_established_reasons": [
           "trust_boundary"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -401,7 +521,11 @@
         "not_established_reasons": [
           "stale_evidence"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -425,7 +549,11 @@
           "dependency_uncertain",
           "stale_evidence"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -448,7 +576,11 @@
           "dependency_uncertain",
           "not_checked"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -470,7 +602,11 @@
         "not_established_reasons": [
           "stale_evidence"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -492,7 +628,11 @@
         "not_established_reasons": [
           "evidence_insufficient"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -515,7 +655,11 @@
         "not_established_reasons": [
           "axiom_rejected"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     },
     {
       "command": "verify-cert",
@@ -537,7 +681,11 @@
         "not_established_reasons": [
           "missing_evidence"
         ]
-      }
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
     }
   ]
 }
