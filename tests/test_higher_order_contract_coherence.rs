@@ -119,6 +119,25 @@ fn the_callback_guarantee_only_applies_on_its_declared_domain() {
 }
 
 #[test]
+fn an_unannotated_callback_input_defaults_to_i64() {
+    let source = FIXTURE.replace("publish(n: i64)", "publish(n)");
+    let verified = run("verify", &source);
+    assert!(verified.status.success(), "{}", text(&verified));
+    let inspected = run("inspect-contract", &source);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let caller = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "run")
+        .unwrap();
+    let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(transfer["actual"]["inputs"], serde_json::json!(["i64"]));
+    assert_eq!(transfer["status"], "metadata_coherent");
+}
+
+#[test]
 fn compatible_callback_retains_each_component() {
     let verified = run("verify", FIXTURE);
     assert!(verified.status.success(), "{}", text(&verified));

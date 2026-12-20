@@ -180,7 +180,7 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
     let inputs: Vec<_> = atom
         .params
         .iter()
-        .map(|param| param.type_name.clone().unwrap_or_default())
+        .map(|param| param.type_name.as_deref().unwrap_or("i64").to_owned())
         .collect();
     let output = atom.return_type.clone().unwrap_or_else(|| {
         crate::mir::infer_atom_return_type(atom).unwrap_or_else(|| "i64".to_string())
