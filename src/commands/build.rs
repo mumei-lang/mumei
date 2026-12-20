@@ -1132,6 +1132,15 @@ pub(crate) fn cmd_build(
                             proof_cert::status::TRUSTED.to_string(),
                         ),
                     );
+                } else if skip_verify {
+                    cert_results
+                        .entry(atom_ref.name.clone())
+                        .or_insert_with(|| {
+                            (
+                                proof_cert::status::Z3_SKIPPED.to_string(),
+                                proof_cert::status::SKIPPED.to_string(),
+                            )
+                        });
                 } else {
                     cert_results
                         .entry(atom_ref.name.clone())
