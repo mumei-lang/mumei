@@ -3150,15 +3150,27 @@ fn build_single(
     )
     .map_err(|_| BundleError("source verification failed"))?;
     env.mark_verified(&atom.name);
-    let results = HashMap::from([(
-        "main".to_owned(),
-        (
-            proof_cert::status::Z3_UNSAT.to_owned(),
-            proof_cert::status::VERIFIED.to_owned(),
-        ),
-    )]);
-    let mut cert =
-        proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    let reuse_policy = proof_cert::ReusePolicy::no_reuse();
+    let permit = proof_cert::AcceptancePermit::fresh_z3(
+        "main",
+        proof_cert::status::Z3_UNSAT,
+        proof_cert::status::VERIFIED,
+    )
+    .map_err(|_| BundleError("native bundle acceptance permit rejected"))?;
+    let permits = HashMap::from([("main".to_owned(), permit)]);
+    let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+    let mut cert = mint_authority
+        .mint_certificate(
+            SOURCE_LABEL,
+            &[&atom],
+            &permits,
+            &env,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| BundleError("native bundle certificate minting rejected"))?;
     normalize_native_bundle_solver_process_metadata(&mut cert);
     proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
@@ -3370,15 +3382,37 @@ fn emit_module_artifacts(
         })
         .collect();
     let atom_refs: Vec<&parser::Atom> = atoms.iter().collect();
-    let mut cert = proof_cert::generate_certificate(
-        SOURCE_LABEL,
-        &atom_refs,
-        &results,
-        &env,
-        None,
-        None,
-        None,
-    );
+    let reuse_policy = proof_cert::ReusePolicy::no_reuse();
+    let mut permits = std::collections::HashMap::with_capacity(atom_refs.len());
+    for atom in &atom_refs {
+        let (z3_result, status) = results
+            .get(&atom.name)
+            .map(|(z, s)| (z.as_str(), s.as_str()))
+            .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+        let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+            atom,
+            z3_result,
+            status,
+            false,
+            None,
+            &reuse_policy,
+        )
+        .map_err(|_| BundleError("native bundle acceptance permit rejected"))?;
+        permits.insert(atom.name.clone(), permit);
+    }
+    let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+    let mut cert = mint_authority
+        .mint_certificate(
+            SOURCE_LABEL,
+            &atom_refs,
+            &permits,
+            &env,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| BundleError("native bundle certificate minting rejected"))?;
     normalize_native_bundle_solver_process_metadata(&mut cert);
     proof_cert::apply_evidence_generation_metadata(
         &mut cert,

@@ -395,6 +395,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 status,
                 reused_from_store: false,
                 verification_reuse: None,
+                acceptance_path: None,
                 skipped_clause_details: Vec::new(),
                 spec_validation_result,
                 assurance_classification,

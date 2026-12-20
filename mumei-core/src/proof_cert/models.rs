@@ -1,3 +1,4 @@
+use super::authority::AcceptancePath;
 use super::evidence::{deserialize_optional_evidence_generation, EvidenceGenerationMetadata};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::verification::{
@@ -156,6 +157,9 @@ pub struct AtomCertificate {
     /// Why this run did not repeat an otherwise available proof.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_reuse: Option<VerificationReuse>,
+    /// Typed acceptance path describing how this atom was accepted in this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_path: Option<AcceptancePath>,
     /// Clause diagnostics from the verifier's `skipped_clause_details` report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_clause_details: Vec<String>,

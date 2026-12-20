@@ -4262,21 +4262,47 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         for qm in &qualified_methods {
             atom_refs.push(qm);
         }
-        let mut cert = proof_cert::generate_certificate_with_reconstruction_losses(
-            input,
-            &atom_refs,
-            &cert_results,
-            &module_env,
-            None,
-            None,
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: harness_contract.clone(),
-                intent_fidelity: intent_fidelity.clone(),
-                artifact_paths: artifact_paths.clone(),
-                budget_policy_fingerprint: budget_policy_fingerprint.clone(),
-            }),
-            Some(&reconstruction_losses),
-        );
+        let reuse_policy =
+            proof_cert::ReusePolicy::new(true, proof_store.is_some(), true, allow_lean_verified);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(atom_refs.len());
+        for atom in &atom_refs {
+            let (z3_result, status) = cert_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                reused_from_store.contains(&atom.name),
+                verification_reuse.get(&atom.name).copied(),
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: invalid verification acceptance permit: {err}")
+            });
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                input,
+                &atom_refs,
+                &acceptance_permits,
+                &module_env,
+                None,
+                None,
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: harness_contract.clone(),
+                    intent_fidelity: intent_fidelity.clone(),
+                    artifact_paths: artifact_paths.clone(),
+                    budget_policy_fingerprint: budget_policy_fingerprint.clone(),
+                }),
+                Some(&reconstruction_losses),
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: certificate minting rejected by authority: {err}")
+            });
         // `--bitvec-i64` is a whole-run opt-in: every obligation was encoded
         // as BV(64) even when the atom itself does not require bitvector
         // semantics, so the certificate must say so. Generation-time encoding

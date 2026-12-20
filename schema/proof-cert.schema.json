@@ -92,6 +92,11 @@
       "type": "string",
       "enum": ["verified", "failed", "skipped", "trusted", "escalation_candidate", "unknown", "unverifiable"]
     },
+    "acceptancePath": {
+      "description": "Per-atom acceptance path describing how the verdict was produced or reused in this run.",
+      "type": "string",
+      "enum": ["fresh_z3", "fresh_lean", "project_cache", "proof_store", "import", "trusted", "assumed", "not_accepted"]
+    },
     "assuranceAttribute": {
       "type": "object",
       "required": ["status", "basis"],
@@ -398,6 +403,9 @@
         },
         "verification_reuse": {
           "enum": ["project_cache", "import"]
+        },
+        "acceptance_path": {
+          "$ref": "#/$defs/acceptancePath"
         },
         "skipped_clause_details": {
           "type": "array",

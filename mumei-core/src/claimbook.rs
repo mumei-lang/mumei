@@ -98,6 +98,8 @@ pub struct Claim {
     pub content_hash: Option<String>,
     pub proof_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_path: Option<crate::proof_cert::AcceptancePath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discrimination: Option<ClaimDiscrimination>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<ClaimObservation>,
@@ -1176,6 +1178,7 @@ pub fn create_claimbook(
             limiting_premises: Vec::new(),
             content_hash: entry.map(|entry| entry.content_hash.clone()),
             proof_hash: entry.map(|entry| entry.proof_hash.clone()),
+            acceptance_path: entry.map(crate::proof_cert::AcceptancePath::from_atom_certificate),
             discrimination: None,
             observation: None,
         };
@@ -2735,6 +2738,7 @@ mod tests {
             limiting_premises: Vec::new(),
             content_hash: None,
             proof_hash: None,
+            acceptance_path: None,
             discrimination: None,
             observation: None,
         }

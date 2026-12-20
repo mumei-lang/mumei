@@ -6,6 +6,7 @@
 // Each certificate contains per-atom Z3 check results and content hashes,
 // enabling offline verification that proofs are still valid.
 
+pub mod authority;
 mod bundle_io;
 mod evidence;
 mod generation;
@@ -19,6 +20,10 @@ mod validation;
 pub const REPRODUCIBLE_CERTIFICATE_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
 
 pub use crate::verification::{EscalationReason, LogicFragment};
+pub use authority::{
+    validate_certificate_authority, AcceptancePath, AcceptancePermit, AuthorityError,
+    CertificateMintAuthority, ReusePolicy,
+};
 
 pub(crate) use bundle_io::load_certificate_unvalidated;
 pub use bundle_io::{
@@ -225,6 +230,15 @@ mod tests {
             &status::VERIFICATION_STATUSES,
             verification_status_values.as_slice()
         );
+
+        let acceptance_path_enum = schema["$defs"]["acceptancePath"]["enum"]
+            .as_array()
+            .expect("acceptancePath enum");
+        let acceptance_path_values: Vec<&str> = acceptance_path_enum
+            .iter()
+            .map(|value| value.as_str().expect("string enum entry"))
+            .collect();
+        assert_eq!(&status::ACCEPTANCE_PATHS, acceptance_path_values.as_slice());
     }
 
     #[test]

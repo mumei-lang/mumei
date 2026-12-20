@@ -78,3 +78,73 @@ pub const CERTIFICATE_MISSING: &str = "missing";
 /// certificate-level `z3_check_result`/`status` fields above), even though
 /// it shares the `"lean_verified"` spelling with [`Z3_LEAN_VERIFIED`].
 pub const LEAN_STATUS_VERIFIED: &str = "lean_verified";
+
+/// `acceptance_path`: atom obligations were freshly proven by Z3 in this run.
+pub const ACCEPTANCE_FRESH_Z3: &str = "fresh_z3";
+/// `acceptance_path`: atom obligations were freshly discharged by Lean in this run.
+pub const ACCEPTANCE_FRESH_LEAN: &str = "fresh_lean";
+/// `acceptance_path`: atom verdict was reused from the project verification cache.
+pub const ACCEPTANCE_PROJECT_CACHE: &str = "project_cache";
+/// `acceptance_path`: atom verdict was reused from the shared local proof store.
+pub const ACCEPTANCE_PROOF_STORE: &str = "proof_store";
+/// `acceptance_path`: atom was accepted via an imported proof certificate.
+pub const ACCEPTANCE_IMPORT: &str = "import";
+/// `acceptance_path`: atom body proof was omitted by a `trusted atom` declaration.
+pub const ACCEPTANCE_TRUSTED: &str = "trusted";
+/// `acceptance_path`: atom was accepted with one or more `requires assume:` / `ensures assume:` clauses.
+pub const ACCEPTANCE_ASSUMED: &str = "assumed";
+/// `acceptance_path`: atom was not accepted as proven or trusted.
+pub const ACCEPTANCE_NOT_ACCEPTED: &str = "not_accepted";
+
+/// All accepted `acceptance_path` values, in schema order.
+pub const ACCEPTANCE_PATHS: [&str; 8] = [
+    ACCEPTANCE_FRESH_Z3,
+    ACCEPTANCE_FRESH_LEAN,
+    ACCEPTANCE_PROJECT_CACHE,
+    ACCEPTANCE_PROOF_STORE,
+    ACCEPTANCE_IMPORT,
+    ACCEPTANCE_TRUSTED,
+    ACCEPTANCE_ASSUMED,
+    ACCEPTANCE_NOT_ACCEPTED,
+];
+
+/// Returns true iff `value` is a schema-valid `z3_check_result`.
+pub fn is_valid_z3_check_result(value: &str) -> bool {
+    Z3_CHECK_RESULTS.contains(&value)
+}
+
+/// Returns true iff `value` is a schema-valid per-atom verification `status`.
+pub fn is_valid_verification_status(value: &str) -> bool {
+    VERIFICATION_STATUSES.contains(&value)
+}
+
+/// Validates that a `(z3_check_result, status)` pair is semantically coherent
+/// for certificate minting (for example, `sat` cannot be paired with `verified`).
+pub fn is_valid_verdict_pair(z3_check_result: &str, verification_status: &str) -> bool {
+    if !is_valid_z3_check_result(z3_check_result)
+        || !is_valid_verification_status(verification_status)
+    {
+        return false;
+    }
+    match verification_status {
+        VERIFIED => matches!(z3_check_result, Z3_UNSAT | Z3_LEAN_VERIFIED),
+        TRUSTED => z3_check_result == Z3_SKIPPED,
+        FAILED => matches!(
+            z3_check_result,
+            Z3_SAT
+                | Z3_SPURIOUS_CANDIDATE
+                | Z3_TIMEOUT
+                | Z3_RESOURCE_LIMIT
+                | Z3_UNKNOWN
+                | Z3_SKIPPED
+        ),
+        SKIPPED => z3_check_result == Z3_SKIPPED,
+        ESCALATION_CANDIDATE => matches!(
+            z3_check_result,
+            Z3_SKIPPED | Z3_UNKNOWN | Z3_TIMEOUT | Z3_RESOURCE_LIMIT | Z3_UNSAT
+        ),
+        UNKNOWN => matches!(z3_check_result, Z3_UNKNOWN | Z3_TIMEOUT | Z3_RESOURCE_LIMIT),
+        UNVERIFIABLE => matches!(z3_check_result, Z3_SKIPPED | Z3_UNKNOWN),
+        _ => false,
+    }
+}

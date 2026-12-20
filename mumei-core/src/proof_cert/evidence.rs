@@ -509,6 +509,7 @@ mod tests {
             status: "verified".to_string(),
             reused_from_store: false,
             verification_reuse: None,
+            acceptance_path: None,
             skipped_clause_details: vec![],
             spec_validation_result: None,
             assurance_classification: None,

@@ -1154,20 +1154,50 @@ pub(crate) fn cmd_build(
             (None, None)
         };
 
-        let mut cert = proof_cert::generate_certificate(
-            input,
-            &cert_atoms,
-            &cert_results,
-            &module_env,
-            pkg_name,
-            pkg_version,
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: proof_cert::harness_contract_from_env(),
-                intent_fidelity: proof_cert::intent_fidelity_from_env(),
-                artifact_paths: proof_cert::artifact_paths_from_env(),
-                budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
-            }),
-        );
+        let reuse_policy =
+            proof_cert::ReusePolicy::new(proof_cfg.cache, proof_store.is_some(), true, true);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(cert_atoms.len());
+        for atom in &cert_atoms {
+            let (z3_result, status) = cert_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let reuse = if import_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::Import)
+            } else {
+                None
+            };
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                reused_store_atoms.contains(&atom.name),
+                reuse,
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| panic!("internal error: invalid build acceptance permit: {err}"));
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                input,
+                &cert_atoms,
+                &acceptance_permits,
+                &module_env,
+                pkg_name,
+                pkg_version,
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: proof_cert::harness_contract_from_env(),
+                    intent_fidelity: proof_cert::intent_fidelity_from_env(),
+                    artifact_paths: proof_cert::artifact_paths_from_env(),
+                    budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
+                }),
+                None,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: build certificate minting rejected by authority: {err}")
+            });
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_store_atoms.contains(&atom.name);
         }

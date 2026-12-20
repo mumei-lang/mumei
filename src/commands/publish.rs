@@ -227,20 +227,51 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
         let impl_refs: Vec<&parser::Atom> = impl_atoms.iter().collect();
         cert_atoms.extend(impl_refs);
 
-        let mut cert = proof_cert::generate_certificate(
-            entry,
-            &cert_atoms,
-            &verification_results,
-            &module_env,
-            Some(pkg_name),
-            Some(pkg_version),
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: proof_cert::harness_contract_from_env(),
-                intent_fidelity: proof_cert::intent_fidelity_from_env(),
-                artifact_paths: proof_cert::artifact_paths_from_env(),
-                budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
-            }),
-        );
+        let reuse_policy = proof_cert::ReusePolicy::new(false, false, true, true);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(cert_atoms.len());
+        for atom in &cert_atoms {
+            let (z3_result, status) = verification_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let reuse = if import_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::Import)
+            } else {
+                None
+            };
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                false,
+                reuse,
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: invalid publish acceptance permit: {err}")
+            });
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                entry,
+                &cert_atoms,
+                &acceptance_permits,
+                &module_env,
+                Some(pkg_name),
+                Some(pkg_version),
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: proof_cert::harness_contract_from_env(),
+                    intent_fidelity: proof_cert::intent_fidelity_from_env(),
+                    artifact_paths: proof_cert::artifact_paths_from_env(),
+                    budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
+                }),
+                None,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: publish certificate minting rejected by authority: {err}")
+            });
         proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
         // Import reuse contract-trusts evidence produced by another certificate.
         // That certificate's generation metadata is not propagated through
