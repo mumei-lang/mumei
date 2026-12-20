@@ -1234,15 +1234,7 @@ pub fn check_identity(
     if record.source != binding {
         return Err(BundleError("source or compiler identity mismatch"));
     }
-    if files.len() != BundleFile::ALL.len()
-        || BundleFile::ALL.iter().any(|role| {
-            files
-                .get(role)
-                .is_none_or(|data| record.files.get(role) != Some(&ContentIdentity::of(data)))
-        })
-    {
-        return Err(BundleError("missing or replaced bundle component"));
-    }
+    check_file_identities(&record.files, files)?;
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;
@@ -2024,6 +2016,21 @@ pub fn check_multifile_identity_with_options(
     )
 }
 
+/// Pins the complete role set and exact member bytes, including certificate metadata.
+fn check_file_identities(
+    pinned: &BTreeMap<BundleFile, ContentIdentity>,
+    files: &BTreeMap<BundleFile, Vec<u8>>,
+) -> Result<(), BundleError> {
+    let observed = files
+        .iter()
+        .map(|(&role, data)| (role, ContentIdentity::of(data)))
+        .collect::<BTreeMap<_, _>>();
+    if &observed != pinned {
+        return Err(BundleError("missing or replaced bundle component"));
+    }
+    Ok(())
+}
+
 /// The member/certificate half of module-family identity — shared by the
 /// module and multifile paths once the record's `files` pins, the merged
 /// source binding and the atoms are established.
@@ -2034,15 +2041,7 @@ fn check_module_members(
     atoms: &[parser::Atom],
     files: &BTreeMap<BundleFile, Vec<u8>>,
 ) -> Result<(), BundleError> {
-    if files.len() != BundleFile::ALL.len()
-        || BundleFile::ALL.iter().any(|role| {
-            files
-                .get(role)
-                .is_none_or(|data| record_files.get(role) != Some(&ContentIdentity::of(data)))
-        })
-    {
-        return Err(BundleError("missing or replaced bundle component"));
-    }
+    check_file_identities(record_files, files)?;
     let cert: proof_cert::ProofCertificate =
         serde_json::from_slice(&files[&BundleFile::Certificate])
             .map_err(|_| BundleError("invalid certificate"))?;

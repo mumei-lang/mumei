@@ -1,6 +1,7 @@
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use mumei_core::proof_cert::{compare_loaded_escalation_bundle, EscalationBundle};
 use serde_json::Value;
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -85,6 +86,65 @@ fn verify_emit_escalation_bundle_writes_unknown_candidates() {
     );
 
     std::fs::remove_dir_all(dir).expect("remove temp dir");
+}
+
+#[test]
+fn regenerated_escalation_bundle_rejects_candidate_and_policy_drift() {
+    let root = tempfile::tempdir().unwrap();
+    let mut outputs = Vec::new();
+    for name in ["loaded", "fresh"] {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        write_unknown_fixture(&dir);
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env("USERPROFILE", &dir)
+            .env("MUMEI_QUERY_CACHE", "off")
+            .args([
+                "verify",
+                "--solver-timeout",
+                "50",
+                "--emit",
+                "escalation-bundle",
+                "foo.mm",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        outputs.push(dir.join("foo.escalation-bundle.json"));
+    }
+    let original: Value = serde_json::from_slice(&std::fs::read(&outputs[0]).unwrap()).unwrap();
+    let fresh: EscalationBundle =
+        serde_json::from_slice(&std::fs::read(&outputs[1]).unwrap()).unwrap();
+    assert_eq!(fresh.candidates.len(), 1);
+    compare_loaded_escalation_bundle(&outputs[0], &fresh).unwrap();
+    let fixture = root.path().join("drift.json");
+    for (pointer, replacement) in [
+        ("/bundle_schema_version", serde_json::json!(1)),
+        ("/candidates/0/requires", serde_json::json!("false")),
+        ("/candidates/0/body_expr", serde_json::json!("changed")),
+        ("/candidates/0/dependencies", serde_json::json!(["other"])),
+        (
+            "/candidates/0/translator_version",
+            serde_json::json!("changed"),
+        ),
+        (
+            "/candidates/0/bridge_lemma_hash",
+            serde_json::json!("changed"),
+        ),
+        ("/summary/candidate_count", serde_json::json!(0)),
+        ("/candidates", serde_json::json!([])),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(pointer).unwrap() = replacement;
+        std::fs::write(&fixture, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert_eq!(
+            compare_loaded_escalation_bundle(&fixture, &fresh),
+            Err("escalation bundle evidence identity mismatch".into()),
+            "{pointer}"
+        );
+    }
 }
 
 #[test]

@@ -14,6 +14,8 @@ import re
 import sys
 from pathlib import Path
 
+from bundle_std_certs import build_bundle, read_identity_object
+
 MODULE_ROW_RE = re.compile(r"^\|\s*`([^`]+\.mm)`\s*\|", re.MULTILINE)
 SUMMARY_RE = re.compile(
     r"Atoms total:\*\*\s*(\d+)\s*\((\d+)\s*proven\s*[·\u00b7]\s*(\d+)\s*trusted\)"
@@ -92,13 +94,43 @@ def _baseline_update_message(observed: dict) -> str:
     )
 
 
+def _bundle_identity(bundle: dict) -> dict:
+    # The envelope's distribution label is caller-supplied, not the compiler
+    # version recorded in each certificate. Nothing inside a certificate is dropped.
+    return {
+        key: value
+        for key, value in bundle.items()
+        if key not in {"generated_at", "mumei_version"}
+    }
+
+
+def _identity_json(value: object) -> str:
+    # Compare JSON types (Python's dict equality equates true with 1).
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def _compare_bundle_identity(loaded: dict, generated: dict) -> list[str]:
+    observed = _bundle_identity(loaded)
+    expected = _bundle_identity(generated)
+    failures = []
+    for field in sorted(observed.keys() | expected.keys()):
+        if (
+            field not in observed
+            or field not in expected
+            or _identity_json(observed[field]) != _identity_json(expected[field])
+        ):
+            detail = f"bundle field {field}" if field in expected else "unexpected bundle field"
+            failures.append(f"artifact_identity_mismatch: {detail}")
+    return failures
+
+
 def check_drift(
     bundle_path: Path,
     metrics_path: Path,
     baseline_path: Path,
     certs_dir: Path | None = None,
 ) -> dict:
-    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    bundle = read_identity_object(bundle_path)
     metrics_text = metrics_path.read_text(encoding="utf-8")
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     failures: list[str] = []
@@ -181,6 +213,11 @@ def check_drift(
             artifact = _artifact_file(path, certs_dir)
             if not artifact.is_file():
                 failures.append(f"artifact_missing: {path}")
+        try:
+            generated = build_bundle(certs_dir, "unknown", strict=True)
+            failures.extend(_compare_bundle_identity(bundle, generated))
+        except (OSError, ValueError, TypeError, AttributeError):
+            failures.append("artifact_reference_invalid: cannot rebuild bundle from certificates")
 
     return {
         "ok": not failures,
@@ -210,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             args.baseline,
             args.certs_dir,
         )
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (OSError, TypeError, ValueError, AttributeError) as exc:
         result = {
             "ok": False,
             "failures": [f"input_error: {exc}"],
