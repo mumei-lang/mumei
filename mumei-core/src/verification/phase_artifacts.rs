@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use z3::ast::Bool;
 use z3::{SatResult, Solver};
 
-use super::{phase_contract, PHASE_CONTRACTS};
+use super::profiler::ObligationCost;
+use super::{phase_contract, ENSURES_PHASE, PHASE_CONTRACTS};
 
 #[cfg(not(test))]
 static SINK: Mutex<Option<State>> = Mutex::new(None);
@@ -54,6 +55,7 @@ struct AtomTrace {
     completed_contracts: usize,
     query_count: usize,
     partial: bool,
+    ensures_costs: Option<Vec<ObligationCost>>,
 }
 
 struct PhaseTrace {
@@ -115,6 +117,7 @@ pub(crate) fn begin_atom(source_file: &str, atom: &str) {
         completed_contracts: 0,
         query_count: 0,
         partial: false,
+        ensures_costs: None,
     });
 }
 
@@ -211,6 +214,30 @@ pub(crate) fn complete_phase(name: &str) {
     }
 }
 
+pub(crate) fn begin_ensures_cost() {
+    if capture_suspended() {
+        return;
+    }
+    let mut sink = lock_sink();
+    if let Some(atom) = sink.as_mut().and_then(|state| state.stack.last_mut()) {
+        atom.ensures_costs = Some(Vec::new());
+    }
+}
+
+pub(crate) fn record_ensures_cost(cost: impl FnOnce() -> ObligationCost) {
+    if capture_suspended() {
+        return;
+    }
+    let mut sink = lock_sink();
+    if let Some(costs) = sink
+        .as_mut()
+        .and_then(|state| state.stack.last_mut())
+        .and_then(|atom| atom.ensures_costs.as_mut())
+    {
+        costs.push(cost());
+    }
+}
+
 pub fn record_cached_atom(source_file: &str, atom: &str) {
     if capture_suspended() {
         return;
@@ -234,6 +261,7 @@ pub fn record_cached_atom(source_file: &str, atom: &str) {
         completed_contracts: 0,
         query_count: 0,
         partial: false,
+        ensures_costs: None,
     };
     if let Err((path, error)) = write_atom_trace(&cached) {
         record_write_failure(state, &path, &error);
@@ -242,22 +270,27 @@ pub fn record_cached_atom(source_file: &str, atom: &str) {
 
 #[track_caller]
 pub(crate) fn check(solver: &Solver) -> SatResult {
+    check_with_cache_status(solver).0
+}
+
+#[track_caller]
+pub(crate) fn check_with_cache_status(solver: &Solver) -> (SatResult, bool) {
     let query = capture(solver);
     if !super::query_cache::enabled() {
         let result = solver.check();
         query.record(result);
-        return result;
+        return (result, false);
     }
-    let (result, key) = match super::query_cache::lookup_enabled(solver) {
-        super::query_cache::Lookup::Hit => (SatResult::Unsat, None),
-        super::query_cache::Lookup::Miss(key) => (solver.check(), Some(key)),
-        super::query_cache::Lookup::Bypassed => (solver.check(), None),
+    let (result, key, cache_hit) = match super::query_cache::lookup_enabled(solver) {
+        super::query_cache::Lookup::Hit => (SatResult::Unsat, None, true),
+        super::query_cache::Lookup::Miss(key) => (solver.check(), Some(key), false),
+        super::query_cache::Lookup::Bypassed => (solver.check(), None, false),
     };
     if let Some(key) = key {
         super::query_cache::store_unsat(&key, result);
     }
     query.record(result);
-    result
+    (result, cache_hit)
 }
 
 #[track_caller]
@@ -456,6 +489,19 @@ fn write_atom_trace(atom: &AtomTrace) -> Result<(), (PathBuf, std::io::Error)> {
         "error": atom.error,
         "partial": atom.partial,
         "phases": phases,
+        "cost_report": {
+            "phase": ENSURES_PHASE,
+            "metric": "primary_query_assertions",
+            "unit": "smt_assertion",
+            "unmeasured_reason": if atom.ensures_costs.is_some() {
+                None
+            } else if atom.outcome.as_deref() == Some("cached") {
+                Some("cache_reused")
+            } else {
+                Some("phase_not_reached")
+            },
+            "obligations": atom.ensures_costs.as_deref().unwrap_or_default(),
+        },
     });
     let path = atom.directory.join("phases.json");
     fs::write(
@@ -627,6 +673,11 @@ mod tests {
             "Phase 0-units: unit consistency"
         );
         assert_eq!(early["phases"][0]["result"], "aborted");
+        assert_eq!(
+            early["cost_report"]["unmeasured_reason"],
+            "phase_not_reached"
+        );
+        assert_eq!(early["cost_report"]["obligations"], serde_json::json!([]));
 
         begin_atom("source.mm", "after_body");
         complete_phase("Phase 4: body evaluation");

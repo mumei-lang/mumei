@@ -40,6 +40,7 @@ Important top-level fields:
 | `boundary` | Honesty boundary for the report |
 | `atoms[]` | Per-atom canonical contract records |
 | `summary` | Atom, warning, and unlowerable-item counts |
+| `obligation_id_poc` | Optional [read-only trial projection](OBLIGATION_ID_POC.md) for a subset of contract predicates |
 
 Each atom record contains:
 
