@@ -209,7 +209,9 @@ against the local state at the checkpoint. It checks the normal postcondition
 separately, with the successful receive value in scope, if there is one.
 Only the normal path evaluates and publishes `value`. The other path exits the
 child without entering the winner selection. The predicates are proof-only:
-they do not run at runtime. Omit the fourth argument to leave the cancellation
+they do not run at runtime. As with `ensures`, `--check-i64-overflow` does
+not check their arithmetic; it still checks executable bindings and the
+result expression. Omit the fourth argument to leave the cancellation
 postcondition **unspecified**, not to assert `true`. A child with no
 `task_exit` has no explicit exit contracts.
 

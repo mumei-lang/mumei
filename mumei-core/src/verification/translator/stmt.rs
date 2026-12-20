@@ -2408,6 +2408,7 @@ fn verify_task_exit<'a>(
             }
             expr if task_exit_term(expr, &env) => {
                 let value = expr_to_z3(vc, expr, &mut env, Some(solver))?;
+                record_binding_int_type(vc, var, expr);
                 env.insert(var.clone(), value);
             }
             _ => {
@@ -2423,7 +2424,10 @@ fn verify_task_exit<'a>(
                 "task_exit {name} must be a scalar predicate over state available on that exit"
             )));
         }
-        let condition = expr_to_z3(vc, clause, env, Some(solver))?
+        let check_i64_overflow = vc.check_i64_overflow.replace(false);
+        let condition = expr_to_z3(vc, clause, env, Some(solver));
+        vc.check_i64_overflow.set(check_i64_overflow);
+        let condition = condition?
             .as_bool()
             .ok_or_else(|| MumeiError::type_error(format!("task_exit {name} must be boolean")))?;
         solver.push();
@@ -2454,6 +2458,7 @@ fn verify_task_exit<'a>(
     }
     if let Some((name, recv)) = receive {
         let value = expr_to_z3(vc, recv, &mut env, Some(solver))?;
+        record_binding_int_type(vc, name, recv);
         env.insert(name.clone(), value);
     }
     check(normal, "normal postcondition", &mut env)?;
@@ -3408,9 +3413,11 @@ pub(crate) fn stmt_to_z3<'a>(
                         let solver = solver_opt.ok_or_else(|| {
                             MumeiError::verification("task_exit requires body verification")
                         })?;
+                        let int_types = vc.local_int_types.borrow().clone();
                         solver.push();
                         let result = verify_task_exit(vc, prefix, args, env.clone(), solver);
                         solver.pop(1);
+                        *vc.local_int_types.borrow_mut() = int_types;
                         result.map(Some)
                     }
                     Some(_) => Err(MumeiError::verification(crate::hir::TASK_EXIT_PLACEMENT)),

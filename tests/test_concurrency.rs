@@ -486,12 +486,17 @@ body: {
 // the patterns beyond `task_group:any` winner cancellation.
 
 fn verify_fixture(name: &str, source: &str) -> std::process::Output {
+    verify_fixture_with_flags(name, source, &[])
+}
+
+fn verify_fixture_with_flags(name: &str, source: &str, flags: &[&str]) -> std::process::Output {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(name, source);
     let report_dir = unique_report_dir();
     let output = Command::new(bin)
         .arg("verify")
+        .args(flags)
         .arg("--report-dir")
         .arg(&report_dir)
         .arg(&fixture)
@@ -605,6 +610,86 @@ body: {{
 }
 
 #[test]
+fn task_exit_uses_local_integer_types_without_leaking_to_siblings() {
+    for (case, signed_condition, diagnostic) in [
+        ("signed", "n < 0", None),
+        (
+            "unsigned",
+            "n > 0",
+            Some("task_exit normal postcondition failed"),
+        ),
+    ] {
+        let source = format!(
+            r#"
+atom check(n: u64) -> i64
+requires: n > 0;
+ensures: result == 0;
+body: {{
+    task_group:any {{
+        task {{
+            let n = 0 - 1;
+            task_exit(0, {signed_condition}, n < 0, n < 0)
+        }};
+        task {{ if n > 0 {{ 0 }} else {{ 1 }} }}
+    }}
+}};
+"#
+        );
+        let output = verify_fixture(&format!("task_exit_shadow_{case}"), &source);
+        if let Some(diagnostic) = diagnostic {
+            assert_rejected(&output, diagnostic, case);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn task_exit_overflow_flag_checks_executable_arithmetic_only() {
+    for (case, prefix, value, diagnostic) in [
+        ("proof_only", "", "n", None),
+        (
+            "prefix",
+            "let draft = n + 1;",
+            "draft",
+            Some("Integer arithmetic may overflow i64"),
+        ),
+        (
+            "result",
+            "",
+            "n + 1",
+            Some("Integer arithmetic may overflow i64"),
+        ),
+    ] {
+        let source = format!(
+            r#"
+atom check(n: i64) -> i64
+requires: true;
+ensures: true;
+body: {{
+    task_group:any {{
+        task {{
+            {prefix}
+            task_exit({value}, n + 1 > n, n + 1 > n, n + 1 > n)
+        }}
+    }}
+}};
+"#
+        );
+        let output = verify_fixture_with_flags(
+            &format!("task_exit_overflow_{case}"),
+            &source,
+            &["--check-i64-overflow"],
+        );
+        if let Some(diagnostic) = diagnostic {
+            assert_rejected(&output, diagnostic, case);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
 fn task_exit_rejects_unmodelled_placement_and_mutation() {
     let cases = [
         (
@@ -693,6 +778,47 @@ body: {{
         );
         assert!(!stderr.contains("[unchecked-cancelled-recv]"), "{stderr}");
     }
+}
+
+#[test]
+fn task_exit_cancel_edge_does_not_publish_a_result() {
+    let ir = emit_atom_ir(
+        "task_exit_cancel_edge",
+        r#"
+atom checkpoint() -> i64
+requires: true;
+ensures: true;
+body: {
+    task_group:any {
+        task {
+            let payload = recv(0);
+            task_exit(payload + 1, payload == payload, true, true)
+        }
+    }
+};
+"#,
+        "checkpoint",
+    );
+    let (_, checkpoint) = ir.split_once("task_exit_poll = call").expect(&ir);
+    let (branch, edges) = checkpoint.split_once("\ntask_exit_cancel:").expect(&ir);
+    let (cancel, normal) = edges.split_once("\ntask_exit_normal:").expect(&ir);
+    assert!(
+        branch.contains("label %task_exit_cancel, label %task_exit_normal"),
+        "{branch}"
+    );
+    assert!(
+        cancel.contains("call void @__mumei_task_group_leave()"),
+        "{cancel}"
+    );
+    assert!(cancel.contains("ret ptr null"), "{cancel}");
+    assert!(
+        !cancel.contains("store") && !cancel.contains("@__mumei_task_group_complete"),
+        "{cancel}"
+    );
+    assert!(
+        normal.contains("add i64") && normal.contains("call i64 @__mumei_task_group_complete"),
+        "{normal}"
+    );
 }
 
 const CONSUMING_ATOM: &str = r#"
