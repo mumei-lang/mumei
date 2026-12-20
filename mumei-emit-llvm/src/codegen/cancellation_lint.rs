@@ -11,8 +11,10 @@ use std::collections::HashSet;
 ///
 /// A zero payload is not a cancellation check. Only a branch on a fresh
 /// current-group runtime poll is recognized (including the implicit loop
-/// header check). The poll and branch must share a block. A poll before the
-/// receive, or one whose result is ignored, does not protect the value.
+/// header check). The poll must run in the branch's block or immediately
+/// before an unconditional jump into it, as in the first numeric match arm.
+/// A poll before the receive, or one whose result is ignored, does not protect
+/// the value.
 /// Boxed payloads (e.g. structs and enums), receives inside helpers, and value
 /// flow through memory are not evaluated by this lint.
 pub(super) fn warn_unchecked_receives(
@@ -52,18 +54,17 @@ fn reachable_blocks(function: FunctionValue<'_>) -> HashSet<BasicBlock<'_>> {
 }
 
 fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
-    let mut pending = vec![(receive.get_next_instruction(), receive)];
+    let mut pending = vec![(receive.get_next_instruction(), receive, false)];
     let mut seen = HashSet::new();
-    while let Some((start, value)) = pending.pop() {
+    while let Some((start, value, mut poll_passed)) = pending.pop() {
         let Some(start) = start else { continue };
-        if !seen.insert((start, value)) {
+        if !seen.insert((start, value, poll_passed)) {
             continue;
         }
         let Some(block) = start.get_parent() else {
             continue;
         };
         let guard = block.get_terminator().and_then(cancellation_guard);
-        let mut poll_passed = false;
         let mut cursor = Some(start);
         while let Some(inst) = cursor {
             cursor = inst.get_next_instruction();
@@ -87,7 +88,18 @@ fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
                     .map(|(_, non_cancelled_edge)| non_cancelled_edge);
                 for (edge, successor) in successors(inst) {
                     if checked_edge != Some(edge) {
-                        follow_edge(&mut pending, block, successor, value);
+                        let poll_in_predecessor = inst.get_opcode() == InstructionOpcode::Br
+                            && !inst.is_conditional()
+                            && successor
+                                .get_terminator()
+                                .and_then(cancellation_guard)
+                                .is_some_and(|(poll, _)| {
+                                    block
+                                        .get_instructions()
+                                        .skip_while(|&inst| inst != start)
+                                        .any(|inst| inst == poll)
+                                });
+                        follow_edge(&mut pending, block, successor, value, poll_in_predecessor);
                     }
                 }
             }
@@ -97,10 +109,11 @@ fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
 }
 
 fn follow_edge<'ctx>(
-    pending: &mut Vec<(Option<InstructionValue<'ctx>>, InstructionValue<'ctx>)>,
+    pending: &mut Vec<(Option<InstructionValue<'ctx>>, InstructionValue<'ctx>, bool)>,
     from: BasicBlock<'ctx>,
     to: BasicBlock<'ctx>,
     value: InstructionValue<'ctx>,
+    poll_in_predecessor: bool,
 ) {
     let mut keep_value = true;
     for phi in to
@@ -114,13 +127,14 @@ fn follow_edge<'ctx>(
             pending.push((
                 phi.as_instruction().get_next_instruction(),
                 phi.as_instruction(),
+                poll_in_predecessor,
             ));
         } else if phi.as_instruction() == value {
             keep_value = false;
         }
     }
     if keep_value {
-        pending.push((to.get_first_instruction(), value));
+        pending.push((to.get_first_instruction(), value, poll_in_predecessor));
     }
 }
 
@@ -154,46 +168,71 @@ fn boolean_constant(value: BasicValueEnum<'_>) -> Option<bool> {
     }
 }
 
-fn cancellation_guard(branch: InstructionValue<'_>) -> Option<(InstructionValue<'_>, u32)> {
+fn boolean_branch_root(branch: InstructionValue<'_>) -> Option<(BasicValueEnum<'_>, u32)> {
     let mut condition = branch_condition(branch)?;
     let mut non_cancelled_edge = 1;
-    loop {
-        let inst = condition.as_instruction_value()?;
+    while let Some(inst) = condition.as_instruction_value() {
         let operand = |i| inst.get_operand(i)?.left();
         match inst.get_opcode() {
             InstructionOpcode::ZExt => condition = operand(0)?,
             InstructionOpcode::ICmp => {
-                let equal = match inst.get_icmp_predicate()? {
-                    IntPredicate::EQ => true,
-                    IntPredicate::NE => false,
-                    _ => return None,
-                };
                 let (lhs, rhs) = (operand(0)?, operand(1)?);
-                let (inner, compared_to) = if let Some(bit) = boolean_constant(lhs) {
-                    (rhs, bit)
+                let (inner, bit, reversed) = if let Some(bit) = boolean_constant(lhs) {
+                    (rhs, bit, true)
                 } else {
-                    (lhs, boolean_constant(rhs)?)
+                    (lhs, boolean_constant(rhs)?, false)
                 };
-                // Every accepted chain ends in the runtime's 0-or-1 result.
-                if equal != compared_to {
+                let predicate = inst.get_icmp_predicate()?;
+                let test = |input| {
+                    let a = i8::from(if reversed { bit } else { input });
+                    let b = i8::from(if reversed { input } else { bit });
+                    let signed = inner.into_int_value().get_type().get_bit_width() == 1;
+                    match predicate {
+                        IntPredicate::EQ => a == b,
+                        IntPredicate::NE => a != b,
+                        IntPredicate::UGT => a > b,
+                        IntPredicate::UGE => a >= b,
+                        IntPredicate::ULT => a < b,
+                        IntPredicate::ULE => a <= b,
+                        IntPredicate::SGT if signed => a < b,
+                        IntPredicate::SGE if signed => a <= b,
+                        IntPredicate::SLT if signed => a > b,
+                        IntPredicate::SLE if signed => a >= b,
+                        IntPredicate::SGT => a > b,
+                        IntPredicate::SGE => a >= b,
+                        IntPredicate::SLT => a < b,
+                        IntPredicate::SLE => a <= b,
+                    }
+                };
+                if test(false) == test(true) {
+                    return None;
+                }
+                if test(false) {
                     non_cancelled_edge = 3 - non_cancelled_edge;
                 }
                 condition = inner;
             }
-            InstructionOpcode::Call => {
-                let callee = unsafe { LLVMGetCalledValue(inst.as_value_ref()) };
-                if callee.is_null() || unsafe { LLVMIsAFunction(callee) }.is_null() {
-                    return None;
-                }
-                let callee = unsafe { FunctionValue::new(callee) }?;
-                return (callee.count_basic_blocks() == 0
-                    && callee.get_name().to_bytes()
-                        == b"__mumei_task_group_should_cancel_current")
-                    .then_some((inst, non_cancelled_edge));
-            }
-            _ => return None,
+            _ => break,
         }
     }
+    Some((condition, non_cancelled_edge))
+}
+
+fn cancellation_guard(branch: InstructionValue<'_>) -> Option<(InstructionValue<'_>, u32)> {
+    let (root, zero_edge) = boolean_branch_root(branch)?;
+    // The peeled comparisons assume a 0-or-1 root, as returned by this poll.
+    let poll = root.as_instruction_value()?;
+    if poll.get_opcode() != InstructionOpcode::Call {
+        return None;
+    }
+    let callee = unsafe { LLVMGetCalledValue(poll.as_value_ref()) };
+    if callee.is_null() || unsafe { LLVMIsAFunction(callee) }.is_null() {
+        return None;
+    }
+    let callee = unsafe { FunctionValue::new(callee) }?;
+    (callee.count_basic_blocks() == 0
+        && callee.get_name().to_bytes() == b"__mumei_task_group_should_cancel_current")
+        .then_some((poll, zero_edge))
 }
 
 #[cfg(test)]

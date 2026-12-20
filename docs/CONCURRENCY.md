@@ -197,8 +197,8 @@ the loop, which the cancellation edge can also reach.
 
 This is a compile-time warning, not a verification verdict. It does not
 analyze boxed payloads, receives inside called helpers, value flow through
-memory, or guards whose poll and branch are in different basic blocks. It does
-not change the channel ABI.
+memory, or guards that carry a poll beyond an immediately preceding
+unconditional jump. It does not change the channel ABI.
 
 ## Implementation Status
 
