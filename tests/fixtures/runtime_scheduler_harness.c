@@ -228,8 +228,14 @@ static int run_blocked_recv_woken_by_cancel(uint64_t seed) {
     int i_recv_done = find_event_index(MUMEI_HOOK_EVENT_CHAN_RECV_DONE, chan_id);
     int i_join_exit = find_event_index(MUMEI_HOOK_EVENT_TASK_JOIN_EXIT, 1);
 
+    /*
+     * group->cancelled is published before NOTIFY_CANCEL_CHANNELS, so a
+     * POSIX spurious wakeup between the two could log wait_exit before
+     * cancel_chan; require wait_enter < cancel_start < cancel_chan and
+     * wait_enter < wait_exit < recv_done < join_exit.
+     */
     if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_start &&
-          i_cancel_start < i_cancel_chan && i_cancel_chan < i_wait_exit &&
+          i_cancel_start < i_cancel_chan && i_wait_enter < i_wait_exit &&
           i_wait_exit < i_recv_done && i_recv_done < i_join_exit)) {
         return fail_assertion("event order mismatch for blocked_recv_woken_by_cancel");
     }
@@ -246,13 +252,22 @@ static int run_blocked_recv_woken_by_cancel(uint64_t seed) {
 typedef struct {
     int64_t chan_id;
     int64_t sentinel;
+    int stop_helper;
 } sentinel_sender_args_t;
 
 static void *sentinel_sender_if_blocked(void *arg) {
     sentinel_sender_args_t *a = (sentinel_sender_args_t *)arg;
     /* Only triggers if the verification recv unexpectedly blocks (fault case). */
-    wait_for_event_count(MUMEI_HOOK_WAIT_CHAN_RECV_ENTER, a->chan_id, 1);
-    __mumei_chan_send(a->chan_id, a->sentinel);
+    pthread_mutex_lock(&g_sched_mu);
+    while (!a->stop_helper &&
+           count_event_locked(MUMEI_HOOK_WAIT_CHAN_RECV_ENTER, a->chan_id) < 1) {
+        pthread_cond_wait(&g_sched_cv, &g_sched_mu);
+    }
+    int should_send = !a->stop_helper;
+    pthread_mutex_unlock(&g_sched_mu);
+    if (should_send) {
+        __mumei_chan_send(a->chan_id, a->sentinel);
+    }
     return NULL;
 }
 
@@ -277,37 +292,26 @@ static int run_cancelled_recv_preserves_queued_value(uint64_t seed) {
      * Spawn a sentinel helper that only sends 999 if the follow-up recv
      * unexpectedly blocks (which happens if the cancelled recv consumed 7).
      * This converts the consumed-value fault into a deterministic state failure
-     * without waiting on wall-clock timeout.
+     * without waiting on wall-clock timeout or injecting synthetic events.
      */
-    sentinel_sender_args_t sargs = { chan_id, 999 };
+    sentinel_sender_args_t sargs = { chan_id, 999, 0 };
     pthread_t helper;
     if (pthread_create(&helper, NULL, sentinel_sender_if_blocked, &sargs) != 0) {
         return fail_assertion("pthread_create failed");
     }
 
     int64_t remaining = __mumei_chan_recv(chan_id);
-    if (remaining != 7) {
-        (void)__mumei_test_task_join(helper, NULL, 2);
-        return fail_assertion("queued value 7 was lost or overwritten after cancelled recv");
-    }
 
-    /* Unblock helper cleanly if it is still waiting on g_sched_cv. */
     pthread_mutex_lock(&g_sched_mu);
-    if (g_event_count < MAX_RECORDED_EVENTS) {
-        g_events[g_event_count].event = MUMEI_HOOK_WAIT_CHAN_RECV_ENTER;
-        g_events[g_event_count].target_id = chan_id;
-        g_events[g_event_count].detail = -1;
-        g_event_count++;
-    }
+    sargs.stop_helper = 1;
     pthread_cond_broadcast(&g_sched_cv);
     pthread_mutex_unlock(&g_sched_mu);
 
     if (__mumei_test_task_join(helper, NULL, 2) != 0) {
         return fail_assertion("helper join failed");
     }
-    /* Drain sentinel sent by helper on shutdown so channel is clean. */
-    if (__mumei_chan_recv(chan_id) != 999) {
-        return fail_assertion("drain sentinel mismatch");
+    if (remaining != 7) {
+        return fail_assertion("queued value 7 was lost or overwritten after cancelled recv");
     }
     return 0;
 }
@@ -354,9 +358,11 @@ static int run_blocked_send_woken_by_cancel(uint64_t seed) {
         return fail_assertion("queued value 11 must remain intact after cancelled send");
     }
     int i_wait_enter = find_event_index(MUMEI_HOOK_WAIT_CHAN_SEND_ENTER, chan_id);
+    int i_cancel_start = find_event_index(MUMEI_HOOK_EVENT_GROUP_CANCEL_START, group_id);
     int i_cancel_chan = find_event_index(MUMEI_HOOK_NOTIFY_CANCEL_CHANNELS, group_id);
     int i_wait_exit = find_event_index(MUMEI_HOOK_WAIT_CHAN_SEND_EXIT, chan_id);
-    if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_chan && i_cancel_chan < i_wait_exit)) {
+    if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_start &&
+          i_cancel_start < i_cancel_chan && i_wait_enter < i_wait_exit)) {
         return fail_assertion("event order mismatch for blocked_send_woken_by_cancel");
     }
     return 0;
@@ -439,9 +445,11 @@ static int run_blocked_group_wait_woken_by_cancel(uint64_t seed) {
         return fail_assertion("cancelled group_any_wait must observe done=0, cancelled=1");
     }
     int i_wait_enter = find_event_index(MUMEI_HOOK_WAIT_GROUP_ANY_ENTER, group_id);
+    int i_cancel_start = find_event_index(MUMEI_HOOK_EVENT_GROUP_CANCEL_START, group_id);
     int i_notify = find_event_index(MUMEI_HOOK_NOTIFY_CANCEL_GROUPS, group_id);
     int i_wait_exit = find_event_index(MUMEI_HOOK_WAIT_GROUP_ANY_EXIT, group_id);
-    if (!(i_wait_enter >= 0 && i_wait_enter < i_notify && i_notify < i_wait_exit)) {
+    if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_start &&
+          i_cancel_start < i_notify && i_wait_enter < i_wait_exit)) {
         return fail_assertion("event order mismatch for blocked_group_wait_woken_by_cancel");
     }
     return 0;
@@ -561,9 +569,11 @@ static int run_nested_group_cancel_wakes_blocked_child(uint64_t seed) {
         return fail_assertion("nested child did not observe outer group cancellation");
     }
     int i_wait_enter = find_event_index(MUMEI_HOOK_WAIT_CHAN_RECV_ENTER, chan_id);
+    int i_cancel_start = find_event_index(MUMEI_HOOK_EVENT_GROUP_CANCEL_START, outer_group);
     int i_cancel_chan = find_event_index(MUMEI_HOOK_NOTIFY_CANCEL_CHANNELS, outer_group);
     int i_wait_exit = find_event_index(MUMEI_HOOK_WAIT_CHAN_RECV_EXIT, chan_id);
-    if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_chan && i_cancel_chan < i_wait_exit)) {
+    if (!(i_wait_enter >= 0 && i_wait_enter < i_cancel_start &&
+          i_cancel_start < i_cancel_chan && i_wait_enter < i_wait_exit)) {
         return fail_assertion("event order mismatch for nested_group_cancel_wakes_blocked_child");
     }
     return 0;
