@@ -163,14 +163,36 @@ pub enum ExactStepClassification {
 }
 
 impl ExactStepClassification {
-    fn from_checked_family(family: IndependentSemanticsFamily) -> Self {
-        // The first slice covers ALU and flag steps only; memory, ABI, and
-        // control-flow effects require separate observation models.
-        match family {
-            IndependentSemanticsFamily::IntegerAlu | IndependentSemanticsFamily::Flags => {
-                Self::Exact
+    fn from_checked(instruction: &IndependentSemanticsCheckedInstruction) -> Self {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        let Some(base) = instruction.mnemonic.strip_suffix(['b', 'l', 'q']) else {
+            return Self::Unsupported;
+        };
+        // The first slice is register/immediate arithmetic and local flag
+        // writes. The broader families also contain division and flag readers
+        // such as branches, which need separate models.
+        let binary = match (instruction.family, base) {
+            (IntegerAlu, "add" | "sub" | "and" | "or" | "xor") | (Flags, "cmp" | "test") => true,
+            (IntegerAlu, "inc" | "dec" | "neg" | "not") => false,
+            _ => return Self::Unsupported,
+        };
+        let is_register =
+            |operand: &str| matches!(parse_operand(operand), Ok(Operand::Register { .. }));
+        let supported = match (binary, split(&instruction.operands).as_slice()) {
+            (true, [source, destination]) => {
+                matches!(
+                    parse_operand(source),
+                    Ok(Operand::Register { .. } | Operand::Immediate(_))
+                ) && is_register(destination)
             }
-            _ => Self::Unsupported,
+            (false, [destination]) => is_register(destination),
+            _ => false,
+        };
+        if supported {
+            Self::Exact
+        } else {
+            Self::Unsupported
         }
     }
 }
@@ -197,7 +219,7 @@ impl IndependentSemanticsReport {
     pub fn exact_step_observation(&self) -> ExactStepObservationView {
         let mut steps = BTreeMap::new();
         for instruction in &self.checked {
-            let classification = ExactStepClassification::from_checked_family(instruction.family);
+            let classification = ExactStepClassification::from_checked(instruction);
             steps
                 .entry(instruction.offset)
                 .and_modify(|previous| {
@@ -3421,12 +3443,13 @@ mod exact_step_tests {
     fn checked(
         offset: u64,
         mnemonic: &str,
+        operands: &str,
         family: IndependentSemanticsFamily,
     ) -> IndependentSemanticsCheckedInstruction {
         IndependentSemanticsCheckedInstruction {
             offset,
             mnemonic: mnemonic.to_owned(),
-            operands: String::new(),
+            operands: operands.to_owned(),
             family,
         }
     }
@@ -3444,13 +3467,20 @@ mod exact_step_tests {
     fn all_supported_checked_steps_are_exact_without_claiming_other_evidence() {
         let view = IndependentSemanticsReport {
             checked: vec![
-                checked(0, "addq", IndependentSemanticsFamily::IntegerAlu),
-                checked(4, "cmpq", IndependentSemanticsFamily::Flags),
+                checked(
+                    0,
+                    "addq",
+                    "$-1, %rax",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(4, "cmpq", "%rdx, %rax", IndependentSemanticsFamily::Flags),
+                checked(8, "testb", "$1, %al", IndependentSemanticsFamily::Flags),
+                checked(12, "negq", "%rax", IndependentSemanticsFamily::IntegerAlu),
             ],
             ..Default::default()
         }
         .exact_step_observation();
-        assert_eq!((view.exact_steps, view.unsupported_steps), (2, 0));
+        assert_eq!((view.exact_steps, view.unsupported_steps), (4, 0));
         assert!(view.is_exact);
         assert_eq!(view.profile.target_profile, "x86_64_finite_simple_v1");
         assert_eq!(
@@ -3471,7 +3501,7 @@ mod exact_step_tests {
     #[test]
     fn checked_steps_outside_the_slice_and_unchecked_steps_are_unsupported() {
         let view = IndependentSemanticsReport {
-            checked: vec![checked(0, "retq", IndependentSemanticsFamily::Return)],
+            checked: vec![checked(0, "retq", "", IndependentSemanticsFamily::Return)],
             unchecked: vec![unchecked(4, "solver_unknown")],
             ..Default::default()
         }
@@ -3481,13 +3511,57 @@ mod exact_step_tests {
     }
 
     #[test]
+    fn checked_branches_divides_and_memory_forms_are_outside_the_exact_slice() {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        for (mnemonic, operands, family) in [
+            ("je", "4", Flags),
+            ("jne", "-4", Flags),
+            ("jge", "4", Flags),
+            ("idivq", "%rdi", IntegerAlu),
+            ("divq", "8(%rdi)", IntegerAlu),
+            ("addq", "8(%rdi,%rcx,4), %rax", IntegerAlu),
+            ("addq", "%rax, 8(%rdi)", IntegerAlu),
+            ("cmpq", "$0, (%rdi)", Flags),
+            ("setne", "%al", Flags),
+            ("addq", "", IntegerAlu),
+        ] {
+            let view = IndependentSemanticsReport {
+                checked: vec![checked(0, mnemonic, operands, family)],
+                ..Default::default()
+            }
+            .exact_step_observation();
+            assert_eq!(
+                (view.exact_steps, view.unsupported_steps, view.is_exact),
+                (0, 1, false),
+                "{mnemonic} {operands}"
+            );
+        }
+    }
+
+    #[test]
     fn mixed_results_count_each_offset_once_and_fail_closed() {
         let view = IndependentSemanticsReport {
             checked: vec![
-                checked(0, "addq", IndependentSemanticsFamily::IntegerAlu),
-                checked(4, "addq", IndependentSemanticsFamily::IntegerAlu),
-                checked(8, "cmpq", IndependentSemanticsFamily::Flags),
-                checked(16, "leaq", IndependentSemanticsFamily::SibAddress),
+                checked(
+                    0,
+                    "addq",
+                    "$1, %rax",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(
+                    4,
+                    "addq",
+                    "$1, %rdi",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(8, "cmpq", "$0, %rax", IndependentSemanticsFamily::Flags),
+                checked(
+                    16,
+                    "leaq",
+                    "(%rdi,%rcx), %rax",
+                    IndependentSemanticsFamily::SibAddress,
+                ),
             ],
             unchecked: vec![
                 unchecked(4, "solver_unknown"),
