@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/extern-memory-footprint.schema.json",
+  "title": "Extern memory footprint",
+  "description": "Declares memory effects of external functions. Validation checks the declaration, not its implementation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "unannotated_policy", "functions"],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.extern-memory-footprint/v1"
+    },
+    "unannotated_policy": {
+      "const": "conservative"
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/function"
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "overlap": {
+      "enum": ["disjoint", "may_alias", "same_object", "unknown"]
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parameters", "return_borrow"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "return_borrow": {
+          "$ref": "#/$defs/return_borrow"
+        },
+        "overlap_pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/overlap_pair"
+          }
+        },
+        "notes": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "access", "count", "nullability", "overlap", "partial_write"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "access": {
+          "enum": ["read", "write", "update", "retain", "unknown"]
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "nullability": {
+          "enum": ["non_null", "nullable", "unknown"]
+        },
+        "overlap": {
+          "$ref": "#/$defs/overlap"
+        },
+        "partial_write": {
+          "$ref": "#/$defs/partial_write"
+        }
+      }
+    },
+    "count": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["fixed", "param", "null_terminated", "bounded_by_param", "unknown"]
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "param": {
+          "$ref": "#/$defs/text"
+        },
+        "unit": {
+          "enum": ["bytes", "elements", "unknown"]
+        }
+      }
+    },
+    "partial_write": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["none", "prefix_by_return", "prefix_by_out_param", "arbitrary", "unknown"]
+        },
+        "out_param": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "return_borrow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["none", "borrows_param", "owned", "static", "unknown"]
+        },
+        "source_param": {
+          "$ref": "#/$defs/text"
+        },
+        "lifetime": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "overlap_pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "right", "relation"],
+      "properties": {
+        "left": {
+          "$ref": "#/$defs/text"
+        },
+        "right": {
+          "$ref": "#/$defs/text"
+        },
+        "relation": {
+          "$ref": "#/$defs/overlap"
+        }
+      }
+    }
+  }
+}
