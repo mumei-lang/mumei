@@ -156,7 +156,10 @@ impl ProofStore {
         let key = Self::key(proof_hash, z3_version);
         let path = self.path(&key);
         self.check_path_permissions(&path, true)?;
-        let stored = self.read_valid_entry(&path)?;
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let stored: StoreEntry = crate::strict_json::decode_generated(&bytes)
+            .map_err(|_| "invalid proof-store identity representation")?;
+        self.validate_entry(&path, &stored)?;
         if stored.atom_name != atom_name
             || stored.key_inputs.proof_hash != proof_hash
             || stored.key_inputs.z3_version != z3_version
@@ -247,6 +250,11 @@ impl ProofStore {
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         let stored: StoreEntry =
             serde_json::from_slice(&bytes).map_err(|error| format!("invalid JSON: {error}"))?;
+        self.validate_entry(path, &stored)?;
+        Ok(stored)
+    }
+
+    fn validate_entry(&self, path: &Path, stored: &StoreEntry) -> Result<(), String> {
         if stored.schema != SCHEMA {
             return Err("schema mismatch".to_string());
         }
@@ -279,7 +287,7 @@ impl ProofStore {
         if stored.entry.proof_hash != stored.key_inputs.proof_hash {
             return Err("entry proof_hash mismatch".to_string());
         }
-        Ok(stored)
+        Ok(())
     }
 
     fn check_path_permissions(&self, path: &Path, check_file: bool) -> Result<(), String> {
@@ -483,6 +491,23 @@ mod tests {
                 "{field}"
             );
         }
+        let key = ProofStore::key(hash, solver);
+        let path = store.path(&key);
+        let mut omitted: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        omitted["entry"]
+            .as_object_mut()
+            .unwrap()
+            .remove("skipped_clauses");
+        std::fs::write(path, serde_json::to_vec(&omitted).unwrap()).unwrap();
+        assert!(matches!(
+            store.lookup(&key, hash, solver),
+            StoreLookup::Hit(_)
+        ));
+        assert_eq!(
+            store.compare_fresh_entry("atom", hash, solver, &fresh),
+            Err("invalid proof-store identity representation".into())
+        );
     }
 
     #[test]

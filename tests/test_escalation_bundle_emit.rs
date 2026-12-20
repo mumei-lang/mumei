@@ -120,6 +120,13 @@ fn regenerated_escalation_bundle_rejects_candidate_and_policy_drift() {
     assert_eq!(fresh.candidates.len(), 1);
     compare_loaded_escalation_bundle(&outputs[0], &fresh).unwrap();
     let fixture = root.path().join("drift.json");
+    let mut unsupported = original.clone();
+    unsupported["candidates"][0]["unsupported_assumptions"] = serde_json::json!(["extra"]);
+    std::fs::write(&fixture, serde_json::to_vec(&unsupported).unwrap()).unwrap();
+    assert_eq!(
+        compare_loaded_escalation_bundle(&fixture, &fresh),
+        Err("invalid escalation bundle identity representation".into())
+    );
     for (pointer, replacement) in [
         ("/bundle_schema_version", serde_json::json!(1)),
         ("/candidates/0/requires", serde_json::json!("false")),

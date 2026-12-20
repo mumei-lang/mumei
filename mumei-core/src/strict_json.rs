@@ -1,4 +1,7 @@
-use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    self, DeserializeOwned, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor,
+};
+use serde::Serialize;
 use serde_json::{value::RawValue, Number};
 use std::{collections::BTreeMap, fmt};
 
@@ -83,6 +86,20 @@ impl fmt::Display for Error {
 pub(crate) fn parse(bytes: &[u8]) -> Result<JsonValue, Error> {
     let raw: Box<RawValue> = serde_json::from_slice(bytes).map_err(|_| Error::InvalidShape)?;
     parse_raw_value(raw.get(), 1)
+}
+
+/// Decode current producer output without dropping or supplying any JSON fields.
+pub(crate) fn decode_generated<T: DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T, Error> {
+    let strict = parse(bytes)?;
+    reject_unrepresentable_integers(&strict)?;
+    let observed: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| Error::InvalidShape)?;
+    let decoded: T = serde_json::from_slice(bytes).map_err(|_| Error::InvalidShape)?;
+    let generated = serde_json::to_value(&decoded).map_err(|_| Error::InvalidShape)?;
+    if observed != generated {
+        return Err(Error::InvalidShape);
+    }
+    Ok(decoded)
 }
 
 pub(crate) fn reject_unrepresentable_integers(value: &JsonValue) -> Result<(), Error> {

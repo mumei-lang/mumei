@@ -17,15 +17,18 @@ The certificate comparison excludes the generation timestamp, solver process
 start/end timestamps, counterexample validation timestamp and the derived
 certificate hash. The store excludes only the payload timestamp after validating
 the persisted digest. The Lean request bundle excludes only its envelope
-timestamp. These typed comparisons use the format's deserialization rules;
-they are not claims about JSON formatting, member order in JSON objects, or
-fields outside the respective typed format. Array order remains significant.
+timestamp. Before normalization, the regeneration gates reject duplicate JSON
+keys and representations that would gain or lose fields during typed decoding
+and re-encoding. Ordinary certificate and store loaders retain their existing
+compatibility behavior. The gates do not compare raw JSON formatting or object
+member order; array order remains significant.
 
 `scripts/check_proof_bundle_drift.py --certs-dir` independently rebuilds the
 package from the newly generated std certificates and compares the complete JSON
 values, including the module and path sets, certificate fields, summary and
 translation provenance. Only the package-generation timestamp and the
-caller-supplied distribution label are excluded. Compiler versions and
+caller-supplied distribution label are excluded from equality, but both must
+still be present as nonempty strings. Compiler versions and
 timestamps **inside** the packaged certificates must match their input files.
 This is a packaging check, not raw JSON byte equality. Running without
 `--certs-dir` checks the metrics and verdict baseline only.

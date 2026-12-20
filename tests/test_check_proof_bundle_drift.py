@@ -377,6 +377,21 @@ def test_generated_bundle_matches_fresh_certificate_set(tmp_path, generated_bund
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("field", ["generated_at", "mumei_version"])
+@pytest.mark.parametrize("invalid", [None, True, ""])
+def test_excluded_bundle_fields_must_still_be_well_formed(
+    tmp_path, generated_bundle, field, invalid
+):
+    certs_dir, bundle = generated_bundle
+    if invalid is None:
+        del bundle[field]
+    else:
+        bundle[field] = invalid
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == 1
+    assert f"artifact_identity_invalid: bundle field {field}" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [

@@ -25,11 +25,15 @@ pub(crate) fn load_certificate_unvalidated(path: &Path) -> Result<ProofCertifica
 /// Load a proof certificate from a JSON file.
 pub fn load_certificate(path: &Path) -> Result<ProofCertificate, String> {
     let cert = load_certificate_unvalidated(path)?;
-    validate_certificate_translator_versions(&cert)
-        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
-    super::validate_current_evidence_generation(&cert)
-        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
+    validate_loaded_certificate(path, &cert)?;
     Ok(cert)
+}
+
+fn validate_loaded_certificate(path: &Path, cert: &ProofCertificate) -> Result<(), String> {
+    validate_certificate_translator_versions(cert)
+        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
+    super::validate_current_evidence_generation(cert)
+        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))
 }
 
 /// Save a proof certificate to a JSON file.
@@ -67,7 +71,8 @@ fn certificate_identity(cert: &ProofCertificate) -> Result<Value, String> {
 /// Compare a complete loaded certificate to an independently generated reference.
 /// This is a regeneration check, not an alternative to source verification.
 pub fn compare_loaded_certificate(path: &Path, fresh: &ProofCertificate) -> Result<(), String> {
-    let loaded = load_certificate(path)?;
+    let loaded = load_regenerated_identity(path, "certificate")?;
+    validate_loaded_certificate(path, &loaded)?;
     if certificate_identity(&loaded)? != certificate_identity(fresh)? {
         return Err("certificate evidence identity mismatch".into());
     }
@@ -85,14 +90,21 @@ pub fn compare_loaded_escalation_bundle(
     path: &Path,
     fresh: &EscalationBundle,
 ) -> Result<(), String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read escalation bundle {}: {}", path.display(), e))?;
-    let loaded =
-        serde_json::from_slice(&bytes).map_err(|e| parse_error(path, "escalation bundle", &e))?;
+    let loaded = load_regenerated_identity(path, "escalation bundle")?;
     if escalation_identity(&loaded)? != escalation_identity(fresh)? {
         return Err("escalation bundle evidence identity mismatch".into());
     }
     Ok(())
+}
+
+fn load_regenerated_identity<T: serde::de::DeserializeOwned + serde::Serialize>(
+    path: &Path,
+    artifact: &str,
+) -> Result<T, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("Failed to read {artifact} {}: {e}", path.display()))?;
+    crate::strict_json::decode_generated(&bytes)
+        .map_err(|_| format!("invalid {artifact} identity representation"))
 }
 
 pub fn save_human_review_queue(queue: &HumanReviewQueue, path: &Path) -> Result<(), String> {

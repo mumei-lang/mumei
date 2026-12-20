@@ -51,6 +51,7 @@ BASELINE_FIELDS = (
     "lean_verified_atoms",
     "trusted_atoms",
 )
+ENVELOPE_IDENTITY_EXCLUSIONS = ("generated_at", "mumei_version")
 
 
 def _observed_baseline(bundle: dict) -> dict:
@@ -100,7 +101,7 @@ def _bundle_identity(bundle: dict) -> dict:
     return {
         key: value
         for key, value in bundle.items()
-        if key not in {"generated_at", "mumei_version"}
+        if key not in ENVELOPE_IDENTITY_EXCLUSIONS
     }
 
 
@@ -112,7 +113,11 @@ def _identity_json(value: object) -> str:
 def _compare_bundle_identity(loaded: dict, generated: dict) -> list[str]:
     observed = _bundle_identity(loaded)
     expected = _bundle_identity(generated)
-    failures = []
+    failures = [
+        f"artifact_identity_invalid: bundle field {field} must be a nonempty string"
+        for field in ENVELOPE_IDENTITY_EXCLUSIONS
+        if not isinstance(loaded.get(field), str) or not loaded[field]
+    ]
     for field in sorted(observed.keys() | expected.keys()):
         if (
             field not in observed

@@ -55,6 +55,22 @@ fn regenerated_std_certificate_matches_loaded_evidence() {
     compare_loaded_certificate(&fixture, &fresh).unwrap();
 
     let reference = serde_json::to_value(&fresh).unwrap();
+    let encoded = serde_json::to_string(&reference).unwrap();
+    let duplicate = encoded.replacen(
+        "\"producer_schema_revision\":",
+        "\"producer_schema_revision\":null,\"producer_schema_revision\":",
+        1,
+    );
+    assert_ne!(duplicate, encoded);
+    let unknown = format!("{{\"unrecognized\":true,{}", &encoded[1..]);
+    for invalid in [duplicate, unknown] {
+        std::fs::write(&fixture, invalid).unwrap();
+        assert_eq!(
+            compare_loaded_certificate(&fixture, &fresh),
+            Err("invalid certificate identity representation".into())
+        );
+    }
+
     for (pointer, replacement) in [
         ("/atoms/0/requires", json!("false")),
         ("/atoms/0/ensures", json!("false")),
