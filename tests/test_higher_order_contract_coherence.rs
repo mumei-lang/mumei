@@ -88,6 +88,22 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn a_callback_transfer_in_a_match_guard_needs_no_ambient_solver() {
+    let source = FIXTURE
+        .replace("effect Audit;\neffect Other;\n", "")
+        .replace("    effects: [Audit];\n", "")
+        .replace("    effects: [Audit, Other];\n", "")
+        .replace(" with [Audit]", "")
+        .replace("{ perform Audit.write(n); n }", "n")
+        .replace(
+            "    ensures: result == x;\n    body: apply(atom_ref(publish), x);",
+            "    body: match x { _ if apply(atom_ref(publish), x) >= 0 => x, _ => 0 };",
+        );
+    let result = run("verify", &source);
+    assert!(result.status.success(), "{}", text(&result));
+}
+
+#[test]
 fn compatible_callback_retains_each_component() {
     let verified = run("verify", FIXTURE);
     assert!(verified.status.success(), "{}", text(&verified));

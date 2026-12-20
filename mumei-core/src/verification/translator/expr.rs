@@ -12,12 +12,7 @@ use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
 
-fn check_callback_arguments<'a>(
-    vc: &VCtx<'a>,
-    callee: &Atom,
-    args: &[Expr],
-    solver: Option<&Solver<'a>>,
-) -> MumeiResult<()> {
+fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> MumeiResult<()> {
     for (index, arg) in args.iter().enumerate() {
         let Some((transfer, target)) = higher_order::transfer(vc.module_env, callee, index, arg)
         else {
@@ -30,12 +25,6 @@ fn check_callback_arguments<'a>(
                 callee.name, param.name
             ))
             .with_verdict(crate::verification::VerdictKind::Rejected));
-        }
-        if solver.is_none() {
-            return Err(MumeiError::verification(
-                "Callback contract subsumption requires a solver",
-            )
-            .with_verdict(crate::verification::VerdictKind::Inconclusive));
         }
         let target = target.expect("a coherent transfer has a resolved target");
         // Callback subsumption is independent of the caller's path and local bindings.
@@ -5106,7 +5095,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 args.len()
                             )));
                         }
-                        check_callback_arguments(vc, &callee, args, solver_opt)?;
+                        check_callback_arguments(vc, &callee, args)?;
                         // 引数を評価
                         let mut arg_vals = Vec::new();
                         let mut arg_leaf_snapshots = Vec::new();
@@ -8174,7 +8163,7 @@ pub(crate) fn expr_to_z3<'a>(
                             args.len()
                         )));
                     }
-                    check_callback_arguments(vc, &callee_atom, args, solver_opt)?;
+                    check_callback_arguments(vc, &callee_atom, args)?;
                     // 引数を Z3 で評価
                     let mut arg_vals = Vec::new();
                     let mut arg_leaf_snapshots = Vec::new();
