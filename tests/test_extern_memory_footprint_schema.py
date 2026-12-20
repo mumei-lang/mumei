@@ -228,6 +228,12 @@ def test_out_param_combinations(footprint, partial, out_access, message):
         validate_footprint(footprint)
 
 
+def test_out_param_cannot_have_zero_fixed_count(footprint):
+    footprint["functions"][3]["parameters"][1]["count"]["value"] = 0
+    with pytest.raises(ValueError, match=r"\.partial_write\.out_param: .*zero-sized parameter"):
+        validate_footprint(footprint)
+
+
 @pytest.mark.parametrize(
     ("borrow", "message"),
     [

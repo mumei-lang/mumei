@@ -94,6 +94,9 @@ def _validate_parameter(param: dict, params: dict[str, dict], path: str) -> None
             raise ValueError(f"{out_path}: must not reference the same buffer")
         if out_param["access"] == "read":
             raise ValueError(f"{out_path}: must not reference a read-only parameter")
+        out_count = out_param["count"]
+        if out_count["kind"] == "fixed" and out_count.get("value") == 0:
+            raise ValueError(f"{out_path}: must not reference a zero-sized parameter")
 
 
 def _validate_overlap_pairs(pairs: list[dict], params: dict[str, dict], path: str) -> None:
