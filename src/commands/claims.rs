@@ -10,6 +10,7 @@ use mumei_core::claimbook::{
     fails_discrimination_gate, limiting_premises_text, refresh_upper_summary, render_markdown,
     SealGrade,
 };
+use mumei_core::native_bundle::{is_digest, sha256};
 use mumei_core::parser::Item;
 use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,15 +146,15 @@ fn load_dual_check_bridge(
     path: &Path,
     expected_digest: &str,
 ) -> Result<proof_cert::ProofCertificate, Blocker> {
-    if expected_digest.len() != 64 || !expected_digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    let expected_digest = expected_digest.to_ascii_lowercase();
+    if !is_digest(&expected_digest) {
         return Err(Blocker::BridgeDigestMismatch);
     }
     let bytes = super::input::read_regular(path, MAX_IMPORTED_CERTIFICATE_BYTES)
         .map_err(|_| Blocker::BridgeInputUnavailable)?;
     // The caller supplies this pin from the trusted bridge run. Comparing bytes
     // binds that output; it does not establish who ran the bridge.
-    if !mumei_core::native_bundle::sha256(&bytes).eq_ignore_ascii_case(expected_digest) {
+    if sha256(&bytes) != expected_digest {
         return Err(Blocker::BridgeDigestMismatch);
     }
     serde_json::from_slice(&bytes).map_err(|_| Blocker::BridgeInputInvalid)

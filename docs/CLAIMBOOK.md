@@ -176,17 +176,22 @@ Pass the SHA-256 of that bridge output through the trusted job, not through an
 untrusted artifact manifest. Keep the original certificate for `claims` (the
 default certificate path, or pass it explicitly with `--cert`).
 
-The original must be current and intact, with an explicit fresh Z3 path for
-each discharge. The bridge must preserve the original typed payload except
+The original must use the current certificate format and verifier policy, be
+intact, and record a fresh Z3 discharge and a successful specification
+validation without skipped clauses for every atom. The bridge must preserve
+the original typed payload except
 for the derived certificate hash and Lean producer metadata (dual-check
 results, the harness contract, and the list of available bridge lemmas). The
 profile is limited to a source containing only standalone integer atoms,
-without imports, calls, external effects or assumed clauses. The gate requires
+without imports, calls, external effects, assumed clauses, or fixed-width
+overflow checking. The gate requires
 at least one atom and a live, current, axiom-audited Lean proof alongside each
 Z3 discharge. It checks the evidence but does not execute either checker or
 authenticate the producer; the job must run and trust both tools.
 
 The report distinguishes agreement, comparable atoms, and incomparable atoms.
+The stage table states what a successful run establishes; those guarantees
+do not apply to a rejected report.
 Unknown, resource limit, timeout, stale or missing evidence, and a failed
 proof attempt without a refutation do not count as agreement. A disagreement,
 any incomparable atom, or any input blocker rejects the release (exit 1 when
@@ -194,7 +199,9 @@ the report is produced). The stage table distinguishes separate checkers from
 their shared specification, exported obligations, and acceptance policy; it
 does not claim independence end to end or attest to native binaries. A
 freshness-only external check claim is not admissible in this gate. The gate
-does not change Seal Grades, verifier verdicts, or the default gate.
+does not change Seal Grades, verifier verdicts, or the default gate. See
+[Artifact identity](ARTIFACT_IDENTITY.md) for the separate check that compares
+loaded and regenerated evidence.
 
 ## Seal Grade
 

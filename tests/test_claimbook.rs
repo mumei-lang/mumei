@@ -96,8 +96,10 @@ fn dual_checker_release_rejects_unusable_evidence_and_is_opt_in() {
         .get("dual_checker_release")
         .is_none());
 
-    let fake = dir.join("invalid.json");
-    std::fs::write(&fake, b"not a certificate").unwrap();
+    const BRIDGE_SENTINEL: &str = "fake-dual-checker-bridge-sentinel";
+    const PIN_SENTINEL: &str = "fake-dual-checker-pin-sentinel";
+    let fake = dir.join(BRIDGE_SENTINEL);
+    std::fs::write(&fake, BRIDGE_SENTINEL).unwrap();
     let invalid_digest = dual_checker_pin(&fake);
     let other_dir = fresh_dir("dual_checker_other_obligation");
     let other_source = copy_fixture(
@@ -116,7 +118,7 @@ fn dual_checker_release_rejects_unusable_evidence_and_is_opt_in() {
         (original.as_path(), digest.as_str(), None, "no_lean_proof"),
         (
             original.as_path(),
-            "invalid",
+            PIN_SENTINEL,
             Some("bridge_digest_mismatch"),
             "unbound_evidence",
         ),
@@ -157,6 +159,15 @@ fn dual_checker_release_rejects_unusable_evidence_and_is_opt_in() {
             ],
         );
         assert_eq!(output.status.code(), Some(1), "{output:?}");
+        for sentinel in [BRIDGE_SENTINEL, PIN_SENTINEL] {
+            assert!(!String::from_utf8_lossy(&output.stdout).contains(sentinel));
+            assert!(!String::from_utf8_lossy(&output.stderr).contains(sentinel));
+            for name in ["claimbook.json", "CLAIMBOOK.md"] {
+                assert!(!std::fs::read_to_string(reports.join(name))
+                    .unwrap()
+                    .contains(sentinel));
+            }
+        }
         let report = &json_report(&reports.join("claimbook.json"))["dual_checker_release"];
         assert_eq!(report["accepted"], false);
         assert_eq!(report["agreement"], 0);
@@ -273,7 +284,7 @@ fn dual_checker_release_accepts_live_z3_and_lean() {
         &[
             "--require-dual-checker",
             bridge.to_str().unwrap(),
-            &dual_checker_pin(&bridge),
+            &dual_checker_pin(&bridge).to_ascii_uppercase(),
         ],
     );
     assert!(output.status.success(), "{output:?}");

@@ -1,8 +1,8 @@
 use super::{ClaimBook, Freshness};
-use crate::parser::{Atom, Item, TrustLevel};
+use crate::parser::{Atom, ClauseTrustMode, Item, TrustLevel};
 use crate::proof_cert::{
     self, status, AcceptancePath, AtomCertificate, CertificateHashCheck, LeanDualCheck,
-    ProofCertificate, ProofEncoding, ReusePolicy,
+    ProofCertificate, ProofEncoding, ReusePolicy, CERTIFICATE_VERSION, EVIDENCE_GENERATION_SCHEMA,
 };
 use crate::resolver::{collect_callees_from_atom, VERIFIER_POLICY_VERSION};
 use serde::{Deserialize, Serialize};
@@ -69,6 +69,7 @@ pub enum Blocker {
     BridgeInputInvalid,
     MissingOriginal,
     OriginalIntegrity,
+    OriginalCertificateVersion,
     OriginalPolicy,
     UnsupportedSource,
     EmptyScope,
@@ -98,6 +99,8 @@ enum Reason {
     StaleSource,
     UnsupportedAtom,
     NotFreshZ3,
+    SpecificationNotValidated,
+    UnsatisfiableSpecification,
     NoLeanProof,
     StaleLeanProof,
     LeanAuditNotPassed,
@@ -175,7 +178,7 @@ impl DualCheckerReport {
             )
             .unwrap();
         }
-        markdown.push_str("\n| Stage | Relationship | Guarantee | Added trust | Recheck |\n|---|---|---|---|---|\n");
+        markdown.push_str("\n| Stage | Relationship | Guarantee on acceptance | Added trust | Recheck |\n|---|---|---|---|---|\n");
         for stage in &self.stages {
             writeln!(
                 markdown,
@@ -249,6 +252,10 @@ fn compare(
         || !source.effect_post.is_empty()
         || !source.resources.is_empty()
         || !source.consumed_names().is_empty()
+        || source
+            .clause_modes
+            .iter()
+            .any(|clause| clause.mode == ClauseTrustMode::Assume)
         || !source.type_params.is_empty()
         || !source.where_bounds.is_empty()
         || source.return_type.as_deref().unwrap_or("i64") != "i64"
@@ -265,7 +272,14 @@ fn compare(
         || !original.assumed_clauses.is_empty()
         || !original.skipped_clause_details.is_empty()
         || original.encoding != ProofEncoding::Int
-        || original.evidence_generation.is_none()
+        || original
+            .evidence_generation
+            .as_ref()
+            .is_none_or(|generation| {
+                generation.schema != EVIDENCE_GENERATION_SCHEMA
+                    || generation.semantic_model.integer_encoding != ProofEncoding::Int
+                    || generation.additional_checks.fixed_width_overflow_check
+            })
         || original.proof_hash.is_empty()
     {
         return (Incomparable, UnsupportedAtom);
@@ -297,16 +311,20 @@ fn compare(
             (Disagreement, OppositeDecisions)
         }
         LeanDualCheck::Passed
-            if original.acceptance_path == Some(AcceptancePath::FreshZ3)
-                && original.status == status::VERIFIED
-                && original
-                    .spec_validation_result
-                    .as_ref()
-                    .is_none_or(|spec| spec.is_satisfiable) =>
+            if original.acceptance_path != Some(AcceptancePath::FreshZ3)
+                || original.status != status::VERIFIED =>
         {
-            (Agreement, BothDischarged)
+            (Incomparable, NotFreshZ3)
         }
-        LeanDualCheck::Passed => (Incomparable, NotFreshZ3),
+        LeanDualCheck::Passed => match original.spec_validation_result.as_ref() {
+            // A successful query alone does not establish that the primary
+            // checker validated the precondition.
+            Some(spec) if !spec.is_satisfiable => (Incomparable, UnsatisfiableSpecification),
+            Some(spec) if spec.checked_requires && spec.status == "satisfiable" => {
+                (Agreement, BothDischarged)
+            }
+            _ => (Incomparable, SpecificationNotValidated),
+        },
     }
 }
 
@@ -342,6 +360,9 @@ pub fn evaluate(
         }
         if original.verifier_policy_version != VERIFIER_POLICY_VERSION {
             blockers.insert(Blocker::OriginalPolicy);
+        }
+        if original.version != CERTIFICATE_VERSION {
+            blockers.insert(Blocker::OriginalCertificateVersion);
         }
         if proof_cert::validate_certificate_authority(original, &ReusePolicy::no_reuse()).is_err() {
             blockers.insert(Blocker::AcceptanceAuthority);
@@ -445,6 +466,21 @@ mod tests {
     fn discharged() -> AtomCertificate {
         let mut entry = entry(status::Z3_UNSAT, status::VERIFIED);
         entry.acceptance_path = Some(AcceptancePath::FreshZ3);
+        entry.spec_validation_result = Some(
+            serde_json::from_value(json!({
+                "status": "satisfiable",
+                "is_satisfiable": true,
+                "checked_requires": true,
+                "spec_metadata": {},
+                "traceability_hash": "",
+                "traceability_coverage": 0,
+                "checked_ensures": 1,
+                "checked_refinements": 0,
+                "ensures_implication_checks": 0,
+                "diagnostics": [],
+            }))
+            .unwrap(),
+        );
         entry
     }
 
@@ -499,6 +535,63 @@ mod tests {
         assert_eq!(
             compare(&atom(), true, &original, &with_lean_proof(&original)),
             (Comparison::Disagreement, Reason::OppositeDecisions),
+        );
+    }
+
+    #[test]
+    fn unchecked_or_unsatisfiable_preconditions_are_incomparable() {
+        let source = atom();
+        let mut original = discharged();
+        let spec = original.spec_validation_result.as_mut().unwrap();
+        spec.checked_requires = false;
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::SpecificationNotValidated),
+        );
+        original
+            .spec_validation_result
+            .as_mut()
+            .unwrap()
+            .is_satisfiable = false;
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::UnsatisfiableSpecification),
+        );
+        let spec = original.spec_validation_result.as_mut().unwrap();
+        spec.checked_requires = true;
+        spec.is_satisfiable = true;
+        spec.status = "unknown_fragment".into();
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::SpecificationNotValidated),
+        );
+        original.spec_validation_result = None;
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::SpecificationNotValidated),
+        );
+    }
+
+    #[test]
+    fn unsupported_generation_modes_are_incomparable() {
+        let source = atom();
+        let mut original = discharged();
+        original
+            .evidence_generation
+            .as_mut()
+            .unwrap()
+            .additional_checks
+            .fixed_width_overflow_check = true;
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::UnsupportedAtom),
+        );
+        let generation = original.evidence_generation.as_mut().unwrap();
+        generation.additional_checks.fixed_width_overflow_check = false;
+        generation.schema = "unrecognized".into();
+        assert_eq!(
+            compare(&source, true, &original, &with_lean_proof(&original)),
+            (Comparison::Incomparable, Reason::UnsupportedAtom),
         );
     }
 
