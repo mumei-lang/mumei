@@ -150,7 +150,96 @@ pub struct IndependentSemanticsReport {
     pub mismatches: Vec<IndependentSemanticsMismatch>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactSemanticsProfile {
+    pub target_profile: &'static str,
+    pub observation_granularity: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactStepClassification {
+    Exact,
+    Unsupported,
+}
+
+impl ExactStepClassification {
+    fn from_checked_family(family: IndependentSemanticsFamily) -> Self {
+        // The first slice covers ALU and flag steps only; memory, ABI, and
+        // control-flow effects require separate observation models.
+        match family {
+            IndependentSemanticsFamily::IntegerAlu | IndependentSemanticsFamily::Flags => {
+                Self::Exact
+            }
+            _ => Self::Unsupported,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactStepEvidence {
+    pub status: &'static str,
+    pub steps: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactStepObservationView {
+    pub profile: ExactSemanticsProfile,
+    pub replay: ExactStepEvidence,
+    pub reachability: ExactStepEvidence,
+    pub hardware_observation: &'static str,
+    pub exact_steps: usize,
+    pub unsupported_steps: usize,
+    pub is_exact: bool,
+}
+
 impl IndependentSemanticsReport {
+    /// Project local symbolic agreement, not replay or reachability evidence.
+    pub fn exact_step_observation(&self) -> ExactStepObservationView {
+        let mut steps = BTreeMap::new();
+        for instruction in &self.checked {
+            let classification = ExactStepClassification::from_checked_family(instruction.family);
+            steps
+                .entry(instruction.offset)
+                .and_modify(|previous| {
+                    if classification == ExactStepClassification::Unsupported {
+                        *previous = classification;
+                    }
+                })
+                .or_insert(classification);
+        }
+        for offset in self
+            .unchecked
+            .iter()
+            .map(|instruction| instruction.offset)
+            .chain(self.mismatches.iter().map(|instruction| instruction.offset))
+        {
+            steps.insert(offset, ExactStepClassification::Unsupported);
+        }
+        let exact_steps = steps
+            .values()
+            .filter(|&&step| step == ExactStepClassification::Exact)
+            .count();
+        let unsupported_steps = steps.len() - exact_steps;
+        let not_performed = ExactStepEvidence {
+            status: "not_performed",
+            steps: 0,
+        };
+        ExactStepObservationView {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_simple_v1",
+                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+            },
+            // Window equality does not run a replay or prove reachability
+            // from function entry, and neither would observe a physical CPU.
+            replay: not_performed,
+            reachability: not_performed,
+            hardware_observation: "not_observed",
+            exact_steps,
+            unsupported_steps,
+            is_exact: exact_steps > 0 && unsupported_steps == 0,
+        }
+    }
+
     pub fn status(&self) -> &'static str {
         if !self.mismatches.is_empty() {
             "mismatch_rejected"
@@ -3324,3 +3413,113 @@ mod boundary;
 #[cfg(test)]
 #[path = "machine_tv_independent_semantics_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod exact_step_tests {
+    use super::*;
+
+    fn checked(
+        offset: u64,
+        mnemonic: &str,
+        family: IndependentSemanticsFamily,
+    ) -> IndependentSemanticsCheckedInstruction {
+        IndependentSemanticsCheckedInstruction {
+            offset,
+            mnemonic: mnemonic.to_owned(),
+            operands: String::new(),
+            family,
+        }
+    }
+
+    fn unchecked(offset: u64, reason: &'static str) -> IndependentSemanticsUncheckedInstruction {
+        IndependentSemanticsUncheckedInstruction {
+            offset,
+            mnemonic: "addq".to_owned(),
+            operands: String::new(),
+            reason,
+        }
+    }
+
+    #[test]
+    fn all_supported_checked_steps_are_exact_without_claiming_other_evidence() {
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(0, "addq", IndependentSemanticsFamily::IntegerAlu),
+                checked(4, "cmpq", IndependentSemanticsFamily::Flags),
+            ],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (2, 0));
+        assert!(view.is_exact);
+        assert_eq!(view.profile.target_profile, "x86_64_finite_simple_v1");
+        assert_eq!(
+            view.profile.observation_granularity,
+            "symbolic_registers_modeled_flags_and_step_location"
+        );
+        assert_eq!(
+            (view.replay.status, view.replay.steps),
+            ("not_performed", 0)
+        );
+        assert_eq!(
+            (view.reachability.status, view.reachability.steps),
+            ("not_performed", 0)
+        );
+        assert_eq!(view.hardware_observation, "not_observed");
+    }
+
+    #[test]
+    fn checked_steps_outside_the_slice_and_unchecked_steps_are_unsupported() {
+        let view = IndependentSemanticsReport {
+            checked: vec![checked(0, "retq", IndependentSemanticsFamily::Return)],
+            unchecked: vec![unchecked(4, "solver_unknown")],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (0, 2));
+        assert!(!view.is_exact);
+    }
+
+    #[test]
+    fn mixed_results_count_each_offset_once_and_fail_closed() {
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(0, "addq", IndependentSemanticsFamily::IntegerAlu),
+                checked(4, "addq", IndependentSemanticsFamily::IntegerAlu),
+                checked(8, "cmpq", IndependentSemanticsFamily::Flags),
+                checked(16, "leaq", IndependentSemanticsFamily::SibAddress),
+            ],
+            unchecked: vec![
+                unchecked(4, "solver_unknown"),
+                unchecked(12, "sret_missing_return_outside_f0"),
+                unchecked(12, "sret_call_outside_f0"),
+            ],
+            mismatches: vec![
+                IndependentSemanticsMismatch {
+                    offset: 8,
+                    mnemonic: "cmpq".to_owned(),
+                    operands: String::new(),
+                    family: IndependentSemanticsFamily::Flags,
+                    observables: vec!["flags".to_owned()],
+                },
+                IndependentSemanticsMismatch {
+                    offset: 20,
+                    mnemonic: "addq".to_owned(),
+                    operands: String::new(),
+                    family: IndependentSemanticsFamily::IntegerAlu,
+                    observables: vec!["register %rax".to_owned()],
+                },
+            ],
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (1, 5));
+        assert!(!view.is_exact);
+    }
+
+    #[test]
+    fn empty_report_is_not_exact() {
+        let view = IndependentSemanticsReport::default().exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (0, 0));
+        assert!(!view.is_exact);
+    }
+}
