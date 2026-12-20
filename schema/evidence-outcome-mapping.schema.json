@@ -17,13 +17,15 @@
     "schema_version": {
       "enum": [
         "mumei.evidence-outcome-mapping/v1",
-        "mumei.evidence-outcome-mapping/v1.1"
+        "mumei.evidence-outcome-mapping/v1.1",
+        "mumei.evidence-outcome-mapping/v1.2"
       ]
     },
     "shared_taxonomy_version": {
       "enum": [
         "mumei.evidence-outcome-taxonomy/v1",
-        "mumei.evidence-outcome-taxonomy/v1.1"
+        "mumei.evidence-outcome-taxonomy/v1.1",
+        "mumei.evidence-outcome-taxonomy/v1.2"
       ]
     },
     "mapping_revision": {
@@ -59,7 +61,8 @@
             "enum": [
               "verify",
               "verify-cert",
-              "audit"
+              "audit",
+              "lean-bridge"
             ]
           },
           "state_kind": {
@@ -70,7 +73,9 @@
               "atom_status",
               "certificate_status",
               "audit_evidence_tier",
-              "migration_execution_state"
+              "migration_execution_state",
+              "lean_theorem_state",
+              "lean_bridge_state"
             ]
           },
           "local_state": {
@@ -155,7 +160,8 @@
                     "static_analysis",
                     "llm_influenced_extraction",
                     "manual_review_package",
-                    "none"
+                    "none",
+                    "known_witness_fallback"
                   ]
                 },
                 "uniqueItems": true,
@@ -193,7 +199,10 @@
                     "unsupported_profile",
                     "outside_declared_model",
                     "not_checked",
-                    "not_applicable"
+                    "not_applicable",
+                    "manual_work_required",
+                    "translation_incomplete",
+                    "known_witness_fallback"
                   ]
                 },
                 "uniqueItems": true,

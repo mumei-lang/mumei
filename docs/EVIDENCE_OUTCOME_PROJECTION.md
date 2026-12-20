@@ -1,9 +1,9 @@
 # Three-layer evidence outcome projection
 
 `schema/evidence-outcome-projection.schema.json` defines
-`mumei.evidence-outcome-projection/v1.1`, the small mumei-owned slice of the
+`mumei.evidence-outcome-projection/v1.2`, the small mumei-owned slice of the
 cross-repo outcome projection contract tracked by #1826, while retaining the
-unchanged v1 shape as a legacy validation subset. The schema is a
+unchanged v1/v1.1 shapes as legacy validation subsets. The schema is a
 representation contract only. It does not verify implementation correctness,
 find implementation defects, approve a change, accept a release, prove host or
 semantic equivalence, prove producer authenticity, or turn a finite replay,
@@ -12,9 +12,10 @@ hash equality, or an external tool exit code into deductive proof.
 The mumei slice intentionally covers representative mappings for
 `mumei verify` exit/result states, `mumei verify` atom result states,
 `mumei verify-cert` certificate states, the mumei-agent audit evidence tiers
-listed below, and migration `ready_for_human_review` packaging. It does not
-change mumei-agent, mumei-lean, or mumei-demo producers, does not implement
-their broader mappings, and does not complete #1826.
+listed below, migration `ready_for_human_review` packaging, and the
+mumei-lean bridge states listed below. It does not change mumei-agent,
+mumei-lean, or mumei-demo producers, does not implement their broader
+mappings, and does not complete #1826.
 
 ## Three layers that must not be flattened
 
@@ -143,11 +144,11 @@ says nothing about proposition correctness.
 
 Every projection carries:
 
-- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1.1` for the
-  current audit/migration slice). That identifier pins the synchronized closed
-  enum vocabulary in the projection and mapping schemas plus the meanings in
+- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1.2` for the
+  current audit/migration/Lean slice). That identifier pins the synchronized
+  closed enum vocabulary in the projection and mapping schemas plus the meanings in
   this document;
-- projection `schema_version` (`mumei.evidence-outcome-projection/v1.1` for
+- projection `schema_version` (`mumei.evidence-outcome-projection/v1.2` for
   projections using the current registry);
 - producer artifact schema version;
 - producer tool name/version;
@@ -179,7 +180,7 @@ accepted policy disposition, or admitted trust.
 ## Representative mumei mapping
 
 `tests/fixtures/outcome-projection/mumei_mapping.json` is the versioned
-representative mapping registry (`mumei.core-outcome-map/v1.1`) validated by
+representative mapping registry (`mumei.core-outcome-map/v1.2`) validated by
 `schema/evidence-outcome-mapping.schema.json`. The label
 `mumei.verify-report/v1` is this contract's pin for the current report schema
 documented in `docs/REPORT_SCHEMA.md`; proof-certificate provenance uses the
@@ -342,38 +343,120 @@ mechanism. More specific mechanisms may be used only when the preserved
 producer detail actually establishes them; otherwise the consumer must leave
 the detail unmapped or fail closed.
 
+### mumei-lean bridge theorem and lane states
+
+The mumei-lean slice is registry/schema/fixture documentation only; it does
+not change the mumei-lean producer. It pins two artifact identities
+conservatively: `mumei.lean-cert/1.0-lean` for exported Lean certificate
+rows, embedding the producer's `lean_cert_schema_version=1.0-lean` in this
+contract's artifact namespace, and `mumei-lean-bridge-harness/v1` for bridge
+harness summary/lane facts, exactly matching the upstream harness-policy
+identifier. These are contract-side conservative
+pins: the certificate carries `1.0-lean`, while the summary has no separate
+schema version beyond the harness policy. The fixture producer-semantics label
+is likewise `mumei-lean-bridge-harness/v1`. Canonical effective runtime and
+evidence identity remain #1819/#1827 follow-up work.
+
+Layer ownership is strict: `lean_theorem_state` detail is row-only and
+`lean_bridge_state` detail is lane-only. A theorem/proposition row records
+what happened to the pinned correctness proposition; a bridge/toolchain lane
+records whether translation, build, export, fallback routing, or scanning
+completed. Neither layer may borrow the other's state kind.
+
+Lean rows preserve only non-secret detail needed to avoid producer-declaration
+promotion. A `known_witness_fallback` row must carry `status=lean_verified`,
+`known_witness_used=true`, a verbatim object-valued `proof_strategy` whose
+`strategy` is `known_witness_module`, the current translator version and
+bridge lemma hash, `axiom_audit=passed`, `z3_check_result=lean_verified`,
+and consistent theorem/module/witness identity fields. Missing, stale,
+audit-failed, or contradictory metadata fails closed rather than treating
+proof text as a validated witness. The object is not stringified because that would discard the module/theorem binding detail.
+The pinned proposition statement must carry the exact committed witness
+theorem identity for that positive row; a missing or mismatched binding fails
+closed. Here `status` is the producer's Lean metadata status, while
+`z3_check_result` preserves the certificate atom result. Every theorem row
+must preserve the translator version and bridge lemma hash metadata surface;
+`stale_translator` rows use the rejected values, and at least one must differ
+from the current bridge contract, or the stale state itself is inconsistent
+and fails closed. `manual_lemma_required` rows must preserve the manual lemma
+reason. `lean_proof_unresolved` rows must preserve a non-`lean_verified`
+`z3_check_result`; a passed axiom audit or Lean-verified atom result
+contradicts the unresolved state and fails closed. These Lean-specific detail
+fields are valid only on Lean theorem/bridge detail, never on verify/audit
+rows or non-Lean lanes.
+`known_witness_fallback` as a row production mechanism or cause is likewise
+valid only on `lean_theorem_state` rows.
+
+| Producer state | Projection treatment |
+| --- | --- |
+| `partial_translation` | theorem row `not_established` with `translation_incomplete`; the generated theorem does not faithfully cover the pinned proposition, and this is neither implementation-defect evidence nor proof |
+| `manual_lemma_required` | theorem row `not_established` with `manual_work_required`; the corresponding lane is a partial structural `manual_routing` lane, never positive evidence or approval |
+| `stale_translator` | theorem row `not_established` because translator/bridge metadata freshness or version mismatches make the evidence stale; it is not an implementation defect or theorem falsity |
+| `lean_proof_unresolved` | theorem row `not_established` after Lean failure, `sorry`/`sorryAx`, axiom-audit failure, or unattributed proof failure; coarse proof text and diagnostics are not checker-adjudicated evidence and are not proposition refutation |
+| `known_witness_fallback` | theorem row `positive` only as composite external-proof evidence from a committed witness validated under the current bridge contract, axiom audit, kernel check, and exact theorem/proposition binding, with `known_witness_fallback` preserved as an explicit production mechanism and cause; the lane records explicit `operational_fallback` and witness use, and the row is never live generated-path success |
+| `lake_missing` | lane-only operational/environment failure; it creates no theorem row and no row-level defect fact |
+| `ci_mode_fallback` | lane-only partial operational fallback after build failure; artifacts may be preserved and export skipped, but no row-level correctness fact is produced |
+| `no_unknown_atoms` | lane-only empty coverage fact: the scan found zero unknown atoms; it is not universal correctness evidence |
+
+Here a `partial` lane means unresolved manual/unproven work or skipped export
+remains in the automated lane; it does not mean the process crashed. A
+`completed` lane records only completion of that automated lane, never row
+correctness.
+
+Generated proof scripts, `sorry` text, external proof text, and producer
+claims that a proof completed remain non-secret producer detail only. They do
+not become positive evidence merely because the producer emitted them; the
+known-witness positive row is narrower and depends on validated committed
+witness metadata, not proof text alone. Live generated-path success is not
+represented in this slice. Only a live generated theorem that independently
+passes kernel and audit checking could become a positive-support candidate
+under a future explicit mapping revision.
+Producer strings claiming independence, freshness, policy acceptance, or
+trust admission likewise cannot self-certify consumer evaluation. Consumer
+recheck of a committed witness or generated Lean proof is likewise outside
+this v1.2 slice and would require a new explicit mapping revision.
+
 ## Additive-compatible and breaking changes
 
 A change is additive-compatible only when every existing required field and
 taxonomy value keeps its prior meaning for a consumer that explicitly supports
-both versions. Minor versioning does **not** mean a v1-only consumer can read
-a v1.1 artifact: because the schema and taxonomy are closed, a v1-only
-consumer must reject the v1.1 version identifiers rather than parse them and
-coerce unfamiliar values into a nearest enum.
+both versions. Minor versioning does **not** mean a v1-only or v1.1-only
+consumer can read a newer artifact: because the schema and taxonomy are
+closed, an older consumer must reject unfamiliar version identifiers rather
+than parse them and coerce unfamiliar values into a nearest enum.
 
-The audit/migration slice required closed-vocabulary and closed-structure
-extensions, so it is explicitly minor-versioned as:
+The audit/migration slice was explicitly minor-versioned as v1.1. The Lean
+bridge slice required further closed-vocabulary extensions and is explicitly
+minor-versioned as:
 
-- projection schema `mumei.evidence-outcome-projection/v1.1`;
-- mapping schema `mumei.evidence-outcome-mapping/v1.1`;
-- shared taxonomy `mumei.evidence-outcome-taxonomy/v1.1`;
-- mapping revision `mumei.core-outcome-map/v1.1`.
+- projection schema `mumei.evidence-outcome-projection/v1.2`;
+- mapping schema `mumei.evidence-outcome-mapping/v1.2`;
+- shared taxonomy `mumei.evidence-outcome-taxonomy/v1.2`;
+- mapping revision `mumei.core-outcome-map/v1.2`.
 
 The v1.1 extensions are the audit command/state kinds, migration execution
 state kind, `llm_influenced_extraction`, structured audit `evidence_tier` /
 `verification_basis` producer detail, and per-state producer-tool overrides in
-the mapping registry. They do not change the interpretation of the v1
-verify/verify-cert entries. A v1 projection or v1 registry that uses only the
-old fields, values, and `mumei.core-outcome-map/v1` remains a valid legacy
-subset under the v1.1 schemas. Conversely, a v1-labelled artifact that carries
-v1.1 commands, state kinds, fields, mechanisms, or per-state producer overrides
-is version-inconsistent and fails closed even if the unified v1/v1.1 JSON
-Schema can structurally parse it. Revision consistency is also conditional on
-content: a v1.1 projection or registry may pin `mumei.core-outcome-map/v1`
-only when it uses solely the legacy v1 subset. Any audit/migration command or
-state kind, structured audit detail, `llm_influenced_extraction`, per-state
-producer override, or audit/migration producer artifact identity requires
-`mumei.core-outcome-map/v1.1`, including when the extension appears only in
+the mapping registry. The v1.2 extensions are the `lean-bridge` command,
+`lean_theorem_state` and `lean_bridge_state` state kinds,
+`known_witness_fallback` as both mechanism and cause, `manual_work_required`,
+`translation_incomplete`, structured Lean translator/manual-lemma/witness
+detail fields, and the two Lean producer artifact identities listed above.
+Neither set changes the interpretation of the older verify/verify-cert
+entries. A v1 projection or registry that uses only the old fields, values,
+and `mumei.core-outcome-map/v1` remains a valid legacy subset under the newer schemas; likewise a v1.1 subset may pin
+`mumei.core-outcome-map/v1` or `/v1.1` when its content matches that revision.
+
+Conversely, a v1-labelled artifact that carries v1.1 or v1.2 commands, state
+kinds, fields, mechanisms, causes, producer overrides, or artifact identities
+is version-inconsistent and fails closed even if the unified JSON Schema can
+structurally parse it. A v1.1-labelled artifact carrying v1.2 extensions fails
+closed in the same way. Revision consistency is conditional on content at
+every version: a newer projection or registry may pin an older mapping
+revision only when it uses solely that revision's legacy subset. Any
+audit/migration extension requires at least `mumei.core-outcome-map/v1.1`,
+and any Lean command/state kind/mechanism/cause/artifact identity requires
+`mumei.core-outcome-map/v1.2`, including when the extension appears only in
 lane producer detail. Version and revision consistency are therefore required
 consumer-side consistency rules in addition to JSON Schema validation.
 
@@ -407,11 +490,11 @@ also fail closed instead of using the coarse state as a closest match.
 ## Boundary with related work
 
 This document does not implement the semantic/effective runtime configuration
-or evidence identity pinning work in #1819/#1827. The fixtures use
-`mumei.verifier-policy/79`, the verifier-policy generation currently mixed
+or evidence identity pinning work in #1819/#1827. The mumei verify/verify-cert
+fixtures use `mumei.verifier-policy/79`, the verifier-policy generation currently mixed
 into proof hashes, as a conservative producer-semantics provenance label. This
 is not the canonical semantic/effective configuration identity; that identity
 remains owned by #1819/#1827. The audit/migration slice is registry-only and
-does not change mumei-agent or mumei-demo producers. Mappings for the broader
-mumei-lean harness taxonomy and mumei-demo evidence-matrix states remain #1826
-follow-up work.
+does not change mumei-agent, mumei-lean, or mumei-demo producers. The Lean
+slice covers only the representative harness states above; broader harness
+taxonomy and mumei-demo evidence-matrix mappings remain #1826 follow-up work.

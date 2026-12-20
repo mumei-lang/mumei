@@ -18,7 +18,8 @@
     "schema_version": {
       "enum": [
         "mumei.evidence-outcome-projection/v1",
-        "mumei.evidence-outcome-projection/v1.1"
+        "mumei.evidence-outcome-projection/v1.1",
+        "mumei.evidence-outcome-projection/v1.2"
       ]
     },
     "projection_id": {
@@ -40,7 +41,8 @@
         "shared_taxonomy_version": {
           "enum": [
             "mumei.evidence-outcome-taxonomy/v1",
-            "mumei.evidence-outcome-taxonomy/v1.1"
+            "mumei.evidence-outcome-taxonomy/v1.1",
+            "mumei.evidence-outcome-taxonomy/v1.2"
           ]
         },
         "producer_artifact_schema_version": {
@@ -162,7 +164,8 @@
                 "static_analysis",
                 "llm_influenced_extraction",
                 "manual_review_package",
-                "none"
+                "none",
+                "known_witness_fallback"
               ]
             },
             "uniqueItems": true,
@@ -200,7 +203,10 @@
                 "unsupported_profile",
                 "outside_declared_model",
                 "not_checked",
-                "not_applicable"
+                "not_applicable",
+                "manual_work_required",
+                "translation_incomplete",
+                "known_witness_fallback"
               ]
             },
             "uniqueItems": true,
@@ -245,7 +251,8 @@
                 "enum": [
                   "verify",
                   "verify-cert",
-                  "audit"
+                  "audit",
+                  "lean-bridge"
                 ]
               },
               "state_kind": {
@@ -258,7 +265,9 @@
                   "migration_execution_state",
                   "audit_evidence_tier",
                   "artifact_state",
-                  "lane_state"
+                  "lane_state",
+                  "lean_theorem_state",
+                  "lean_bridge_state"
                 ]
               },
               "local_outcome": {
@@ -290,6 +299,82 @@
                 "minLength": 1
               },
               "evidence_tier": {
+                "type": "string",
+                "minLength": 1
+              },
+              "translator_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "bridge_lemma_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "manual_lemma_reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "proof_strategy": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "strategy"
+                ],
+                "properties": {
+                  "strategy": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tactics": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "imports": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "hints": {
+                    "type": "string"
+                  },
+                  "module": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "theorem": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "known_witness_used": {
+                "type": "boolean"
+              },
+              "axiom_audit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "theorem_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "lean_module": {
+                "type": "string",
+                "minLength": 1
+              },
+              "lean_theorem_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "proof_path": {
+                "type": "string"
+              },
+              "z3_check_result": {
                 "type": "string",
                 "minLength": 1
               }
@@ -731,7 +816,8 @@
                     "enum": [
                       "verify",
                       "verify-cert",
-                      "audit"
+                      "audit",
+                      "lean-bridge"
                     ]
                   },
                   "state_kind": {
@@ -744,7 +830,9 @@
                       "migration_execution_state",
                       "audit_evidence_tier",
                       "artifact_state",
-                      "lane_state"
+                      "lane_state",
+                      "lean_theorem_state",
+                      "lean_bridge_state"
                     ]
                   },
                   "local_outcome": {
@@ -776,6 +864,82 @@
                     "minLength": 1
                   },
                   "evidence_tier": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "translator_version": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "bridge_lemma_hash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "manual_lemma_reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "proof_strategy": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "strategy"
+                    ],
+                    "properties": {
+                      "strategy": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "tactics": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "imports": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "hints": {
+                        "type": "string"
+                      },
+                      "module": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "theorem": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "known_witness_used": {
+                    "type": "boolean"
+                  },
+                  "axiom_audit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "theorem_name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "lean_module": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "lean_theorem_name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "proof_path": {
+                    "type": "string"
+                  },
+                  "z3_check_result": {
                     "type": "string",
                     "minLength": 1
                   }

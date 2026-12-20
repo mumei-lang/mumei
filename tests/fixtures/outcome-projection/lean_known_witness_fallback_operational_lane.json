@@ -1,0 +1,79 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1.2",
+  "projection_id": "lean_known_witness_fallback_operational_lane",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.2",
+    "producer_artifact_schema_version": "mumei-lean-bridge-harness/v1",
+    "producer_tool": {
+      "name": "mumei-lean",
+      "version": "unversioned"
+    },
+    "producer_semantics_version": "mumei-lean-bridge-harness/v1",
+    "mapping_revision": "mumei.core-outcome-map/v1.2",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "bridge-summary",
+        "expected": true,
+        "state": "present",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "mumei-lean-bridge-harness/v1"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "lean-bridge",
+        "execution_state": "completed",
+        "row_claim_outcome_effect": "none",
+        "failure_classes": [
+          "operational_fallback"
+        ],
+        "producer_detail": {
+          "command": "lean-bridge",
+          "state_kind": "lean_bridge_state",
+          "local_outcome": "known_witness_fallback",
+          "detail": "known_witness_fallback; live generated path not promoted; committed witness fallback used",
+          "known_witness_used": true,
+          "proof_strategy": {
+            "strategy": "known_witness_module",
+            "module": "MumeiLean.StdMathAbs",
+            "theorem": "abs_saturating_correct"
+          },
+          "status": "lean_verified",
+          "translator_version": "mumei-lean-translator-ir-v2",
+          "bridge_lemma_hash": "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136",
+          "axiom_audit": "passed",
+          "theorem_name": "abs_saturating_correct",
+          "lean_module": "MumeiLean.StdMathAbs",
+          "lean_theorem_name": "abs_saturating_correct",
+          "proof_path": "MumeiLean/StdMathAbs.lean",
+          "z3_check_result": "lean_verified"
+        }
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "not_evaluated",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}
