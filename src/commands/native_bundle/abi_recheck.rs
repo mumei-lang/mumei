@@ -34,7 +34,7 @@ pub(super) fn run(
             .map_err(|_| BundleError("cannot write ABI recheck report"))?;
         writeln!(output).map_err(|_| BundleError("cannot write ABI recheck report"))?;
     } else if report.accepted {
-        println!("Native ABI recheck accepted within the bounded Linux/x86-64 profile.");
+        println!("Native ABI recheck accepted within the bounded Linux/x86-64 GNU LP64 profile.");
         println!("Checked: pinned IR/object identity, object reproduction and static ABI/runtime prerequisites.");
         println!("Assumed: hardware, LLVM backend, OS/linker, and system CRT/stack behavior.");
         println!("Not checked: Machine-TV verdict, machine/runtime semantics, source, certificate, or linked executable.");

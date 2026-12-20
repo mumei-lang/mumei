@@ -2,7 +2,9 @@
 //! Not postcondition verification, pipeline attestation or final-binary verification.
 
 use inkwell::{
-    context::Context as LlvmContext, memory_buffer::MemoryBuffer, module::Linkage,
+    context::{AsContextRef, Context as LlvmContext},
+    memory_buffer::MemoryBuffer,
+    module::Linkage,
     values::AsValueRef,
 };
 use llvm_sys::{core::*, prelude::*, LLVMIntPredicate, LLVMOpcode, LLVMTypeKind, LLVMUnnamedAddr};
@@ -13,6 +15,7 @@ use mumei_core::semantic_contract::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::os::raw::c_char;
+use std::sync::atomic::{AtomicBool, Ordering};
 use z3::{
     ast::{Array, Ast, Bool, BV},
     Config, Context, SatResult, Solver,
@@ -635,10 +638,27 @@ pub fn validate_native_main(
 pub fn check_native_main_abi(ir: &[u8], target: &str, data_layout: &str) -> Result<()> {
     let ir = std::str::from_utf8(ir).map_err(|_| ValidationError("LLVM IR is not UTF-8"))?;
     bounded(ir)?;
+    // LLVM exposes the parsed target triple through a NUL-terminated API.
+    if ir.contains('\0') || ir.contains("\\00") {
+        return Err(ValidationError("NUL bytes are outside the ABI IR profile"));
+    }
     if !matches!(target, TARGET | NATIVE_TARGET) || data_layout != DATA_LAYOUT {
         return Err(ValidationError("unsupported ABI target or data layout"));
     }
+    extern "C" fn record_diagnostic(_: LLVMDiagnosticInfoRef, data: *mut std::ffi::c_void) {
+        // The diagnostic flag outlives its owning LLVM context.
+        unsafe { &*data.cast::<AtomicBool>() }.store(true, Ordering::Relaxed);
+    }
+    let had_diagnostic = AtomicBool::new(false);
     let context = LlvmContext::create();
+    // Keep LLVM diagnostics from echoing untrusted IR into consumer logs.
+    unsafe {
+        LLVMContextSetDiagnosticHandler(
+            (&context).as_ctx_ref(),
+            Some(record_diagnostic),
+            std::ptr::from_ref(&had_diagnostic).cast_mut().cast(),
+        );
+    }
     let module = context
         .create_module_from_ir(MemoryBuffer::create_from_memory_range_copy(
             ir.as_bytes(),
@@ -655,6 +675,9 @@ pub fn check_native_main_abi(ir: &[u8], target: &str, data_layout: &str) -> Resu
     module
         .verify()
         .map_err(|_| ValidationError("invalid LLVM module"))?;
+    if had_diagnostic.load(Ordering::Relaxed) {
+        return Err(ValidationError("LLVM reported a diagnostic for the IR"));
+    }
     let user_main = module
         .get_function("__mumei_user_main")
         .ok_or(ValidationError("missing native user main"))?;
@@ -667,23 +690,26 @@ pub fn check_native_main_abi(ir: &[u8], target: &str, data_layout: &str) -> Resu
             return Err(ValidationError("native user main must return i64"));
         }
         check_native_module(module.as_mut_ptr(), raw)?;
-        check_function(raw, 0, None, Some(&[false]), CheckGates::default())?;
         let mut block = LLVMGetFirstBasicBlock(raw);
         while !block.is_null() {
             let mut inst = LLVMGetFirstInstruction(block);
             while !inst.is_null() {
-                if matches!(
-                    LLVMGetInstructionOpcode(inst),
-                    LLVMOpcode::LLVMCall | LLVMOpcode::LLVMUnreachable
-                ) {
-                    return Err(ValidationError(
-                        "calls or explicit abort paths outside the ABI profile",
-                    ));
+                match LLVMGetInstructionOpcode(inst) {
+                    LLVMOpcode::LLVMAlloca => {
+                        return Err(ValidationError("LLVM alloca outside the ABI profile"));
+                    }
+                    LLVMOpcode::LLVMCall | LLVMOpcode::LLVMUnreachable => {
+                        return Err(ValidationError(
+                            "calls or explicit abort paths outside the ABI profile",
+                        ));
+                    }
+                    _ => {}
                 }
                 inst = LLVMGetNextInstruction(inst);
             }
             block = LLVMGetNextBasicBlock(block);
         }
+        check_function(raw, 0, None, Some(&[false]), CheckGates::default())?;
     }
     Ok(())
 }

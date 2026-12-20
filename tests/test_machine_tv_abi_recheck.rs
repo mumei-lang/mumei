@@ -136,8 +136,37 @@ fn accepts_real_native_bundle_and_replays_descriptor_without_source_or_executabl
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let output = String::from_utf8(output.stdout).unwrap();
-    assert!(output.contains("Native ABI recheck accepted"));
+    assert!(output
+        .contains("Native ABI recheck accepted within the bounded Linux/x86-64 GNU LP64 profile."));
     assert!(output.contains("Not checked: Machine-TV verdict"));
+}
+
+#[test]
+fn rejects_symlinked_bundle_and_over_limit_record_without_reading_components() {
+    let bundle = Bundle::build();
+    let alias = bundle._work.path().join("bundle-link");
+    std::os::unix::fs::symlink(&bundle.path, &alias).unwrap();
+    rejected(
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .args(["native-bundle", "recheck-abi"])
+            .arg(alias)
+            .args(["--expected-build-id", &bundle.id, "--json"])
+            .output()
+            .unwrap(),
+        "bundle",
+        "unsupported parent directory",
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .open(bundle.path.join(RECORD_FILE))
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+    rejected(
+        bundle.command(&bundle.id).arg("--json").output().unwrap(),
+        "bundle",
+        "unsupported component type or size",
+    );
 }
 
 #[test]
@@ -300,5 +329,100 @@ fn rejects_replaced_elf_object_even_when_a_new_record_pins_it() {
             .unwrap(),
         "object_reproduction",
         "fresh LLVM object differs",
+    );
+}
+
+#[test]
+fn rejects_bad_ir_without_echoing_input_to_either_stream() {
+    const SENTINEL: &str = "fake_secret_from_abi_ir";
+    let bundle = Bundle::build();
+    let path = bundle.path.join(BundleFile::LlvmIr.file_name());
+    let original = fs::read_to_string(&path).unwrap();
+    let mut record = bundle.pinned_record();
+    for (ir, reason) in [
+        (SENTINEL.to_owned(), "invalid LLVM IR"),
+        (format!("{original}\0"), "NUL bytes"),
+        (
+            format!(
+                "{original}\n!llvm.dbg.cu = !{{}}\n!llvm.module.flags = !{{!0}}\n!0 = !{{i32 2, !\"Debug Info Version\", i32 0}}\n"
+            ),
+            "LLVM reported a diagnostic",
+        ),
+    ] {
+        fs::write(&path, &ir).unwrap();
+        record["files"]["llvm_ir"] = json!(ContentIdentity::of(ir.as_bytes()));
+        let id = bundle.write_record(&record);
+        let output = bundle
+            .command(&id)
+            .args(["--expected-target", NATIVE_TARGET, "--json"])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(SENTINEL));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains(SENTINEL));
+        assert!(!stderr.contains("ignoring debug info"));
+        rejected(output, "llvm_ir_abi", reason);
+    }
+}
+
+#[test]
+fn rejects_duplicate_record_roles_even_when_the_duplicate_bytes_are_pinned() {
+    let bundle = Bundle::build();
+    let path = bundle.path.join(RECORD_FILE);
+    let record = fs::read_to_string(&path).unwrap();
+    let identity = bundle.pinned_record()["files"]["object"].to_string();
+    let duplicate = record.replacen(
+        "\"object\":",
+        &format!("\"object\":{identity},\"object\":"),
+        1,
+    );
+    assert_ne!(duplicate, record);
+    fs::write(path, &duplicate).unwrap();
+    let id = sha256(duplicate.as_bytes());
+    rejected(
+        bundle.command(&id).arg("--json").output().unwrap(),
+        "bundle",
+        "invalid or ambiguous native bundle record",
+    );
+}
+
+#[test]
+fn rejects_pinned_but_unsupported_runtime_toolchain_and_object_format() {
+    let bundle = Bundle::build();
+    let record = bundle.pinned_record();
+    let mut unsupported_runtime = record.clone();
+    unsupported_runtime["link_build"]["runtime_source_sha256"] = json!("1".repeat(64));
+    unsupported_runtime["settings"]["runtime"] =
+        json!(mumei_core::native_bundle::RUNTIME_SYSTEM_CRT_WITH_EMBEDDED_MUMEI_C);
+    let mut wrong_llvm = record.clone();
+    wrong_llvm["object_build"]["llvm_version"] = json!("17.999.999");
+    let not_elf = b"not an ELF object";
+    for (record, dimension, reason) in [
+        (unsupported_runtime, "bundle", "only the system CRT"),
+        (wrong_llvm, "object_toolchain", "version differs"),
+    ] {
+        let id = bundle.write_record(&record);
+        rejected(
+            bundle
+                .command(&id)
+                .args(["--expected-target", NATIVE_TARGET, "--json"])
+                .output()
+                .unwrap(),
+            dimension,
+            reason,
+        );
+    }
+    fs::write(bundle.path.join(BundleFile::Object.file_name()), not_elf).unwrap();
+    let mut record = record;
+    record["files"]["object"] = json!(ContentIdentity::of(not_elf));
+    let id = bundle.write_record(&record);
+    rejected(
+        bundle
+            .command(&id)
+            .args(["--expected-target", NATIVE_TARGET, "--json"])
+            .output()
+            .unwrap(),
+        "object_abi",
+        "ELF64",
     );
 }

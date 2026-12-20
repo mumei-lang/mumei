@@ -2942,8 +2942,9 @@ target against the linked LLVM default (or an explicit `--expected-target`),
 checks the canonical data layout, LLVM C calling convention, and fixed
 i64-to-i32 C entry wrapper. It rehashes the pinned IR and object and reproduces
 the exact ELF64 object with the pinned LLVM version, without linking or running
-the bundle. IR stack allocation, flagged integer arithmetic, explicit
-panic/abort/unwind, and foreign calls are outside the accepted profile.
+the bundle. Only an acyclic user body is admitted. IR stack allocation,
+flagged integer arithmetic, explicit panic/abort/unwind, and all calls other
+than the fixed wrapper call are outside the accepted profile.
 
 On success the JSON report includes an ABI assumption `descriptor`. Save
 that JSON field separately and pass it with `--descriptor <path>` to compare
