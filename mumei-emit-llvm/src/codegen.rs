@@ -12,6 +12,7 @@ macro_rules! llvm {
     };
 }
 
+mod cancellation_lint;
 mod driver;
 mod expr_emit;
 mod lowering;
