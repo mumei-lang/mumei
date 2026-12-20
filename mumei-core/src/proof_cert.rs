@@ -22,8 +22,9 @@ pub use crate::verification::{EscalationReason, LogicFragment};
 
 pub(crate) use bundle_io::load_certificate_unvalidated;
 pub use bundle_io::{
-    load_bundle, load_certificate, lookup_bundle_certificate, module_key_from_source,
-    save_certificate, save_escalation_bundle, save_human_review_queue,
+    compare_loaded_certificate, compare_loaded_escalation_bundle, load_bundle, load_certificate,
+    lookup_bundle_certificate, module_key_from_source, save_certificate, save_escalation_bundle,
+    save_human_review_queue,
 };
 
 pub(crate) use evidence::validate_current_evidence_generation;

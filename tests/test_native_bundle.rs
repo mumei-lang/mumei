@@ -351,7 +351,7 @@ fn assert_reproducible_build(
         native_bundle::sha256(&first_members[std::path::Path::new(RECORD_FILE)]),
         ids[0]
     );
-    assert_success(&check(source, first_bundle, &ids[0]));
+    assert_success(&check(source, first_bundle, &ids[1]));
 }
 
 #[test]
@@ -4136,6 +4136,8 @@ fn consumer_rejects_missing_replaced_stale_source_settings_and_unpinned_records(
     for pointer in [
         "/settings/relocation",
         "/object_build/target_triple",
+        "/source/specification_sha256",
+        "/source/source_dependencies_sha256",
         "/source/compiler_version",
         "/link_build/driver_version",
         "/link_build/canonical_arguments_sha256",

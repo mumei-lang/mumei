@@ -1,5 +1,8 @@
 use super::models::{EscalationBundle, HumanReviewQueue, ProofBundle, ProofCertificate};
-use super::validation::validate_certificate_translator_versions;
+use super::validation::{
+    check_certificate_hash, validate_certificate_translator_versions, CertificateHashCheck,
+};
+use serde_json::Value;
 use std::path::Path;
 
 fn parse_error(path: &Path, artifact: &str, error: &serde_json::Error) -> String {
@@ -22,11 +25,15 @@ pub(crate) fn load_certificate_unvalidated(path: &Path) -> Result<ProofCertifica
 /// Load a proof certificate from a JSON file.
 pub fn load_certificate(path: &Path) -> Result<ProofCertificate, String> {
     let cert = load_certificate_unvalidated(path)?;
-    validate_certificate_translator_versions(&cert)
-        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
-    super::validate_current_evidence_generation(&cert)
-        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
+    validate_loaded_certificate(path, &cert)?;
     Ok(cert)
+}
+
+fn validate_loaded_certificate(path: &Path, cert: &ProofCertificate) -> Result<(), String> {
+    validate_certificate_translator_versions(cert)
+        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
+    super::validate_current_evidence_generation(cert)
+        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))
 }
 
 /// Save a proof certificate to a JSON file.
@@ -40,6 +47,64 @@ pub fn save_escalation_bundle(bundle: &EscalationBundle, path: &Path) -> Result<
     let json = serde_json::to_string_pretty(bundle)
         .map_err(|e| format!("Failed to serialize escalation bundle: {}", e))?;
     std::fs::write(path, json).map_err(|e| format!("Failed to write {}: {}", path.display(), e))
+}
+
+fn certificate_identity(cert: &ProofCertificate) -> Result<Value, String> {
+    if !matches!(check_certificate_hash(cert), CertificateHashCheck::Match) {
+        return Err("certificate integrity mismatch".into());
+    }
+    let mut cert = cert.clone();
+    cert.timestamp.clear();
+    cert.certificate_hash.clear();
+    for atom in &mut cert.atoms {
+        if let Some(process) = &mut atom.solver_process_metadata {
+            process.process_start_time.clear();
+            process.process_end_time.clear();
+        }
+        if let Some(validation) = &mut atom.counterexample_validation {
+            validation.validated_at.clear();
+        }
+    }
+    serde_json::to_value(cert).map_err(|_| "cannot normalize certificate".into())
+}
+
+/// Compare a complete loaded certificate to an independently generated reference.
+/// This is a regeneration check, not an alternative to source verification.
+pub fn compare_loaded_certificate(path: &Path, fresh: &ProofCertificate) -> Result<(), String> {
+    let loaded = load_regenerated_identity(path, "certificate")?;
+    validate_loaded_certificate(path, &loaded)?;
+    if certificate_identity(&loaded)? != certificate_identity(fresh)? {
+        return Err("certificate evidence identity mismatch".into());
+    }
+    Ok(())
+}
+
+fn escalation_identity(bundle: &EscalationBundle) -> Result<Value, String> {
+    let mut bundle = bundle.clone();
+    bundle.timestamp.clear();
+    serde_json::to_value(bundle).map_err(|_| "cannot normalize escalation bundle".into())
+}
+
+/// Compare the entire candidate set, obligations, translation inputs and summary.
+pub fn compare_loaded_escalation_bundle(
+    path: &Path,
+    fresh: &EscalationBundle,
+) -> Result<(), String> {
+    let loaded = load_regenerated_identity(path, "escalation bundle")?;
+    if escalation_identity(&loaded)? != escalation_identity(fresh)? {
+        return Err("escalation bundle evidence identity mismatch".into());
+    }
+    Ok(())
+}
+
+fn load_regenerated_identity<T: serde::de::DeserializeOwned + serde::Serialize>(
+    path: &Path,
+    artifact: &str,
+) -> Result<T, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("Failed to read {artifact} {}: {e}", path.display()))?;
+    crate::strict_json::decode_generated(&bytes)
+        .map_err(|_| format!("invalid {artifact} identity representation"))
 }
 
 pub fn save_human_review_queue(queue: &HumanReviewQueue, path: &Path) -> Result<(), String> {

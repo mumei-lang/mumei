@@ -1,3 +1,4 @@
+use mumei_core::resolver::{ProofStore, VerificationCacheEntry};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,44 @@ fn json_files(root: &Path) -> Vec<PathBuf> {
     let mut result = Vec::new();
     visit(root, &mut result);
     result
+}
+
+#[test]
+fn independently_regenerated_proof_store_entry_matches() {
+    let scratch = Scratch::new("identity");
+    let source = basic_module("result == a + b");
+    for name in ["loaded", "fresh"] {
+        let project = scratch.project(name, &source);
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .current_dir(&project)
+            .env("MUMEI_PROOF_STORE", project.join("store"))
+            .env("MUMEI_QUERY_CACHE", "off")
+            .args(["verify", "--proof-store", "--proof-cert", "main.mm"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let cert: Value =
+            serde_json::from_slice(&fs::read(project.join("main.proof.json")).unwrap()).unwrap();
+        assert_eq!(
+            cert["runtime_effective_configuration"]["atoms"][0]["solver_execution"]
+                ["fresh_solver_invocation"],
+            true,
+        );
+    }
+    let mut fresh_files = json_files(&scratch.0.join("fresh/store"));
+    assert_eq!(fresh_files.len(), 1);
+    let fresh: Value =
+        serde_json::from_slice(&fs::read(fresh_files.pop().unwrap()).unwrap()).unwrap();
+    let entry: VerificationCacheEntry = serde_json::from_value(fresh["entry"].clone()).unwrap();
+    let store = ProofStore::open(Some(&scratch.0.join("loaded/store"))).unwrap();
+    store
+        .compare_fresh_entry(
+            "add",
+            &entry.proof_hash,
+            fresh["key_inputs"]["z3_version"].as_str().unwrap(),
+            &entry,
+        )
+        .unwrap();
 }
 
 #[test]

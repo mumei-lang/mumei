@@ -145,6 +145,31 @@ impl ProofStore {
         self.read_valid_entry(path).map(|_| ())
     }
 
+    /// Check the full persisted payload against a fresh verification result, not just its key.
+    pub fn compare_fresh_entry(
+        &self,
+        atom_name: &str,
+        proof_hash: &str,
+        z3_version: &str,
+        fresh: &VerificationCacheEntry,
+    ) -> Result<(), String> {
+        let key = Self::key(proof_hash, z3_version);
+        let path = self.path(&key);
+        self.check_path_permissions(&path, true)?;
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let stored: StoreEntry = crate::strict_json::decode_generated(&bytes)
+            .map_err(|_| "invalid proof-store identity representation")?;
+        self.validate_entry(&path, &stored)?;
+        if stored.atom_name != atom_name
+            || stored.key_inputs.proof_hash != proof_hash
+            || stored.key_inputs.z3_version != z3_version
+            || entry_identity(&stored.entry)? != entry_identity(fresh)?
+        {
+            return Err("proof-store evidence identity mismatch".into());
+        }
+        Ok(())
+    }
+
     pub fn record(
         &self,
         atom_name: &str,
@@ -225,6 +250,11 @@ impl ProofStore {
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         let stored: StoreEntry =
             serde_json::from_slice(&bytes).map_err(|error| format!("invalid JSON: {error}"))?;
+        self.validate_entry(path, &stored)?;
+        Ok(stored)
+    }
+
+    fn validate_entry(&self, path: &Path, stored: &StoreEntry) -> Result<(), String> {
         if stored.schema != SCHEMA {
             return Err("schema mismatch".to_string());
         }
@@ -257,7 +287,7 @@ impl ProofStore {
         if stored.entry.proof_hash != stored.key_inputs.proof_hash {
             return Err("entry proof_hash mismatch".to_string());
         }
-        Ok(stored)
+        Ok(())
     }
 
     fn check_path_permissions(&self, path: &Path, check_file: bool) -> Result<(), String> {
@@ -331,6 +361,14 @@ impl ProofStore {
             Ok(())
         }
     }
+}
+
+fn entry_identity(entry: &VerificationCacheEntry) -> Result<serde_json::Value, String> {
+    let mut entry = entry.clone();
+    entry.timestamp.clear();
+    // The verifier collects direct dependencies from a HashSet.
+    entry.dependencies.sort_unstable();
+    serde_json::to_value(entry).map_err(|_| "cannot normalize proof-store entry".into())
 }
 
 #[cfg(unix)]
@@ -410,6 +448,70 @@ mod tests {
             cover_results: Vec::new(),
             assurance: None,
         }
+    }
+
+    #[test]
+    fn compares_full_entry_with_fresh_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProofStore::open(Some(root.path())).unwrap();
+        let hash = "proof-hash";
+        let solver = "z3-test";
+        let mut original = cache_entry(hash);
+        original.dependencies = vec!["second".into(), "first".into()];
+        store.record("atom", hash, solver, &original).unwrap();
+
+        let mut fresh = original.clone();
+        fresh.timestamp = "later".into();
+        fresh.dependencies.reverse();
+        assert!(store
+            .compare_fresh_entry("atom", hash, solver, &fresh)
+            .is_ok());
+        assert!(store
+            .compare_fresh_entry("other", hash, solver, &fresh)
+            .is_err());
+        assert!(store
+            .compare_fresh_entry("atom", hash, "other", &fresh)
+            .is_err());
+
+        let payload = serde_json::to_value(&fresh).unwrap();
+        for (field, replacement) in [
+            ("proof_hash", serde_json::json!("other")),
+            ("z3_version", serde_json::json!("other")),
+            ("result", serde_json::json!("failed")),
+            ("dependencies", serde_json::json!(["callee"])),
+            ("type_deps", serde_json::json!(["refinement"])),
+            ("skipped_clauses", serde_json::json!(1)),
+            (
+                "cover_results",
+                serde_json::json!([{"status": "unreachable"}]),
+            ),
+        ] {
+            let mut changed = payload.clone();
+            changed[field] = replacement;
+            let changed = serde_json::from_value(changed).unwrap();
+            assert_eq!(
+                store.compare_fresh_entry("atom", hash, solver, &changed),
+                Err("proof-store evidence identity mismatch".into()),
+                "{field}"
+            );
+        }
+        let key = ProofStore::key(hash, solver);
+        let path = store.path(&key);
+        let mut omitted: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        omitted["entry"]
+            .as_object_mut()
+            .unwrap()
+            .remove("skipped_clauses");
+        std::fs::write(path, serde_json::to_vec(&omitted).unwrap()).unwrap();
+        assert!(matches!(
+            store.lookup(&key, hash, solver),
+            StoreLookup::Hit(_)
+        ));
+        assert_eq!(
+            store.compare_fresh_entry("atom", hash, solver, &fresh),
+            Err("invalid proof-store identity representation".into())
+        );
     }
 
     #[test]
