@@ -324,13 +324,17 @@ fn orchestration_timeout_applies_without_cli_and_ambient_env_is_not_integration_
         Some(3333)
     );
 
-    // Ambient compatibility env without MUMEI_ORCHESTRATION_ACTIVE=1 must NOT be classified as integration_injection.
+    // Ambient compatibility env without MUMEI_ORCHESTRATION_ACTIVE=1 must NOT be classified as integration_injection,
+    // and MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS without MUMEI_ORCHESTRATION_ACTIVE=1 must NOT alter effective timeout.
     let amb_out = run_verify_cert_emit(
         &dir_ambient,
         &source_path,
         &cert_ambient,
         &[],
-        &[("MUMEI_VERIFICATION_TIMEOUT_MS", "7777")],
+        &[
+            ("MUMEI_VERIFICATION_TIMEOUT_MS", "7777"),
+            ("MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS", "4321"),
+        ],
     );
     assert!(amb_out.status.success());
     let amb_runtime = &parse_cert_json(&cert_ambient)["runtime_effective_configuration"];
@@ -338,6 +342,10 @@ fn orchestration_timeout_applies_without_cli_and_ambient_env_is_not_integration_
         find_surface(amb_runtime, "mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS")["provenance_kind"]
             .as_str(),
         Some("environment")
+    );
+    assert_eq!(
+        amb_runtime["atoms"][0]["solver_timeout"]["base_ms"].as_u64(),
+        Some(10000)
     );
 }
 

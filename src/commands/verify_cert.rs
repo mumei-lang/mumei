@@ -656,6 +656,19 @@ pub(crate) fn cmd_verify_cert(
         if z3_version_failure {
             blocking_checks.push("runtime_z3_version");
         }
+        if matches!(
+            runtime_report.validation,
+            mumei_core::runtime_config::RuntimeValidation::Invalid(_)
+        ) {
+            blocking_checks.push("runtime_effective_configuration");
+        }
+        if runtime_report
+            .policy
+            .as_ref()
+            .is_some_and(mumei_core::runtime_config::RuntimePolicyEvaluation::failure)
+        {
+            blocking_checks.push("runtime_policy");
+        }
         report.consumable = blocking_checks.is_empty();
         report.blocking_checks = blocking_checks;
     }
