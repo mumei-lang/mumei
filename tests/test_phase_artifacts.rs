@@ -432,6 +432,58 @@ fn solitary_true_postconditions_do_not_create_cost_obligations() {
 }
 
 #[test]
+fn trivial_postcondition_alongside_an_assumption_is_reported() {
+    let root = temp_dir("assumed_and_trivial_cost");
+    let input = root.join("assumed_and_trivial.mm");
+    std::fs::write(
+        &input,
+        r#"
+atom check(x: i64) -> i64
+requires: true;
+ensures assume: result >= 0;
+ensures: (true);
+body: { x };
+"#,
+    )
+    .expect("write verification fixture");
+    let artifacts = root.join("artifacts");
+    let output = run_verify(
+        &input,
+        &root,
+        &root.join("reports"),
+        Some(&artifacts),
+        true,
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("parse verify JSON");
+    assert_eq!(report["exit_code"], 0);
+
+    let source_dir = find_artifact_component(&artifacts, input.to_str().unwrap());
+    let atom_dir = find_artifact_component(&source_dir, "check");
+    let trace = read_json(&atom_dir.join("phases.json"));
+    assert_eq!(
+        trace["cost_report"]["obligations"],
+        serde_json::json!([
+            {
+                "clause": "result >= 0",
+                "count": null,
+                "unmeasured_reason": "assumed",
+                "wall_time_timeout": "not_checked",
+            },
+            {
+                "clause": "true",
+                "count": null,
+                "unmeasured_reason": "trivial",
+                "wall_time_timeout": "not_checked",
+            }
+        ])
+    );
+    std::fs::remove_dir_all(root).expect("remove fixture directory");
+}
+
+#[test]
 fn cache_reuse_is_unchanged_and_cached_atoms_are_marked() {
     let root = temp_dir("cache");
     let input = root.join("cached.mm");

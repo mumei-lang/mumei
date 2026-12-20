@@ -2999,11 +2999,9 @@ fn verify_inner_impl(
         // failure or unknown so diagnostics cover every clause. The first
         // error is still the one returned, so atom verdicts are unchanged.
         let mut first_ensures_error: Option<MumeiError> = None;
-        let ens_clauses = split_top_level_conjunctions(&body_ensures);
-        // The parser uses the same default for absent and bare true; omit
-        // a parenthesized literal too without changing the verification path.
-        let omit_cost = ens_clauses.len() == 1 && is_literal_true(&ens_clauses[0]);
-        for ens_clause in ens_clauses {
+        // Only omit a literal true that stood alone before filtering assumptions.
+        let omit_cost = is_literal_true(&atom.ensures);
+        for ens_clause in split_top_level_conjunctions(&body_ensures) {
             match lower_clause_with_skip(
                 &vc,
                 &mut env,
