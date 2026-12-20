@@ -3150,9 +3150,7 @@ fn build_single(
     )]);
     let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
-    for atom_cert in &mut cert.atoms {
-        atom_cert.solver_process_metadata = None;
-    }
+    pin_native_bundle_certificate_timeout(&mut cert);
     proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
@@ -3227,6 +3225,23 @@ type EmittedModule = (
 /// Verify every admitted atom, emit the shared IR/object/executable into
 /// `stage` and return the component snapshot plus toolchain
 /// observations — the pipeline the module and multifile records both pin.
+fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate) {
+    let pinned_timeout_ms = BuildSettings::default().solver_timeout_ms;
+    for atom_cert in &mut cert.atoms {
+        if let Some(meta) = atom_cert.solver_process_metadata.as_mut() {
+            let has_non_timeout_metadata = meta.task_id.is_some()
+                || !meta.generation_id.is_empty()
+                || meta.cancel_reason.is_some()
+                || !meta.process_start_time.is_empty();
+            if !has_non_timeout_metadata {
+                atom_cert.solver_process_metadata = None;
+            } else if meta.timeout_ms > 0 {
+                meta.timeout_ms = pinned_timeout_ms;
+            }
+        }
+    }
+}
+
 fn emit_module(
     atoms: &[parser::Atom],
     types: &[parser::RefinedType],
@@ -3326,9 +3341,7 @@ fn emit_module_artifacts(
         None,
         None,
     );
-    for atom_cert in &mut cert.atoms {
-        atom_cert.solver_process_metadata = None;
-    }
+    pin_native_bundle_certificate_timeout(&mut cert);
     proof_cert::apply_evidence_generation_metadata(
         &mut cert,
         admission.admits_f64_arithmetic(),
