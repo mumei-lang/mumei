@@ -136,6 +136,16 @@
         }
       }
     },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheduler", "resources", "service_response"],
+      "properties": {
+        "scheduler": { "enum": ["uninterrupted", "external_kill"] },
+        "resources": { "enum": ["available", "unspecified"] },
+        "service_response": { "enum": ["success_only", "success_or_error"] }
+      }
+    },
     "boundary": {
       "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
     }

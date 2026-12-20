@@ -117,6 +117,59 @@ insufficient, so the result is `unchecked` rather than `checked`. A trace with
 `finite_runtime_observation`, is also `unchecked` even if the event sequence is
 internally coherent.
 
+## World-parameterized line reads
+
+A profile can opt into a `world` without changing the input trace vocabulary.
+Older profiles without `world` retain their original behavior and report
+shape. The three independent parameters are:
+
+| Parameter | Values | What the checker uses it for |
+| --- | --- | --- |
+| `scheduler` | `uninterrupted`, `external_kill` | A complete trace must match the expected absence or presence of external intervention. |
+| `resources` | `available`, `unspecified` | Availability is assumed, not measured. Without the assumption the trace stays unchecked. |
+| `service_response` | `success_only`, `success_or_error` | Both permit lines and EOF; only the latter covers an observed error response. |
+
+The diagnostic echoes the parameters and lists `environment_premise_ids` from
+the [environment premise ledger fixture](../tests/fixtures/environment-premise-ledger.json):
+`io.trace-capture-fidelity` for the trace projection and `io.fixed-input-stream`
+for a normally terminated replay in a `success_only` world. These are references
+to assumptions under which the report is interpreted, not evidence that the
+assumptions hold. Neither resource availability nor scheduler progress is
+inferred from a response.
+
+World projection requires a structurally valid, complete finite runtime
+observation. It always checks request/response correlation, ordering and
+uniqueness, even if those invariants are omitted from the profile. The report
+has two distinct lists:
+
+- `world.observed_effects` identifies each observable `request`, `commit` (a
+  successful line or EOF response, not a filesystem mutation), or
+  `error_response` by its trace sequence. Internal events are not included.
+- `world.uncovered_responses` identifies the affected request sequence. An
+  `error_response` outside the world's response model is
+  `model_unsupported`; a request still pending at the boundary is
+  `no_response`, or `aborted` if the execution was interrupted, using
+  `incomplete_execution` from the
+  [failure mapping vocabulary](TRANSFORMATION_EDGE_VOCABULARY.md).
+  Neither pending classification is an observed service outcome or implies
+  that the service could not have acted. Uncovered responses prevent a checked
+  result but do not erase earlier observed commits.
+
+`world.terminal_postconditions_evaluated` records whether the declared
+postconditions were evaluated, not whether they passed. They apply only after
+normal termination in the declared world with no uncovered response. A kill
+prefix with any terminal postcondition is rejected, even if the supplied
+profile names the uninterrupted scheduler or an EOF was seen before the kill.
+A matching kill prefix without those postconditions is still unchecked as a
+completed run. A covered error can be checked as a finite error observation
+without witnessing successful completion.
+
+The [fixtures](../tests/fixtures/effect_trace/) exercise a normal ideal replay
+(`world_ideal_profile.json` with `line_read_valid_trace.json`), an error response,
+and a kill after a commit with a later request still pending. Compare them
+using the same `mumei evidence check-effect-trace <trace> --profile <profile> --json`
+command.
+
 ## Failure classes and fail-closed behavior
 
 Machine-readable failure kinds include:
