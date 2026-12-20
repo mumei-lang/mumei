@@ -633,6 +633,86 @@ atom assumed_inc(x: i64)
 }
 
 #[test]
+fn cli_build_cached_proof_cert_records_project_cache_and_fails_no_reuse() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src_path = tmp.path().join("cached_build.mm");
+    std::fs::write(
+        &src_path,
+        r#"
+atom inc_cached(x: i64) -> i64
+    requires: x >= 0 && x < 10;
+    ensures: result == x + 1;
+    body: { x + 1 }
+"#,
+    )
+    .expect("write .mm fixture");
+    let out_prefix = tmp.path().join("out");
+    let bin = env!("CARGO_BIN_EXE_mumei");
+
+    let first = Command::new(bin)
+        .args([
+            "build",
+            src_path.to_str().unwrap(),
+            "-o",
+            out_prefix.to_str().unwrap(),
+            "--emit",
+            "proof-cert",
+        ])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run first mumei build");
+    assert!(
+        first.status.success(),
+        "first build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let cert_path = tmp.path().join("out.proof-cert.json");
+    let first_cert = proof_cert::load_certificate(&cert_path).expect("load first cert");
+    assert_eq!(
+        first_cert.atoms[0].acceptance_path,
+        Some(AcceptancePath::FreshZ3)
+    );
+    assert!(validate_certificate_authority(&first_cert, &ReusePolicy::no_reuse()).is_ok());
+
+    let second = Command::new(bin)
+        .args([
+            "build",
+            src_path.to_str().unwrap(),
+            "-o",
+            out_prefix.to_str().unwrap(),
+            "--emit",
+            "proof-cert",
+        ])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run cached mumei build");
+    assert!(
+        second.status.success(),
+        "second build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&second.stdout),
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let second_cert = proof_cert::load_certificate(&cert_path).expect("load cached cert");
+    assert_eq!(
+        second_cert.atoms[0].acceptance_path,
+        Some(AcceptancePath::ProjectCache)
+    );
+    assert_eq!(
+        second_cert.atoms[0].verification_reuse,
+        Some(VerificationReuse::ProjectCache)
+    );
+    assert!(validate_certificate_authority(&second_cert, &ReusePolicy::allow_all()).is_ok());
+    assert!(matches!(
+        validate_certificate_authority(&second_cert, &ReusePolicy::no_reuse()),
+        Err(AuthorityError::ReuseDisallowed {
+            path: AcceptancePath::ProjectCache,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn mechanical_authority_and_dependency_gate_passes_on_repository() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let script = repo_root.join("scripts/check_authority_and_dependency_gate.py");

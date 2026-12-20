@@ -292,6 +292,7 @@ pub(crate) fn cmd_build(
         std::collections::HashMap::new();
     let mut reused_store_atoms = std::collections::HashSet::new();
     let mut import_reused_atoms = std::collections::HashSet::new();
+    let mut project_cache_reused_atoms = std::collections::HashSet::new();
 
     let mut atom_count = 0;
     let mut artifacts_journal = ArtifactJournal::default();
@@ -529,6 +530,9 @@ pub(crate) fn cmd_build(
                         let project_cache_hit = verification_cache
                             .get(&qualified_name)
                             .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                        if project_cache_hit {
+                            project_cache_reused_atoms.insert(qualified_name.clone());
+                        }
                         let store_entry = if project_cache_hit {
                             None
                         } else {
@@ -789,6 +793,9 @@ pub(crate) fn cmd_build(
                     let project_cache_hit = verification_cache
                         .get(&atom.name)
                         .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                    if project_cache_hit {
+                        project_cache_reused_atoms.insert(atom.name.clone());
+                    }
                     let store_entry = if project_cache_hit {
                         None
                     } else {
@@ -1173,6 +1180,8 @@ pub(crate) fn cmd_build(
                 .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
             let reuse = if import_reused_atoms.contains(&atom.name) {
                 Some(proof_cert::VerificationReuse::Import)
+            } else if project_cache_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::ProjectCache)
             } else {
                 None
             };
