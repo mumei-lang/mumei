@@ -388,6 +388,13 @@ fn deterministic_schedules_complete_and_distinguish_all_known_runtime_faults() {
             CooperativeCancellation,
         ),
         (
+            "nested_group_cancel_wakes_blocked_child",
+            "wait_chan_recv_enter(target=3,",
+            "chan_recv_done(target=3,detail=-1)",
+            ChannelReceive,
+            CooperativeCancellation,
+        ),
+        (
             "blocked_send_woken_by_cancel",
             "wait_chan_send_enter(target=1,",
             "chan_send_done(target=1,detail=0)",
@@ -416,6 +423,8 @@ fn deterministic_schedules_complete_and_distinguish_all_known_runtime_faults() {
             WinnerPublished,
         ),
     ] {
+        let mut observed_completion = false;
+        let mut observed_incomplete = false;
         for run in report.runs.iter().filter(|run| run.schedule == schedule) {
             let wait = run
                 .call_path
@@ -424,10 +433,12 @@ fn deterministic_schedules_complete_and_distinguish_all_known_runtime_faults() {
                 .expect("observed wait entry");
             let mut events = vec![WaitEvent::Blocked];
             let expected = if run.incomplete_execution {
+                observed_incomplete = true;
                 assert!(!run.call_path.iter().any(|event| event == done));
                 events.push(WaitEvent::TimeoutElapsed);
                 WakeDebt::Outstanding
             } else {
+                observed_completion = true;
                 assert!(run.call_path[wait + 1..].iter().any(|event| event == done));
                 events.push(WaitEvent::Exited(source));
                 WakeDebt::Discharged(source)
@@ -441,7 +452,16 @@ fn deterministic_schedules_complete_and_distinguish_all_known_runtime_faults() {
             )
             .expect("account for observed wait");
             assert_eq!(accounting.wake_debt, expected, "{run:?}");
+            assert_eq!(
+                accounting.exit_source,
+                (!run.incomplete_execution).then_some(source),
+                "{run:?}",
+            );
         }
+        assert!(
+            observed_completion && observed_incomplete,
+            "expected both observations for {schedule}"
+        );
     }
 
     // Verify JSON serialization round-trips and matches the committed schema.

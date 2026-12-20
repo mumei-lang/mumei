@@ -277,15 +277,16 @@ mutants and is not a liveness proof.
 accounting model for one wait invocation. A false exit predicate at the point
 of blocking incurs `WakeDebt::Outstanding`. The debt is discharged only when
 that invocation exits for an applicable `WakeSource`. A fast-path exit incurs
-no debt. A spurious wake, a broadcast for an unrelated group, or another waiter
-consuming the available slot can leave the predicate false; record
+no debt but still records its `exit_source`. An exit reason is not a claim about
+which notification woke the thread. A spurious wake, an unrelated cancellation
+broadcast, or another waiter taking the slot can leave the predicate false; record
 `RecheckedPending` and keep the same debt. An incomplete event prefix can
 end with debt still outstanding.
 
 | Wait point | Normal source and notification | Cooperative cancellation |
 |---|---|---|
-| Channel receive | A sender fills the slot and broadcasts. A value must still be available on recheck. | The current group or an ancestor is cancelled; the runtime broadcasts to initialized channels. |
-| Channel send on a full slot | A receiver drains the slot and broadcasts. The slot must still be free on recheck. | Same group/ancestor check and channel broadcast as receive. |
+| Channel receive | A sender fills the slot and broadcasts. A value must still be available on recheck, and the receive must not take the cancellation path. | The current group or an ancestor is cancelled; the runtime broadcasts to initialized channels. |
+| Channel send on a full slot | A receiver drains the slot and broadcasts. The slot must still be free on recheck, and the send must not take the cancellation path. | Same group/ancestor check and channel broadcast as receive. |
 | Generated `task_group:any` wait | The winning child publishes completion and signals the waiting parent. | The group or an ancestor is cancelled; the runtime broadcasts to initialized groups. |
 | Task join | The target thread must actually exit and join must succeed. | No direct broadcast to join. Cooperative cancellation can help the child reach an exit, but is not itself a join exit. |
 
@@ -317,6 +318,9 @@ This model does not instrument production, derive events from arbitrary runtime
 logs, or change verifier verdicts. It covers the generated group wait, not the
 pointer-based runtime helper, and does not cover arbitrary extern blocking,
 all internal mutex acquisition points, or general scheduler fairness.
+Consumers should use the typed fields in `WaitReport` and exact premise IDs,
+not match the prose in `WakeRule` or treat the serialized report as a versioned
+proof or interchange schema.
 
 ## Implementation Status
 
@@ -345,7 +349,7 @@ all internal mutex acquisition points, or general scheduler fairness.
 
 | Property | Verification Method | Status |
 |---|---|---|
-| Deadlock prevention | Z3 verification of resource hierarchy (priority) | ✅ Implemented |
+| Named-resource lock ordering | Z3 verification of resource hierarchy (priority), not eventual guard release | ✅ Implemented |
 | Resource hold across await | Detect await inside acquire block | ✅ Implemented |
 | Async recursion depth | BMC unroll limit check | ✅ Implemented |
 | Parent task termination constraint | Z3 verification of TaskGroup join semantics | ✅ Implemented |

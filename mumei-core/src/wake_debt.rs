@@ -43,7 +43,7 @@ const RECEIVE: &[WakeRule] = &[
     WakeRule {
         source: WakeSource::ChannelFilled,
         notification: "sender broadcasts on the channel condition variable",
-        finite_progress_condition: "A sender fills the slot and notifies in finite steps, and a value is still available when this receiver rechecks.",
+        finite_progress_condition: "A sender fills the slot and notifies in finite steps, a value is still available on recheck, and the cancellation check does not take the cancellation path.",
     },
     CHANNEL_CANCEL,
 ];
@@ -52,7 +52,7 @@ const SEND: &[WakeRule] = &[
     WakeRule {
         source: WakeSource::ChannelDrained,
         notification: "receiver broadcasts on the channel condition variable",
-        finite_progress_condition: "A receiver drains the slot and notifies in finite steps, and the slot is still free when this sender rechecks.",
+        finite_progress_condition: "A receiver drains the slot and notifies in finite steps, the slot is still free on recheck, and the cancellation check does not take the cancellation path.",
     },
     CHANNEL_CANCEL,
 ];
@@ -94,7 +94,8 @@ pub enum WaitEvent {
     Blocked,
     /// A wake returned control, but the exit predicate was still false.
     RecheckedPending,
-    /// The wait returned with this exit reason, not merely a notification.
+    /// The invocation returned with this exit reason, not necessarily due to
+    /// the corresponding notification (for example on a fast path).
     Exited(WakeSource),
     /// A test or caller's budget expired; no runtime progress follows from it.
     TimeoutElapsed,
@@ -143,6 +144,8 @@ pub enum TimeoutGuarantee {
 pub struct WaitReport {
     pub wait_point: WaitPoint,
     pub wake_debt: WakeDebt,
+    /// The supplied exit reason, even if the invocation never blocked.
+    pub exit_source: Option<WakeSource>,
     pub lock_order: LockOrder,
     pub finite_progress_reasons: &'static [WakeRule],
     pub timeout_guarantee: TimeoutGuarantee,
@@ -163,12 +166,12 @@ pub fn account_wait(
 ) -> Result<WaitReport, &'static str> {
     let rules = wait_point.rules();
     let mut debt = WakeDebt::NotIncurred;
-    let mut exited = false;
+    let mut exit_source = None;
     let mut released = false;
     let mut rechecked_pending = 0;
     for &event in events {
         match event {
-            WaitEvent::Blocked if !exited && debt == WakeDebt::NotIncurred => {
+            WaitEvent::Blocked if exit_source.is_none() && debt == WakeDebt::NotIncurred => {
                 debt = WakeDebt::Outstanding;
             }
             WaitEvent::RecheckedPending
@@ -176,19 +179,19 @@ pub fn account_wait(
             {
                 rechecked_pending += 1;
             }
-            WaitEvent::Exited(source) if !exited => {
+            WaitEvent::Exited(source) if exit_source.is_none() => {
                 if !rules.iter().any(|rule| rule.source == source) {
                     return Err("exit source does not apply to this wait point");
                 }
                 if debt == WakeDebt::Outstanding {
                     debt = WakeDebt::Discharged(source);
                 }
-                exited = true;
+                exit_source = Some(source);
             }
             // A budget is an observation, not a runtime wake or unlock.
             WaitEvent::TimeoutElapsed => {}
             WaitEvent::GuardReleased
-                if scope == WaitScope::InsideAcquire && exited && !released =>
+                if scope == WaitScope::InsideAcquire && exit_source.is_some() && !released =>
             {
                 released = true;
             }
@@ -205,6 +208,7 @@ pub fn account_wait(
     Ok(WaitReport {
         wait_point,
         wake_debt: debt,
+        exit_source,
         lock_order,
         finite_progress_reasons: rules,
         timeout_guarantee: TimeoutGuarantee::NotGuaranteed,
@@ -238,6 +242,7 @@ mod tests {
             let pending =
                 account_wait(point, OutsideAcquire, LockOrder::NotChecked, &[Blocked]).unwrap();
             assert_eq!(pending.wake_debt, WakeDebt::Outstanding);
+            assert_eq!(pending.exit_source, None);
             assert_eq!(pending.release_liveness, ReleaseLiveness::OutsideAcquire);
             assert_eq!(
                 pending
@@ -256,6 +261,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(fast.wake_debt, WakeDebt::NotIncurred);
+                assert_eq!(fast.exit_source, Some(source));
                 let waited = account_wait(
                     point,
                     OutsideAcquire,
@@ -264,6 +270,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(waited.wake_debt, WakeDebt::Discharged(source));
+                assert_eq!(waited.exit_source, Some(source));
             }
         }
     }
@@ -286,6 +293,7 @@ mod tests {
         let json = serde_json::to_value(pending).unwrap();
         assert_eq!(json["lock_order"], "passed");
         assert_eq!(json["timeout_guarantee"], "not_guaranteed");
+        assert!(json["exit_source"].is_null());
         assert_eq!(
             json["finite_progress_reasons"][0]["source"],
             "channel_filled"
@@ -306,6 +314,28 @@ mod tests {
         assert_eq!(
             deadline_only.timeout_guarantee,
             TimeoutGuarantee::NotGuaranteed
+        );
+
+        let completed = account_wait(
+            ChannelReceive,
+            InsideAcquire,
+            LockOrder::Failed,
+            &[
+                Blocked,
+                RecheckedPending,
+                TimeoutElapsed,
+                Exited(ChannelFilled),
+            ],
+        )
+        .unwrap();
+        assert_eq!(completed.wake_debt, WakeDebt::Discharged(ChannelFilled));
+        assert_eq!(
+            completed.release_liveness,
+            ReleaseLiveness::UnlockNotObserved
+        );
+        assert_eq!(
+            serde_json::to_value(completed).unwrap()["exit_source"],
+            "channel_filled"
         );
     }
 
