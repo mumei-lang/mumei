@@ -98,6 +98,31 @@ def test_fault_evaluation_error_is_incomplete(fixtures):
     assert second["outcome"] == "detected"
 
 
+@pytest.mark.parametrize("failure_at", [None, "replace_operator"], ids=["baseline", "probe"])
+def test_adapter_exception_preserves_diagnostics(fixtures, monkeypatch, failure_at):
+    domain = "hir_to_smt"
+    adapter, supported = campaign.ADAPTERS[domain]
+    sentinel = "FAKE_SECRET_SENTINEL"
+
+    def failing_adapter(control, fault):
+        if fault == failure_at:
+            raise RuntimeError(sentinel)
+        return adapter(control, fault)
+
+    monkeypatch.setitem(campaign.ADAPTERS, domain, (failing_adapter, supported))
+    report = campaign.run_campaign(fixtures, [domain, "certificate_io"])
+    assert sentinel not in json.dumps(report)
+    first, second, *other_domain = report["results"]
+    assert first["outcome"] == "incomplete"
+    if failure_at is None:
+        assert report["baseline"][domain]["error"] == "baseline evaluation failed (RuntimeError)"
+        assert second["outcome"] == "incomplete"
+    else:
+        assert first["details"]["error"] == "fault evaluation failed (RuntimeError)"
+        assert second["outcome"] == "detected"
+    assert all(result["outcome"] == "detected" for result in other_domain)
+
+
 @pytest.mark.parametrize("baseline_case", ["empty", "missing", "constant", "wrong", "malformed"])
 def test_broken_baseline_fails_closed(fixtures, baseline_case):
     domain = "result_classification"
@@ -185,6 +210,12 @@ def test_cli_rejects_empty_or_invalid_domain_selection(args):
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize("domains", [(), ("unknown",), ("hir_to_smt", "unknown")])
+def test_runner_rejects_empty_or_invalid_domain_selection(fixtures, domains):
+    with pytest.raises(ValueError, match="expected a non-empty selection of known campaign domains"):
+        campaign.run_campaign(fixtures, domains)
+
+
 @pytest.mark.parametrize("outcome", ["undetected", "incomplete", "omitted"])
 @pytest.mark.parametrize("flag", ["--fail-on-undetected", "--fail-on-incomplete", None])
 def test_cli_exit_policy_writes_report_even_on_failure(tmp_path, fixtures, outcome, flag):
@@ -210,6 +241,8 @@ def test_cli_exit_policy_writes_report_even_on_failure(tmp_path, fixtures, outco
     ("malformed", "message"),
     [
         ("not JSON", "could not read fixtures as UTF-8 JSON"),
+        ('{"hir_to_smt": null, "hir_to_smt": {}}', "could not read fixtures as UTF-8 JSON"),
+        ('{"unused": NaN}', "could not read fixtures as UTF-8 JSON"),
         ("{}", "missing fixture domain: hir_to_smt"),
         ('{"hir_to_smt": {"faults": []}}', "no fixture faults for domain: hir_to_smt"),
         (

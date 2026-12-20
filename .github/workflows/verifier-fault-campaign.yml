@@ -31,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
+        id: python
         with:
           python-version: '3.12'
       - name: Install self-test dependency
@@ -38,6 +39,8 @@ jobs:
       - name: Run campaign self-tests
         run: python3 -m pytest tests/test_verifier_fault_campaign.py -v
       - name: Run the isolated synthetic campaign
+        # The campaign needs only Python; preserve its diagnostics if self-tests fail.
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: >-
           python3 scripts/verifier_fault_campaign.py
           --output artifacts/verifier-fault-campaign-report.json

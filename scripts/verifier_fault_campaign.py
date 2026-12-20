@@ -96,7 +96,8 @@ def check_baseline(adapter, controls):
         if all(value == expected[0] for value in expected):
             return {"passed": False, "error": "baseline requires distinct expected results"}
         differences = mismatches(adapter, controls)
-    except (KeyError, TypeError, ValueError) as exc:
+    except Exception as exc:
+        # Keep adapter exception messages out of the report.
         return {"passed": False, "error": f"baseline evaluation failed ({type(exc).__name__})"}
     result = {
         "passed": not differences,
@@ -125,7 +126,7 @@ def probe(domain, case, controls, baseline):
     else:
         try:
             differences = mismatches(adapter, controls, case["fault_id"])
-        except (KeyError, TypeError, ValueError) as exc:
+        except Exception as exc:
             outcome, reason_key = "incomplete", "error"
             reason = f"fault evaluation failed ({type(exc).__name__})"
         else:
@@ -171,6 +172,9 @@ def counts(results):
 
 
 def run_campaign(fixtures, domains):
+    domains = set(domains)
+    if not domains or domains.difference(ADAPTERS):
+        raise ValueError("expected a non-empty selection of known campaign domains")
     # Always follow catalogue order so equivalent domain selections produce identical reports.
     selected = [domain for domain in ADAPTERS if domain in domains]
     baseline, per_domain, results = {}, {}, []
@@ -190,6 +194,19 @@ def run_campaign(fixtures, domains):
     }
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate fixture key")
+        result[key] = value
+    return result
+
+
+def reject_nonfinite_json(_constant):
+    raise ValueError("non-finite fixture value")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
@@ -200,7 +217,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
+        fixtures = json.loads(
+            args.fixtures.read_text(encoding="utf-8"),
+            object_pairs_hook=unique_json_object,
+            parse_constant=reject_nonfinite_json,
+        )
     except (OSError, ValueError):
         parser.error("could not read fixtures as UTF-8 JSON")
     try:
