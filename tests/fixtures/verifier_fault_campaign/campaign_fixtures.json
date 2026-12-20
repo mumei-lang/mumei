@@ -1,0 +1,75 @@
+{
+  "hir_to_smt": {
+    "controls": [
+      {"operator": "sum", "operands": [2, 3], "expected": ["+", 2, 3]},
+      {"operator": "difference", "operands": [5, 2], "expected": ["-", 5, 2]}
+    ],
+    "faults": [
+      {"fault_id": "replace_operator", "description": "Replace the synthetic term operator with addition"},
+      {"fault_id": "reverse_operands", "description": "Reverse the synthetic term operands"}
+    ]
+  },
+  "result_classification": {
+    "controls": [
+      {"observation": "holds", "expected": "passed"},
+      {"observation": "counterexample", "expected": "failed"},
+      {"observation": "no_answer", "expected": "unresolved"}
+    ],
+    "faults": [
+      {"fault_id": "counterexample_label", "description": "Label a synthetic counterexample as unresolved"},
+      {"fault_id": "unresolved_label", "description": "Label a synthetic missing answer as failed"}
+    ]
+  },
+  "cache_dependency": {
+    "controls": [
+      {
+        "stored": {"source_revision": "r1", "profile": "A"},
+        "requested": {"source_revision": "r1", "profile": "A"},
+        "expected": true
+      },
+      {
+        "stored": {"source_revision": "r1", "profile": "A"},
+        "requested": {"source_revision": "r2", "profile": "A"},
+        "expected": false
+      },
+      {
+        "stored": {"source_revision": "r1", "profile": "A"},
+        "requested": {"source_revision": "r1", "profile": "B"},
+        "expected": false
+      }
+    ],
+    "faults": [
+      {"fault_id": "ignore_revision", "description": "Ignore the synthetic source revision during lookup"},
+      {"fault_id": "ignore_profile", "description": "Ignore the synthetic profile during lookup"}
+    ]
+  },
+  "certificate_io": {
+    "controls": [
+      {
+        "fixture_id": "toy-1",
+        "label": "one",
+        "expected": {"fixture_id": "toy-1", "label": "one"}
+      },
+      {
+        "fixture_id": "toy-2",
+        "label": "two",
+        "expected": {"fixture_id": "toy-2", "label": "two"}
+      }
+    ],
+    "faults": [
+      {"fault_id": "drop_label", "description": "Drop a field when writing the toy record"},
+      {"fault_id": "rewrite_fixture_id", "description": "Replace an ID when reading the toy record"}
+    ]
+  },
+  "escalation_classification": {
+    "controls": [
+      {"observation": "finished", "expected": "not_needed"},
+      {"observation": "pending", "expected": "retry"},
+      {"observation": "outside_fragment", "expected": "unavailable"}
+    ],
+    "faults": [
+      {"fault_id": "pending_label", "description": "Label a synthetic pending route as unavailable"},
+      {"fault_id": "outside_fragment_label", "description": "Label a synthetic unsupported route as unnecessary"}
+    ]
+  }
+}

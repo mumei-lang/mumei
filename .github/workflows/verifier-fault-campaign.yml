@@ -1,0 +1,51 @@
+name: Verifier Fault Campaign
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    paths:
+      - scripts/verifier_fault_campaign.py
+      - tests/test_verifier_fault_campaign.py
+      - tests/fixtures/verifier_fault_campaign/**
+      - .github/workflows/verifier-fault-campaign.yml
+  push:
+    branches: [develop]
+    paths:
+      - scripts/verifier_fault_campaign.py
+      - tests/test_verifier_fault_campaign.py
+      - tests/fixtures/verifier_fault_campaign/**
+      - .github/workflows/verifier-fault-campaign.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verifier-fault-campaign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install self-test dependency
+        run: python -m pip install pytest
+      - name: Run campaign self-tests
+        run: python3 -m pytest tests/test_verifier_fault_campaign.py -v
+      - name: Run the isolated synthetic campaign
+        run: >-
+          python3 scripts/verifier_fault_campaign.py
+          --output artifacts/verifier-fault-campaign-report.json
+          --fail-on-undetected --fail-on-incomplete
+      # Capture diagnostic results even when the campaign exits nonzero.
+      - name: Upload the campaign report
+        if: ${{ !cancelled() && hashFiles('artifacts/verifier-fault-campaign-report.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: verifier-fault-campaign-report
+          path: artifacts/verifier-fault-campaign-report.json
