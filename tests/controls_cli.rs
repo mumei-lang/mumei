@@ -427,7 +427,13 @@ fn controls_oracle_non_vacuity_and_self_controls() {
     for (name, source) in positive_controls {
         let fixture = Fixture::new(source);
         let output = run(&fixture.input(), &["--json"]);
-        assert_eq!(output.status.code(), Some(0), "positive control {name}");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "positive control {name}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         let report = parse(&output.stdout);
         let atom = &report["atoms"][0];
         assert_eq!(atom["name"], name);
@@ -451,7 +457,13 @@ fn controls_oracle_non_vacuity_and_self_controls() {
     for (name, source) in negative_controls {
         let fixture = Fixture::new(source);
         let output = run(&fixture.input(), &["--json"]);
-        assert_eq!(output.status.code(), Some(1), "negative control {name}");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "negative control {name}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         let report = parse(&output.stdout);
         assert_eq!(report["status"], "fail");
         let atom = &report["atoms"][0];

@@ -377,6 +377,8 @@ fn query_cache_oracle_non_vacuity_and_controls() {
     let warm_statuses = atom_statuses(&warm);
     assert_eq!(off_statuses, cold_statuses);
     assert_eq!(cold_statuses, warm_statuses);
+    assert!(off.report.get("query_cache").is_none());
+    assert!(cold.report["query_cache"]["misses"].as_u64().unwrap_or(0) > 0);
     assert!(cold.report["query_cache"]["stores"].as_u64().unwrap_or(0) > 0);
     let warm_hits = warm.report["query_cache"]["hits"].as_u64().unwrap_or(0);
     assert!(warm_hits > 0, "warm run must register at least one hit");

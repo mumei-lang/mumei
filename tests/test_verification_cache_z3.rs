@@ -197,17 +197,33 @@ fn verification_cache_oracle_non_vacuity_and_controls() {
     cache_invalidations += 1;
 
     // 4. Negative control: mutate contract after cache warm -> invalidation + rejection.
+    let report_file = reports.join("report.json");
+    if report_file.exists() {
+        std::fs::remove_file(&report_file).expect("clear stale report before negative control");
+    }
     std::fs::write(&input, INVALID_SOURCE).expect("write negative control source");
     let negative = run_verify(root, &home, &reports, &input);
     assert!(
         !negative.status.success(),
         "negative control must be rejected even after warm cache"
     );
-    assert_ne!(
-        read_report(&reports)["reason"].as_str(),
-        Some("Verified (cached, unchanged)"),
-        "mutated contract must invalidate cached positive verdict"
+    let neg_stdout = String::from_utf8_lossy(&negative.stdout);
+    let neg_json_start = neg_stdout
+        .find('{')
+        .unwrap_or_else(|| panic!("expected JSON payload from negative control:\n{neg_stdout}"));
+    let neg_payload: Value = serde_json::from_str(&neg_stdout[neg_json_start..])
+        .unwrap_or_else(|e| panic!("invalid negative control JSON: {e}\n{neg_stdout}"));
+    assert_eq!(
+        neg_payload["status"], "failed",
+        "negative control must fail verification:\n{neg_stdout}"
     );
+    if report_file.exists() {
+        assert_ne!(
+            read_report(&reports)["reason"].as_str(),
+            Some("Verified (cached, unchanged)"),
+            "mutated contract must invalidate cached positive verdict"
+        );
+    }
     comparisons += 1;
     cache_invalidations += 1;
     negative_controls_rejected += 1;

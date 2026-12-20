@@ -138,6 +138,15 @@ pub fn assert_validator_rejects_vacuous_reports() {
         "valid baseline report must pass"
     );
 
+    let empty_name = OracleNonVacuityReport {
+        oracle_name: "  ",
+        ..baseline.clone()
+    };
+    assert!(
+        empty_name.validate(&cache_req).is_err(),
+        "blank oracle_name must fail non-vacuity"
+    );
+
     let zero_comparisons = OracleNonVacuityReport {
         comparisons: 0,
         ..baseline.clone()
