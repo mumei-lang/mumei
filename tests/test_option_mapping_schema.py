@@ -78,6 +78,7 @@ def test_certificate_provenance_and_trust_admission_surfaces_are_not_generic() -
     for name in provenance_envs:
         row = ROWS["mumei.env." + name]
         assert row["effect_facets"] != ["operational.general"]
+        assert row["applicability"]["state"] == "conditionally_applicable"
         assert "producer_recorded" in row["provenance_kinds"]
         assert "integration_provenance" in row["evidence_identity_roles"]
     assert (

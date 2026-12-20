@@ -20116,7 +20116,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "cancellation reason is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20161,7 +20161,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "generation identifier is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20250,7 +20250,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "explicit solver-configuration fingerprint is recorded in proof-certificate provenance and can affect cache/reuse identity when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20481,7 +20481,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "explicit solver-cache key is recorded in proof-certificate provenance and can affect cache/reuse identity when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20528,7 +20528,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "solver process start timestamp is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20620,7 +20620,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "intent prompt hash is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20666,7 +20666,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "specification traceability score is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"
@@ -20714,7 +20714,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "semantic-drift result is producer-recorded certificate provenance; it is metadata about additional assurance, not proof that drift detection ran",
         "applicable_capabilities": [
           "verify_contract"
@@ -20760,7 +20760,7 @@
         "integration_provenance"
       ],
       "applicability": {
-        "state": "applicable",
+        "state": "conditionally_applicable",
         "condition": "manual-review requirement is recorded in proof-certificate provenance when certificate generation executes",
         "applicable_capabilities": [
           "verify_contract"

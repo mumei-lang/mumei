@@ -75,7 +75,11 @@ orchestration metadata rather than the direct option spelling, and
 `internal_propagation` is process-internal propagation such as Rust
 `std::env::set_var`; the runtime slice must not collapse those channels.
 `producer_recorded` is producer attribution metadata, not independently
-established freshness or trust evidence.
+established freshness or trust evidence. For optional MCP inputs, `explicit_mcp`
+means caller-supplied input, `default` means the schema/signature default filled
+an omitted input, and `derived` means orchestration generated or computed the
+value (for example a task id or solver/cache fingerprint); runtime evidence must
+not infer caller intent merely because the effective value equals a default.
 
 A new visible command, option, positional argument, registered environment
 variable, MCP tool/parameter, or config key causes the generated inventory to
