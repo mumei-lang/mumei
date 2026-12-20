@@ -184,6 +184,33 @@ atom boundary_top(x: i64) -> i64
     }
     assert_eq!(inventory["by_kind"]["assume"], 0);
     assert_eq!(inventory["by_kind"]["skip"], 0);
+    assert_eq!(inventory["by_kind"]["trusted_atom"], 1);
+    assert_eq!(inventory["by_kind"]["extern_ffi"], 1);
+    assert_eq!(inventory["extern_axiom_count"], 4);
+    assert_eq!(
+        inventory["extern_axioms"],
+        json!([{
+            "module": "boundary.mm",
+            "atom": "native_call",
+            "abi": "C",
+            "backing_symbol": "native_call",
+            "backing_symbol_origin": "extern_declaration",
+            "backing_symbol_status": "unverified",
+            "requires": "true",
+            "requires_status": "unverified",
+            "ensures": "result == x",
+            "ensures_status": "unverified",
+            "runtime_premise": "foreign implementation conforms to C ABI and language runtime invariants",
+            "runtime_premise_status": "unverified",
+            "satisfaction_witness": "unverified",
+            "concurrency_soundness": "unverified",
+            "axiom_count": 4,
+            "dependent_atoms": [
+                {"module": "main.mm", "atom": "boundary_top"},
+                {"module": "main.mm", "atom": "middle"}
+            ]
+        }])
+    );
     assert_eq!(
         inventory["non_trust_skips"],
         json!([
@@ -204,9 +231,78 @@ atom boundary_top(x: i64) -> i64
     assert!(markdown.contains(
         "| boundary.mm | extern_ffi | native_call | C | main.mm: boundary_top, main.mm: middle |"
     ));
+    assert!(markdown.contains("### Extern Axiom Inventory"));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Trust Inventory"));
     assert!(stdout.contains("| boundary.mm | 1 | 0 | 1 | 1 | 0 | 0 | 1 |"));
+    assert!(stdout.contains("Extern axioms: 4"));
+}
+
+#[test]
+fn extern_axioms_remain_unverified_with_a_certified_wrapper_and_a_legacy_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = write_source(
+        dir.path(),
+        "main.mm",
+        r#"
+extern "C" {
+    fn native() -> i64;
+}
+atom wrapper() -> i64
+  ensures: result == 1;
+  body: { let ignored = native(); 1 }
+"#,
+    );
+    let cert = json_report(&certify(dir.path(), &source));
+    assert!(cert["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| { entry["name"] == "wrapper" && entry["status"] == status::VERIFIED }));
+
+    let mut baseline = empty_trust_baseline();
+    baseline["entries"] = json!([{
+        "module": "main.mm", "atom": "native", "kind": "extern_ffi", "detail": "C",
+        "dependent_atoms": []
+    }]);
+    std::fs::write(
+        dir.path().join("baseline.json"),
+        serde_json::to_vec(&baseline).unwrap(),
+    )
+    .unwrap();
+    let output = claims(
+        dir.path(),
+        Path::new("main.mm"),
+        &["--trust-baseline", "baseline.json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let book = json_report(&dir.path().join("claimbook.json"));
+    assert_eq!(
+        book["trust_gate"],
+        json!({"schema": "mumei.trust-gate/v1", "accepted": true,
+               "added": [], "unchanged": 1, "removed": 0})
+    );
+    let inventory = &book["trust_inventory"];
+    assert_eq!(inventory["by_kind"]["trusted_atom"], 0);
+    assert_eq!(inventory["by_kind"]["extern_ffi"], 1);
+    assert_eq!(inventory["extern_axiom_count"], 2);
+    let axioms = &inventory["extern_axioms"][0];
+    for clause in ["requires", "ensures"] {
+        assert_eq!(axioms.get(clause), Some(&Value::Null));
+        assert_eq!(axioms[format!("{clause}_status")], "missing");
+    }
+    for field in [
+        "backing_symbol_status",
+        "runtime_premise_status",
+        "satisfaction_witness",
+        "concurrency_soundness",
+    ] {
+        assert_eq!(axioms[field], "unverified");
+    }
+    assert_eq!(
+        axioms["dependent_atoms"],
+        json!([{"module": "main.mm", "atom": "wrapper"}])
+    );
 }
 
 #[test]
@@ -500,6 +596,7 @@ fn trust_inventory_reports_a_clean_module_and_respects_format_and_input_errors()
     assert!(!dir.path().join("claimbook.json").exists());
     let markdown = std::fs::read_to_string(dir.path().join("CLAIMBOOK.md")).unwrap();
     assert!(markdown.contains("| main.mm | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"));
+    assert!(!markdown.contains("### Extern Axiom Inventory"));
     let broken = claims(
         dir.path(),
         Path::new("missing.mm"),

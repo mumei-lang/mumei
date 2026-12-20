@@ -34,6 +34,31 @@ remove-tail, and no-op removal cases live in
 `tests/test_sorted_map_regression.mm` and are exercised by `build_and_run.sh`;
 `docs/STDLIB_METRICS.md` reports `0 trusted` across all modules.
 
+### Extern axiom inventory and counting unit
+
+The `trusted_atom` count alone understates the trust boundary: a verified
+wrapper can rely on the contract of a bodyless `extern` function without
+checking its implementation. The trust inventory reports `trusted_atom`
+and `extern_ffi` separately and lists the extern assumptions and their
+transitive callers under `extern_axioms`.
+
+Each entry represents one declaration identity, `(module, atom)`, following
+the inventory's existing declaration lookup. Its counting unit is
+`(module, atom, axiom_kind, text)`: one for each nonblank declared `requires`
+or `ensures`, one for the ABI/runtime premise, and one for the backing symbol
+named by the declaration. Repeated declarations of the same identity do not
+multiply the count; neither do multiple callers. Identical text in different
+clause kinds or on different declaration identities counts separately.
+`extern_axiom_count` is the sum of these per-declaration counts, not the
+number of foreign functions.
+
+Omitted contract clauses are `missing`; declared clauses are `unverified`,
+even when the clause is explicitly `true`. The inventory does not resolve
+the backing symbol, validate the runtime premise, evaluate a satisfaction
+witness, or establish concurrency soundness. Those fields are `unverified`,
+not evidence of a check. The new fields are informational and do not change
+trust gate approval rules.
+
 ### FFI atoms with contract-test coverage
 
 The FFI contract harness scans 52 FFI-facing atoms across the runtime-backed
