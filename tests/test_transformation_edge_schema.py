@@ -46,6 +46,7 @@ def test_schema_is_valid_and_all_projected_surface_fixtures_conform() -> None:
         "chain_coverage_unsupported_edge",
         "chain_coverage_available_edge",
         "source_hir_correspondence_edge",
+        "finite_execution_edge",
     }
     for fixture in FIXTURES.values():
         VALIDATOR.validate(fixture)
@@ -65,6 +66,42 @@ def test_chain_outside_profile_is_unsupported_not_checked() -> None:
     assert fixture["status"] == "unsupported"
     assert fixture["projection"]["legacy"]["status"] == "not_applicable"
     assert any("outside_profile" in item for item in fixture["excluded_behavior"])
+
+
+@pytest.mark.parametrize("outcome", ["trap", "kill", "exhaustion", "panic", "abort", "no_response"])
+def test_failure_mapping_lists_every_outcome_without_mapping_any_to_success(outcome: str) -> None:
+    record = edge("finite_execution_edge")
+    disposition = record["failure_mapping"]["outcomes"][outcome]
+    disposition["classification"] = "success"
+    assert not VALIDATOR.is_valid(record)
+    del record["failure_mapping"]["outcomes"][outcome]
+    assert not VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("failure_mapping", None),
+        ("relation_kind", "equivalence"),
+        ("failure_mapping.success_witness", None),
+        ("failure_mapping.success_witness.sha256", "A" * 64),
+        ("failure_mapping.environment_premise_ids", ["duplicate", "duplicate"]),
+        ("failure_mapping.environment_premise_ids", [" "]),
+        ("failure_mapping.outcomes.trap.reason", "\t"),
+        ("failure_mapping.event_occurrences", [{"event": "request"}]),
+    ],
+)
+def test_finite_execution_mapping_rejects_incomplete_or_overclaimed_records(path, value) -> None:
+    assert not VALIDATOR.is_valid(change(edge("finite_execution_edge"), path, value))
+
+
+def test_event_occurrence_without_a_success_witness_can_only_remain_unchecked() -> None:
+    record = change(edge("finite_execution_edge"), "failure_mapping.success_witness", None)
+    assert not VALIDATOR.is_valid(record)
+    record["status"] = "unchecked"
+    VALIDATOR.validate(record)
+    del record["failure_mapping"]
+    assert not VALIDATOR.is_valid(record)
 
 
 @pytest.mark.parametrize("field", SCHEMA["required"])

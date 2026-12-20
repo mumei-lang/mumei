@@ -11,7 +11,7 @@ use crate::observe::ObservationResult;
 use crate::parser::{ClauseTrustMode, TrustLevel};
 use crate::proof_cert::{self, status, AtomCertificate, ProofCertificate};
 use crate::transformation_edge::{
-    BackendIdentity, ChainCellRecheckLinkage, EvidenceReference, ProjectionError,
+    BackendIdentity, ChainCellRecheckLinkage, EvidenceReference, FailureMapping, ProjectionError,
     TransformationEdge,
 };
 use serde::{Deserialize, Serialize};
@@ -218,6 +218,8 @@ pub struct TransformationCellSummary {
     pub evidence: Option<EvidenceReference>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded_behavior: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_mapping: Option<FailureMapping>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,6 +260,7 @@ impl TransformationCellSummary {
             input_domain: edge.input_domain,
             evidence: edge.evidence,
             excluded_behavior: edge.excluded_behavior,
+            failure_mapping: edge.failure_mapping,
             assumptions: edge.assumptions,
             backend: Some(edge.backend),
             consumer_recheck_state: Some(edge.consumer_recheck.state.as_str().to_string()),
@@ -289,6 +292,7 @@ impl TransformationCellSummary {
             input_domain: None,
             evidence: None,
             excluded_behavior: Vec::new(),
+            failure_mapping: None,
             assumptions: Vec::new(),
             backend: None,
             consumer_recheck_state: None,
@@ -2883,6 +2887,7 @@ mod tests {
             input_domain: None,
             evidence: None,
             excluded_behavior: Vec::new(),
+            failure_mapping: None,
             assumptions: Vec::new(),
             backend: None,
             consumer_recheck_state: Some("unavailable".to_string()),

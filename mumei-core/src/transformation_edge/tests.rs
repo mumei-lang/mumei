@@ -32,6 +32,61 @@ fn valid_projected_edge() -> TransformationEdge {
 }
 
 #[test]
+fn finite_execution_mapping_requires_a_positive_witness_separate_from_events() {
+    let fixture =
+        include_bytes!("../../../tests/fixtures/transformation-edge/finite_execution_edge.json");
+    let mut record = decode(fixture).unwrap();
+    assert_eq!(
+        serde_json::to_value(&record).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(fixture).unwrap()
+    );
+    let mapping = record.failure_mapping.as_mut().unwrap();
+    assert_eq!(mapping.event_occurrences[0].evidence.entry, "abort_first");
+    assert_eq!(mapping.success_witness.take().unwrap().entry, "normal");
+    assert_eq!(
+        record.validate(),
+        Err(RepresentationError::InconsistentEdge)
+    );
+    record.status = EdgeStatus::Unchecked;
+    assert_eq!(record.validate(), Ok(()));
+    record.relation_kind = RelationKind::Equivalence;
+    assert_eq!(
+        record.validate(),
+        Err(RepresentationError::InconsistentEdge)
+    );
+}
+
+#[test]
+fn failure_mapping_decode_rejects_absent_outcomes_and_unknown_classifications() {
+    let bytes =
+        include_bytes!("../../../tests/fixtures/transformation-edge/finite_execution_edge.json");
+    let fixture: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    for outcome in [
+        "trap",
+        "kill",
+        "exhaustion",
+        "panic",
+        "abort",
+        "no_response",
+    ] {
+        let mut record = fixture.clone();
+        let outcomes = record["failure_mapping"]["outcomes"]
+            .as_object_mut()
+            .unwrap();
+        outcomes[outcome]["classification"] = json!("success");
+        assert!(decode(&serde_json::to_vec(&record).unwrap()).is_err());
+        record["failure_mapping"]["outcomes"]
+            .as_object_mut()
+            .unwrap()
+            .remove(outcome);
+        assert!(decode(&serde_json::to_vec(&record).unwrap()).is_err());
+    }
+    let mut record = fixture;
+    record["failure_mapping"] = serde_json::Value::Null;
+    assert!(decode(&serde_json::to_vec(&record).unwrap()).is_err());
+}
+
+#[test]
 fn object_acceptance_projection_uses_common_vocabulary_without_verdict_change() {
     let descriptor = object_descriptor();
     let projected = project_object_acceptance_edge(
@@ -238,10 +293,36 @@ fn chain_coverage_projection_maps_outside_profile_to_unsupported() {
     let projected =
         project_chain_coverage_cell("machine_lift", &cell, &chain_test_context()).unwrap();
     assert_eq!(projected.status, EdgeStatus::Unsupported);
+    assert!(projected.failure_mapping.is_none());
     assert!(projected
         .excluded_behavior
         .iter()
         .any(|reason| reason.contains("outside_profile")));
+}
+
+#[test]
+fn chain_coverage_classifies_a_reported_division_trap_without_claiming_an_occurrence() {
+    let mut raw = chain_outside_profile_cell();
+    raw["reason"] = json!("division_trap");
+    let cell: ChainCoverageCell = serde_json::from_value(raw).unwrap();
+    let projected =
+        project_chain_coverage_cell("machine_lift", &cell, &chain_test_context()).unwrap();
+    assert_eq!(projected.status, EdgeStatus::Unsupported);
+    let summary = crate::claimbook::TransformationCellSummary::from_chain_edge(
+        "main",
+        "machine_lift",
+        projected.clone(),
+    );
+    let summary = serde_json::to_value(summary).unwrap();
+    assert_eq!(summary["status"], "unsupported");
+    assert_eq!(summary["failure_mapping"], json!(projected.failure_mapping));
+    let mapping = projected.failure_mapping.unwrap();
+    assert_eq!(
+        mapping.outcomes.trap.classification,
+        FailureClassification::ModelUnsupported
+    );
+    assert!(mapping.success_witness.is_none());
+    assert!(mapping.event_occurrences.is_empty());
 }
 
 #[test]

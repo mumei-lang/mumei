@@ -147,27 +147,7 @@
     "evidence": {
       "anyOf": [
         {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "sha256",
-            "entry"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sha256": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            },
-            "entry": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
+          "$ref": "#/$defs/evidence_reference"
         },
         {
           "type": "null"
@@ -181,6 +161,9 @@
         "minLength": 1
       },
       "uniqueItems": true
+    },
+    "failure_mapping": {
+      "$ref": "#/$defs/failure_mapping"
     },
     "assumptions": {
       "type": "array",
@@ -660,7 +643,8 @@
             "native_object_acceptance",
             "semantic_contract_sidecar",
             "chain_coverage_matrix",
-            "source_hir_correspondence"
+            "source_hir_correspondence",
+            "finite_execution"
           ]
         },
         "surface_schema_version": {
@@ -700,7 +684,98 @@
       "const": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
     }
   },
+  "$defs": {
+    "non_blank": {"type": "string", "pattern": "\\S"},
+    "evidence_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sha256", "entry"],
+      "properties": {
+        "kind": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "entry": {"type": "string", "minLength": 1}
+      }
+    },
+    "failure_disposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification", "reason"],
+      "properties": {
+        "classification": {
+          "enum": [
+            "abnormal_termination",
+            "incomplete_execution",
+            "model_unsupported",
+            "unmappable",
+            "check_unimplemented"
+          ]
+        },
+        "reason": {"$ref": "#/$defs/non_blank"}
+      }
+    },
+    "failure_mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcomes", "environment_premise_ids", "success_witness", "event_occurrences"],
+      "properties": {
+        "outcomes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trap", "kill", "exhaustion", "panic", "abort", "no_response"],
+          "properties": {
+            "trap": {"$ref": "#/$defs/failure_disposition"},
+            "kill": {"$ref": "#/$defs/failure_disposition"},
+            "exhaustion": {"$ref": "#/$defs/failure_disposition"},
+            "panic": {"$ref": "#/$defs/failure_disposition"},
+            "abort": {"$ref": "#/$defs/failure_disposition"},
+            "no_response": {"$ref": "#/$defs/failure_disposition"}
+          }
+        },
+        "environment_premise_ids": {
+          "description": "Exact IDs in the environment premise ledger associated with this edge.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/non_blank"},
+          "uniqueItems": true
+        },
+        "success_witness": {
+          "description": "Reference to a successful completed execution, not merely a conforming failure or an event.",
+          "anyOf": [
+            {"$ref": "#/$defs/evidence_reference"},
+            {"type": "null"}
+          ]
+        },
+        "event_occurrences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event", "evidence"],
+            "properties": {
+              "event": {"$ref": "#/$defs/non_blank"},
+              "evidence": {"$ref": "#/$defs/evidence_reference"}
+            }
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
   "allOf": [
+    {
+      "if": {
+        "properties": {"projection": {"properties": {"surface": {"const": "finite_execution"}}}}
+      },
+      "then": {
+        "required": ["failure_mapping"],
+        "properties": {"relation_kind": {"const": "observation"}},
+        "if": {"properties": {"status": {"const": "checked"}}},
+        "then": {
+          "properties": {
+            "failure_mapping": {"properties": {"success_witness": {"type": "object"}}}
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

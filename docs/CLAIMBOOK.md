@@ -370,7 +370,8 @@ input rather than a positive claim. Projection input that cannot be represented
 as a valid edge is disclosed as a fail-closed projection error rather than
 dropped or upgraded. Valid edge entries preserve the transformation-edge
 schema version, edge identifier, relation kind, endpoints, bounded
-profile/domain, evidence reference, excluded behavior, assumptions, backend
+profile/domain, evidence reference, excluded behavior, optional failure
+mapping (in JSON), assumptions, backend
 toolchain identity, and consumer-recheck state/procedure/reason. When a chain
 cell has an existing consumer-side CLI replay, the entry also carries the
 schema-versioned `consumer_recheck.linkage` object
