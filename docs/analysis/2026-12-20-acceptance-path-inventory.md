@@ -19,8 +19,13 @@
 
 import を持たない単一入力を、空のモジュールキャッシュ（別ディレクトリ、`--cache-scope module`）、proof store 無効、`MUMEI_QUERY_CACHE=off` で検査する。標本では同じ入力と保存済みの証拠を用意してから、proof store を有効にした場合としなかった場合を分け、証明書の実行観測まで比較する。実行条件を要求する証明書検査は既存の証拠を拒否できるが、検証を再実行する設定ではない。
 
+## 信頼一覧との対応
+
+[#2053](https://github.com/mumei-lang/mumei/issues/2053) の[信頼一覧](../TRUSTED_ATOMS.md#extern-axiom-inventory-and-counting-unit)は、証明に残る前提を記録するもので、今回どの検査が実行されたかを示す証跡ではない。本体を省略した `trusted atom` は `trusted_atom`、明示された `requires assume:` / `ensures assume:` は `assumed_clause` として記録する。同じ宣言に両方があれば、両方に現れる。
+
+本体を持たない `extern` 宣言も受理の根拠になる。`mumei-core/src/trust_boundary.rs:extern_fn_as_trusted_atom` は宣言の契約を本体のない trusted atom に変換する。呼び出し側の証明は宣言された事後条件に頼れるため、ラッパーの証明書が `verified` でも外部実装を検査したことにはならない。信頼一覧ではこれを `trusted_atom` や `assumed_clause` に含めず、`extern_ffi` として区別し、`extern_axioms` に宣言ごとの前提と推移的な呼び出し元を記録する。宣言済みの条項や実行時の前提は未検証であり、キャッシュを無効にしてもそのまま残る。契約の利用は `tests/test_clause_trust_modes.rs:extern_postcondition_can_discharge_a_wrapper_postcondition`、証明書と一覧の違いは `tests/test_claimbook.rs:extern_axioms_remain_unverified_with_a_certified_wrapper_and_a_legacy_baseline` で確認できる。
+
 ## 未確認・後続判断
 
-- 信頼一覧と今回の経路観測の突き合わせは [#2053](https://github.com/mumei-lang/mumei/issues/2053) の変更後に確認する。ここでは信頼一覧の集計について結論を出さない。
 - この棚卸しでは実際の外部証明器で生成した結果の再読込、リモートから取得した証明書、今回の外部検査による成功、および問い合わせごとの実行証跡は追加実測していない。
 - 一律の再利用禁止や経路の型・証明書の変更は後続。現状では単なるキャッシュ無効化と、import の根拠・ソースの信頼宣言を拒否する方針は同じではない。一つの切替でも扱いやすくなる反面、既存の契約を利用できなくなる範囲を曖昧にする。各経路の拒否時に再検査するか、それとも未証明として止めるかを定義できた時点で見直す（[#2073](https://github.com/mumei-lang/mumei/issues/2073)）。
