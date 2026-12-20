@@ -54,11 +54,11 @@ fn reachable_blocks(function: FunctionValue<'_>) -> HashSet<BasicBlock<'_>> {
 }
 
 fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
-    let mut pending = vec![(receive.get_next_instruction(), receive, false)];
+    let mut pending = vec![(receive.get_next_instruction(), receive, false, None)];
     let mut seen = HashSet::new();
-    while let Some((start, value, mut poll_passed)) = pending.pop() {
+    while let Some((start, value, mut poll_passed, phi_edge)) = pending.pop() {
         let Some(start) = start else { continue };
-        if !seen.insert((start, value, poll_passed)) {
+        if !seen.insert((start, value, poll_passed, phi_edge)) {
             continue;
         }
         let Some(block) = start.get_parent() else {
@@ -87,7 +87,7 @@ fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
                     .filter(|_| poll_passed)
                     .map(|(_, non_cancelled_edge)| non_cancelled_edge);
                 for (edge, successor) in successors(inst) {
-                    if checked_edge != Some(edge) {
+                    if checked_edge != Some(edge) && phi_edge.is_none_or(|taken| edge == taken) {
                         let poll_in_predecessor = inst.get_opcode() == InstructionOpcode::Br
                             && !inst.is_conditional()
                             && successor
@@ -108,13 +108,37 @@ fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
     false
 }
 
+type ScanState<'ctx> = (
+    Option<InstructionValue<'ctx>>,
+    InstructionValue<'ctx>,
+    bool,
+    Option<u32>,
+);
+
 fn follow_edge<'ctx>(
-    pending: &mut Vec<(Option<InstructionValue<'ctx>>, InstructionValue<'ctx>, bool)>,
+    pending: &mut Vec<ScanState<'ctx>>,
     from: BasicBlock<'ctx>,
     to: BasicBlock<'ctx>,
     value: InstructionValue<'ctx>,
     poll_in_predecessor: bool,
 ) {
+    // A short-circuited operand contributes a literal to the local branch's phi.
+    let phi_edge =
+        to.get_terminator()
+            .and_then(boolean_branch_root)
+            .and_then(|(root, zero_edge)| {
+                let phi = PhiValue::try_from(root.as_instruction_value()?).ok()?;
+                if phi.as_instruction().get_parent() != Some(to)
+                    || root.into_int_value().get_type().get_bit_width() != 1
+                {
+                    return None;
+                }
+                let bit = phi
+                    .get_incomings()
+                    .find_map(|(incoming, block)| (block == from).then_some(incoming))
+                    .and_then(boolean_constant)?;
+                Some(if bit { 3 - zero_edge } else { zero_edge })
+            });
     let mut keep_value = true;
     for phi in to
         .get_instructions()
@@ -128,13 +152,19 @@ fn follow_edge<'ctx>(
                 phi.as_instruction().get_next_instruction(),
                 phi.as_instruction(),
                 poll_in_predecessor,
+                phi_edge,
             ));
         } else if phi.as_instruction() == value {
             keep_value = false;
         }
     }
     if keep_value {
-        pending.push((to.get_first_instruction(), value, poll_in_predecessor));
+        pending.push((
+            to.get_first_instruction(),
+            value,
+            poll_in_predecessor,
+            phi_edge,
+        ));
     }
 }
 
