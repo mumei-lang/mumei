@@ -4,11 +4,24 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, validators
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema" / "extern-memory-footprint.schema.json"
+
+
+def _is_integer(checker, instance: object) -> bool:
+    if isinstance(instance, Decimal):
+        return instance.is_finite() and instance == instance.to_integral_value()
+    return Draft202012Validator.TYPE_CHECKER.is_type(instance, "integer")
+
+
+FootprintValidator = validators.extend(
+    Draft202012Validator,
+    type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_integer),
+)
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -24,11 +37,20 @@ def _reject_nonfinite(_value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
+def _parse_decimal(value: str) -> Decimal:
+    # Binary floats can round a fractional count to an integer or a negative count to zero.
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        raise ValueError("JSON number is outside the supported range") from None
+
+
 def _load(path: Path) -> object:
     return json.loads(
         path.read_text(encoding="utf-8"),
         object_pairs_hook=_unique_object,
         parse_constant=_reject_nonfinite,
+        parse_float=_parse_decimal,
     )
 
 
@@ -93,7 +115,7 @@ def _validate_overlap_pairs(pairs: list[dict], params: dict[str, dict], path: st
 
 def validate_footprint(footprint: object) -> dict[str, dict]:
     """Index a shape-checked document after checking names and references."""
-    error = next(Draft202012Validator(_load(SCHEMA_PATH)).iter_errors(footprint), None)
+    error = next(FootprintValidator(_load(SCHEMA_PATH)).iter_errors(footprint), None)
     if error is not None:
         raise ValueError(f"{error.json_path}: invalid footprint ({error.validator})")
 

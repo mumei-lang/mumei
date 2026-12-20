@@ -268,6 +268,25 @@ def test_duplicate_unordered_overlap_pair(footprint, left, right):
 
 
 @pytest.mark.parametrize(
+    ("number", "exit_code", "message"),
+    [
+        ("0.99999999999999999", 1, "invalid footprint (type)"),
+        ("-1e-9999", 1, "invalid footprint (type)"),
+        ("-1e9999", 1, "invalid footprint (minimum)"),
+        ("1.00000000000000000", 0, "validation passed"),
+        ("1e9999", 0, "validation passed"),
+    ],
+)
+def test_cli_preserves_exact_counts(footprint, tmp_path, number, exit_code, message):
+    footprint["functions"][3]["parameters"][0]["count"]["value"] = "exact_count"
+    path = tmp_path / "footprint.json"
+    path.write_text(json.dumps(footprint).replace('"exact_count"', number), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True, check=False)
+    assert result.returncode == exit_code
+    assert message in (result.stderr if exit_code else result.stdout)
+
+
+@pytest.mark.parametrize(
     ("raw", "message"),
     [
         ('{"functions": [], "functions": []}', "duplicate JSON object key"),
