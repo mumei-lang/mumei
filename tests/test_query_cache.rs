@@ -39,6 +39,16 @@ struct Run {
 }
 
 fn verify(source: &str, home: &Path, cache_mode: Option<&str>, timeout_ms: Option<&str>) -> Run {
+    verify_with_artifacts(source, home, cache_mode, timeout_ms, false)
+}
+
+fn verify_with_artifacts(
+    source: &str,
+    home: &Path,
+    cache_mode: Option<&str>,
+    timeout_ms: Option<&str>,
+    phase_artifacts: bool,
+) -> Run {
     let dir = tempfile::Builder::new()
         .prefix("mumei_query_cache_")
         .tempdir()
@@ -65,6 +75,11 @@ fn verify(source: &str, home: &Path, cache_mode: Option<&str>, timeout_ms: Optio
         .arg(&report_dir);
     if let Some(timeout_ms) = timeout_ms {
         command.arg("--solver-timeout").arg(timeout_ms);
+    }
+    if phase_artifacts {
+        command
+            .arg("--keep-phase-artifacts")
+            .arg(dir.path().join("phases"));
     }
     let mut command = command
         .env("HOME", home)
@@ -195,6 +210,48 @@ fn cache_off_cold_and_warm_runs_have_equal_verdicts_and_warm_hits() {
         "warm run should hit the cache:\n{}",
         warm.text
     );
+}
+
+#[test]
+fn postcondition_cache_hit_keeps_assertion_count_but_does_not_observe_timeout() {
+    let source = r#"
+atom identity(x: i64) -> i64
+requires: true;
+ensures: result == x;
+body: x;
+"#;
+    let home = tempfile::tempdir().expect("create shared HOME");
+    let run = || {
+        let run = verify_with_artifacts(source, home.path(), Some("on"), None, true);
+        assert_eq!(run.output.status.code(), Some(0), "{}", run.text);
+        let only_entry = |path: &Path| {
+            let entries: Vec<_> = fs::read_dir(path)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            assert_eq!(entries.len(), 1, "{}", path.display());
+            entries.into_iter().next().unwrap()
+        };
+        let source_dir = only_entry(&run._dir.path().join("phases"));
+        let atom_dir = only_entry(&source_dir);
+        let phases: Value =
+            serde_json::from_slice(&fs::read(atom_dir.join("phases.json")).unwrap()).unwrap();
+        let costs = &phases["cost_report"]["obligations"];
+        assert_eq!(costs.as_array().unwrap().len(), 1);
+        (run.report["query_cache"].clone(), costs[0].clone())
+    };
+    let (cold_stats, cold_cost) = run();
+    let (warm_stats, warm_cost) = run();
+    assert_eq!(cold_stats["hits"], 0);
+    assert_eq!(cold_stats["stores"], 1);
+    assert_eq!(warm_stats["hits"], 1);
+    assert_eq!(warm_stats["misses"], 0);
+    assert!(cold_cost["count"].as_u64().is_some_and(|count| count > 0));
+    assert_eq!(cold_cost["count"], warm_cost["count"]);
+    assert_eq!(cold_cost["wall_time_timeout"], "not_timed_out");
+    assert_eq!(warm_cost["wall_time_timeout"], "not_observed");
+    assert_eq!(warm_cost["wall_time_timeout_reason"], "query_cache_reused");
+    assert_eq!(warm_cost.get("unmeasured_reason"), Some(&Value::Null));
 }
 
 #[test]
