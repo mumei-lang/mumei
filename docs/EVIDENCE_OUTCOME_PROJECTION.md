@@ -348,9 +348,10 @@ the detail unmapped or fail closed.
 The mumei-lean slice is registry/schema/fixture documentation only; it does
 not change the mumei-lean producer. It pins two artifact identities
 conservatively: `mumei.lean-cert/1.0-lean` for exported Lean certificate
-rows, matching the producer's `lean_cert_schema_version=1.0-lean`, and
-`mumei-lean-bridge-harness/v1` for bridge harness summary/lane facts, matching
-the upstream harness-policy identifier. These are contract-side conservative
+rows, embedding the producer's `lean_cert_schema_version=1.0-lean` in this
+contract's artifact namespace, and `mumei-lean-bridge-harness/v1` for bridge
+harness summary/lane facts, exactly matching the upstream harness-policy
+identifier. These are contract-side conservative
 pins: the certificate carries `1.0-lean`, while the summary has no separate
 schema version beyond the harness policy. The fixture producer-semantics label
 is likewise `mumei-lean-bridge-harness/v1`. Canonical effective runtime and
