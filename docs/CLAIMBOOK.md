@@ -179,13 +179,14 @@ default certificate path, or pass it explicitly with `--cert`).
 The original must use the current certificate format and verifier policy, be
 intact, and record a fresh Z3 discharge and a successful specification
 validation without skipped clauses for every atom. The bridge must preserve
-the original typed payload except
-for the derived certificate hash and Lean producer metadata (dual-check
-results, the harness contract, and the list of available bridge lemmas). The
-profile is limited to a source containing only standalone integer atoms,
-without imports, calls, external effects, assumed clauses, or fixed-width
-overflow checking. The gate requires
-at least one atom and a live, current, axiom-audited Lean proof alongside each
+the original typed payload except for the derived certificate hash and Lean
+producer metadata (dual-check results, the harness contract, and additions to
+the translation diagnostics and available bridge lemmas). The profile is
+limited to standalone integer atoms without imports, calls, external effects,
+assumed clauses, or fixed-width overflow checking. Bounded `forall` and
+`exists` expressions are not calls; they can pass when both checkers prove
+the contract. The gate requires at least one atom and a live, current,
+axiom-audited Lean proof alongside each
 Z3 discharge. It checks the evidence but does not execute either checker or
 authenticate the producer; the job must run and trust both tools.
 

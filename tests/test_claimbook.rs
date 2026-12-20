@@ -227,6 +227,30 @@ fn dual_checker_release_detects_changed_source_atom_set_and_missing_original() {
 #[ignore = "requires a prepared Lean checkout specified by MUMEI_DUAL_CHECK_LEAN_REPO"]
 #[cfg(unix)]
 fn dual_checker_release_accepts_live_z3_and_lean() {
+    let book = run_live_dual_checker("dual_checker_release.mm", false);
+    let report = &book["dual_checker_release"];
+    assert_eq!(report["accepted"], true);
+    assert_eq!(report["agreement"], 1);
+    assert_eq!(report["comparable"], 1);
+    assert_eq!(report["incomparable"], 0);
+    assert_eq!(report["stages"].as_array().unwrap().len(), 6);
+    assert_eq!(book["claims"][0]["grade"], "G4");
+}
+
+#[test]
+#[ignore = "requires a prepared Lean checkout specified by MUMEI_DUAL_CHECK_LEAN_REPO"]
+#[cfg(unix)]
+fn dual_checker_release_accepts_live_quantified_postconditions() {
+    let book = run_live_dual_checker("dual_checker_quantified_release.mm", true);
+    let report = &book["dual_checker_release"];
+    assert_eq!(report["accepted"], true);
+    assert_eq!(report["agreement"], 2);
+    assert_eq!(report["comparable"], 2);
+    assert_eq!(report["incomparable"], 0);
+}
+
+#[cfg(unix)]
+fn run_live_dual_checker(fixture: &str, use_tactic_search: bool) -> Value {
     let lean_repo =
         PathBuf::from(std::env::var_os("MUMEI_DUAL_CHECK_LEAN_REPO").expect("set Lean checkout"));
     let dir = fresh_dir("dual_checker_live");
@@ -261,12 +285,18 @@ fn dual_checker_release_accepts_live_z3_and_lean() {
         generated.join("Generated.lean"),
     )
     .unwrap();
-    let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+    let source = copy_fixture(&dir, fixture, fixture);
     let original = certify(&dir, &source);
     let bridge = dir.join("bridge.json");
-    let bridge_run = Command::new("python3")
+    let mut bridge_command = Command::new("python3");
+    bridge_command
         .arg(lean_repo.join("scripts/bridge.py"))
-        .args(["--dual-check", "--no-tactic-search", "--cert"])
+        .arg("--dual-check");
+    if !use_tactic_search {
+        bridge_command.arg("--no-tactic-search");
+    }
+    let bridge_run = bridge_command
+        .arg("--cert")
         .arg(&original)
         .arg("--repo-dir")
         .arg(&lean_dir)
@@ -289,14 +319,8 @@ fn dual_checker_release_accepts_live_z3_and_lean() {
     );
     assert!(output.status.success(), "{output:?}");
     let book = json_report(&dir.join("claimbook.json"));
-    let report = &book["dual_checker_release"];
-    assert_eq!(report["accepted"], true);
-    assert_eq!(report["agreement"], 1);
-    assert_eq!(report["comparable"], 1);
-    assert_eq!(report["incomparable"], 0);
-    assert_eq!(report["stages"].as_array().unwrap().len(), 6);
-    assert_eq!(book["claims"][0]["grade"], "G4");
     std::fs::remove_dir_all(dir).unwrap();
+    book
 }
 
 const EXTERNAL_CHECK_INPUTS: [(&str, &[u8]); 4] = [

@@ -206,8 +206,7 @@ fn index(cert: &ProofCertificate) -> Option<BTreeMap<&str, &AtomCertificate>> {
 
 fn payload_matches(original: &ProofCertificate, bridge: &ProofCertificate) -> bool {
     // The bridge drops the derived hash, describes its run in the harness
-    // contract, and expands the list of lemmas available to the Lean proof.
-    // These are producer metadata, not changes to the solver obligation.
+    // contract, and appends translation diagnostics and available lemmas.
     let mut bridge = bridge.clone();
     bridge
         .certificate_hash
@@ -217,9 +216,22 @@ fn payload_matches(original: &ProofCertificate, bridge: &ProofCertificate) -> bo
         .clone_from(&original.harness_contract);
     for (atom, original) in bridge.atoms.iter_mut().zip(&original.atoms) {
         atom.lean_dual_check = None;
-        atom.translator_ir
-            .requires_bridge_lemmas
-            .clone_from(&original.translator_ir.requires_bridge_lemmas);
+        let ir = &mut atom.translator_ir;
+        let original_ir = &original.translator_ir;
+        for (expanded, original) in [
+            (&mut ir.lowering_rules, &original_ir.lowering_rules),
+            (&mut ir.semantic_gap_notes, &original_ir.semantic_gap_notes),
+            (&mut ir.proof_trace_hints, &original_ir.proof_trace_hints),
+            (
+                &mut ir.requires_bridge_lemmas,
+                &original_ir.requires_bridge_lemmas,
+            ),
+        ] {
+            if !expanded.starts_with(original) {
+                return false;
+            }
+            expanded.truncate(original.len());
+        }
     }
     match (serde_json::to_value(original), serde_json::to_value(bridge)) {
         (Ok(original), Ok(bridge)) => original == bridge,
