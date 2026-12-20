@@ -2092,6 +2092,13 @@ fn apply_escalation_cert_to_proof_certificate(
                         atom.z3_check_result == "unsat" && atom.status == "verified";
                     atom.z3_check_result = backend.verdict_marker.to_string();
                     atom.status = "verified".to_string();
+                    atom.reused_from_store = false;
+                    atom.verification_reuse = None;
+                    atom.acceptance_path = Some(if !atom.assumed_clauses.is_empty() {
+                        proof_cert::AcceptancePath::Assumed
+                    } else {
+                        proof_cert::AcceptancePath::FreshLean
+                    });
                     atom.translator_version = candidate.translator_version.clone();
                     atom.bridge_lemma_hash = candidate.bridge_lemma_hash.clone();
                     stats.lean_verified += 1;
