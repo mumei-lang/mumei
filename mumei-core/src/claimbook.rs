@@ -17,8 +17,10 @@ use crate::transformation_edge::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod external_check;
 pub mod trust_gate;
 pub mod trust_inventory;
+use external_check::ExternalCheckProjection;
 use trust_gate::TrustGate;
 use trust_inventory::TrustInventory;
 
@@ -395,6 +397,8 @@ pub struct ClaimBook {
     pub trust_gate: Option<TrustGate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain_coverage: Option<ChainCoverageReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_check: Option<ExternalCheckProjection>,
     pub summary: ClaimBookSummary,
     pub claims: Vec<Claim>,
     pub orphaned_entries: Vec<OrphanedEntry>,
@@ -1212,6 +1216,7 @@ pub fn create_claimbook(
         trust_inventory: None,
         trust_gate: None,
         chain_coverage: None,
+        external_check: None,
         summary: ClaimBookSummary {
             by_effective_grade: BTreeMap::new(),
             by_freshness: BTreeMap::new(),
@@ -2140,6 +2145,9 @@ pub fn render_markdown(book: &ClaimBook) -> String {
             coverage.path, coverage.sha256, coverage.native_bundle_build_id,
         ));
     }
+    if let Some(external_check) = &book.external_check {
+        append_external_check_markdown(&mut markdown, external_check);
+    }
     append_upper_summary_markdown(&mut markdown, book);
     markdown.push_str("## Summary\n\n| Effective grade | Count |\n|---|---:|\n");
     for grade in SealGrade::all() {
@@ -2223,6 +2231,36 @@ pub fn render_markdown(book: &ClaimBook) -> String {
         }
     }
     markdown
+}
+
+fn append_external_check_markdown(markdown: &mut String, projection: &ExternalCheckProjection) {
+    markdown.push_str("## External check claim\n\n");
+    match projection {
+        ExternalCheckProjection::FreshnessOnly {
+            check,
+            provenance,
+            reported_outcome,
+        } => markdown.push_str(&format!(
+            "`{}`: freshness only (not re-run). Reported outcome: `{}`; report SHA-256: `{}`.\n\n",
+            check.as_str(),
+            reported_outcome.as_str(),
+            provenance.report_sha256(),
+        )),
+        ExternalCheckProjection::Stale {
+            check,
+            changed_dimensions,
+        } => {
+            let dimensions = changed_dimensions
+                .iter()
+                .map(|dimension| dimension.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            markdown.push_str(&format!(
+                "`{}`: stale; claim excluded (changed: {dimensions}).\n\n",
+                check.as_str(),
+            ));
+        }
+    }
 }
 
 fn markdown_inline_untrusted(value: &str) -> String {
@@ -2773,6 +2811,7 @@ mod tests {
             trust_inventory: None,
             trust_gate: None,
             chain_coverage: None,
+            external_check: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),
@@ -4598,6 +4637,7 @@ mod tests {
             trust_inventory: None,
             trust_gate: None,
             chain_coverage: None,
+            external_check: None,
             summary: ClaimBookSummary {
                 by_effective_grade: summary,
                 by_freshness: BTreeMap::from([
@@ -4636,6 +4676,7 @@ mod tests {
             trust_inventory: None,
             trust_gate: None,
             chain_coverage: None,
+            external_check: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),

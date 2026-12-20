@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 76 |
-| `cli_option` | 289 |
+| `cli_option` | 290 |
 | `cli_positional` | 85 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
@@ -193,6 +193,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.claims.trust_approvals` | `--trust-approvals` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads approval metadata used when comparing trust-inventory changes |
 | `mumei.cli.claims.observations` | `--observations` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads runtime observation evidence consumed by Claim Book evaluation |
 | `mumei.cli.claims.chain_coverage` | `--chain-coverage` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads native-chain coverage evidence consumed by Claim Book evaluation |
+| `mumei.cli.claims.external_check_claim` | `--external-check-claim` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads the claim and compares four current input digests for reporting only; does not rerun the external check or admit evidence |
 | `mumei.cli.claims.controls` | `--controls` | `additional_assurance.negative_control_evaluation`, `execution_behavior.filesystem_read` | reads negative-control results consumed by Claim Book evaluation |
 | `mumei.cli.claims.require_grade` | `--require-grade` | `consumer_policy.strictness` | requires a minimum Claim Book grade before the consumer policy passes |
 | `mumei.cli.claims.require_evidence_acceptance` | `--require-evidence-acceptance` | `consumer_policy.strictness` | requires selected evidence-acceptance triples before the Claim Book can satisfy the consumer policy |

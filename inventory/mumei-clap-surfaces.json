@@ -6290,6 +6290,22 @@
           "value_name": "PATH"
         },
         {
+          "action": "Set",
+          "default_values": [],
+          "help": "Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check",
+          "help_heading": null,
+          "id": "external_check_claim",
+          "kind": "option",
+          "long": "external-check-claim",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "CLAIM"
+        },
+        {
           "action": "SetTrue",
           "default_values": [
             "false"
