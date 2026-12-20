@@ -430,12 +430,16 @@ fn digest(bytes: impl AsRef<[u8]>) -> String {
 }
 
 #[cfg(test)]
+#[path = "proof_store_model.rs"]
+mod sequence_model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use std::thread;
 
-    fn cache_entry(hash: &str) -> VerificationCacheEntry {
+    pub(super) fn cache_entry(hash: &str) -> VerificationCacheEntry {
         VerificationCacheEntry {
             proof_hash: hash.to_string(),
             z3_version: crate::verification::linked_z3_version_string(),
