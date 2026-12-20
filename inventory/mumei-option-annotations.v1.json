@@ -112,7 +112,8 @@
         "build_artifact"
       ],
       "effect_facets": [
-        "trust_admission.strict_imports"
+        "trust_admission.strict_imports",
+        "trust_admission.import_reuse"
       ],
       "evidence_identity_roles": [
         "trust_admission"
@@ -1040,7 +1041,8 @@
         "verify_contract"
       ],
       "effect_facets": [
-        "trust_admission.strict_imports"
+        "trust_admission.strict_imports",
+        "trust_admission.import_reuse"
       ],
       "evidence_identity_roles": [
         "trust_admission"
@@ -4371,10 +4373,13 @@
       ],
       "effect_facets": [
         "trust_admission.external_certificate_acceptance",
+        "cache_reuse.import_reuse",
+        "trust_admission.import_reuse",
         "execution_behavior.filesystem_read"
       ],
       "evidence_identity_roles": [
         "trust_admission",
+        "cache_or_reuse_identity",
         "execution_behavior"
       ],
       "applicability": {

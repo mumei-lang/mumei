@@ -134,11 +134,11 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.build.output` | `--output` | `artifact_output.path_selection` | applies whenever the owning capability executes |
 | `mumei.cli.build.emit` | `--emit` | `artifact_output.format_selection`, `artifact_output.evidence_emission`, `execution_behavior.compilation` | applies whenever the owning capability executes |
 | `mumei.cli.build.semantic_contract` | `--semantic-contract` | `artifact_output.evidence_emission` | applies whenever the owning capability executes |
-| `mumei.cli.build.strict_imports` | `--strict-imports` | `trust_admission.strict_imports` | applies whenever the owning capability executes |
+| `mumei.cli.build.strict_imports` | `--strict-imports` | `trust_admission.strict_imports`, `trust_admission.import_reuse` | applies whenever the owning capability executes |
 | `mumei.cli.build.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |
 | `mumei.cli.build.proof_store` | `--proof-store` | `cache_reuse.proof_store`, `trust_admission.proof_store_reuse` | applies whenever the owning capability executes |
 | `mumei.cli.verify.profile` | `--profile` | `profile_expansion.verify_profile` | strict/audit expand to preset flags; runtime expansion provenance is required |
-| `mumei.cli.verify.strict_imports` | `--strict-imports` | `trust_admission.strict_imports` | applies whenever the owning capability executes |
+| `mumei.cli.verify.strict_imports` | `--strict-imports` | `trust_admission.strict_imports`, `trust_admission.import_reuse` | applies whenever the owning capability executes |
 | `mumei.cli.verify.strict_array_types` | `--strict-array-types` | `additional_assurance.strict_array_types` | applies whenever the owning capability executes |
 | `mumei.cli.verify.warn_fragment` | `--warn-fragment` | `additional_assurance.fragment_warning`, `completeness_bound.decidable_fragment` | applies whenever the owning capability executes |
 | `mumei.cli.verify.warn_untyped_arrays` | `--warn-untyped-arrays` | `additional_assurance.strict_array_types`, `artifact_output.diagnostic_emission` | applies whenever the owning capability executes |
@@ -211,7 +211,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.env.MUMEI_LEAN_PATH` | `MUMEI_LEAN_PATH` | `environment.toolchain_resolution`, `trust_admission.external_proof_bridge` | applies whenever the owning capability executes |
 | `mumei.env.MUMEI_PROOF_STORE` | `MUMEI_PROOF_STORE` | `cache_reuse.proof_store` | applies whenever the owning capability executes |
 | `mumei.env.MUMEI_QUERY_CACHE` | `MUMEI_QUERY_CACHE` | `cache_reuse.query_cache` | applies whenever the owning capability executes |
-| `mumei.env.MUMEI_PROOF_BUNDLE` | `MUMEI_PROOF_BUNDLE` | `trust_admission.external_certificate_acceptance`, `execution_behavior.filesystem_read` | fallback proof-certificate bundle path used while resolving imported modules; missing or malformed bundles fall through rather than proving anything by themselves |
+| `mumei.env.MUMEI_PROOF_BUNDLE` | `MUMEI_PROOF_BUNDLE` | `trust_admission.external_certificate_acceptance`, `cache_reuse.import_reuse`, `trust_admission.import_reuse`, `execution_behavior.filesystem_read` | fallback proof-certificate bundle path used while resolving imported modules; missing or malformed bundles fall through rather than proving anything by themselves |
 | `mumei.env.MUMEI_REGISTRY_ALLOW_PLAINTEXT` | `MUMEI_REGISTRY_ALLOW_PLAINTEXT` | `execution_behavior.network_access`, `consumer_policy.strictness` | applies whenever the owning capability executes |
 | `mumei.env.MUMEI_REGISTRY_URL` | `MUMEI_REGISTRY_URL` | `execution_behavior.network_access` | applies whenever the owning capability executes |
 | `mumei.env.MUMEI_CANCEL_REASON` | `MUMEI_CANCEL_REASON` | `integration_injection.provenance_metadata` | cancellation reason is recorded in proof-certificate provenance when certificate generation executes |

@@ -121,6 +121,20 @@ def test_certificate_provenance_and_trust_admission_surfaces_are_not_generic() -
     )
 
 
+def test_import_reuse_facets_are_bound_to_import_evidence_surfaces() -> None:
+    proof_bundle = ROWS["mumei.env.MUMEI_PROOF_BUNDLE"]
+    assert "cache_reuse.import_reuse" in proof_bundle["effect_facets"]
+    assert "trust_admission.import_reuse" in proof_bundle["effect_facets"]
+    assert "cache_or_reuse_identity" in proof_bundle["evidence_identity_roles"]
+
+    for canonical_id in [
+        "mumei.cli.verify.strict_imports",
+        "mumei.cli.build.strict_imports",
+    ]:
+        assert "trust_admission.import_reuse" in ROWS[canonical_id]["effect_facets"]
+        assert "cache_reuse.import_reuse" not in ROWS[canonical_id]["effect_facets"]
+
+
 def test_runtime_slice_controlled_vocabulary_and_stage_lanes_exist() -> None:
     facets = {facet["facet_id"] for facet in TAXONOMY["effect_facets"]}
     for facet in [
