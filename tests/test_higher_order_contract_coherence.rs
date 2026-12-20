@@ -138,6 +138,21 @@ fn an_unannotated_callback_input_defaults_to_i64() {
 }
 
 #[test]
+fn a_range_loop_is_an_unsupported_termination_component() {
+    let source = FIXTURE.replace(
+        "perform Audit.write(n); n",
+        "perform Audit.write(n); for i in 0..1 { let j = i; } n",
+    );
+    let result = run("verify", &source);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert!(
+        text(&result).contains("termination component has no callback type representation"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
 fn compatible_callback_retains_each_component() {
     let verified = run("verify", FIXTURE);
     assert!(verified.status.success(), "{}", text(&verified));

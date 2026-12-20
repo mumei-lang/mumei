@@ -212,7 +212,7 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
         "declared_measure"
     } else if tokens
         .iter()
-        .any(|token| matches!(token.token, Token::While))
+        .any(|token| matches!(token.token, Token::While | Token::For))
     {
         "unsupported_loop"
     } else {
