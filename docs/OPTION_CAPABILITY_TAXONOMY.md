@@ -120,7 +120,14 @@ it rather than collapsing it into a single “performance”, “proof”, or
 Intrinsic evidence roles are also distinct from consumer policy. A pin or
 strict flag can be consumer policy (`consumer_policy.*`) even when it changes
 which evidence is accepted; it does not thereby become producer numeric
-semantics.
+semantics. Cache/reuse facets are similarly distinct:
+`cache_reuse.proof_cache` is project proof-cache reuse,
+`cache_reuse.orchestration_result_cache` is the MCP parent result cache, and
+`cache_reuse.import_reuse` / `trust_admission.import_reuse` separate reuse
+identity from the decision to admit reused import evidence. Solver timeout,
+worker memory, stack reservation, and parent wall-clock cancellation are
+separate resource dimensions even when one MCP input currently feeds more
+than one runtime use.
 
 ## Conditional applicability is not runtime evidence
 
@@ -139,6 +146,9 @@ required distinctions:
   build/check/chain-coverage/recheck-source/recheck-llvm/recheck-evidence
   surfaces listed in `applicable_surface_refs`, but not unrelated verify/build
   lanes or the currently separate `native-bundle recheck-machine-tv` lane;
+- `[proof].cache` is applicable to current build behavior but is
+  `not_applicable` in the current verify lane because verify does not consult
+  that key;
 - `--check-i64-overflow` means fixed-width overflow checking (despite the
   legacy i64 spelling) and is conditional on fixed-width arithmetic being
   present in the checked source;
@@ -159,10 +169,13 @@ explicitly to capabilities, for example `verify-main` → `verify_contract`,
 `lean_escalation`. Representative build/native CI lane bindings such as
 `build-main`, `native-bundle-chain-coverage`, and
 `native-bundle-recheck-machine-tv` are explicit new static bindings rather
-than renames of any existing #1826 fixture. Where capability granularity is
-too coarse, repo-local applicability rows may additionally name exact canonical
-command surfaces through `applicable_surface_refs` and
-`not_applicable_surface_refs`.
+than renames of any existing #1826 fixture. Smaller stage bindings
+(`verify-project-cache`, `verify-proof-store`, `verify-import-reuse`,
+`verify-query-cache`, and `mcp-orchestration-parent`) identify
+consumer-visible conditional sublanes without creating new capabilities.
+Where capability granularity is too coarse, repo-local applicability rows may
+additionally name exact canonical command surfaces through
+`applicable_surface_refs` and `not_applicable_surface_refs`.
 
 ## Secrets and environment minimization
 

@@ -354,6 +354,36 @@
       "capability_id": "native_bundle_recheck",
       "binding_kind": "representative_ci_lane",
       "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-project-cache",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-proof-store",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-import-reuse",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-query-cache",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "mcp-orchestration-parent",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
     }
   ]
 }

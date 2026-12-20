@@ -107,6 +107,28 @@
       "expected_applicability_state": "conditionally_applicable",
       "expected_evidence_effect": "artifact_shape_when_evidence_output_is_emitted",
       "rationale": "distinct surface spellings share one canonical identity; aliases are not separate canonical options"
+    },
+    {
+      "case_id": "proof_cache_config_build_is_applicable",
+      "canonical_id": "mumei.config.proof.cache",
+      "surface_input_state": "resolved",
+      "provenance_kind": "config_file",
+      "capability_id": "build_artifact",
+      "execution_lane_instance_id": "build-main",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "cache_or_reuse_identity",
+      "rationale": "build currently consults [proof].cache when deciding whether proof-cache reuse is enabled"
+    },
+    {
+      "case_id": "proof_cache_config_verify_is_not_applicable_currently",
+      "canonical_id": "mumei.config.proof.cache",
+      "surface_input_state": "resolved",
+      "provenance_kind": "config_file",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "not_applicable",
+      "expected_evidence_effect": "none_because_not_applicable",
+      "rationale": "the current verify lane loads/saves project verification cache unconditionally and does not consult [proof].cache"
     }
   ]
 }

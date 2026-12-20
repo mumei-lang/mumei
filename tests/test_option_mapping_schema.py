@@ -53,6 +53,148 @@ def test_env_registry_string_unescape_preserves_unicode_and_escapes() -> None:
     assert generation._unescape_rust_string(r"line\x21") == "line!"
 
 
+def test_capability_evidence_artifacts_must_be_outputs() -> None:
+    bad = deepcopy(CONTRACT)
+    bad["capabilities"][0]["evidence_artifacts"].append("not_an_output")
+    schema = json.loads((ROOT / "schema/capability-contract.schema.json").read_text())
+    assert (
+        "malformed_mapping:capability_contract:evidence_artifact_not_output"
+        in validation.validate_capability_contract(bad, schema, TAXONOMY)
+    )
+
+
+def test_certificate_provenance_and_trust_admission_surfaces_are_not_generic() -> None:
+    provenance_envs = [
+        "MUMEI_SOLVER_CONFIG_FINGERPRINT",
+        "MUMEI_SOLVER_CACHE_KEY",
+        "MUMEI_SOLVER_PROCESS_START_TIME",
+        "MUMEI_GENERATION_ID",
+        "MUMEI_CANCEL_REASON",
+        "MUMEI_SEMANTIC_DRIFT_DETECTED",
+        "MUMEI_INTENT_PROMPT_HASH",
+        "MUMEI_SPEC_TRACEABILITY_SCORE",
+        "MUMEI_MANUAL_REVIEW_REQUIRED",
+    ]
+    for name in provenance_envs:
+        row = ROWS["mumei.env." + name]
+        assert row["effect_facets"] != ["operational.general"]
+        assert "producer_recorded" in row["provenance_kinds"]
+        assert "integration_provenance" in row["evidence_identity_roles"]
+    assert (
+        "cache_or_reuse_identity"
+        in ROWS["mumei.env.MUMEI_SOLVER_CONFIG_FINGERPRINT"]["evidence_identity_roles"]
+    )
+    assert (
+        "cache_or_reuse_identity"
+        in ROWS["mumei.env.MUMEI_SOLVER_CACHE_KEY"]["evidence_identity_roles"]
+    )
+
+    trust_rows = [
+        "mumei.env.MUMEI_ALLOW_UNTESTED_Z3",
+        "mumei.env.MUMEI_PROOF_BUNDLE",
+        "mumei.cli.native_bundle.recheck_machine_tv.independent_semantics",
+        "mumei.cli.native_bundle.recheck_object_acceptance.expected_producer_key",
+        "mumei.cli.native_bundle.recheck_object_acceptance.reference_time",
+        "mumei.cli.native_bundle.recheck_object_acceptance.min_revocation_version",
+        "mumei.cli.claims.cert",
+        "mumei.cli.claims.allow_lean_verified",
+        "mumei.cli.claims.require_evidence_acceptance",
+        "mumei.cli.charter.check.cert",
+        "mumei.cli.charter.check.allow_lean_verified",
+    ]
+    for canonical_id in trust_rows:
+        assert ROWS[canonical_id]["effect_facets"] != ["operational.general"], (
+            canonical_id
+        )
+    assert (
+        "trust_admission.evidence_freshness"
+        in ROWS["mumei.cli.native_bundle.recheck_object_acceptance.reference_time"][
+            "effect_facets"
+        ]
+    )
+    assert (
+        "additional_assurance.machine_tv_independent_semantics"
+        in ROWS["mumei.cli.native_bundle.recheck_machine_tv.independent_semantics"][
+            "effect_facets"
+        ]
+    )
+
+
+def test_runtime_slice_controlled_vocabulary_and_stage_lanes_exist() -> None:
+    facets = {facet["facet_id"] for facet in TAXONOMY["effect_facets"]}
+    for facet in [
+        "cache_reuse.orchestration_result_cache",
+        "solver_resource.worker_memory",
+        "cache_reuse.import_reuse",
+        "trust_admission.import_reuse",
+        "consumer_policy.runtime_policy",
+    ]:
+        assert facet in facets
+    lanes = {
+        binding["execution_lane_instance_id"]: binding
+        for binding in CONTRACT["lane_bindings"]
+    }
+    for lane in [
+        "verify-project-cache",
+        "verify-proof-store",
+        "verify-import-reuse",
+        "verify-query-cache",
+        "mcp-orchestration-parent",
+    ]:
+        assert lanes[lane]["capability_id"] == "verify_contract"
+        assert lanes[lane]["binding_kind"] == "stage"
+
+
+def test_mcp_orchestration_cache_timeout_and_task_provenance_are_precise() -> None:
+    cache = ROWS["mumei.mcp.verify_with_orchestration.enable_cache"]
+    assert cache["effect_facets"] == ["cache_reuse.orchestration_result_cache"]
+    assert cache["provenance_kinds"] == ["explicit_mcp", "default"]
+    assert cache["value_shape"]["default"] == "True"
+
+    timeout = ROWS["mumei.mcp.verify_with_orchestration.timeout_ms"]
+    assert timeout["effect_facets"] == [
+        "solver_resource.timeout",
+        "solver_resource.external_tool_timeout",
+    ]
+    assert timeout["provenance_kinds"] == ["explicit_mcp", "default"]
+    assert timeout["value_shape"]["default"] == "30000"
+    assert "wall-clock" in timeout["applicability"]["condition"]
+
+    task = ROWS["mumei.mcp.verify_with_orchestration.task_id"]
+    assert task["provenance_kinds"] == [
+        "explicit_mcp",
+        "derived",
+        "producer_recorded",
+    ]
+    assert task["value_shape"]["default"] == "None"
+
+    for name in [
+        "MUMEI_INTENT_PROMPT_HASH",
+        "MUMEI_ARTIFACT_PATHS",
+        "MUMEI_HARNESS_CONTRACT",
+    ]:
+        assert "integration_injection" in ROWS["mumei.env." + name]["provenance_kinds"]
+
+
+def test_proof_cache_static_lane_mismatch_is_conditional_not_unconditional() -> None:
+    row = ROWS["mumei.config.proof.cache"]
+    applicability = row["applicability"]
+    assert applicability["state"] == "conditionally_applicable"
+    assert applicability["applicable_capabilities"] == ["build_artifact"]
+    assert applicability["not_applicable_capabilities"] == ["verify_contract"]
+    cases = {case["case_id"]: case for case in FIXTURES["cases"]}
+    assert (
+        cases["proof_cache_config_build_is_applicable"]["expected_applicability_state"]
+        == "applicable"
+    )
+    assert (
+        cases["proof_cache_config_verify_is_not_applicable_currently"][
+            "expected_applicability_state"
+        ]
+        == "not_applicable"
+    )
+
+
 def test_closed_contracts_validate_cleanly() -> None:
     assert validation.validate_all(ROOT) == []
 
@@ -692,14 +834,11 @@ def test_annotations_cover_assurance_relevant_rows() -> None:
     assert "mumei.env.MUMEI_ENABLE_VACUITY_CHECK" in annotated
     assert "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES" in annotated
     assert "mumei.env.ENABLE_RECONSTRUCTION_LOSS" in annotated
-    assert ROWS["mumei.env.MUMEI_TASK_ID"]["provenance_kinds"] == [
-        "environment",
-        "internal_propagation",
-    ]
-    assert ROWS["mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS"]["provenance_kinds"] == [
-        "environment",
-        "internal_propagation",
-    ]
+    for name in ["MUMEI_TASK_ID", "MUMEI_VERIFICATION_TIMEOUT_MS"]:
+        provenance = ROWS["mumei.env." + name]["provenance_kinds"]
+        assert "environment" in provenance
+        assert "internal_propagation" in provenance
+        assert "integration_injection" in provenance
     assert "mumei.cli.publish.proof_only" in annotated
     assert "mumei.cli.publish.allow_lean_verified" in annotated
     assert "mumei.cli.evidence.accept_source.expected_producer_key" in annotated

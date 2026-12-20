@@ -67,6 +67,11 @@ def validate_capability_contract(
         unknown = sorted(set(cap["trust_boundaries"]) - boundary_ids)
         if unknown:
             errors.append("unknown_trust_boundary:capability_contract")
+        output_names = {output["name"] for output in cap["outputs"]}
+        if any(artifact not in output_names for artifact in cap["evidence_artifacts"]):
+            errors.append(
+                "malformed_mapping:capability_contract:evidence_artifact_not_output"
+            )
     for binding in contract["lane_bindings"]:
         if binding["capability_id"] not in capability_ids:
             errors.append("unknown_capability_id:lane_binding")

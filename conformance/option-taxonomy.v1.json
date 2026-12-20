@@ -311,6 +311,16 @@
       "evidence_identity_role": "assurance_strength"
     },
     {
+      "facet_id": "additional_assurance.machine_tv_independent_semantics",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.negative_control_evaluation",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
       "facet_id": "additional_assurance.cross_specification_verification",
       "dimension": "additional_assurance",
       "evidence_identity_role": "assurance_strength"
@@ -341,6 +351,11 @@
       "evidence_identity_role": "trust_admission"
     },
     {
+      "facet_id": "trust_admission.import_reuse",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
       "facet_id": "trust_admission.external_certificate_acceptance",
       "dimension": "trust_admission",
       "evidence_identity_role": "trust_admission"
@@ -352,6 +367,16 @@
     },
     {
       "facet_id": "trust_admission.native_evidence_acceptance",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.evidence_acceptance",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.evidence_freshness",
       "dimension": "trust_admission",
       "evidence_identity_role": "trust_admission"
     },
@@ -372,6 +397,11 @@
     },
     {
       "facet_id": "solver_resource.worker_stack",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "solver_resource.worker_memory",
       "dimension": "solver_resource",
       "evidence_identity_role": "solver_resource_bound"
     },
@@ -411,6 +441,11 @@
       "evidence_identity_role": "cache_or_reuse_identity"
     },
     {
+      "facet_id": "cache_reuse.orchestration_result_cache",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
       "facet_id": "cache_reuse.query_cache",
       "dimension": "cache_reuse",
       "evidence_identity_role": "cache_or_reuse_identity"
@@ -422,6 +457,11 @@
     },
     {
       "facet_id": "cache_reuse.proof_store",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
+      "facet_id": "cache_reuse.import_reuse",
       "dimension": "cache_reuse",
       "evidence_identity_role": "cache_or_reuse_identity"
     },
@@ -537,6 +577,11 @@
     },
     {
       "facet_id": "consumer_policy.evidence_pin",
+      "dimension": "consumer_policy",
+      "evidence_identity_role": "consumer_policy"
+    },
+    {
+      "facet_id": "consumer_policy.runtime_policy",
       "dimension": "consumer_policy",
       "evidence_identity_role": "consumer_policy"
     },
