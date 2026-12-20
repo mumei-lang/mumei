@@ -627,7 +627,7 @@ fn request_response_failures(
             trace,
             &request_positions,
             &response_positions,
-            !profile.terminal_postconditions.is_empty(),
+            &profile.terminal_postconditions,
             &mut failures,
         )
     });
@@ -693,7 +693,6 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
         ));
     }
     if trace.termination.kind == TerminationKind::Abnormal
-        && world.is_none()
         && has_postcondition(profile, TerminalPostcondition::NormalTermination)
     {
         failures.push(failure(

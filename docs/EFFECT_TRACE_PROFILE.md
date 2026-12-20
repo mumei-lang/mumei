@@ -158,8 +158,11 @@ have distinct meanings:
   result but do not erase earlier observed commits.
 
 `world.terminal_postconditions_evaluated` records whether the declared
-postconditions were evaluated, not whether they passed. They apply only after
-normal termination in the declared world with no uncovered response. A kill
+postconditions were evaluated, not whether they passed. The applicable checks
+require a normal or modeled abnormal termination in the declared world with
+no uncovered response. A profile only requires a normal exit if it declares
+`normal_termination`; for example, a covered error can still satisfy
+`no_unresolved_requests`. A kill
 prefix with any terminal postcondition is rejected, even if the supplied
 profile names the uninterrupted scheduler or an EOF was seen before the kill.
 A matching kill prefix without those postconditions is still unchecked as a

@@ -118,6 +118,42 @@ fn same_error_is_observable_but_uncovered_when_world_only_models_success() {
 }
 
 #[test]
+fn covered_error_termination_checks_only_the_declared_postconditions() {
+    for (postcondition, expected_status, evaluated, failure) in [
+        ("no_unresolved_requests", 0, true, None),
+        (
+            "eof_observed",
+            1,
+            true,
+            Some("terminal_postcondition_violated"),
+        ),
+        ("normal_termination", 1, false, Some("abnormal_termination")),
+    ] {
+        let mut profile = parse_fixture(ERROR_PROFILE);
+        profile["terminal_postconditions"] = json!([postcondition]);
+        let (output, report) = check_with_profile(parse_fixture(ERROR_TRACE), profile);
+        assert_eq!(
+            output.status.code(),
+            Some(expected_status),
+            "{postcondition}"
+        );
+        assert_eq!(
+            report["world"]["terminal_postconditions_evaluated"],
+            evaluated
+        );
+        assert_eq!(
+            report["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|failure| failure["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            failure.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn no_response_at_a_complete_boundary_is_not_a_commit_or_an_abort() {
     let mut trace = trace_value();
     trace["events"].as_array_mut().unwrap().pop();

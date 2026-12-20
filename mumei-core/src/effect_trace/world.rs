@@ -1,6 +1,6 @@
 use super::{
-    add_failure, runtime_observation_present, EffectTrace, TerminationKind, TraceFailure,
-    Visibility, REQUEST_KIND, RESPONSE_KIND,
+    add_failure, runtime_observation_present, EffectTrace, TerminalPostcondition, TerminationKind,
+    TraceFailure, Visibility, REQUEST_KIND, RESPONSE_KIND,
 };
 use crate::transformation_edge::FailureClassification;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -139,12 +139,11 @@ pub(super) fn observe(
     trace: &EffectTrace,
     requests: &BTreeMap<String, u64>,
     responses: &BTreeMap<String, u64>,
-    has_terminal_postconditions: bool,
+    postconditions: &[TerminalPostcondition],
     failures: &mut Vec<TraceFailure>,
 ) -> WorldObservation {
     let interrupted = trace.termination.kind == TerminationKind::ExternalIntervention;
     let expects_kill = parameters.scheduler == SchedulerWorld::ExternalKill;
-    let normal = trace.termination.kind == TerminationKind::Normal;
     let complete = trace.capture.capture_complete
         && trace.termination.kind != TerminationKind::IncompleteCapture;
     let can_project = failures.is_empty() && complete && runtime_observation_present(trace);
@@ -158,20 +157,12 @@ pub(super) fn observe(
         terminal_postconditions_evaluated: false,
     };
 
-    if has_terminal_postconditions {
-        if interrupted || expects_kill {
-            add_failure(
-                failures,
-                "kill_prefix_terminal_postconditions",
-                "normal-completion postconditions are incompatible with a kill world or an interrupted trace",
-            );
-        } else if trace.termination.kind == TerminationKind::Abnormal {
-            add_failure(
-                failures,
-                "abnormal_termination",
-                "normal-completion postconditions do not apply to abnormal termination",
-            );
-        }
+    if !postconditions.is_empty() && (interrupted || expects_kill) {
+        add_failure(
+            failures,
+            "kill_prefix_terminal_postconditions",
+            "terminal postconditions are incompatible with a kill world or an interrupted trace",
+        );
     }
     if can_project && interrupted != expects_kill {
         add_failure(
@@ -250,7 +241,14 @@ pub(super) fn observe(
             "the declared world does not account for every observed or pending response",
         );
     }
+    let terminal_kind_allowed = match trace.termination.kind {
+        TerminationKind::Normal => true,
+        TerminationKind::Abnormal => {
+            !postconditions.contains(&TerminalPostcondition::NormalTermination)
+        }
+        TerminationKind::ExternalIntervention | TerminationKind::IncompleteCapture => false,
+    };
     observation.terminal_postconditions_evaluated =
-        has_terminal_postconditions && normal && failures.is_empty();
+        !postconditions.is_empty() && terminal_kind_allowed && failures.is_empty();
     observation
 }
