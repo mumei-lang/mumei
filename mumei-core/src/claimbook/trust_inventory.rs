@@ -115,26 +115,27 @@ impl ExternAxiomRecord {
         function: &ExternFn,
         dependent_atoms: &BTreeSet<InventoryAtom>,
     ) -> Self {
+        let normalize_clause = |clause: &Option<String>| {
+            clause
+                .as_ref()
+                .filter(|text| !text.trim().is_empty())
+                .cloned()
+        };
+        let requires = normalize_clause(&function.requires);
+        let ensures = normalize_clause(&function.ensures);
         // One record per (module, atom) and at most one text per kind yields
         // unique (module, atom, kind, text) axioms without counting caller edges.
-        let axiom_count = 2 + [&function.requires, &function.ensures]
-            .into_iter()
-            .filter(|clause| {
-                clause
-                    .as_deref()
-                    .is_some_and(|text| !text.trim().is_empty())
-            })
-            .count();
+        let axiom_count = 2 + usize::from(requires.is_some()) + usize::from(ensures.is_some());
         Self {
             owner: owner.clone(),
             abi: abi.to_owned(),
             backing_symbol: function.name.clone(),
             backing_symbol_origin: "extern_declaration".to_owned(),
             backing_symbol_status: CheckStatus::Unverified,
-            requires: function.requires.clone(),
-            requires_status: CheckStatus::for_clause(function.requires.as_deref()),
-            ensures: function.ensures.clone(),
-            ensures_status: CheckStatus::for_clause(function.ensures.as_deref()),
+            requires_status: CheckStatus::for_clause(requires.as_deref()),
+            requires,
+            ensures_status: CheckStatus::for_clause(ensures.as_deref()),
+            ensures,
             runtime_premise: format!(
                 "foreign implementation conforms to {abi} ABI and language runtime invariants"
             ),
@@ -597,6 +598,29 @@ mod tests {
     #[test]
     fn inventory_cells_do_not_insert_html_or_control_characters() {
         assert_eq!(markdown_cell("<img>|\n\x1b[1m"), r"\<img\>\|  [1m");
+    }
+
+    #[test]
+    fn blank_extern_contracts_are_missing_and_do_not_count_as_axioms() {
+        let function = ExternFn {
+            name: "native".into(),
+            param_names: vec![],
+            param_types: vec![],
+            return_type: "i64".into(),
+            requires: Some("   ".into()),
+            ensures: Some("".into()),
+            span: parser::Span::default(),
+        };
+        let owner = InventoryAtom {
+            module: "main.mm".into(),
+            atom: function.name.clone(),
+        };
+        let record = ExternAxiomRecord::from_declaration(&owner, "C", &function, &BTreeSet::new());
+        assert_eq!(record.requires, None);
+        assert_eq!(record.ensures, None);
+        assert_eq!(record.requires_status, CheckStatus::Missing);
+        assert_eq!(record.ensures_status, CheckStatus::Missing);
+        assert_eq!(record.axiom_count, 2);
     }
 
     #[test]

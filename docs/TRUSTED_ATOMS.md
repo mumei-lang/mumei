@@ -52,7 +52,7 @@ clause kinds or on different declaration identities counts separately.
 `extern_axiom_count` is the sum of these per-declaration counts, not the
 number of foreign functions.
 
-Omitted contract clauses are `missing`; declared clauses are `unverified`,
+Omitted or blank clauses are `missing`; nonblank clauses are `unverified`,
 even when the clause is explicitly `true`. The inventory does not resolve
 the backing symbol, validate the runtime premise, evaluate a satisfaction
 witness, or establish concurrency soundness. Those fields are `unverified`,
