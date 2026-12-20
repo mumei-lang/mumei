@@ -44,6 +44,14 @@ cover "zero": result == 0;
 body: if x < 0 { 0 - x } else { x };
 "#;
 
+const COST_FIXTURE: &str = r#"
+atom inc(x: i64) -> i64
+requires: x >= 0 && x < 100;
+ensures assume: result <= 90;
+ensures: result > x && result >= 1;
+body: { x + 1 };
+"#;
+
 fn temp_dir(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -254,6 +262,62 @@ fn phase_capture_preserves_verification_outputs_and_records_queries() {
 }
 
 #[test]
+fn postcondition_costs_match_across_fresh_runs() {
+    let root = temp_dir("cost");
+    let input = root.join("cost.mm");
+    std::fs::write(&input, COST_FIXTURE).expect("write cost fixture");
+    let run = |name: &str| {
+        let cwd = root.join(name);
+        std::fs::create_dir(&cwd).expect("create fresh cache directory");
+        let artifacts = cwd.join("artifacts");
+        let output = run_verify(
+            &input,
+            &cwd,
+            &cwd.join("reports"),
+            Some(&artifacts),
+            true,
+            None,
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let source_dir = find_artifact_component(&artifacts, input.to_str().unwrap());
+        let atom_dir = find_artifact_component(&source_dir, "inc");
+        let trace = read_json(&atom_dir.join("phases.json"));
+        assert_eq!(trace["outcome"], "verified");
+        trace["cost_report"].clone()
+    };
+    let first = run("first");
+    assert_eq!(first, run("second"));
+    assert_eq!(first["phase"], "Phase 5: ensures verification");
+    assert_eq!(first["metric"], "primary_query_assertions");
+    assert_eq!(first["unit"], "smt_assertion");
+    assert_eq!(first.get("unmeasured_reason"), Some(&Value::Null));
+    let obligations = first["obligations"].as_array().unwrap();
+    assert_eq!(obligations.len(), 3);
+    assert_eq!(
+        obligations[0],
+        serde_json::json!({
+            "clause": "result <= 90",
+            "count": null,
+            "unmeasured_reason": "assumed",
+            "wall_time_timeout": "not_checked",
+        })
+    );
+    for (obligation, clause) in obligations[1..].iter().zip(["result > x", "result >= 1"]) {
+        assert_eq!(obligation["clause"], clause);
+        assert!(obligation["count"].as_u64().is_some_and(|count| count >= 3));
+        assert_eq!(obligation.get("unmeasured_reason"), Some(&Value::Null));
+        assert_eq!(obligation["wall_time_timeout"], "not_timed_out");
+    }
+    std::fs::remove_dir_all(root).expect("remove fixture directory");
+}
+
+#[test]
 fn cache_reuse_is_unchanged_and_cached_atoms_are_marked() {
     let root = temp_dir("cache");
     let input = root.join("cached.mm");
@@ -275,6 +339,14 @@ fn cache_reuse_is_unchanged_and_cached_atoms_are_marked() {
     let phases_json = read_json(&atom_dir.join("phases.json"));
     assert_eq!(phases_json["outcome"], "cached");
     assert_eq!(phases_json["phases"], serde_json::json!([]));
+    assert_eq!(
+        phases_json["cost_report"]["unmeasured_reason"],
+        "cache_reused"
+    );
+    assert_eq!(
+        phases_json["cost_report"]["obligations"],
+        serde_json::json!([])
+    );
     std::fs::remove_dir_all(root).expect("remove fixture directory");
 }
 

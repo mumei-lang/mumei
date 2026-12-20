@@ -1,6 +1,7 @@
 use super::fragment::*;
 use super::module_env::*;
 use super::nlae_reporter::*;
+use super::profiler::{ObligationCost, UnmeasuredObligation};
 use super::support::*;
 use super::translator::*;
 use super::types::*;
@@ -2893,6 +2894,7 @@ fn verify_inner_impl(
 
     // 5. 事後条件 (ensures)
     let phase_start = std::time::Instant::now();
+    super::phase_artifacts::begin_ensures_cost();
     let mut skipped_ensures = false;
     let mut context_reachability = ContextReachability::Unknown;
     let mut ensures_outcomes = Vec::new();
@@ -2906,6 +2908,9 @@ fn verify_inner_impl(
             None => format!("assumed ensures clause `{clause}` is trusted and was not proved"),
         };
         diagnostics.push(format!("warning: {warning}"));
+        super::phase_artifacts::record_ensures_cost(|| {
+            ObligationCost::unmeasured(&clause, UnmeasuredObligation::Assumed)
+        });
         ensures_outcomes.push((clause, ClauseOutcome::Assumed, label));
     }
     let body_ensures = contract_view(atom, ContractView::BodyEnsures);
@@ -2993,9 +2998,19 @@ fn verify_inner_impl(
             .map_err(|err| {
                 report_termination_error(err, atom, module_env, output_dir, &diagnostics)
             })? {
-                ClauseLoweringOutcome::Trivial => {}
+                ClauseLoweringOutcome::Trivial => {
+                    super::phase_artifacts::record_ensures_cost(|| {
+                        ObligationCost::unmeasured(ens_clause.trim(), UnmeasuredObligation::Trivial)
+                    });
+                }
                 ClauseLoweringOutcome::Skipped => {
                     skipped_ensures = true;
+                    super::phase_artifacts::record_ensures_cost(|| {
+                        ObligationCost::unmeasured(
+                            ens_clause.trim(),
+                            UnmeasuredObligation::UnsupportedClause,
+                        )
+                    });
                     ensures_outcomes.push((
                         ens_clause.trim().to_string(),
                         ClauseOutcome::Skipped,
@@ -3019,6 +3034,17 @@ fn verify_inner_impl(
                     let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
                     let unknown_reason = (ensures_check == SatResult::Unknown)
                         .then(|| solver.get_reason_unknown().unwrap_or_default());
+                    // Reuse the primary query snapshot so retries, replay and wall time do not
+                    // affect the count for the same encoded obligation.
+                    super::phase_artifacts::record_ensures_cost(|| {
+                        ObligationCost::primary_query(
+                            ens_clause.trim(),
+                            assertions.len(),
+                            ensures_check,
+                            unknown_reason.as_deref(),
+                            effective_timeout > 0,
+                        )
+                    });
                     let mut ensures_retry_result = None;
                     if ensures_check == SatResult::Unknown {
                         let tracked_literals = vc.tracked_literals.borrow();

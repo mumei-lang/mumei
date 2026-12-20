@@ -434,6 +434,25 @@ when they have no queries. Results may be `passed`, `failed`, `unknown`,
 the file records `outcome: "cached"` and an empty `phases` array. An
 unrecognized phase is retained verbatim and marked `in_phase_contract: false`.
 
+The `cost_report` in `phases.json` covers explicit postconditions in Phase 5.
+Its `primary_query_assertions` metric counts the active solver assertions
+(`smt_assertion` units) for the first query that checks each conjunct, including
+the negated conjunct. This is a count of query input, not solver effort or a
+count of checks. Fallback, witness and consistency queries are not counted.
+The same encoded query has the same assertion count even when it times out.
+
+`obligations` lists the observed conjuncts, with assumed conjuncts first,
+then the remaining conjuncts in check order. An assumed, trivial or unsupported
+conjunct has `count: null` and an `unmeasured_reason`, not a zero count.
+`wall_time_timeout` describes the primary query separately: `timed_out` when
+the solver reports a timeout (or cancellation with a timeout configured, as
+in the verification diagnostics), `not_timed_out` for a definitive answer,
+`unknown` for other inconclusive outcomes, and `not_checked` when no query was
+issued. An empty list can indicate no explicit checks; when the phase was
+not reached or the atom was reused from cache, the report-level
+`unmeasured_reason` distinguishes those cases. If verification stops partway
+through the phase, only the observations made before it stopped are listed.
+
 Phase capture is diagnostic only: it does not change solver input, the
 incremental-cache key, verification verdicts, `report.json`, `--json` output,
 or exit codes. If artifact writes fail, one warning is printed to stderr after
