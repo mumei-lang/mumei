@@ -1,14 +1,16 @@
 {
-  "schema_version": "mumei.evidence-outcome-mapping/v1.1",
-  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.1",
-  "mapping_revision": "mumei.core-outcome-map/v1.1",
+  "schema_version": "mumei.evidence-outcome-mapping/v1.2",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.2",
+  "mapping_revision": "mumei.core-outcome-map/v1.2",
   "producer_tool_name": "mumei",
   "supported_producer_artifact_schema_versions": [
     "mumei.verify-report/v1",
     "mumei.proof-cert/v1.0",
     "mumei.proof-cert/v1.1",
     "mumei.audit-findings/v1",
-    "mumei.migration-execution/v1"
+    "mumei.migration-execution/v1",
+    "mumei.lean-cert/1.0-lean",
+    "mumei-lean-bridge-harness/v1"
   ],
   "states": [
     {
@@ -895,6 +897,222 @@
         ]
       },
       "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "partial_translation",
+      "row_presence": "row_fact",
+      "notes": "Partial translation means the generated Lean theorem does not faithfully cover the pinned proposition; it is unproven translator work, never implementation-defect evidence or proof.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "translation_incomplete"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "manual_lemma_required",
+      "row_presence": "row_fact",
+      "notes": "A manual lemma requirement is unresolved manual proof work for the pinned proposition, never automatic positive evidence or a defect verdict.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "manual_work_required"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "stale_translator",
+      "row_presence": "row_fact",
+      "notes": "Stale translator metadata is a translator/bridge freshness or version mismatch; it is neither implementation defect evidence nor theorem falsity.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "stale_translator"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "lean_proof_unresolved",
+      "row_presence": "row_fact",
+      "notes": "Lean proof failure, sorry, or unattributed proof failure leaves the theorem unresolved. Coarse proof text or diagnostics are not checker-adjudicated evidence and do not refute the pinned proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "known_witness_fallback",
+      "row_presence": "row_fact",
+      "notes": "Known-witness fallback records positive external-proof evidence only when committed-witness metadata is current, axiom-audit/kernel validation passed, and theorem binding is exact; it is never live generated-path success.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "external_proof_bridge",
+          "known_witness_fallback"
+        ],
+        "production_causes": [
+          "contract_satisfied",
+          "known_witness_fallback"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "manual_lemma_required",
+      "row_presence": "no_row_fact",
+      "notes": "Manual lemma routing is structural manual work routing in the bridge lane, not row-level correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "manual_routing"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "known_witness_fallback",
+      "row_presence": "no_row_fact",
+      "notes": "Known-witness fallback is explicit operational fallback routing in the bridge lane and is not live generated-path success.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "operational_fallback"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "lake_missing",
+      "row_presence": "no_row_fact",
+      "notes": "Missing lake is a toolchain/environment operational lane failure; no theorem row becomes unproven or defective because of it.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "environment",
+          "operational_failure"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "ci_mode_fallback",
+      "row_presence": "no_row_fact",
+      "notes": "CI-mode fallback preserves generated artifacts and skips export after build failure; it is operational fallback routing, not row-level correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "operational_fallback"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "no_unknown_atoms",
+      "row_presence": "no_row_fact",
+      "notes": "A zero-unknown scan is an empty coverage lane fact, not universal correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
     }
   ]
 }
