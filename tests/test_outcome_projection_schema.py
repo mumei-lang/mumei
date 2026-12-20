@@ -300,10 +300,18 @@ def validate_projection_contract(record: dict) -> None:
             assert detail.get("contemporaneity")
             assert detail.get("independence")
             assert detail.get("detail")
+            if detail["local_outcome"] == "established_independent":
+                assert detail["independence"] == "independent"
+            if detail["local_outcome"] == "established_finite":
+                assert detail["independence"] in {"independent", "producer_declared"}
             if detail["local_outcome"] == "historical_reconstruction":
                 assert detail["contemporaneity"] == "historical_reconstruction"
+                assert detail["independence"] == "producer_declared"
             if detail["local_outcome"] == "producer_declared":
                 assert detail["independence"] == "producer_declared"
+            if detail["local_outcome"] == "not_established":
+                assert detail["contemporaneity"] == "not_applicable"
+                assert detail["independence"] == "not_applicable"
         artifact = artifacts.get(row["source_artifact_id"])
         assert artifact is not None
         assert artifact["state"] == "present"
@@ -2403,6 +2411,24 @@ def test_demo_matrix_promotion_and_status_confusion_regressions() -> None:
         assert PROJECTION_VALIDATOR.is_valid(record)
         with pytest.raises(AssertionError):
             validate_projection_contract(record)
+
+    false_independent = fixture("demo_matrix_established_independent")
+    false_independent["row_facts"][0]["producer_detail"]["independence"] = "producer_declared"
+    assert PROJECTION_VALIDATOR.is_valid(false_independent)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(false_independent)
+
+    false_not_established = fixture("demo_matrix_not_established")
+    false_not_established["row_facts"][0]["producer_detail"]["contemporaneity"] = "contemporaneous"
+    assert PROJECTION_VALIDATOR.is_valid(false_not_established)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(false_not_established)
+
+    false_historical = fixture("demo_matrix_historical_reconstruction")
+    false_historical["row_facts"][0]["producer_detail"]["independence"] = "independent"
+    assert PROJECTION_VALIDATOR.is_valid(false_historical)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(false_historical)
 
 
 def test_demo_matrix_v1_native_coverage_is_explicit_and_not_coerced() -> None:
