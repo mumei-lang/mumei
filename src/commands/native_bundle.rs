@@ -3227,16 +3227,43 @@ type EmittedModule = (
 /// observations — the pipeline the module and multifile records both pin.
 fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate) {
     let pinned_timeout_ms = BuildSettings::default().solver_timeout_ms;
+    let explicit_fingerprint = std::env::var("MUMEI_SOLVER_CONFIG_FINGERPRINT")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let explicit_cache_key = std::env::var("MUMEI_SOLVER_CACHE_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
     for atom_cert in &mut cert.atoms {
         if let Some(meta) = atom_cert.solver_process_metadata.as_mut() {
             let has_non_timeout_metadata = meta.task_id.is_some()
                 || !meta.generation_id.is_empty()
                 || meta.cancel_reason.is_some()
-                || !meta.process_start_time.is_empty();
+                || !meta.process_start_time.is_empty()
+                || explicit_fingerprint.is_some()
+                || explicit_cache_key.is_some();
             if !has_non_timeout_metadata {
                 atom_cert.solver_process_metadata = None;
-            } else if meta.timeout_ms > 0 {
+            } else {
                 meta.timeout_ms = pinned_timeout_ms;
+                if explicit_fingerprint.is_none() {
+                    meta.solver_config_fingerprint =
+                        verification::compute_solver_config_fingerprint(
+                            pinned_timeout_ms,
+                            true,
+                            false,
+                            false,
+                            true,
+                        );
+                }
+                if explicit_cache_key.is_none() {
+                    meta.cache_key = sha256(
+                        format!(
+                            "{}:{}",
+                            atom_cert.content_hash, meta.solver_config_fingerprint
+                        )
+                        .as_bytes(),
+                    );
+                }
             }
         }
     }

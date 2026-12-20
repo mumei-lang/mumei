@@ -862,4 +862,37 @@ fn native_bundle_ignores_ambient_verification_timeout_env() {
             "native-bundle proof cert atom must not leak ambient solver_process_metadata: {atom}"
         );
     }
+
+    // With non-timeout metadata (e.g. MUMEI_TASK_ID), varying ambient
+    // MUMEI_VERIFICATION_TIMEOUT_MS must not change timeout_ms,
+    // solver_config_fingerprint, cache_key, or the pinned native-bundle record.
+    let out_task_a = dir.join("bundle-task-a");
+    let out_task_b = dir.join("bundle-task-b");
+    for (out, timeout_env) in [(&out_task_a, "1"), (&out_task_b, "25000")] {
+        let out_run = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .current_dir(&dir)
+            .env("MUMEI_TASK_ID", "task-repro-2050")
+            .env("MUMEI_VERIFICATION_TIMEOUT_MS", timeout_env)
+            .args(["native-bundle", "build"])
+            .arg(&source_path)
+            .arg("--output")
+            .arg(out)
+            .output()
+            .expect("run native-bundle build with MUMEI_TASK_ID");
+        assert!(
+            out_run.status.success(),
+            "native-bundle build with MUMEI_TASK_ID failed: {}",
+            String::from_utf8_lossy(&out_run.stderr)
+        );
+    }
+    assert_eq!(
+        std::fs::read(out_task_a.join("proof-cert.json")).expect("read task-a proof-cert"),
+        std::fs::read(out_task_b.join("proof-cert.json")).expect("read task-b proof-cert"),
+        "varying ignored MUMEI_VERIFICATION_TIMEOUT_MS must not alter proof-cert.json"
+    );
+    assert_eq!(
+        std::fs::read(out_task_a.join("native-bundle.json")).expect("read task-a record"),
+        std::fs::read(out_task_b.join("native-bundle.json")).expect("read task-b record"),
+        "varying ignored MUMEI_VERIFICATION_TIMEOUT_MS must not alter native-bundle.json Build ID"
+    );
 }
