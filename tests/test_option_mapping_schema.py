@@ -240,6 +240,20 @@ def test_generated_mapping_and_human_projection_are_current() -> None:
     assert "not runtime effective configuration evidence" in human
 
 
+def test_external_check_claim_mapping_is_reporting_only() -> None:
+    row = ROWS["mumei.cli.claims.external_check_claim"]
+    assert row["spelling"] == "--external-check-claim"
+    assert row["command_path"] == "claims"
+    assert set(row["effect_facets"]) == {
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read",
+    }
+    assert set(row["evidence_identity_roles"]) == {
+        "integration_provenance",
+        "execution_behavior",
+    }
+
+
 def test_inventory_matches_generated_clap_truth_without_count_hardcoding() -> None:
     expected_commands = len(CLAP["commands"])
     expected_arguments = sum(len(command["arguments"]) for command in CLAP["commands"])

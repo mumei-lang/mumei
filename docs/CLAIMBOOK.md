@@ -317,6 +317,39 @@ the trusted base, and the Claim Book does not run any of the native checks.
 It does project the matrix's transformation cells into the additive upper
 summary described below; this projection is reporting only.
 
+## External check claim
+
+```sh
+mumei claims source.mm --external-check-claim \
+  claim.json replay.json toolchain.json options.json profile.json
+```
+
+The [external check claim schema](../schema/external-check-claim.schema.json)
+currently recognizes `translator_acceptance`. The four inputs are the replay
+artifact and the current toolchain, effective options, and checking profile.
+Supply these independently of the recorded claim, from the configuration you
+intend to use now. A file representing more than one component must bind the
+contents of every component; file names and paths alone do not bind them.
+The producer and consumer hash the same exact bytes in each dimension.
+
+Claim Book JSON reports `external_check.status = "freshness_only"` when
+all four digests match. The producer must rerun the check before recording
+a new outcome and report digest. Claim Book checks only the four digests;
+it does not authenticate the producer, read the historical report, or verify
+that the producer reran the check. The outcome remains a historical claim,
+not a verdict.
+
+A mismatch yields `external_check.status = "stale"`; `changed_dimensions`
+lists the mismatched keys by dimension, and the recorded outcome is excluded
+without failing the command. Translator or bridge inventory drift is one
+example of a toolchain mismatch when the toolchain file binds those versions.
+A match is not a replacement for the external checker's translator gate.
+Invalid or missing inputs produce an input error rather than a projection;
+consumers must check the command succeeded before using an output file.
+These statuses describe the claim, not the freshness or integrity of a proof
+certificate; neither affects Seal Grades, acceptance paths, or grade gates.
+Without the option, the field is omitted and the existing output is unchanged.
+
 ## Assurance upper summary
 
 `summary.upper` is a schema-versioned upper projection
