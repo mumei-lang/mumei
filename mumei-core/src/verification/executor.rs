@@ -159,6 +159,7 @@ pub fn verify_with_config(
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
@@ -189,6 +190,7 @@ pub fn verify_with_verification_config(
             bitvec_i64: config.bitvec_i64,
             check_i64_overflow: config.check_i64_overflow,
             property_based_config: config.property_based_test.as_ref(),
+            ignore_ambient_verification_timeout: config.ignore_ambient_verification_timeout,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
@@ -231,6 +233,7 @@ pub fn verify(hir_atom: &HirAtom, output_dir: &Path, module_env: &ModuleEnv) -> 
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
@@ -248,6 +251,7 @@ pub(crate) struct VerifyInnerOptions<'a> {
     bitvec_i64: bool,
     check_i64_overflow: bool,
     property_based_config: Option<&'a PropertyBasedTestConfig>,
+    ignore_ambient_verification_timeout: bool,
     task_id: Option<String>,
     generation_id: Option<String>,
 }
@@ -263,6 +267,7 @@ impl<'a> VerifyInnerOptions<'a> {
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         }
@@ -839,10 +844,15 @@ fn verify_inner_impl(
         bitvec_i64,
         check_i64_overflow,
         property_based_config,
+        ignore_ambient_verification_timeout,
         task_id,
         generation_id: _generation_id,
     } = options;
-    let timeout_ms = orchestration_timeout_ms_from_env().unwrap_or(timeout_ms);
+    let timeout_ms = if ignore_ambient_verification_timeout {
+        timeout_ms
+    } else {
+        orchestration_timeout_ms_from_env().unwrap_or(timeout_ms)
+    };
     let atom = &hir_atom.atom;
     reject_struct_projection_path_collisions(module_env, atom)?;
     reject_parameter_projection_slot_collisions(module_env, atom)?;
