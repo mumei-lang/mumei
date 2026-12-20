@@ -33,6 +33,112 @@ fn write_fixture(name: &str, source: &str) -> std::path::PathBuf {
     path
 }
 
+#[test]
+fn runtime_channel_recv_zero_and_cancelled_have_the_same_value_but_different_status() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().expect("runtime fixture build directory");
+    for (fixture, cancelled) in [
+        ("channel_recv_zero", false),
+        ("channel_recv_cancelled", true),
+    ] {
+        let binary = dir.path().join(fixture);
+        let build = Command::new("cc")
+            .args(["-std=c11", "-pthread"])
+            .arg(root.join("runtime/mumei_runtime.c"))
+            .arg(root.join(format!("tests/fixtures/{fixture}.c")))
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .expect("compile runtime fixture");
+        assert!(
+            build.status.success(),
+            "{fixture}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new("timeout")
+            .arg("5s")
+            .arg(&binary)
+            .output()
+            .expect("run runtime fixture");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{fixture}: {}\n{stderr}", run.status);
+        assert_eq!(
+            stderr.contains("cancelled before a value arrived; returning 0"),
+            cancelled,
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn native_channel_recv_cancellation_lint() {
+    let cases = [
+        ("direct", "recv(0) + 1", true),
+        ("alias", "let x = recv(0); let y = x; y + 1", true),
+        ("payload_is_zero", "let x = recv(0); if x == 0 { 1 } else { x }", true),
+        ("discarded", "recv(0); 1", false),
+        ("overwritten", "let x = recv(0); x = 3; x", false),
+        ("guarded", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x } else { 1 }", false),
+        ("guarded_else", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { 1 } else { x }", false),
+        ("cancelled_arm", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }", true),
+        ("stale_poll", "let cancelled = __mumei_task_group_should_cancel_current(); let x = recv(0); if cancelled == 0 { x } else { 1 }", true),
+        ("ignored_poll", "let x = recv(0); __mumei_task_group_should_cancel_current(); x", true),
+        ("later_receive", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x + recv(1) } else { 1 }", true),
+        ("unsafe_merge", "let x = recv(0); let y = if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }; y + 1", true),
+        ("loop_body", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { send(1, x); i = i + 1; }; 1", false),
+        ("after_loop", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { i = i + 1; }; x", true),
+    ];
+    let mut source = r#"
+extern "C" {
+    fn __mumei_task_group_should_cancel_current() -> i64
+        requires: true;
+        ensures: true;
+}
+
+trusted atom outside_group() -> i64
+requires: true;
+ensures: true;
+body: { recv(0) };
+"#
+    .to_string();
+    for (name, body, _) in cases {
+        source.push_str(&format!(
+            "trusted atom {name}() -> i64\nrequires: true;\nensures: true;\n\
+             body: {{ task_group:any {{ task {{ {body} }}; task {{ 7 }} }} }};\n"
+        ));
+    }
+    let fixture = write_fixture("channel_recv_cancellation_lint", &source);
+    let dir = fixture.parent().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("build")
+        .arg(&fixture)
+        .args(["--emit", "llvm-ir"])
+        .current_dir(dir)
+        .output()
+        .expect("build cancellation lint fixture");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "lint must not fail the build\n{}\n{stderr}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let mut actual: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| {
+            let warning = line.strip_prefix("warning: [unchecked-cancelled-recv] in ")?;
+            Some(warning.split_once(':')?.0)
+        })
+        .collect();
+    actual.sort_unstable();
+    let mut expected: Vec<_> = cases
+        .into_iter()
+        .filter_map(|(name, _, warn)| warn.then_some(name))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(actual, expected, "{stderr}");
+    std::fs::remove_dir_all(dir).expect("remove cancellation lint fixture");
+}
+
 // Regression tests for the non-i64 task-capture bug: before the fix,
 // `emit_task_spawn_only` only marshalled i64 captures and silently dropped
 // every other type, so a captured struct became a zeroed value in the spawned
