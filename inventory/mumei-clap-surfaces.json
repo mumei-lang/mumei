@@ -3066,6 +3066,95 @@
       "path": "native-bundle recheck-object-acceptance"
     },
     {
+      "about": "Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "",
+          "help_heading": null,
+          "id": "bundle",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "BUNDLE"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "SHA-256 of native-bundle.json obtained through a separately trusted channel",
+          "help_heading": null,
+          "id": "expected_build_id",
+          "kind": "option",
+          "long": "expected-build-id",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "EXPECTED_BUILD_ID"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Compare a saved ABI assumption descriptor against fresh checks",
+          "help_heading": null,
+          "id": "descriptor",
+          "kind": "option",
+          "long": "descriptor",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "DESCRIPTOR"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Consumer target triple; defaults to the linked LLVM default target",
+          "help_heading": null,
+          "id": "expected_target",
+          "kind": "option",
+          "long": "expected-target",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "EXPECTED_TARGET"
+        },
+        {
+          "action": "SetTrue",
+          "default_values": [
+            "false"
+          ],
+          "help": "Emit a machine-readable ABI recheck report instead of text",
+          "help_heading": null,
+          "id": "json",
+          "kind": "option",
+          "long": "json",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": false,
+          "value_name": "JSON"
+        }
+      ],
+      "name": "recheck-abi",
+      "path": "native-bundle recheck-abi"
+    },
+    {
       "about": "Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics",
       "arguments": [
         {

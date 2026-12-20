@@ -630,6 +630,64 @@ pub fn validate_native_main(
     validate(source, llvm_ir, options, true, false)
 }
 
+/// Screen the pinned two-function IR for ABI prerequisites, independently of
+/// source or object equivalence. In particular this does not prove definedness.
+pub fn check_native_main_abi(ir: &[u8], target: &str, data_layout: &str) -> Result<()> {
+    let ir = std::str::from_utf8(ir).map_err(|_| ValidationError("LLVM IR is not UTF-8"))?;
+    bounded(ir)?;
+    if !matches!(target, TARGET | NATIVE_TARGET) || data_layout != DATA_LAYOUT {
+        return Err(ValidationError("unsupported ABI target or data layout"));
+    }
+    let context = LlvmContext::create();
+    let module = context
+        .create_module_from_ir(MemoryBuffer::create_from_memory_range_copy(
+            ir.as_bytes(),
+            "native-abi.ll",
+        ))
+        .map_err(|_| ValidationError("invalid LLVM IR"))?;
+    if module.get_triple().as_str().to_bytes() != target.as_bytes()
+        || module.get_data_layout().as_str().to_bytes() != data_layout.as_bytes()
+    {
+        return Err(ValidationError(
+            "LLVM target or data layout differs from the pinned record",
+        ));
+    }
+    module
+        .verify()
+        .map_err(|_| ValidationError("invalid LLVM module"))?;
+    let user_main = module
+        .get_function("__mumei_user_main")
+        .ok_or(ValidationError("missing native user main"))?;
+    let raw = user_main.as_value_ref();
+    // The verified module outlives all raw LLVM queries.
+    unsafe {
+        let ty = LLVMGetReturnType(LLVMGlobalGetValueType(raw));
+        if LLVMGetTypeKind(ty) != LLVMTypeKind::LLVMIntegerTypeKind || LLVMGetIntTypeWidth(ty) != 64
+        {
+            return Err(ValidationError("native user main must return i64"));
+        }
+        check_native_module(module.as_mut_ptr(), raw)?;
+        check_function(raw, 0, None, Some(&[false]), CheckGates::default())?;
+        let mut block = LLVMGetFirstBasicBlock(raw);
+        while !block.is_null() {
+            let mut inst = LLVMGetFirstInstruction(block);
+            while !inst.is_null() {
+                if matches!(
+                    LLVMGetInstructionOpcode(inst),
+                    LLVMOpcode::LLVMCall | LLVMOpcode::LLVMUnreachable
+                ) {
+                    return Err(ValidationError(
+                        "calls or explicit abort paths outside the ABI profile",
+                    ));
+                }
+                inst = LLVMGetNextInstruction(inst);
+            }
+            block = LLVMGetNextBasicBlock(block);
+        }
+    }
+    Ok(())
+}
+
 /// Compare the source against `llvm_ir` produced by the `default<O2>`
 /// pipeline, pinning that pipeline in the profile name. The whitelist
 /// additionally admits the canonical forms that pipeline produces and

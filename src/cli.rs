@@ -1052,6 +1052,22 @@ pub(crate) enum NativeBundleCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics
+    RecheckAbi {
+        bundle: String,
+        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        #[arg(long)]
+        expected_build_id: String,
+        /// Compare a saved ABI assumption descriptor against fresh checks
+        #[arg(long)]
+        descriptor: Option<String>,
+        /// Consumer target triple; defaults to the linked LLVM default target
+        #[arg(long)]
+        expected_target: Option<String>,
+        /// Emit a machine-readable ABI recheck report instead of text
+        #[arg(long)]
+        json: bool,
+    },
     /// Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics
     RecheckLlvm {
         bundle: String,

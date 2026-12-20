@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
 mod loan_acceptance;
@@ -1613,6 +1614,14 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
+        NativeBundleCommand::RecheckAbi { bundle, expected_build_id, descriptor, expected_target, json } =>
+            abi_recheck::run(
+                Path::new(&bundle),
+                &expected_build_id,
+                descriptor.as_deref().map(Path::new),
+                expected_target.as_deref(),
+                json,
+            ),
         NativeBundleCommand::ChainCoverage(ChainCoverageArgs {
             bundle, source, expected_build_id, llvm_evidence, machine_evidence,
             acceptance_evidence, enable_bounded_aggregates, caller_memory_store_lift,
