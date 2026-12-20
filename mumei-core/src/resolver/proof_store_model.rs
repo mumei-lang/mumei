@@ -100,7 +100,7 @@ enum Lookup {
 #[derive(Debug, PartialEq)]
 struct Observation {
     canonical: [Lookup; SLOTS],
-    alternate: Option<Lookup>,
+    version_probe: Option<(Lookup, Lookup)>,
     fresh_matches: bool,
 }
 
@@ -147,8 +147,8 @@ fn model_step(fixture: &Fixture, states: &mut [State; SLOTS], Op(slot, action): 
                 reusable: true,
             },
         }),
-        alternate: matches!(action, Action::ForeignSolver | Action::ForeignPolicy)
-            .then_some(Lookup::Missing),
+        version_probe: matches!(action, Action::ForeignSolver | Action::ForeignPolicy)
+            .then(|| (Lookup::Missing, Lookup::Invalid("key mismatch".into()))),
         fresh_matches: states[slot] == State::Present(revision),
     }
 }
@@ -173,10 +173,11 @@ impl Disk<'_> {
     }
 
     fn lookup(&self, hash: &str, solver: &str) -> Lookup {
-        match self
-            .store
-            .lookup(&ProofStore::key(hash, solver), hash, solver)
-        {
+        self.lookup_at(&ProofStore::key(hash, solver), hash, solver)
+    }
+
+    fn lookup_at(&self, key: &str, hash: &str, solver: &str) -> Lookup {
+        match self.store.lookup(key, hash, solver) {
             StoreLookup::Hit(entry) => Lookup::Hit {
                 payload: serde_json::to_value(&entry).unwrap(),
                 reusable: entry.reusable_for(hash),
@@ -191,7 +192,7 @@ impl Disk<'_> {
         let solver = &self.fixture.solver;
         let key = ProofStore::key(hash, solver);
         let path = self.store.path(&key);
-        let mut alternate = None;
+        let mut version_probe = None;
         let revision = match action {
             Action::Record(revision) => {
                 self.write(slot, revision);
@@ -209,18 +210,24 @@ impl Disk<'_> {
                 1
             }
             Action::ForeignSolver => {
-                alternate = Some(self.lookup(
-                    hash,
-                    if self.fault == Fault::IgnoreSolverVersion {
-                        solver
-                    } else {
-                        FOREIGN_SOLVER
-                    },
+                let solver_for_old_key = if self.fault == Fault::IgnoreSolverVersion
+                    && matches!(self.lookup(hash, solver), Lookup::Hit { .. })
+                {
+                    solver
+                } else {
+                    FOREIGN_SOLVER
+                };
+                version_probe = Some((
+                    self.lookup(hash, FOREIGN_SOLVER),
+                    self.lookup_at(&key, hash, solver_for_old_key),
                 ));
                 1
             }
             Action::ForeignPolicy => {
-                alternate = Some(self.lookup(other_policy, solver));
+                version_probe = Some((
+                    self.lookup(other_policy, solver),
+                    self.lookup_at(&key, other_policy, solver),
+                ));
                 1
             }
             Action::ForeignSchema | Action::ForeignCompiler => {
@@ -269,7 +276,7 @@ impl Disk<'_> {
             canonical: std::array::from_fn(|slot| {
                 self.lookup(&self.fixture.hashes[slot].0, solver)
             }),
-            alternate,
+            version_probe,
             fresh_matches: self
                 .store
                 .compare_fresh_entry(
@@ -351,6 +358,7 @@ fn seeded_ops(seed: u64) -> Vec<Op> {
     let mut ops = vec![
         Op(slot, Action::Read),
         Op(slot, Action::Record(revision)),
+        Op(slot, Action::Record(revision + 1)),
         Op(slot, Action::ForeignPolicy),
         Op(slot, Action::ForeignSolver),
         Op(slot, Action::Interrupted(revision + 1)),
