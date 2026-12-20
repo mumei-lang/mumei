@@ -7,6 +7,7 @@
 // enabling offline verification that proofs are still valid.
 
 mod bundle_io;
+mod evidence;
 mod generation;
 mod models;
 mod review;
@@ -25,6 +26,12 @@ pub use bundle_io::{
     save_certificate, save_escalation_bundle, save_human_review_queue,
 };
 
+pub(crate) use evidence::validate_current_evidence_generation;
+pub use evidence::{
+    apply_evidence_generation_metadata, AdditionalCheckEvidence, AssuranceCheckEvidence,
+    EvidenceGenerationMetadata, EvidencePin, EvidencePinMismatch, ExecutionEnvelopeEvidence,
+    F64ModelEvidence, SemanticModelEvidence, EVIDENCE_GENERATION_SCHEMA, EVIDENCE_PIN_SCHEMA,
+};
 pub use generation::{
     artifact_paths_from_env, budget_policy_fingerprint_from_env, compute_atom_content_hash,
     compute_atom_content_hash_for_version, compute_atom_content_hash_v2, compute_sha256,

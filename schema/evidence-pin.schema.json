@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/evidence-pin.schema.json",
+  "title": "Mumei Evidence Pin",
+  "description": "Strict consumer policy for semantic/checking-mode metadata in Mumei proof certificates. Supplying the pin is itself a supported-schema gate: missing, unsupported, or malformed evidence-generation metadata fails closed before dimension comparison. Semantic-model dimensions compare by exact equality or explicit wildcard; additional safety and assurance checks compare as minimum-strength requirements. Execution-envelope policy is intentionally outside this v1 schema and must be declared separately.",
+  "type": "object",
+  "required": ["schema", "defaults"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "mumei.evidence-pin/v1" },
+    "defaults": { "$ref": "#/$defs/expectation" },
+    "atoms": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/expectation" },
+      "description": "Per-atom expectation overrides. Overrides merge leaf-by-leaf with defaults; an atom override does not discard unrelated default dimensions. Because an atom entry is an explicit expectation, strict evaluation fails closed when no certificate atom has that name. Duplicate certificate atom names are ambiguous identity and fail closed, as does an empty certificate that could otherwise satisfy the pin vacuously; atom entries still do not prove completeness for unnamed atoms."
+    }
+  },
+  "$defs": {
+    "expectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "semantic_model": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "integer_encoding": {
+              "enum": ["int", "bv64", "*"],
+              "description": "Exact semantic comparison, or explicit wildcard when this dimension is irrelevant to the consumer."
+            },
+            "f64_model": {
+              "enum": ["exact_rational", "ieee754", "*"],
+              "description": "Exact semantic comparison, or explicit wildcard when this dimension is irrelevant to the consumer or cannot apply to the atom."
+            }
+          }
+        },
+        "additional_checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fixed_width_overflow_check": {
+              "enum": ["required", "unconstrained"],
+              "description": "Minimum-strength comparison: required accepts only evidence generated with the check enabled; unconstrained accepts either value."
+            }
+          }
+        },
+        "assurance_checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vacuity_check": {
+              "enum": ["required", "unconstrained"],
+              "description": "Minimum-strength comparison: required accepts only evidence generated with the assurance check enabled; unconstrained accepts either value."
+            }
+          }
+        }
+      }
+    }
+  }
+}

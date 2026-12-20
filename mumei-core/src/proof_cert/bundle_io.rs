@@ -24,6 +24,8 @@ pub fn load_certificate(path: &Path) -> Result<ProofCertificate, String> {
     let cert = load_certificate_unvalidated(path)?;
     validate_certificate_translator_versions(&cert)
         .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
+    super::validate_current_evidence_generation(&cert)
+        .map_err(|e| format!("Failed to validate {}: {}", path.display(), e))?;
     Ok(cert)
 }
 

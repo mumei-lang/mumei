@@ -77,7 +77,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei doc` | 2 | Generate documentation from source comments |
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
-| `mumei verify-cert` | 5 | Verify a proof certificate against current source |
+| `mumei verify-cert` | 6 | Verify a proof certificate against current source |
 | `mumei claims` | 15 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
@@ -1235,7 +1235,7 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | `--proof-cert` | false | — | Generate Z3 proof certificate (.proof.json) with assurance-classification/v2 metadata; positive termination uses only mumei.structural-termination/loop-free-static-dag/v1 |
 | `--ieee754-f64` | false | — | Opt-in IEEE 754 (binary64) verification for `f64`: encode `f64` as Z3 `Float(11,53)` with round-nearest-even FP arithmetic instead of the default exact-rational `Real` encoding. Models rounding so e.g. `0.1 + 0.2 != 0.3` holds. Default off (keeps `Real` semantics) |
 | `--bitvec-i64` | false | — | Opt-in bit-vector verification for `i64`: encode `i64` as Z3 `BV(64)` so `&`, `\|`, `^`, `<<`, `>>` have real bit semantics and `+`, `-`, `*` wrap in two's complement like machine arithmetic, instead of the default unbounded `Int` encoding. Default off (keeps `Int` semantics and existing proof certificates) |
-| `--check-i64-overflow` | false | — | Opt-in fixed-width check under the default `Int` encoding: reject a body `+`, `-` or `*` whose `i64` operands give a result outside the `i64` range, where compiled code would wrap or panic. Contracts keep unbounded arithmetic. Default off |
+| `--check-i64-overflow` | false | — | Opt-in fixed-width integer check: reject a body `+`, `-` or `*` whose operands give a result outside the target fixed-width integer range, where compiled code would wrap or panic. The legacy flag name mentions `i64`, but the check also covers narrower fixed-width types such as `u8`. Contracts keep unbounded arithmetic. Default off |
 
 #### Diagnostics
 
@@ -1673,6 +1673,7 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 |---|---|---|---|
 | `--require-z3-match` | false | — | Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime |
 | `--toolchain-pin <PATH>` | — | — | Require recorded toolchain values to match the expected pins in PATH |
+| `--evidence-pin <PATH>` | — | — | Require semantic/checking-mode evidence to match the pin in PATH |
 
 ## `mumei claims`
 

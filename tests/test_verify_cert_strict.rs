@@ -1,6 +1,6 @@
 use mumei_core::proof_cert::{
     check_certificate_hash, refresh_certificate_integrity, CertificateHashCheck, EscalationReason,
-    LeanResultMetadata, ProofCertificate,
+    LeanResultMetadata, ProofCertificate, ProofEncoding,
 };
 use mumei_core::verification;
 use serde_json::json;
@@ -931,5 +931,870 @@ fn verify_cert_warns_on_stale_policy_version() {
     assert!(
         stderr.contains("superseded verifier semantics"),
         "stale-policy certificates must surface the superseded-semantics warning\nstderr:\n{stderr}"
+    );
+}
+
+const F64_MODE_SOURCE: &str = r#"
+atom addf(x: f64, y: f64) -> f64
+requires: true;
+ensures: result == x + y;
+body: x + y;
+"#;
+
+const INC_SMALL_SOURCE: &str = r#"
+atom inc_small(x: i64) -> i64
+requires: x >= 0 && x < 10;
+ensures: result == x + 1;
+body: x + 1;
+"#;
+
+const INC_U8_SOURCE: &str = r#"
+atom inc_u8(x: u8) -> u8
+requires: true;
+ensures: result == x + 1;
+body: x + 1;
+"#;
+
+fn certify_with_flags(source_path: &Path, cert_path: &Path, extra_args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command
+        .arg("verify")
+        .arg("--proof-cert")
+        .arg("--output")
+        .arg(cert_path)
+        .args(extra_args)
+        .arg(source_path)
+        .current_dir(env!("CARGO_MANIFEST_DIR"));
+    command.output().expect("run mumei verify --proof-cert")
+}
+
+fn write_pin(dir: &Path, name: &str, pin: serde_json::Value) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, serde_json::to_vec_pretty(&pin).expect("encode pin"))
+        .expect("write evidence pin");
+    path
+}
+
+fn verify_cert_with_evidence_pin(cert_path: &Path, source_path: &Path, pin_path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("verify-cert")
+        .arg(cert_path)
+        .arg(source_path)
+        .arg("--strict")
+        .arg("--evidence-pin")
+        .arg(pin_path)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run mumei verify-cert --evidence-pin")
+}
+
+fn certificate_json(cert_path: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(cert_path).expect("read certificate"))
+        .expect("parse certificate")
+}
+
+#[test]
+fn evidence_generation_records_f64_mode_split_and_pin_enforces_exact_model() {
+    let dir = fixture_dir("f64_mode_split");
+    let source = write_source(&dir, "f64test.mm", F64_MODE_SOURCE);
+    let default_cert = dir.join("default.proof.json");
+    let ieee_cert = dir.join("ieee.proof.json");
+
+    let default_output = certify_with_flags(&source, &default_cert, &[]);
+    assert!(
+        default_output.status.success(),
+        "default f64 verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&default_output.stdout),
+        String::from_utf8_lossy(&default_output.stderr)
+    );
+    let ieee_output = certify_with_flags(&source, &ieee_cert, &["--ieee754-f64"]);
+    assert!(
+        !ieee_output.status.success(),
+        "ieee754 probe unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&ieee_output.stdout),
+        String::from_utf8_lossy(&ieee_output.stderr)
+    );
+
+    let default_json = certificate_json(&default_cert);
+    let ieee_json = certificate_json(&ieee_cert);
+    assert_eq!(
+        default_json["atoms"][0]["proof_hash"], ieee_json["atoms"][0]["proof_hash"],
+        "exported proof_hash remains an obligation/cache fingerprint"
+    );
+    assert_eq!(
+        default_json["atoms"][0]["evidence_generation"]["semantic_model"]["f64_model"],
+        "exact_rational"
+    );
+    assert_eq!(
+        ieee_json["atoms"][0]["evidence_generation"]["semantic_model"]["f64_model"],
+        "ieee754"
+    );
+
+    let pin = write_pin(
+        &dir,
+        "ieee.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"f64_model": "ieee754"}}
+        }),
+    );
+    let default_recheck = verify_cert_with_evidence_pin(&default_cert, &source, &pin);
+    assert!(
+        !default_recheck.status.success(),
+        "exact-rational green evidence satisfied an ieee754 pin\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&default_recheck.stdout),
+        String::from_utf8_lossy(&default_recheck.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&default_recheck.stdout);
+    assert!(stdout.contains("semantic_model.f64_model"), "{stdout}");
+    assert!(stdout.contains("semantic_model_mismatch"), "{stdout}");
+}
+
+#[test]
+fn overflow_checked_green_evidence_is_distinguished_from_unchecked_green_evidence() {
+    let dir = fixture_dir("overflow_green_green");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let default_cert = dir.join("default.proof.json");
+    let checked_cert = dir.join("checked.proof.json");
+
+    for (cert, args) in [
+        (&default_cert, &[][..]),
+        (&checked_cert, &["--check-i64-overflow"][..]),
+    ] {
+        let output = certify_with_flags(&source, cert, args);
+        assert!(
+            output.status.success(),
+            "inc_small verification failed for {args:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let default_json = certificate_json(&default_cert);
+    let checked_json = certificate_json(&checked_cert);
+    assert_eq!(
+        default_json["atoms"][0]["proof_hash"], checked_json["atoms"][0]["proof_hash"],
+        "the ambiguity regression depends on the exported obligation hash remaining stable"
+    );
+    assert_eq!(
+        default_json["atoms"][0]["evidence_generation"]["additional_checks"]
+            ["fixed_width_overflow_check"],
+        false
+    );
+    assert_eq!(
+        checked_json["atoms"][0]["evidence_generation"]["additional_checks"]
+            ["fixed_width_overflow_check"],
+        true
+    );
+
+    let pin = write_pin(
+        &dir,
+        "overflow.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"additional_checks": {"fixed_width_overflow_check": "required"}}
+        }),
+    );
+    let default_recheck = verify_cert_with_evidence_pin(&default_cert, &source, &pin);
+    assert!(
+        !default_recheck.status.success(),
+        "unchecked green evidence satisfied an overflow-required pin"
+    );
+    let checked_recheck = verify_cert_with_evidence_pin(&checked_cert, &source, &pin);
+    assert!(
+        checked_recheck.status.success(),
+        "overflow-checked green evidence did not satisfy the pin\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&checked_recheck.stdout),
+        String::from_utf8_lossy(&checked_recheck.stderr)
+    );
+}
+
+#[test]
+fn fixed_width_overflow_metadata_applies_to_non_i64_types() {
+    let dir = fixture_dir("overflow_non_i64");
+    let source = write_source(&dir, "inc_u8.mm", INC_U8_SOURCE);
+    let default_cert = dir.join("default.proof.json");
+    let checked_cert = dir.join("checked.proof.json");
+
+    let default_output = certify_with_flags(&source, &default_cert, &[]);
+    assert!(
+        default_output.status.success(),
+        "default u8 verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&default_output.stdout),
+        String::from_utf8_lossy(&default_output.stderr)
+    );
+    let checked_output = certify_with_flags(&source, &checked_cert, &["--check-i64-overflow"]);
+    assert!(
+        !checked_output.status.success(),
+        "u8 overflow-checked probe unexpectedly verified\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&checked_output.stdout),
+        String::from_utf8_lossy(&checked_output.stderr)
+    );
+
+    let checked_json = certificate_json(&checked_cert);
+    let checks = &checked_json["atoms"][0]["evidence_generation"]["additional_checks"];
+    assert_eq!(checks["fixed_width_overflow_check"], true);
+    assert!(
+        checks.get("check_i64_overflow").is_none(),
+        "schema must use the non-i64-specific semantic name: {checks}"
+    );
+    assert_eq!(
+        checked_json["atoms"][0]["status"], "failed",
+        "the non-i64 regression keeps the red/unchecked distinction visible"
+    );
+}
+
+#[test]
+fn legacy_missing_evidence_generation_fails_closed_when_pin_is_supplied() {
+    let dir = fixture_dir("legacy_missing_evidence");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("legacy.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &["--check-i64-overflow"]);
+    assert!(output.status.success());
+
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    for atom in &mut cert.atoms {
+        atom.evidence_generation = None;
+    }
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write legacy-shaped certificate");
+
+    let pin = write_pin(
+        &dir,
+        "strict.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {
+                "semantic_model": {"integer_encoding": "int"},
+                "additional_checks": {"fixed_width_overflow_check": "required"}
+            }
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "legacy missing metadata satisfied a strict semantic/checking pin"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("unknown_generation_evidence"), "{stdout}");
+}
+
+#[test]
+fn explicit_wildcard_keeps_run_wide_f64_mode_from_disqualifying_non_f64_evidence() {
+    let dir = fixture_dir("f64_wildcard_relevance");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &["--ieee754-f64"]);
+    assert!(output.status.success());
+    assert_eq!(
+        certificate_json(&cert_path)["atoms"][0]["evidence_generation"]["semantic_model"]
+            ["f64_model"],
+        "ieee754"
+    );
+
+    let wildcard_pin = write_pin(
+        &dir,
+        "wildcard.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int", "f64_model": "*"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &wildcard_pin);
+    assert!(
+        recheck.status.success(),
+        "explicit f64 wildcard should accept non-f64 atom evidence\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+
+    let exact_pin = write_pin(
+        &dir,
+        "exact.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int", "f64_model": "exact_rational"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &exact_pin);
+    assert!(
+        !recheck.status.success(),
+        "an exact exact-rational expectation must not accept run-wide ieee754 metadata"
+    );
+}
+
+#[test]
+fn inconsistent_integer_encoding_metadata_is_rejected_before_any_pin() {
+    let dir = fixture_dir("inconsistent_encoding_metadata");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inconsistent.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.atoms[0]
+        .evidence_generation
+        .as_mut()
+        .expect("generated metadata")
+        .semantic_model
+        .integer_encoding = ProofEncoding::Bv64;
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write inconsistent certificate");
+
+    let recheck = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("verify-cert")
+        .arg(&cert_path)
+        .arg(&source)
+        .arg("--strict")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run verify-cert");
+    assert!(!recheck.status.success());
+    let stderr = String::from_utf8_lossy(&recheck.stderr);
+    assert!(
+        stderr.contains("inconsistent integer encoding metadata"),
+        "stdout:
+{}
+stderr:
+{stderr}",
+        String::from_utf8_lossy(&recheck.stdout)
+    );
+}
+
+#[test]
+fn verify_cert_json_combines_toolchain_and_evidence_pins_into_one_document() {
+    let dir = fixture_dir("combined_pin_json");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let toolchain_pin = dir.join("toolchain.pin.json");
+    let mumei_version = certificate_json(&cert_path)["mumei_version"]
+        .as_str()
+        .expect("certificate mumei version")
+        .to_string();
+    std::fs::write(
+        &toolchain_pin,
+        json!({"schema": "mumei.toolchain-pin/v1", "mumei_version": mumei_version}).to_string(),
+    )
+    .expect("write toolchain pin");
+    let evidence_pin = write_pin(
+        &dir,
+        "evidence.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {
+                "semantic_model": {"integer_encoding": "int", "f64_model": "exact_rational"},
+                "additional_checks": {"fixed_width_overflow_check": "unconstrained"}
+            }
+        }),
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("verify-cert")
+        .arg(&cert_path)
+        .arg(&source)
+        .arg("--strict")
+        .arg("--json")
+        .arg("--toolchain-pin")
+        .arg(&toolchain_pin)
+        .arg("--evidence-pin")
+        .arg(&evidence_pin)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run verify-cert with both pins");
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must be one parseable JSON document");
+    assert_eq!(report["pin_verification"]["status"], "matched");
+    assert_eq!(report["evidence_pin_verification"]["status"], "matched");
+    assert_eq!(report["evidence_pin_verification"]["consumable"], true);
+    assert_eq!(
+        report["evidence_pin_verification"]["blocking_checks"],
+        json!([])
+    );
+}
+
+#[test]
+fn explicit_null_evidence_generation_is_malformed_not_legacy_absence() {
+    let dir = fixture_dir("null_evidence_generation");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("null-metadata.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let mut raw = certificate_json(&cert_path);
+    raw["atoms"][0]["evidence_generation"] = serde_json::Value::Null;
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&raw).expect("serialize certificate"),
+    )
+    .expect("write null-metadata certificate");
+
+    let pin = write_pin(
+        &dir,
+        "wildcard.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "*"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(!recheck.status.success());
+    let stderr = String::from_utf8_lossy(&recheck.stderr);
+    assert!(
+        stderr.contains("invalid JSON or schema"),
+        "stdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&recheck.stdout)
+    );
+}
+
+#[test]
+fn per_atom_bitvec_metadata_distinguishes_mixed_encoding_module() {
+    let dir = fixture_dir("mixed_integer_encoding");
+    let source = write_source(
+        &dir,
+        "mixed.mm",
+        r#"
+atom wrap_clause() -> i64
+semantics: bitvec;
+requires: true;
+ensures: 9223372036854775807 + 1 < 0;
+body: 0;
+
+atom inc_small(x: i64) -> i64
+requires: x >= 0 && x < 10;
+ensures: result == x + 1;
+body: x + 1;
+"#,
+    );
+    let cert_path = dir.join("mixed.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(
+        output.status.success(),
+        "mixed-encoding verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let cert = certificate_json(&cert_path);
+    let by_name = |name: &str| {
+        cert["atoms"]
+            .as_array()
+            .expect("atoms array")
+            .iter()
+            .find(|atom| atom["name"] == name)
+            .expect("atom certificate")
+            .clone()
+    };
+    assert_eq!(by_name("wrap_clause")["encoding"], "bv64");
+    assert_eq!(
+        by_name("wrap_clause")["evidence_generation"]["semantic_model"]["integer_encoding"],
+        "bv64"
+    );
+    assert_eq!(by_name("inc_small")["encoding"], "int");
+    assert_eq!(
+        by_name("inc_small")["evidence_generation"]["semantic_model"]["integer_encoding"],
+        "int"
+    );
+
+    let run_wide_int_pin = write_pin(
+        &dir,
+        "run-wide-int.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &run_wide_int_pin);
+    assert!(!recheck.status.success());
+
+    let atom_override_pin = write_pin(
+        &dir,
+        "atom-override.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int"}},
+            "atoms": {"wrap_clause": {"semantic_model": {"integer_encoding": "bv64"}}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &atom_override_pin);
+    assert!(
+        recheck.status.success(),
+        "atom override should encode mixed integer semantics\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}
+
+#[test]
+fn run_wide_bitvec_flag_is_recorded_in_structured_integer_encoding_metadata() {
+    let dir = fixture_dir("run_wide_bitvec_metadata");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("bitvec.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &["--bitvec-i64"]);
+    assert!(
+        output.status.success(),
+        "bitvec verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let cert = certificate_json(&cert_path);
+    assert_eq!(cert["atoms"][0]["encoding"], "bv64");
+    assert_eq!(
+        cert["atoms"][0]["evidence_generation"]["semantic_model"]["integer_encoding"],
+        "bv64"
+    );
+
+    let bv64_pin = write_pin(
+        &dir,
+        "bv64.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "bv64"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &bv64_pin);
+    assert!(
+        recheck.status.success(),
+        "bv64 evidence did not satisfy the exact bv64 pin\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+
+    let int_pin = write_pin(
+        &dir,
+        "int.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &int_pin);
+    assert!(
+        !recheck.status.success(),
+        "bv64 evidence satisfied an exact int pin"
+    );
+}
+
+#[test]
+fn vacuity_check_generation_metadata_satisfies_minimum_strength_pin() {
+    let dir = fixture_dir("vacuity_metadata");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("vacuity.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &["--enable-vacuity-check"]);
+    assert!(
+        output.status.success(),
+        "vacuity-enabled verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        certificate_json(&cert_path)["atoms"][0]["evidence_generation"]["assurance_checks"]
+            ["vacuity_check"],
+        true
+    );
+
+    let pin = write_pin(
+        &dir,
+        "vacuity.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"assurance_checks": {"vacuity_check": "required"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        recheck.status.success(),
+        "vacuity-enabled evidence did not satisfy the assurance pin\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}
+
+#[test]
+fn explicitly_pinned_atom_missing_from_certificate_fails_closed() {
+    let dir = fixture_dir("pinned_atom_missing");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let pin = write_pin(
+        &dir,
+        "missing-atom.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "*"}},
+            "atoms": {"not_in_certificate": {"semantic_model": {"integer_encoding": "int"}}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "an explicit atom pin was satisfied vacuously when the atom was absent"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("pinned_atom_missing"), "{stdout}");
+}
+
+#[test]
+fn invalid_evidence_pin_is_fail_closed_at_the_cli_boundary() {
+    let dir = fixture_dir("invalid_evidence_pin_cli");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let pin = write_pin(
+        &dir,
+        "invalid.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"f64_model": "unsupported"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "an invalid evidence pin did not fail closed"
+    );
+    let stderr = String::from_utf8_lossy(&recheck.stderr);
+    assert!(stderr.contains("--evidence-pin"), "{stderr}");
+    assert!(stderr.contains("invalid evidence pin value"), "{stderr}");
+}
+
+#[test]
+fn duplicate_certificate_atom_names_fail_closed_under_an_evidence_pin() {
+    let dir = fixture_dir("duplicate_atom_evidence_pin");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.atoms.push(cert.atoms[0].clone());
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write duplicate-atom certificate");
+
+    let pin = write_pin(
+        &dir,
+        "pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "*"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "duplicate certificate atom identity satisfied an evidence pin"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("duplicate_atom_identity"), "{stdout}");
+}
+
+#[test]
+fn empty_certificate_does_not_vacuously_satisfy_an_evidence_pin() {
+    let dir = fixture_dir("empty_certificate_evidence_pin");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.atoms.clear();
+    refresh_certificate_integrity(&mut cert);
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write empty certificate");
+
+    let pin = write_pin(
+        &dir,
+        "pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "an empty certificate vacuously satisfied an evidence pin"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("empty_certificate"), "{stdout}");
+}
+
+#[test]
+fn matched_pin_is_not_consumable_when_certificate_integrity_fails() {
+    let dir = fixture_dir("pin_match_integrity_blocked");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success());
+
+    let raw = std::fs::read_to_string(&cert_path).expect("read certificate");
+    let mut cert: ProofCertificate = serde_json::from_str(&raw).expect("deserialize certificate");
+    cert.timestamp.push('Z');
+    std::fs::write(
+        &cert_path,
+        serde_json::to_string_pretty(&cert).expect("serialize certificate"),
+    )
+    .expect("write integrity-broken certificate");
+
+    let pin = write_pin(
+        &dir,
+        "pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int"}}
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(!recheck.status.success());
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(
+        stdout.contains("Evidence pin comparison: matched"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Evidence consumable under certificate verification: false"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("certificate_integrity"), "{stdout}");
+
+    let json_recheck = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("verify-cert")
+        .arg(&cert_path)
+        .arg(&source)
+        .arg("--strict")
+        .arg("--json")
+        .arg("--evidence-pin")
+        .arg(&pin)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run verify-cert --json with broken integrity");
+    assert!(!json_recheck.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&json_recheck.stdout)
+        .expect("stdout must remain one parseable JSON document");
+    assert_eq!(report["evidence_pin_verification"]["status"], "matched");
+    assert_eq!(report["evidence_pin_verification"]["consumable"], false);
+    assert!(report["evidence_pin_verification"]["blocking_checks"]
+        .as_array()
+        .expect("blocking checks array")
+        .iter()
+        .any(|check| check == "certificate_integrity"));
+}
+
+#[test]
+fn fixed_width_overflow_check_remains_separate_from_bitvec_integer_encoding() {
+    let dir = fixture_dir("bitvec_overflow_dimensions");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(
+        &source,
+        &cert_path,
+        &["--bitvec-i64", "--check-i64-overflow"],
+    );
+    assert!(
+        output.status.success(),
+        "combined bitvec/overflow verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata = certificate_json(&cert_path)["atoms"][0]["evidence_generation"].clone();
+    assert_eq!(metadata["semantic_model"]["integer_encoding"], "bv64");
+    assert_eq!(
+        metadata["additional_checks"]["fixed_width_overflow_check"],
+        true
+    );
+
+    let pin = write_pin(
+        &dir,
+        "bitvec-overflow.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {
+                "semantic_model": {"integer_encoding": "bv64"},
+                "additional_checks": {"fixed_width_overflow_check": "required"}
+            }
+        }),
+    );
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        recheck.status.success(),
+        "orthogonal bitvec/overflow evidence did not satisfy its pin\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}
+
+#[test]
+fn matched_pin_is_not_consumable_when_certificate_verdict_summary_is_negative() {
+    let dir = fixture_dir("negative_verdict_summary");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let pin = write_pin(
+        &dir,
+        "int.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int"}}
+        }),
+    );
+
+    let mut cert: ProofCertificate =
+        serde_json::from_str(&std::fs::read_to_string(&cert_path).expect("read certificate"))
+            .expect("deserialize certificate");
+    cert.all_verified = false;
+    mumei_core::proof_cert::pin_reproducible_timestamp(&mut cert);
+    mumei_core::proof_cert::save_certificate(&cert, &cert_path).expect("save certificate");
+
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        recheck.status.success(),
+        "a negative summary without another acceptance failure keeps the legacy exit semantics\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&recheck.stdout),
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(
+        stdout.contains("Evidence pin comparison: matched"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Evidence consumable under certificate verification: false"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("certificate_verdict_or_coverage"),
+        "{stdout}"
     );
 }

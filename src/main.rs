@@ -210,6 +210,7 @@ fn run(cli: Cli) {
             strict,
             require_z3_match,
             toolchain_pin,
+            evidence_pin,
             json,
         }) => commands::verify_cert::cmd_verify_cert(
             &cert,
@@ -217,7 +218,10 @@ fn run(cli: Cli) {
             allow_lean_verified,
             strict,
             require_z3_match,
-            toolchain_pin.as_deref(),
+            commands::verify_cert::VerifyCertPins {
+                toolchain_pin: toolchain_pin.as_deref(),
+                evidence_pin: evidence_pin.as_deref(),
+            },
             json,
         ),
         Some(Command::ProofStore { command }) => commands::proof_store::cmd_proof_store(command),

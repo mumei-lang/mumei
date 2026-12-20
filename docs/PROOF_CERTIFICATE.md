@@ -89,6 +89,71 @@ Pin verification checks recorded-vs-expected consistency. It does not
 authenticate a publisher, compare against the running toolchain (see
 `--require-z3-match` for the runtime Z3 check), or change proof reuse.
 
+### Evidence-generation pins
+
+`mumei verify-cert <certificate> <input> --evidence-pin <PATH>` checks the
+structured per-atom evidence-generation metadata against a
+[`mumei.evidence-pin/v1` file](../schema/evidence-pin.schema.json). The pin
+file has the same transport restrictions as a toolchain pin: a regular,
+non-symlink JSON file no larger than 64 KiB. Unknown schemas and fields,
+duplicate keys, null dimensions, and invalid values are rejected before
+evaluation. Pin values can appear in mismatch diagnostics; do not put
+credentials in pin files.
+
+A pin supplies run-wide `defaults` and optional per-atom entries under `atoms`.
+An atom entry is merged leaf-by-leaf over the defaults; it does not replace the
+whole default expectation. An atom entry is an explicit expectation: it fails
+closed with `pinned_atom_missing` when no certificate atom has that name. Atom
+entries still do not prove whole-source certificate completeness for unnamed
+atoms. Strict evaluation also fails closed when the certificate has duplicate
+atom names (`duplicate_atom_identity`) because pin overrides would have
+ambiguous identity, or when the certificate has no atoms (`empty_certificate`)
+and could otherwise satisfy the pin vacuously. Source/certificate freshness
+checks still apply, but evidence-pin acceptance is not a separate proof that
+every source atom is represented in the certificate. Semantic-model dimensions
+use exact equality unless the pin explicitly writes `"*"`:
+
+- `semantic_model.integer_encoding`: `"int"`, `"bv64"`, or `"*"`
+- `semantic_model.f64_model`: `"exact_rational"`, `"ieee754"`, or `"*"`
+
+Additional safety and assurance dimensions use minimum-strength comparison:
+`"required"` requires the certificate to record that the check was enabled
+for evidence generation, while `"unconstrained"` accepts either Boolean value.
+Omitting a dimension is also unconstrained. The v1 dimensions are
+`additional_checks.fixed_width_overflow_check` and
+`assurance_checks.vacuity_check`. Execution-envelope fields are deliberately
+not part of the v1 evidence pin because timeout/resource policy is operational
+policy rather than semantic evidence strength.
+
+Evidence without current `mumei.evidence-generation/v1` metadata is
+unknown-generation evidence. It is never interpreted as default-mode evidence:
+supplying an evidence pin is itself a strict semantic-schema gate, so missing,
+unsupported, or malformed generation metadata fails closed with
+`unknown_generation_evidence` even when the pin leaves every dimension
+unconstrained. Explicit wildcards therefore matter only after that schema gate
+is satisfied: a run-wide solver mode such as IEEE 754 `f64` does not have to
+disqualify an atom that does not use `f64`, but only when the consumer
+intentionally pins `"f64_model": "*"`. Exact-v1 metadata whose structured
+integer encoding disagrees with the legacy `encoding` field is rejected when
+the certificate is loaded, independently of whether a pin is supplied.
+
+With `--json`, the command emits one JSON document containing
+`evidence_pin_verification` alongside the toolchain `pin_verification` when
+both pins are supplied. The evidence object has `status`
+`matched`, `mismatch`, or `invalid` and per-atom mismatches containing
+`dimension`, `expected`, `observed`, and `reason`. That status is only the
+recorded-metadata comparison. The separate `consumable` Boolean is true only
+when the comparison matched and certificate integrity, source content,
+dependency freshness, verdict/coverage, toolchain-pin, strict Lean audit, and
+requested runtime-Z3 checks did not block consumption; `blocking_checks` names
+the failing gate families. Human output uses the same distinction. Invalid or
+mismatched pins make the command exit 1; a comparison match never overrides
+proof, integrity, freshness, toolchain, or verdict failures and is not
+presented as independently consumable evidence. Evidence-pin verification
+compares recorded generation semantics. It does not re-run the solver,
+authenticate a publisher, prove semantic equivalence between models, or turn
+finite observations into deductive proof.
+
 ## Roadmap authority and vocabulary
 
 `docs/CROSS_PROJECT_ROADMAP.md` is the single top-level roadmap for cross-repository harness work. This certificate spec is the mumei-side contract surface for that roadmap and uses these canonical fields without aliases: `harness_contract`, `intent_fidelity`, `artifact_paths`, `budget_policy_fingerprint`, and `lean_verified`. Cross-spec and no-`.mm` review artifacts use the same names as mumei-agent: `contract_consistency[]` maps to `missing_constraints[]`, `global_invariant_conflicts[]` maps to `divergences[]`, `circular_dependencies[]` maps to `drift_issues[]`, and Lean escalation remains limited to Z3 `unknown` / timeout / resource-limit obligations that cannot be closed automatically.
@@ -247,6 +312,24 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
     "panic_abort": { "status": "outside_model", "basis": "panic_abort_not_modeled" },
     "covers": []
   },
+  "encoding": "int",
+  "evidence_generation": {
+    "schema": "mumei.evidence-generation/v1",
+    "semantic_model": {
+      "integer_encoding": "int",
+      "f64_model": "exact_rational"
+    },
+    "additional_checks": {
+      "fixed_width_overflow_check": false
+    },
+    "assurance_checks": {
+      "vacuity_check": false
+    },
+    "execution_envelope": {
+      "status": "deferred",
+      "detail": "execution-envelope provenance is operational policy, not semantic evidence identity; solver timeout/resource bounds are not represented as semantic evidence strength in v1"
+    }
+  },
   "translator_version": "mumei-lean-translator-ir-v2",
   "binder_mapping": { "x": "x", "result": "result" },
   "bridge_lemma_hash": "5716cfdd945d68b4a0d75d75c5ade1934cbd76e0dfe16734a8f3dd723cfdd8e9",
@@ -282,7 +365,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `content_hash` | `String` | SHA-256 hash of the atom's proof-relevant source. Algorithm selected by top-level `version`: `"1.0"` = name + `requires` + `ensures` + body (legacy); `"1.1"` = content-hash v2 — additionally type params / `where` bounds, every parameter (name, type, `&`/`&mut`, HOF contract), return type, `forall` constraints, `invariant`, consumed params, resources, `async`, trust level, `max_unroll`, effects, effect pre/post and `spec_metadata` (e.g. `semantics: bitvec`). Excluded because they are not proof obligations: `span`, `trace_id`, and the load-attribution keys `spec_metadata.source_file` / `spec_metadata.import_alias`. Consumers (mumei-lean, mumei-agent) treat it as opaque and copy it verbatim |
 | `status` | `String` | Per-atom state: `"verified"`, `"trusted"`, `"failed"`, `"skipped"`, `"escalation_candidate"`, `"unknown"`, or `"unverifiable"`. A trusted entry records `z3_check_result: "skipped"` because its body was not checked. |
 | `reused_from_store` | `bool` | Optional provenance flag, omitted unless this verified Z3 proof was reused from the local proof store. |
-| `verification_reuse` | `String` | Optional provenance from `verify`: `"project_cache"` or `"import"`. These skips are not trust additions. |
+| `verification_reuse` | `String` | Optional provenance from the producing verification flow: `"project_cache"` or `"import"`. These skips are not trust additions. |
 | `skipped_clause_details` | `Vec<String>` | Optional diagnostics from the verifier's skipped-clause report. Omitted when no skipped clause was reported. |
 | `proof_hash` | `String` | Dependency-aware hash from `compute_proof_hash()` — includes transitive callee signatures |
 | `dependencies` | `Vec<String>` | Direct callee atom names from `ModuleEnv.dependency_graph` |
@@ -291,6 +374,8 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `requires` | `String` | Precondition contract text |
 | `ensures` | `String` | Postcondition contract text |
 | `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
+| `encoding` | `ProofEncoding` | Legacy bridge-compatible integer encoding selector (`int` or `bv64`). Consumers must not treat this field alone as complete generation-mode evidence; current certificates keep it consistent with `evidence_generation.semantic_model.integer_encoding`. |
+| `evidence_generation` | `Option<EvidenceGenerationMetadata>` | Structured `mumei.evidence-generation/v1` record of semantic-model and checking-mode dimensions used to generate the atom evidence. Absence means unknown-generation evidence, not default-mode evidence. |
 | `forall_constraints` | `Vec<QuantifierConstraint>` | Quantifier (`forall`/`exists`) constraints extracted from `requires` at parse time — `requires` renders each quantified conjunct as `true`, so this structured form (`{q_type, var, start, end, condition}`) is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step verification condition needs). |
 | `z3_result_class` | `String` | Normalized solver class used for Lean routing; only `unknown` is a Lean candidate, and `sat` / `unsat` classes are not candidates. |
 | `escalation_reason` | `Option<String>` | Reason a Z3-`unknown` obligation is routed to Lean |
@@ -309,6 +394,109 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 ### Dependency freshness coverage limits
 
 Dependency hashes cover resolved transitive callee contracts, including signature unit tags and effect pre/post states; effect definitions referenced by the atom or resolved callees, including their `parent` and `includes` closure; and refined types or structs referenced directly by an atom's signature, including unit tags. Qualified callees are keyed by their qualified registered name, such as `atom:lib::f` or `atom:Point::get`. Certificates that recorded a bare `atom:<name>` key for a qualified call are still checked against the bare-name resolution, so they keep the coverage they had when they were produced. They do not include a callee's trust level, which is enforced by that callee's own certificate status. They do not yet cover refined types nested inside generics or struct fields, or types referenced only in bodies. If a callee cannot be resolved in the importer's environment, the atom is reported as `dependency_unchecked`, never `dependency_changed`. `proof_hash` remains an internal proof-cache fingerprint and is intentionally not compared for import freshness; it hashes callee effect pre/post states so proof-cache entries are invalidated when those contracts change.
+
+### Evidence-generation metadata and compatibility
+
+`evidence_generation` is additive metadata on atom certificates. It records
+the effective generation configuration; the atom verdict still determines
+whether any proof evidence is green. The exact supported v1 schema is
+`mumei.evidence-generation/v1`; consumers must use that schema value as a
+semantic-schema gate and must not silently interpret a different schema as v1.
+The v1 objects are closed to unknown extension fields; adding a dimension
+requires a new additive schema version rather than an
+unversioned v1 extension. Within v1 the authoritative dimensions are:
+
+- `semantic_model.integer_encoding`: the integer model used by the solver
+  encoding (`int` or `bv64`). This is semantic evidence identity and therefore
+  compares by exact equality or explicit wildcard in a pin.
+- `semantic_model.f64_model`: `exact_rational` for the default `Real` model or
+  `ieee754` for the IEEE 754 binary64 model. These are different meanings, not
+  stronger/weaker versions of one model.
+- `additional_checks.fixed_width_overflow_check`: whether fixed-width integer
+  overflow checking was enabled. The schema name is intentionally not tied to
+  the legacy CLI spelling `--check-i64-overflow`; the checking mode also covers
+  non-`i64` fixed-width types such as `u8`. This is a minimum-strength safety
+  dimension.
+- `assurance_checks.vacuity_check`: whether vacuity checking was enabled. This
+  records generation procedure only; it is neither proof that the contract is
+  non-vacuous nor semantic evidence identity. It is kept as a separate
+  assurance dimension rather than folded into the semantic model.
+- `execution_envelope`: explicitly deferred in v1. Solver timeout and resource
+  bounds are operational policy, not semantic evidence strength, and are not
+  represented as evidence identity. The v1 `detail` string is non-normative
+  producer explanation; consumers must not compare it as evidence identity or
+  infer solver bounds from it.
+
+New certificates produced through `verify --proof-cert`,
+`build --emit proof-cert`, `publish`, and native-bundle certificate generation
+fill this metadata when verification actually runs. The structured integer
+encoding is derived from the finalized per-atom encoding so it cannot
+intentionally diverge from the legacy `encoding` bridge field while both
+representations exist. Run-wide
+modes are recorded conservatively for every atom; consumers that know a mode is
+irrelevant to a particular atom can express that relevance choice only through
+an explicit wildcard pin, not by silently ignoring exact mismatches.
+
+Mode-aware project-cache and proof-store reuse can retain current metadata
+because the effective semantic/checking-mode flags participate in the cache
+key. A build performed with verification disabled does not invent generation
+metadata: those atoms omit `evidence_generation` and therefore remain
+unknown-generation evidence to strict consumers. Import reuse is different: it
+contract-trusts evidence produced by another certificate whose generation
+metadata is not yet propagated through the module environment. Such atoms omit
+`evidence_generation` rather than being relabeled with the importing run's
+modes.
+
+The metadata does not change the meaning of exported hashes or solver evidence.
+`proof_hash` remains a dependency-aware obligation/cache fingerprint. It is
+not a semantic evidence identity and is not recomputed or reinterpreted for
+these modes. `certificate_hash` is artifact-integrity evidence over the
+serialized certificate, including generation and location metadata; it is not
+a stable semantic identity across equivalent evidence. `solver_config_fingerprint`
+covers solver tuning inputs, not IEEE754/overflow/bitvector mode, and likewise
+must not be reused as semantic evidence identity. `z3_check_result` remains the
+solver verdict for the exact recorded obligation.
+
+The field is optional for additive backward compatibility: legacy certificates
+remain valid certificate JSON when they omit it. That absence means
+unknown-generation evidence, never default-mode evidence. An explicit
+`"evidence_generation": null` is malformed rather than legacy absence. A
+consumer with no semantic requirement may still use the legacy certificate for
+the checks it already performed. A strict consumer that supplies a semantic
+evidence pin must fail closed on the missing generation metadata before
+comparing dimensions. Cross-repository consumers should additionally gate on
+the exact supported evidence-generation schema and pin schema before
+interpreting values.
+
+Certificates using unsupported schemas, inconsistent integer-encoding
+representations, or unknown pin shapes are not valid inputs to semantic
+evidence comparison. The Rust consumer is intentionally fail-closed when an
+evidence object cannot be represented as exact v1; consumers must not strip or
+downgrade unknown semantic-bearing metadata to make the certificate load.
+
+The top-level certificate version remains `1.1` because the content-hash
+algorithm did not change; the evidence-generation schema is the semantic gate,
+not the top-level version number. There are therefore three compatibility
+cases. Legacy certificates without the field remain usable as
+unknown-generation evidence. New certificates consumed by semantic-aware
+consumers are checked against the exact evidence schema. New certificates
+consumed by older consumers can still be source/freshness-checked when their
+parser tolerates the added field, but those older consumers cannot
+integrity-check the semantic-bearing extension with the pre-existing
+serde reserialization algorithm because `certificate_hash` covers the new
+field. They must report artifact integrity as not established rather than
+dropping the field and treating a recomputed hash mismatch as either proof of
+tampering or proof of semantic equivalence.
+
+This core slice does not implement cross-repository consumers in mumei-demo,
+mumei-agent, or mumei-lean. Remaining adoption work includes propagating pins
+through package/manifest workflows, deciding per-domain relevance policy for
+run-wide modes, representing richer per-atom overrides where the producer can
+soundly establish them, propagating generation metadata from import-reused
+certificates instead of conservatively treating that reused evidence as
+unknown-generation, defining the deferred execution-envelope schema as separate
+operational policy, and deciding whether a distinct whole-source certificate
+completeness gate should be added outside semantic pin comparison.
 
 ### Assurance classification migration
 
