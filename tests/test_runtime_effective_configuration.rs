@@ -409,6 +409,53 @@ fn project_cache_hit_is_not_promoted_to_fresh_solver_invocation() {
 }
 
 #[test]
+fn trusted_atom_and_assumed_clause_report_different_evidence() {
+    let dir = tempfile::tempdir().expect("create isolated project");
+    for (name, source, status, result, fresh, assumed_clauses) in [
+        ("checked", SOURCE, "verified", "unsat", true, json!([])),
+        (
+            "trusted",
+            "trusted atom t() -> i64\n  requires: true;\n  ensures: result > 100;\n  body: 0;\n",
+            "trusted",
+            "skipped",
+            false,
+            json!([]),
+        ),
+        (
+            "assumed",
+            "atom a() -> i64\n  requires: true;\n  ensures assume: result > 100;\n  body: 0;\n",
+            "verified",
+            "unsat",
+            true,
+            json!(["ensures: result > 100"]),
+        ),
+    ] {
+        let input = dir.path().join(format!("{name}.mm"));
+        let cert_path = dir.path().join(format!("{name}.proof.json"));
+        std::fs::write(&input, source).expect("write source");
+        let output = run_verify_cert_emit(
+            dir.path(),
+            &input,
+            &cert_path,
+            &[],
+            &[("MUMEI_QUERY_CACHE", "off")],
+        );
+        assert!(output.status.success(), "{name}: {output:?}");
+        let cert = parse_cert_json(&cert_path);
+        let atom = &cert["atoms"][0];
+        assert_eq!(atom["status"], status);
+        assert_eq!(atom["z3_check_result"], result);
+        let clauses = atom.get("assumed_clauses").cloned().unwrap_or(json!([]));
+        assert_eq!(clauses, assumed_clauses);
+        assert_eq!(
+            cert["runtime_effective_configuration"]["atoms"][0]["solver_execution"]
+                ["fresh_solver_invocation"],
+            fresh
+        );
+    }
+}
+
+#[test]
 fn legacy_certificate_without_runtime_preserves_legacy_verify_but_fails_closed_under_policy() {
     let dir = fixture_dir("legacy_cert");
     let source_path = dir.join("sample.mm");
