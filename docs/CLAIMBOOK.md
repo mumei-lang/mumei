@@ -166,6 +166,36 @@ specification weakness. The generator skips a small set of obvious equivalent
 mutations, but other semantically equivalent mutants may survive and need
 human judgment; see [Contract controls](CONTROLS.md).
 
+## Dual-checker release gate
+
+`mumei claims source.mm --require-dual-checker LEAN_CERT SHA256` opts into
+`closed-integer-contracts/v1`. In a trusted release job, run
+`mumei verify --proof-cert source.mm` in a clean working directory, then run the
+Lean bridge with `--cert source.proof.json --dual-check --lean-cert-out LEAN_CERT`.
+Pass the SHA-256 of that bridge output through the trusted job, not through an
+untrusted artifact manifest. Keep the original certificate for `claims` (the
+default certificate path, or pass it explicitly with `--cert`).
+
+The original must be current and intact, with an explicit fresh Z3 path for
+each discharge. The bridge must preserve the original typed payload except
+for the derived certificate hash and Lean producer metadata (dual-check
+results, the harness contract, and the list of available bridge lemmas). The
+profile is limited to a source containing only standalone integer atoms,
+without imports, calls, external effects or assumed clauses. The gate requires
+at least one atom and a live, current, axiom-audited Lean proof alongside each
+Z3 discharge. It checks the evidence but does not execute either checker or
+authenticate the producer; the job must run and trust both tools.
+
+The report distinguishes agreement, comparable atoms, and incomparable atoms.
+Unknown, resource limit, timeout, stale or missing evidence, and a failed
+proof attempt without a refutation do not count as agreement. A disagreement,
+any incomparable atom, or any input blocker rejects the release (exit 1 when
+the report is produced). The stage table distinguishes separate checkers from
+their shared specification, exported obligations, and acceptance policy; it
+does not claim independence end to end or attest to native binaries. A
+freshness-only external check claim is not admissible in this gate. The gate
+does not change Seal Grades, verifier verdicts, or the default gate.
+
 ## Seal Grade
 
 | Grade | Label | Meaning |

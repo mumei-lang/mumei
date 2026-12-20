@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 77 |
-| `cli_option` | 291 |
+| `cli_option` | 292 |
 | `cli_positional` | 87 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
@@ -195,6 +195,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.claims.observations` | `--observations` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads runtime observation evidence consumed by Claim Book evaluation |
 | `mumei.cli.claims.chain_coverage` | `--chain-coverage` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads native-chain coverage evidence consumed by Claim Book evaluation |
 | `mumei.cli.claims.external_check_claim` | `--external-check-claim` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads the claim and compares four current input digests for reporting only; does not rerun the external check or admit evidence |
+| `mumei.cli.claims.require_dual_checker` | `--require-dual-checker` | `consumer_policy.strictness`, `execution_behavior.filesystem_read` | requires a pinned Lean bridge output to agree with fresh Z3 evidence for every in-scope atom without promoting Seal Grade |
 | `mumei.cli.claims.controls` | `--controls` | `additional_assurance.negative_control_evaluation`, `execution_behavior.filesystem_read` | reads negative-control results consumed by Claim Book evaluation |
 | `mumei.cli.claims.require_grade` | `--require-grade` | `consumer_policy.strictness` | requires a minimum Claim Book grade before the consumer policy passes |
 | `mumei.cli.claims.require_evidence_acceptance` | `--require-evidence-acceptance` | `consumer_policy.strictness` | requires selected evidence-acceptance triples before the Claim Book can satisfy the consumer policy |

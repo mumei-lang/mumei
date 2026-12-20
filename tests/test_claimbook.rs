@@ -81,6 +81,213 @@ fn json_report(path: &Path) -> Value {
         .expect("parse claimbook JSON")
 }
 
+fn dual_checker_pin(path: &Path) -> String {
+    mumei_core::native_bundle::sha256(&std::fs::read(path).expect("read bridge output"))
+}
+
+#[test]
+fn dual_checker_release_rejects_unusable_evidence_and_is_opt_in() {
+    let dir = fresh_dir("dual_checker_inputs");
+    let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+    let original = certify(&dir, &source);
+    let digest = dual_checker_pin(&original);
+    assert!(claims(&dir, &source, &[]).status.success());
+    assert!(json_report(&dir.join("claimbook.json"))
+        .get("dual_checker_release")
+        .is_none());
+
+    let fake = dir.join("invalid.json");
+    std::fs::write(&fake, b"not a certificate").unwrap();
+    let invalid_digest = dual_checker_pin(&fake);
+    let other_dir = fresh_dir("dual_checker_other_obligation");
+    let other_source = copy_fixture(
+        &other_dir,
+        "dual_checker_release.mm",
+        "dual_checker_release.mm",
+    );
+    let other_text = std::fs::read_to_string(&other_source)
+        .unwrap()
+        .replace("x + 1", "x + 2");
+    std::fs::write(&other_source, other_text).unwrap();
+    let other_cert = certify(&other_dir, &other_source);
+    let other_digest = dual_checker_pin(&other_cert);
+    let reports = dir.join("reports");
+    for (bridge, pin, blocker, reason) in [
+        (original.as_path(), digest.as_str(), None, "no_lean_proof"),
+        (
+            original.as_path(),
+            "invalid",
+            Some("bridge_digest_mismatch"),
+            "unbound_evidence",
+        ),
+        (
+            original.as_path(),
+            &"0".repeat(64),
+            Some("bridge_digest_mismatch"),
+            "unbound_evidence",
+        ),
+        (
+            fake.as_path(),
+            invalid_digest.as_str(),
+            Some("bridge_input_invalid"),
+            "unbound_evidence",
+        ),
+        (
+            other_cert.as_path(),
+            other_digest.as_str(),
+            Some("evidence_identity_mismatch"),
+            "unbound_evidence",
+        ),
+        (
+            Path::new("missing.json"),
+            digest.as_str(),
+            Some("bridge_input_unavailable"),
+            "unbound_evidence",
+        ),
+    ] {
+        let output = claims(
+            &dir,
+            &source,
+            &[
+                "--out-dir",
+                reports.to_str().unwrap(),
+                "--require-dual-checker",
+                bridge.to_str().unwrap(),
+                pin,
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report = &json_report(&reports.join("claimbook.json"))["dual_checker_release"];
+        assert_eq!(report["accepted"], false);
+        assert_eq!(report["agreement"], 0);
+        assert_eq!(report["comparable"], 0);
+        assert_eq!(report["incomparable"], 1);
+        assert_eq!(report["atoms"][0]["reason"], reason);
+        if let Some(blocker) = blocker {
+            assert_eq!(report["blockers"], json!([blocker]));
+        } else {
+            assert_eq!(report["blockers"], json!([]));
+        }
+    }
+    assert!(std::fs::read_to_string(reports.join("CLAIMBOOK.md"))
+        .unwrap()
+        .contains("| `checker` | `distinct_checkers` |"));
+    std::fs::remove_dir_all(other_dir).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dual_checker_release_detects_changed_source_atom_set_and_missing_original() {
+    let dir = fresh_dir("dual_checker_source");
+    let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+    let original = certify(&dir, &source);
+    let digest = dual_checker_pin(&original);
+    let flags = [
+        "--require-dual-checker",
+        original.to_str().unwrap(),
+        &digest,
+    ];
+    let initial = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, initial.replace("x + 1", "x + 2")).unwrap();
+    assert_eq!(claims(&dir, &source, &flags).status.code(), Some(1));
+    assert_eq!(
+        json_report(&dir.join("claimbook.json"))["dual_checker_release"]["atoms"][0]["reason"],
+        "stale_source"
+    );
+    std::fs::write(&source, initial.replace("increment", "other_atom")).unwrap();
+    assert_eq!(claims(&dir, &source, &flags).status.code(), Some(1));
+    assert_eq!(
+        json_report(&dir.join("claimbook.json"))["dual_checker_release"]["blockers"],
+        json!(["atom_set_mismatch"])
+    );
+
+    let bridge = dir.join("bridge.json");
+    std::fs::rename(&original, &bridge).unwrap();
+    let flags = ["--require-dual-checker", bridge.to_str().unwrap(), &digest];
+    assert_eq!(claims(&dir, &source, &flags).status.code(), Some(1));
+    assert_eq!(
+        json_report(&dir.join("claimbook.json"))["dual_checker_release"]["blockers"],
+        json!(["missing_original"])
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "requires a prepared Lean checkout specified by MUMEI_DUAL_CHECK_LEAN_REPO"]
+#[cfg(unix)]
+fn dual_checker_release_accepts_live_z3_and_lean() {
+    let lean_repo =
+        PathBuf::from(std::env::var_os("MUMEI_DUAL_CHECK_LEAN_REPO").expect("set Lean checkout"));
+    let dir = fresh_dir("dual_checker_live");
+    let lean_dir = dir.join("lean");
+    std::fs::create_dir(&lean_dir).unwrap();
+    // Lean resolves source symlinks and rejects sources outside the Lake root.
+    let copy_modules = Command::new("cp")
+        .arg("-R")
+        .arg(lean_repo.join("MumeiLean"))
+        .arg(&lean_dir)
+        .output()
+        .unwrap();
+    assert!(copy_modules.status.success(), "{copy_modules:?}");
+    for entry in [
+        "MumeiLean.lean",
+        "lakefile.lean",
+        "lake-manifest.json",
+        "lean-toolchain",
+    ] {
+        std::fs::copy(lean_repo.join(entry), lean_dir.join(entry)).unwrap();
+    }
+    std::fs::create_dir(lean_dir.join(".lake")).unwrap();
+    std::os::unix::fs::symlink(
+        lean_repo.join(".lake/packages"),
+        lean_dir.join(".lake/packages"),
+    )
+    .unwrap();
+    let generated = lean_dir.join("generated");
+    std::fs::create_dir(&generated).unwrap();
+    std::fs::copy(
+        lean_repo.join("generated/Generated.lean"),
+        generated.join("Generated.lean"),
+    )
+    .unwrap();
+    let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+    let original = certify(&dir, &source);
+    let bridge = dir.join("bridge.json");
+    let bridge_run = Command::new("python3")
+        .arg(lean_repo.join("scripts/bridge.py"))
+        .args(["--dual-check", "--no-tactic-search", "--cert"])
+        .arg(&original)
+        .arg("--repo-dir")
+        .arg(&lean_dir)
+        .arg("--out-dir")
+        .arg(&generated)
+        .arg("--lean-cert-out")
+        .arg(&bridge)
+        .current_dir(&lean_dir)
+        .output()
+        .unwrap();
+    assert!(bridge_run.status.success(), "{bridge_run:?}");
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--require-dual-checker",
+            bridge.to_str().unwrap(),
+            &dual_checker_pin(&bridge),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let book = json_report(&dir.join("claimbook.json"));
+    let report = &book["dual_checker_release"];
+    assert_eq!(report["accepted"], true);
+    assert_eq!(report["agreement"], 1);
+    assert_eq!(report["comparable"], 1);
+    assert_eq!(report["incomparable"], 0);
+    assert_eq!(report["stages"].as_array().unwrap().len(), 6);
+    assert_eq!(book["claims"][0]["grade"], "G4");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const EXTERNAL_CHECK_INPUTS: [(&str, &[u8]); 4] = [
     ("artifact", b"replay"),
     ("toolchain", b"toolchain with bridge inventory"),
