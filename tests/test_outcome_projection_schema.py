@@ -179,6 +179,12 @@ def validate_projection_contract(record: dict) -> None:
         if V1_2_DETAIL_FIELDS.intersection(detail):
             assert detail["command"] == "lean-bridge"
             assert detail["state_kind"] in V1_2_STATE_KINDS
+        if (
+            "known_witness_fallback" in row["production_mechanisms"]
+            or "known_witness_fallback" in row["production_causes"]
+        ):
+            assert detail["command"] == "lean-bridge"
+            assert detail["state_kind"] == "lean_theorem_state"
         if detail["state_kind"] == "lean_theorem_state":
             if detail["local_outcome"] == "known_witness_fallback":
                 assert detail.get("status") == "lean_verified"
@@ -1829,6 +1835,16 @@ def test_lean_witness_lane_preserves_fallback_and_non_live_generated_path_struct
     assert detail["proof_strategy"]["theorem"] == "abs_saturating_correct"
     assert "live generated path not promoted" in detail["detail"]
     assert lane["execution_state"] == "completed"
+
+
+def test_known_witness_mechanism_and_cause_cannot_leak_into_non_lean_rows() -> None:
+    for field in ["production_mechanisms", "production_causes"]:
+        record = fixture("verify_atom_verified")
+        row = record["row_facts"][0]
+        row[field] = [*row[field], "known_witness_fallback"]
+        assert PROJECTION_VALIDATOR.is_valid(record)
+        with pytest.raises(AssertionError):
+            validate_projection_contract(record)
 
 
 def test_lean_structured_detail_cannot_leak_into_non_lean_layers() -> None:

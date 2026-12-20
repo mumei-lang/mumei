@@ -379,17 +379,24 @@ rejected; at least one must differ from the current bridge contract, or the
 stale state itself is inconsistent and fails closed. `manual_lemma_required`
 rows must preserve the manual lemma reason. These Lean-specific detail fields are valid only on Lean
 theorem/bridge detail, never on verify/audit rows or non-Lean lanes.
+`known_witness_fallback` as a row production mechanism or cause is likewise
+valid only on `lean_theorem_state` rows.
 
 | Producer state | Projection treatment |
 | --- | --- |
 | `partial_translation` | theorem row `not_established` with `translation_incomplete`; the generated theorem does not faithfully cover the pinned proposition, and this is neither implementation-defect evidence nor proof |
-| `manual_lemma_required` | theorem row `not_established` with `manual_work_required`; the corresponding lane state is structural `manual_routing`, never positive evidence or approval |
+| `manual_lemma_required` | theorem row `not_established` with `manual_work_required`; the corresponding lane is a partial structural `manual_routing` lane, never positive evidence or approval |
 | `stale_translator` | theorem row `not_established` because translator/bridge metadata freshness or version mismatches make the evidence stale; it is not an implementation defect or theorem falsity |
 | `lean_proof_unresolved` | theorem row `not_established` after Lean failure, `sorry`/`sorryAx`, axiom-audit failure, or unattributed proof failure; coarse proof text and diagnostics are not checker-adjudicated evidence and are not proposition refutation |
 | `known_witness_fallback` | theorem row `positive` only as composite external-proof evidence from a committed witness validated under the current bridge contract, axiom audit, kernel check, and exact theorem/proposition binding, with `known_witness_fallback` preserved as an explicit production mechanism and cause; the lane records explicit `operational_fallback` and witness use, and the row is never live generated-path success |
 | `lake_missing` | lane-only operational/environment failure; it creates no theorem row and no row-level defect fact |
 | `ci_mode_fallback` | lane-only partial operational fallback after build failure; artifacts may be preserved and export skipped, but no row-level correctness fact is produced |
 | `no_unknown_atoms` | lane-only empty coverage fact: the scan found zero unknown atoms; it is not universal correctness evidence |
+
+Here a `partial` lane means unresolved manual/unproven work or skipped export
+remains in the automated lane; it does not mean the process crashed. A
+`completed` lane records only completion of that automated lane, never row
+correctness.
 
 Generated proof scripts, `sorry` text, external proof text, and producer
 claims that a proof completed remain non-secret producer detail only. They do
@@ -428,11 +435,11 @@ state kind, `llm_influenced_extraction`, structured audit `evidence_tier` /
 the mapping registry. The v1.2 extensions are the `lean-bridge` command,
 `lean_theorem_state` and `lean_bridge_state` state kinds,
 `known_witness_fallback` as both mechanism and cause, `manual_work_required`,
-`translation_incomplete`, structured Lean translator/manual-lemma/witness detail fields, and the two
-Lean producer artifact identities listed above. Neither set changes the
-interpretation of the older verify/verify-cert entries. A v1 projection or
-registry that uses only the old fields, values, and `mumei.core-outcome-map/v1` remains a valid
-legacy subset under the newer schemas; likewise a v1.1 subset may pin
+`translation_incomplete`, structured Lean translator/manual-lemma/witness
+detail fields, and the two Lean producer artifact identities listed above.
+Neither set changes the interpretation of the older verify/verify-cert
+entries. A v1 projection or registry that uses only the old fields, values,
+and `mumei.core-outcome-map/v1` remains a valid legacy subset under the newer schemas; likewise a v1.1 subset may pin
 `mumei.core-outcome-map/v1` or `/v1.1` when its content matches that revision.
 
 Conversely, a v1-labelled artifact that carries v1.1 or v1.2 commands, state
