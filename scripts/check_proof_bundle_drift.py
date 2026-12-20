@@ -91,7 +91,7 @@ def _observed_baseline(bundle: dict) -> dict:
 def _baseline_update_message(observed: dict) -> str:
     return (
         "update scripts/std_proof_baseline.json with:\n"
-        f"{json.dumps(observed, indent=2, ensure_ascii=False)}"
+        f"{json.dumps(observed, indent=2, ensure_ascii=False, default=str)}"
     )
 
 
@@ -105,9 +105,13 @@ def _bundle_identity(bundle: dict) -> dict:
     }
 
 
-def _identity_json(value: object) -> str:
-    # Compare JSON types (Python's dict equality equates true with 1).
-    return json.dumps(value, sort_keys=True, allow_nan=False)
+def _identity_json(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _identity_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_identity_json(item) for item in value]
+    # Preserve JSON types and the exact value of decimal tokens.
+    return type(value), value
 
 
 def _compare_bundle_identity(loaded: dict, generated: dict) -> list[str]:
@@ -221,7 +225,7 @@ def check_drift(
         try:
             generated = build_bundle(certs_dir, "unknown", strict=True)
             failures.extend(_compare_bundle_identity(bundle, generated))
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, ArithmeticError):
             failures.append("artifact_reference_invalid: cannot rebuild bundle from certificates")
 
     return {
@@ -252,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
             args.baseline,
             args.certs_dir,
         )
-    except (OSError, TypeError, ValueError, AttributeError) as exc:
+    except (OSError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
         result = {
             "ok": False,
             "failures": [f"input_error: {exc}"],
@@ -261,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             "observed": {},
         }
     if args.as_json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     elif result["ok"]:
         print("proof bundle drift check passed")
         print("artifact_paths:")

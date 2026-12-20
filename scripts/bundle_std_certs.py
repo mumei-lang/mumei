@@ -56,6 +56,7 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 BUNDLE_VERSION = "1.1"
@@ -167,6 +168,7 @@ def read_identity_object(path: Path) -> dict:
     value = json.loads(
         path.read_text(encoding="utf-8"),
         object_pairs_hook=unique_object,
+        parse_float=Decimal,
         parse_constant=reject_constant,
     )
     if not isinstance(value, dict):

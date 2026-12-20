@@ -377,6 +377,25 @@ def test_generated_bundle_matches_fresh_certificate_set(tmp_path, generated_bund
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize(
+    ("cert_number", "matches"),
+    [("1e-1", True), ("0.10000000000000000000001", False)],
+)
+def test_certificate_decimal_identity_is_exact(tmp_path, generated_bundle, cert_number, matches):
+    certs_dir, bundle = generated_bundle
+    cert = bundle["modules"]["std/core"]
+    cert["atoms"][0]["coverage"] = "decimal-placeholder"
+    (certs_dir / "core.proof.json").write_text(
+        json.dumps(cert).replace('"decimal-placeholder"', cert_number), encoding="utf-8"
+    )
+    cert["atoms"][0]["coverage"] = 0.1
+    assert float(cert_number) == cert["atoms"][0]["coverage"]
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == (0 if matches else 1), result.stderr
+    if not matches:
+        assert "artifact_identity_mismatch: bundle field modules" in result.stderr
+
+
 @pytest.mark.parametrize("field", ["generated_at", "mumei_version"])
 @pytest.mark.parametrize("invalid", [None, True, ""])
 def test_excluded_bundle_fields_must_still_be_well_formed(
