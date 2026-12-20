@@ -286,6 +286,7 @@ pub(crate) fn cmd_build(
         bitvec_i64: false,
         check_i64_overflow: false,
         property_based_test: None,
+        ignore_ambient_verification_timeout: false,
     };
     let mut escalation_cert_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();

@@ -91,7 +91,7 @@ def default_row(
         "evidence_identity_roles": ["operational_only"],
         "applicability": {
             "state": "conditionally_applicable",
-            "condition": "static surface existence only; runtime evaluation is deferred to mumei#2046",
+            "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
             "applicable_capabilities": [],
             "not_applicable_capabilities": [],
         },

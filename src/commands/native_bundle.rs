@@ -3142,7 +3142,11 @@ fn build_single(
         &lowered,
         proof_work.path(),
         &env,
-        &verification::VerificationConfig::default(),
+        &verification::VerificationConfig {
+            timeout_ms: BuildSettings::default().solver_timeout_ms,
+            ignore_ambient_verification_timeout: true,
+            ..Default::default()
+        },
     )
     .map_err(|_| BundleError("source verification failed"))?;
     env.mark_verified(&atom.name);
@@ -3155,6 +3159,7 @@ fn build_single(
     )]);
     let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    pin_native_bundle_certificate_timeout(&mut cert);
     proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
@@ -3229,6 +3234,50 @@ type EmittedModule = (
 /// Verify every admitted atom, emit the shared IR/object/executable into
 /// `stage` and return the component snapshot plus toolchain
 /// observations — the pipeline the module and multifile records both pin.
+fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate) {
+    let pinned_timeout_ms = BuildSettings::default().solver_timeout_ms;
+    let explicit_fingerprint = std::env::var("MUMEI_SOLVER_CONFIG_FINGERPRINT")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let explicit_cache_key = std::env::var("MUMEI_SOLVER_CACHE_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    for atom_cert in &mut cert.atoms {
+        if let Some(meta) = atom_cert.solver_process_metadata.as_mut() {
+            let has_non_timeout_metadata = meta.task_id.is_some()
+                || !meta.generation_id.is_empty()
+                || meta.cancel_reason.is_some()
+                || !meta.process_start_time.is_empty()
+                || explicit_fingerprint.is_some()
+                || explicit_cache_key.is_some();
+            if !has_non_timeout_metadata {
+                atom_cert.solver_process_metadata = None;
+            } else {
+                meta.timeout_ms = pinned_timeout_ms;
+                if explicit_fingerprint.is_none() {
+                    meta.solver_config_fingerprint =
+                        verification::compute_solver_config_fingerprint(
+                            pinned_timeout_ms,
+                            true,
+                            false,
+                            false,
+                            true,
+                        );
+                }
+                if explicit_cache_key.is_none() {
+                    meta.cache_key = sha256(
+                        format!(
+                            "{}:{}",
+                            atom_cert.content_hash, meta.solver_config_fingerprint
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn emit_module(
     atoms: &[parser::Atom],
     types: &[parser::RefinedType],
@@ -3291,6 +3340,8 @@ fn emit_module_artifacts(
             proof_work,
             &env,
             &verification::VerificationConfig {
+                timeout_ms: BuildSettings::default().solver_timeout_ms,
+                ignore_ambient_verification_timeout: true,
                 // Composite v19 admits the IEEE 754 `f64` operators in
                 // source contracts, so the contract must verify in the
                 // same encoding — the default exact-rational `Real`
@@ -3326,6 +3377,7 @@ fn emit_module_artifacts(
         None,
         None,
     );
+    pin_native_bundle_certificate_timeout(&mut cert);
     proof_cert::apply_evidence_generation_metadata(
         &mut cert,
         admission.admits_f64_arithmetic(),

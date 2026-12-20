@@ -3831,6 +3831,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         bitvec_i64,
         check_i64_overflow,
         property_based_test: property_based_config,
+        ignore_ambient_verification_timeout: false,
     };
     let input_path = Path::new(input);
     let base_dir = input_path.parent().unwrap_or(Path::new("."));
