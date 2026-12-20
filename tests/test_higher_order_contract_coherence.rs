@@ -104,6 +104,21 @@ fn a_callback_transfer_in_a_match_guard_needs_no_ambient_solver() {
 }
 
 #[test]
+fn the_callback_guarantee_only_applies_on_its_declared_domain() {
+    let source = FIXTURE
+        .replace("    requires: n >= 0;\n", "")
+        .replace("ensures: result == n;", "ensures: result == n || n < 0;");
+    let indirect = source.replace(
+        "body: apply(atom_ref(publish), x);",
+        "body: call(atom_ref(apply), atom_ref(publish), x);",
+    );
+    for candidate in [source, indirect] {
+        let result = run("verify", &candidate);
+        assert!(result.status.success(), "{}", text(&result));
+    }
+}
+
+#[test]
 fn compatible_callback_retains_each_component() {
     let verified = run("verify", FIXTURE);
     assert!(verified.status.success(), "{}", text(&verified));

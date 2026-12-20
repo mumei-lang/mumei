@@ -125,12 +125,12 @@ pub(crate) fn apply_refinement_constraint<'a>(
 // are universal validity checks:
 //
 //   ∀ params. contract.requires ⇒ concrete.requires
-//   ∀ params. (concrete.requires ∧ concrete.ensures) ⇒ contract.ensures
+//   ∀ params. (contract.requires ∧ concrete.requires ∧ concrete.ensures) ⇒ contract.ensures
 //
 // If the implication does not hold, verification fails closed.
 
-/// Check that `concrete_atom.requires ∧ concrete_atom.ensures` implies
-/// `contract_ensures`.
+/// Check that the concrete atom fulfills the callback guarantee on the domain
+/// allowed by the callback's precondition.
 ///
 /// Contract clauses are lowered only over positional callback aliases
 /// (`arg{i}`, `x`, `y`, `len_*`, and `result`). References to other callee
@@ -347,13 +347,15 @@ pub(crate) fn check_contract_subsumption<'a>(
             }
         };
 
-    // Check: requires ∧ concrete_ensures ∧ ¬contract_ensures is UNSAT
-    //        ⟺  (requires ∧ concrete_ensures) ⇒ contract_ensures
+    // The callback guarantee only applies on the domain allowed by its type.
     solver.push();
     for constraint in &array_len_constraints {
         solver.assert(constraint);
     }
     if let Some(ref req_bool) = requires_bool_opt {
+        solver.assert(req_bool);
+    }
+    if let Some(ref req_bool) = contract_requires_bool_opt {
         solver.assert(req_bool);
     }
     solver.assert(&concrete_bool);
