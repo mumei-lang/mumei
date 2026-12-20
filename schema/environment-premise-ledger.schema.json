@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/environment-premise-ledger.schema.json",
+  "title": "Environment premise ledger",
+  "description": "Records environment dependencies and their reported confirmation state. Shape validation does not establish that a premise holds.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "premises"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.environment-premise-ledger/v1"
+    },
+    "premises": {
+      "type": "array",
+      "description": "Premise IDs must be unique within the ledger. Consumers resolve references by exact ID.",
+      "items": {
+        "$ref": "#/$defs/premise"
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "premise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "statement",
+        "breaker",
+        "status",
+        "invalidation_impact",
+        "scope",
+        "dependent_evidence_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text",
+          "description": "Stable identifier local to this ledger."
+        },
+        "statement": {
+          "$ref": "#/$defs/text",
+          "description": "The environment condition the evidence depends on."
+        },
+        "breaker": {
+          "$ref": "#/$defs/text",
+          "description": "The actor or component that can make the condition cease to hold."
+        },
+        "status": {
+          "enum": [
+            "assumed",
+            "tested",
+            "measured",
+            "expired",
+            "invalidated"
+          ],
+          "description": "Assumed records no check; tested records a check on selected cases; measured records a scoped observation, not a proof. Expired means the check is no longer current; invalidated means the condition is known not to hold. Keep these separate so a reported check cannot be mistaken for an assumption, proof, or still-current result."
+        },
+        "invalidation_impact": {
+          "$ref": "#/$defs/text",
+          "description": "What can no longer be concluded if this premise stops holding."
+        },
+        "scope": {
+          "$ref": "#/$defs/text",
+          "description": "The target or environment to which the premise and its status apply."
+        },
+        "dependent_evidence_refs": {
+          "type": "array",
+          "description": "References to evidence that relies on this premise. These are labels, not authenticated artifacts.",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}
