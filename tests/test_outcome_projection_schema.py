@@ -211,6 +211,11 @@ def validate_projection_contract(record: dict) -> None:
                     detail.get("translator_version") != LEAN_TRANSLATOR_VERSION_CURRENT
                     or detail.get("bridge_lemma_hash") != LEAN_BRIDGE_LEMMA_HASH_CURRENT
                 )
+            elif detail["local_outcome"] == "lean_proof_unresolved":
+                assert detail.get("z3_check_result")
+                assert detail.get("z3_check_result") != "lean_verified"
+                if "axiom_audit" in detail:
+                    assert detail.get("axiom_audit") != "passed"
             elif detail["local_outcome"] == "manual_lemma_required":
                 assert detail.get("manual_lemma_reason")
         artifact = artifacts.get(row["source_artifact_id"])
@@ -1801,6 +1806,24 @@ def test_lean_theorem_rows_require_translator_contract_metadata_surface(
     assert PROJECTION_VALIDATOR.is_valid(record)
     with pytest.raises(AssertionError):
         validate_projection_contract(record)
+
+
+def test_lean_unresolved_detail_cannot_contradict_the_unresolved_state() -> None:
+    for field, value in [
+        ("axiom_audit", "passed"),
+        ("z3_check_result", "lean_verified"),
+    ]:
+        record = fixture("lean_proof_unresolved_not_established")
+        record["row_facts"][0]["producer_detail"][field] = value
+        assert PROJECTION_VALIDATOR.is_valid(record)
+        with pytest.raises(AssertionError):
+            validate_projection_contract(record)
+
+    missing_z3 = fixture("lean_proof_unresolved_not_established")
+    missing_z3["row_facts"][0]["producer_detail"].pop("z3_check_result")
+    assert PROJECTION_VALIDATOR.is_valid(missing_z3)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(missing_z3)
 
 
 def test_lean_witness_positive_requires_current_contract_audit_and_exact_binding() -> None:

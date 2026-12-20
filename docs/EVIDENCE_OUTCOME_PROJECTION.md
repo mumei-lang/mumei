@@ -379,8 +379,11 @@ must preserve the translator version and bridge lemma hash metadata surface;
 `stale_translator` rows use the rejected values, and at least one must differ
 from the current bridge contract, or the stale state itself is inconsistent
 and fails closed. `manual_lemma_required` rows must preserve the manual lemma
-reason. These Lean-specific detail fields are valid only on Lean
-theorem/bridge detail, never on verify/audit rows or non-Lean lanes.
+reason. `lean_proof_unresolved` rows must preserve a non-`lean_verified`
+`z3_check_result`; a passed axiom audit or Lean-verified atom result
+contradicts the unresolved state and fails closed. These Lean-specific detail
+fields are valid only on Lean theorem/bridge detail, never on verify/audit
+rows or non-Lean lanes.
 `known_witness_fallback` as a row production mechanism or cause is likewise
 valid only on `lean_theorem_state` rows.
 
