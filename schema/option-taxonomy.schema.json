@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/option-taxonomy.schema.json",
+  "title": "Central option/effect taxonomy contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "taxonomy_revision",
+    "owner",
+    "layering",
+    "surface_kinds",
+    "lifecycle_states",
+    "stability_states",
+    "inventory_states",
+    "provenance_kinds",
+    "resolution_states",
+    "applicability_states",
+    "secret_value_policies",
+    "secret_value_rules",
+    "evidence_identity_roles",
+    "trust_boundary_kinds",
+    "effect_facets",
+    "compatibility_rules",
+    "fail_closed_rules"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.option-taxonomy/v1"
+    },
+    "taxonomy_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "const": "mumei-lang/mumei"
+    },
+    "layering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "central_contract",
+        "repo_local_static_mapping",
+        "runtime_effective_configuration",
+        "consumer_validation_policy",
+        "curated_adoption_guidance"
+      ],
+      "properties": {
+        "central_contract": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo_local_static_mapping": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runtime_effective_configuration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumer_validation_policy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "curated_adoption_guidance": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "surface_kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "lifecycle_states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "stability_states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "provenance_kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "resolution_states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "applicability_states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "secret_value_policies": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "evidence_identity_roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "trust_boundary_kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "effect_facets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "facet_id",
+          "dimension",
+          "evidence_identity_role"
+        ],
+        "properties": {
+          "facet_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "dimension": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_identity_role": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "compatibility_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "additive_compatible",
+        "breaking",
+        "alias_rule",
+        "deprecation_rule",
+        "withdrawn_rule",
+        "unknown_rule"
+      ],
+      "properties": {
+        "additive_compatible": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "breaking": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "alias_rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deprecation_rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "withdrawn_rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unknown_rule": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "fail_closed_rules": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "inventory_states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "secret_value_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "not_sensitive",
+        "redacted",
+        "presence_only",
+        "omitted",
+        "fail_closed_if_semantic"
+      ],
+      "properties": {
+        "not_sensitive": {
+          "type": "string",
+          "minLength": 1
+        },
+        "redacted": {
+          "type": "string",
+          "minLength": 1
+        },
+        "presence_only": {
+          "type": "string",
+          "minLength": 1
+        },
+        "omitted": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fail_closed_if_semantic": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

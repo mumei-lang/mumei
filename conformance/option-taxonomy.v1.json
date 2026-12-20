@@ -1,0 +1,587 @@
+{
+  "schema_version": "mumei.option-taxonomy/v1",
+  "taxonomy_revision": "2026-12-20",
+  "owner": "mumei-lang/mumei",
+  "layering": {
+    "central_contract": "controlled vocabulary and capability contracts only",
+    "repo_local_static_mapping": "authoritative surface inventory and static semantics close to producers",
+    "runtime_effective_configuration": "deferred to mumei#2046; static presence never implies application",
+    "consumer_validation_policy": "consumer-side policy/evaluation, not producer self-certification",
+    "curated_adoption_guidance": "recommendations only; never intrinsic taxonomy facts"
+  },
+  "surface_kinds": [
+    {
+      "id": "cli_command"
+    },
+    {
+      "id": "cli_option"
+    },
+    {
+      "id": "cli_positional"
+    },
+    {
+      "id": "environment_variable"
+    },
+    {
+      "id": "config_key"
+    },
+    {
+      "id": "mcp_tool"
+    },
+    {
+      "id": "mcp_parameter"
+    },
+    {
+      "id": "workflow_lane"
+    },
+    {
+      "id": "script_surface"
+    }
+  ],
+  "lifecycle_states": [
+    {
+      "id": "active"
+    },
+    {
+      "id": "experimental"
+    },
+    {
+      "id": "deprecated"
+    },
+    {
+      "id": "withdrawn"
+    },
+    {
+      "id": "internal"
+    },
+    {
+      "id": "deferred"
+    },
+    {
+      "id": "out_of_scope"
+    }
+  ],
+  "stability_states": [
+    {
+      "id": "stable"
+    },
+    {
+      "id": "experimental"
+    },
+    {
+      "id": "unstable"
+    },
+    {
+      "id": "frozen"
+    }
+  ],
+  "inventory_states": [
+    {
+      "id": "inventoried"
+    },
+    {
+      "id": "internal"
+    },
+    {
+      "id": "experimental"
+    },
+    {
+      "id": "deprecated"
+    },
+    {
+      "id": "withdrawn"
+    },
+    {
+      "id": "out_of_scope"
+    },
+    {
+      "id": "deferred"
+    }
+  ],
+  "provenance_kinds": [
+    {
+      "id": "explicit_cli"
+    },
+    {
+      "id": "explicit_mcp"
+    },
+    {
+      "id": "environment"
+    },
+    {
+      "id": "internal_propagation"
+    },
+    {
+      "id": "config_file"
+    },
+    {
+      "id": "profile_expansion"
+    },
+    {
+      "id": "default"
+    },
+    {
+      "id": "integration_injection"
+    },
+    {
+      "id": "derived"
+    },
+    {
+      "id": "producer_recorded"
+    },
+    {
+      "id": "unknown"
+    }
+  ],
+  "resolution_states": [
+    {
+      "id": "resolved"
+    },
+    {
+      "id": "unresolved"
+    },
+    {
+      "id": "absent"
+    },
+    {
+      "id": "defaulted"
+    },
+    {
+      "id": "conflicted"
+    },
+    {
+      "id": "unknown"
+    }
+  ],
+  "applicability_states": [
+    {
+      "id": "applicable"
+    },
+    {
+      "id": "not_applicable"
+    },
+    {
+      "id": "not_evaluated"
+    },
+    {
+      "id": "feature_not_executed"
+    },
+    {
+      "id": "conditionally_applicable"
+    },
+    {
+      "id": "unknown"
+    }
+  ],
+  "secret_value_policies": [
+    {
+      "id": "not_sensitive"
+    },
+    {
+      "id": "redacted"
+    },
+    {
+      "id": "presence_only"
+    },
+    {
+      "id": "omitted"
+    },
+    {
+      "id": "fail_closed_if_semantic"
+    }
+  ],
+  "evidence_identity_roles": [
+    {
+      "id": "none"
+    },
+    {
+      "id": "semantic_mode"
+    },
+    {
+      "id": "assurance_strength"
+    },
+    {
+      "id": "trust_admission"
+    },
+    {
+      "id": "solver_resource_bound"
+    },
+    {
+      "id": "completeness_bound"
+    },
+    {
+      "id": "cache_or_reuse_identity"
+    },
+    {
+      "id": "profile_expansion"
+    },
+    {
+      "id": "integration_provenance"
+    },
+    {
+      "id": "artifact_shape"
+    },
+    {
+      "id": "execution_behavior"
+    },
+    {
+      "id": "operational_only"
+    },
+    {
+      "id": "consumer_policy"
+    },
+    {
+      "id": "unknown"
+    }
+  ],
+  "trust_boundary_kinds": [
+    {
+      "id": "none"
+    },
+    {
+      "id": "host_source_to_verification_model"
+    },
+    {
+      "id": "solver_deduction"
+    },
+    {
+      "id": "external_proof_bridge"
+    },
+    {
+      "id": "generated_candidate_acceptance"
+    },
+    {
+      "id": "artifact_integrity"
+    },
+    {
+      "id": "toolchain_reproduction"
+    },
+    {
+      "id": "runtime_observation"
+    },
+    {
+      "id": "integration_provenance"
+    },
+    {
+      "id": "consumer_policy"
+    },
+    {
+      "id": "secret_boundary"
+    }
+  ],
+  "effect_facets": [
+    {
+      "facet_id": "semantic_model.integer_encoding",
+      "dimension": "semantic_model",
+      "evidence_identity_role": "semantic_mode"
+    },
+    {
+      "facet_id": "semantic_model.f64_model",
+      "dimension": "semantic_model",
+      "evidence_identity_role": "semantic_mode"
+    },
+    {
+      "facet_id": "additional_assurance.fixed_width_overflow_check",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.vacuity_check",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.spurious_counterexample_detection",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.loop_detection",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.cegis_suggestion",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.spec_drift_detection",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.cross_specification_verification",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.strict_array_types",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "additional_assurance.fragment_warning",
+      "dimension": "additional_assurance",
+      "evidence_identity_role": "assurance_strength"
+    },
+    {
+      "facet_id": "trust_admission.strict_imports",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.lean_verified_acceptance",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.proof_store_reuse",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.external_certificate_acceptance",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.external_proof_bridge",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.native_evidence_acceptance",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "trust_admission.signature_pinning",
+      "dimension": "trust_admission",
+      "evidence_identity_role": "trust_admission"
+    },
+    {
+      "facet_id": "solver_resource.timeout",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "solver_resource.resource_limit",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "solver_resource.worker_stack",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "solver_resource.property_test_budget",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "solver_resource.external_tool_timeout",
+      "dimension": "solver_resource",
+      "evidence_identity_role": "solver_resource_bound"
+    },
+    {
+      "facet_id": "completeness_bound.max_unroll",
+      "dimension": "completeness_bound",
+      "evidence_identity_role": "completeness_bound"
+    },
+    {
+      "facet_id": "completeness_bound.decidable_fragment",
+      "dimension": "completeness_bound",
+      "evidence_identity_role": "completeness_bound"
+    },
+    {
+      "facet_id": "completeness_bound.bounded_aggregates_profile",
+      "dimension": "completeness_bound",
+      "evidence_identity_role": "completeness_bound"
+    },
+    {
+      "facet_id": "completeness_bound.machine_tv_profile",
+      "dimension": "completeness_bound",
+      "evidence_identity_role": "completeness_bound"
+    },
+    {
+      "facet_id": "cache_reuse.verification_cache_scope",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
+      "facet_id": "cache_reuse.query_cache",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
+      "facet_id": "cache_reuse.proof_cache",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
+      "facet_id": "cache_reuse.proof_store",
+      "dimension": "cache_reuse",
+      "evidence_identity_role": "cache_or_reuse_identity"
+    },
+    {
+      "facet_id": "profile_expansion.verify_profile",
+      "dimension": "profile_expansion",
+      "evidence_identity_role": "profile_expansion"
+    },
+    {
+      "facet_id": "integration_injection.task_identity",
+      "dimension": "integration_injection",
+      "evidence_identity_role": "integration_provenance"
+    },
+    {
+      "facet_id": "integration_injection.harness_contract",
+      "dimension": "integration_injection",
+      "evidence_identity_role": "integration_provenance"
+    },
+    {
+      "facet_id": "integration_injection.trace_context",
+      "dimension": "integration_injection",
+      "evidence_identity_role": "integration_provenance"
+    },
+    {
+      "facet_id": "integration_injection.artifact_manifest",
+      "dimension": "integration_injection",
+      "evidence_identity_role": "integration_provenance"
+    },
+    {
+      "facet_id": "integration_injection.provenance_metadata",
+      "dimension": "integration_injection",
+      "evidence_identity_role": "integration_provenance"
+    },
+    {
+      "facet_id": "artifact_output.path_selection",
+      "dimension": "artifact_output",
+      "evidence_identity_role": "artifact_shape"
+    },
+    {
+      "facet_id": "artifact_output.format_selection",
+      "dimension": "artifact_output",
+      "evidence_identity_role": "artifact_shape"
+    },
+    {
+      "facet_id": "artifact_output.evidence_emission",
+      "dimension": "artifact_output",
+      "evidence_identity_role": "artifact_shape"
+    },
+    {
+      "facet_id": "artifact_output.diagnostic_emission",
+      "dimension": "artifact_output",
+      "evidence_identity_role": "artifact_shape"
+    },
+    {
+      "facet_id": "execution_behavior.compilation",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.verification_execution",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.program_execution",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.external_tool_invocation",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.code_generation",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.filesystem_read",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.filesystem_write",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "execution_behavior.network_access",
+      "dimension": "execution_behavior",
+      "evidence_identity_role": "execution_behavior"
+    },
+    {
+      "facet_id": "environment.toolchain_resolution",
+      "dimension": "environment",
+      "evidence_identity_role": "operational_only"
+    },
+    {
+      "facet_id": "environment.installation_layout",
+      "dimension": "environment",
+      "evidence_identity_role": "operational_only"
+    },
+    {
+      "facet_id": "environment.library_path",
+      "dimension": "environment",
+      "evidence_identity_role": "operational_only"
+    },
+    {
+      "facet_id": "consumer_policy.strictness",
+      "dimension": "consumer_policy",
+      "evidence_identity_role": "consumer_policy"
+    },
+    {
+      "facet_id": "consumer_policy.evidence_pin",
+      "dimension": "consumer_policy",
+      "evidence_identity_role": "consumer_policy"
+    },
+    {
+      "facet_id": "consumer_policy.toolchain_pin",
+      "dimension": "consumer_policy",
+      "evidence_identity_role": "consumer_policy"
+    },
+    {
+      "facet_id": "operational.general",
+      "dimension": "operational",
+      "evidence_identity_role": "operational_only"
+    }
+  ],
+  "compatibility_rules": {
+    "additive_compatible": [
+      "adding a facet/capability/surface kind with a new minor taxonomy revision",
+      "adding a repo-local mapping row for a previously internal surface",
+      "adding optional non-semantic metadata"
+    ],
+    "breaking": [
+      "renaming or removing a canonical ID without a withdrawn compatibility row",
+      "changing a facet meaning",
+      "collapsing a composite effect into fewer facets",
+      "widening secret export beyond redacted/presence markers"
+    ],
+    "alias_rule": "aliases are surface spellings of the same canonical identity and never distinct canonical IDs",
+    "deprecation_rule": "deprecated IDs remain interpretable until withdrawn; deprecation does not rewrite producer spelling",
+    "withdrawn_rule": "withdrawn canonical IDs fail closed and are never interpreted as none/no-effect",
+    "unknown_rule": "unknown schema versions, facets, capabilities, canonical IDs, provenance kinds, or applicability states fail closed"
+  },
+  "fail_closed_rules": [
+    "unsupported_schema_version",
+    "unknown_effect_facet",
+    "unknown_capability_id",
+    "unknown_or_withdrawn_canonical_id",
+    "malformed_mapping",
+    "unmapped_evidence_affecting_surface",
+    "secret_value_required_for_semantics"
+  ],
+  "secret_value_rules": {
+    "not_sensitive": "value may be represented when runtime export is implemented because the surface is classified non-sensitive",
+    "redacted": "the value must never be emitted; only an explicit redaction marker may appear",
+    "presence_only": "only whether the value is present may be emitted; no value characters, length, prefix, suffix, or mask",
+    "omitted": "neither value nor presence may be emitted",
+    "fail_closed_if_semantic": "if a sensitive raw value is needed to interpret semantic or evidence identity and no non-secret semantic descriptor exists, validation must fail closed"
+  }
+}
