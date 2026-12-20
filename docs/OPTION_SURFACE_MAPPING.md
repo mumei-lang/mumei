@@ -9,9 +9,9 @@ This is static producer-local mapping, not runtime effective configuration evide
 
 | Surface kind | Count |
 |---|---:|
-| `cli_command` | 76 |
-| `cli_option` | 289 |
-| `cli_positional` | 85 |
+| `cli_command` | 77 |
+| `cli_option` | 290 |
+| `cli_positional` | 87 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
 | `mcp_parameter` | 29 |
@@ -103,6 +103,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.native_bundle.accept_object.producer_key_id` | `--producer-key-id` | `integration_injection.provenance_metadata` | producer key identifier is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.produced_at` | `--produced-at` | `integration_injection.provenance_metadata` | producer timestamp is recorded in the acceptance evidence envelope |
 | `mumei.cli.native_bundle.accept_object.signature_output` | `--signature-output` | `artifact_output.evidence_emission`, `execution_behavior.filesystem_write` | writes the detached producer-signature evidence envelope to the selected path |
+| `mumei.cli.native_bundle.accept_link` | `mumei native-bundle accept-link` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | opt-in bounded link closure on a pinned multifile bundle with no external effects |
 | `mumei.cli.native_bundle.recheck_evidence.expected_build_id` | `--expected-build-id` | `trust_admission.signature_pinning` | consumer-supplied artifact identity pin, not evidence by itself |
 | `mumei.cli.native_bundle.recheck_evidence.enable_bounded_aggregates` | `--enable-bounded-aggregates` | `completeness_bound.bounded_aggregates_profile` | applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes |
 | `mumei.cli.native_bundle.recheck_object_acceptance` | `mumei native-bundle recheck-object-acceptance` | `trust_admission.native_evidence_acceptance`, `execution_behavior.verification_execution` | replays saved object-acceptance evidence and applies optional signature/freshness trust pins |

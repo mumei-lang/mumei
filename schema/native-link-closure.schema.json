@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/native-link-closure.schema.json",
+  "title": "Mumei Native Link Closure Report v1",
+  "description": "Opt-in report for a pinned multifile native bundle emitted by native-bundle accept-link. This report is not a certificate, evidence of authenticity, or a claim about system libraries, the loader or runtime behavior.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "build_id",
+    "outcome",
+    "module_verified",
+    "linked_verified",
+    "dependency_freshness",
+    "effect_closure",
+    "contract_coherence",
+    "runtime_region_isolation",
+    "reason"
+  ],
+  "properties": {
+    "schema_version": { "const": "mumei.native-link-closure/v1" },
+    "profile": { "const": "mumei.native-multifile-no-external-effects/v1" },
+    "build_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "outcome": { "enum": ["accepted", "rejected", "inconclusive"] },
+    "module_verified": {
+      "type": "boolean",
+      "description": "The existing bounded source postcondition recheck succeeded on the merged module. False means no such result was established; it is not necessarily a refutation."
+    },
+    "linked_verified": {
+      "type": "boolean",
+      "description": "The link was accepted within this profile after dependency freshness, effect closure, and bounded object acceptance with checked object-to-executable correspondence."
+    },
+    "dependency_freshness": {
+      "$ref": "#/$defs/check",
+      "description": "The current resolved source closure and import graph match the pinned bundle inputs."
+    },
+    "effect_closure": {
+      "$ref": "#/$defs/check",
+      "description": "No declared effect, capability resource, embedded runtime requirement or unresolved symbol is admitted by this profile. Generated stubs are not effect providers."
+    },
+    "contract_coherence": {
+      "const": "unchecked",
+      "description": "Separate link-level type and contract coherence is not checked by this profile."
+    },
+    "runtime_region_isolation": {
+      "const": "unchecked",
+      "description": "Isolation of runtime-owned static regions is not checked by this profile."
+    },
+    "reason": {
+      "description": "Null on acceptance; otherwise a failure reason. The two closure mismatches use stale_dependency and unprovided_effect.",
+      "type": ["string", "null"]
+    }
+  },
+  "$defs": {
+    "check": { "enum": ["checked", "inconsistent", "unchecked"] }
+  },
+  "if": { "properties": { "outcome": { "const": "accepted" } } },
+  "then": {
+    "properties": {
+      "module_verified": { "const": true },
+      "linked_verified": { "const": true },
+      "dependency_freshness": { "const": "checked" },
+      "effect_closure": { "const": "checked" },
+      "reason": { "type": "null" }
+    }
+  },
+  "else": {
+    "properties": {
+      "linked_verified": { "const": false },
+      "reason": { "type": "string", "minLength": 1 }
+    }
+  }
+}

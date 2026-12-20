@@ -29,6 +29,7 @@ use std::{
 mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
+mod link_closure;
 mod loan_acceptance;
 mod object_acceptance;
 
@@ -1917,6 +1918,8 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 independent_semantics_mode(&independent_semantics),
             ),
         },
+        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id } =>
+            link_closure::run(Path::new(&bundle), Path::new(&source), &expected_build_id),
         NativeBundleCommand::AcceptObject {
             bundle, source, expected_build_id, output, caller_memory_store_lift: true,
         } => loan_acceptance::accept(
@@ -5671,6 +5674,13 @@ fn recheck_object_pipeline(
     allow_uncheckable_object_link: bool,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let recheck = recheck_artifact(bundle, source, expected_id)?;
+    recheck_object_artifacts(recheck, allow_uncheckable_object_link)
+}
+
+fn recheck_object_artifacts(
+    recheck: ArtifactRecheckResult,
+    allow_uncheckable_object_link: bool,
+) -> Result<ObjectRecheckPipeline, BundleError> {
     let ArtifactRecheckResult {
         result,
         family,
@@ -8906,6 +8916,10 @@ fn evaluate_object_acceptance(
         }
         ObjectRecheckPipeline::Rechecked(data) => *data,
     };
+    evaluate_rechecked_object(data)
+}
+
+fn evaluate_rechecked_object(data: ObjectRecheckData) -> Result<ObjectAcceptance, BundleError> {
     let evaluation =
         match evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Disabled) {
             Ok(evaluation) => evaluation,

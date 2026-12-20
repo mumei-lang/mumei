@@ -4413,6 +4413,27 @@
         "not_applicable_capabilities": []
       }
     },
+    "mumei.cli.native_bundle.accept_link": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance",
+        "execution_behavior.verification_execution"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "opt-in bounded link closure on a pinned multifile bundle with no external effects",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.native_bundle.accept_object": {
       "capabilities": [
         "native_bundle_recheck"

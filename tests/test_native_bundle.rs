@@ -8744,6 +8744,133 @@ fn build_multifile(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, Stri
     (source, bundle, id)
 }
 
+fn link_report(output: &Output, code: i32, outcome: &str, id: &str) -> serde_json::Value {
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], "mumei.native-link-closure/v1");
+    assert_eq!(
+        report["profile"],
+        "mumei.native-multifile-no-external-effects/v1"
+    );
+    assert_eq!(report["build_id"], id);
+    assert_eq!(report["outcome"], outcome);
+    assert_eq!(report["linked_verified"], code == 0);
+    assert_eq!(report["contract_coherence"], "unchecked");
+    assert_eq!(report["runtime_region_isolation"], "unchecked");
+    report
+}
+
+#[test]
+fn accept_link_accepts_fresh_multifile_and_reports_unchecked_coherence() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        0,
+        "accepted",
+        &id,
+    );
+    assert_eq!(report["module_verified"], true);
+    assert_eq!(report["dependency_freshness"], "checked");
+    assert_eq!(report["effect_closure"], "checked");
+    assert!(report["reason"].is_null());
+}
+
+#[test]
+fn accept_link_rejects_stale_local_dependency_even_when_snapshot_replays() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    fs::write(
+        root.path().join("helpers.mm"),
+        include_str!("fixtures/native_link_stale_helper.mm"),
+    )
+    .unwrap();
+    assert_success(&accept_object(&source, &bundle, &id, true));
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        1,
+        "rejected",
+        &id,
+    );
+    assert_eq!(report["module_verified"], false);
+    assert_eq!(report["dependency_freshness"], "inconsistent");
+    assert_eq!(report["effect_closure"], "unchecked");
+    assert_eq!(report["reason"], "stale_dependency");
+}
+
+#[test]
+fn accept_link_rejects_unprovided_effect_after_freshness_check() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("effects.mm"),
+        include_str!("fixtures/native_link_effect.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        include_str!("fixtures/native_link_unprovided_effect.mm"),
+    );
+    assert_success(&recheck(&source, &bundle, &id));
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        1,
+        "rejected",
+        &id,
+    );
+    assert_eq!(report["module_verified"], false);
+    assert_eq!(report["dependency_freshness"], "checked");
+    assert_eq!(report["effect_closure"], "inconsistent");
+    assert_eq!(report["reason"], "unprovided_effect");
+}
+
+#[test]
+fn accept_link_cannot_establish_freshness_when_current_dependency_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    fs::remove_file(root.path().join("helpers.mm")).unwrap();
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        3,
+        "inconclusive",
+        &id,
+    );
+    assert_eq!(report["module_verified"], false);
+    assert_eq!(report["dependency_freshness"], "unchecked");
+    assert_eq!(report["effect_closure"], "unchecked");
+    assert_eq!(report["reason"], "cannot read source members");
+}
+
+#[test]
+fn accept_link_requires_a_pinned_intact_multifile_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    assert_rejected(
+        &consume("accept-link", &source, &bundle, &"0".repeat(64)),
+        "build identity mismatch",
+    );
+    fs::remove_file(bundle.join(native_bundle::SOURCES_DIR).join("helpers.mm")).unwrap();
+    assert_rejected(
+        &consume("accept-link", &source, &bundle, &id),
+        "missing or replaced pinned source member",
+    );
+}
+
+#[test]
+fn accept_link_does_not_promote_a_single_file_module() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_source(root.path(), MODULE);
+    assert_rejected(
+        &consume("accept-link", &source, &bundle, &id),
+        "link closure requires a multifile native bundle",
+    );
+}
+
 #[test]
 fn multifile_nested_closure_merges_and_cycles_fail_honestly() {
     let root = tempfile::tempdir().unwrap();

@@ -1023,6 +1023,15 @@ pub(crate) enum NativeBundleCommand {
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
+    /// Report bounded semantic closure for a pinned multifile native link
+    AcceptLink {
+        bundle: String,
+        /// Root source in the current dependency tree
+        source: String,
+        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        #[arg(long)]
+        expected_build_id: String,
+    },
     /// Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance
     RecheckEvidence {
         bundle: String,
