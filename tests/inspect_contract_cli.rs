@@ -79,6 +79,80 @@ fn atom<'a>(report: &'a Value, name: &str) -> &'a Value {
 }
 
 #[test]
+fn obligation_ids_separate_rename_query_edits_and_binding_changes() {
+    let dir = TestDir::new("obligations");
+    let source = include_str!("fixtures/obligation_id_poc.mm");
+    dir.write("ids.mm", source);
+    let first = dir.inspect_json("ids.mm");
+    let poc = &first["obligation_id_poc"];
+    assert_eq!(poc["schema"], "mumei.obligation-id-poc/v1");
+    assert_eq!(poc["status"], "ok");
+    let rows = poc["obligations"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+    let original = &rows[0];
+    assert_eq!(
+        original["path"],
+        serde_json::json!(["original", "requires", "contract_root", 0])
+    );
+    assert_eq!(
+        original["query"],
+        serde_json::json!(["int", "i64", 0, "ge", "0"])
+    );
+    assert_eq!(rows[1]["path"][3], 1);
+    assert_eq!(rows[2]["path"][0], "renamed");
+    assert_ne!(original["path_id"], rows[2]["path_id"]);
+    assert_eq!(original["query_id"], rows[2]["query_id"]);
+    assert_eq!(rows[1]["query_id"], rows[3]["query_id"]);
+    assert_eq!(rows[4]["path"][0], "stricter");
+    assert_ne!(original["query_id"], rows[4]["query_id"]);
+    assert_eq!(rows[5]["query"][2], 1);
+    assert_ne!(original["query_id"], rows[5]["query_id"]);
+    assert_eq!(
+        rows[6]["path"],
+        serde_json::json!(["arithmetic", "requires", "contract_root", 1])
+    );
+
+    dir.write("renamed-file.mm", source);
+    assert_eq!(
+        dir.inspect_json("renamed-file.mm")["obligation_id_poc"],
+        *poc
+    );
+
+    let parameter_rename = source.replacen("value", "input", 5);
+    dir.write("ids.mm", &parameter_rename);
+    assert_eq!(dir.inspect_json("ids.mm")["obligation_id_poc"], *poc);
+
+    dir.write(
+        "ids.mm",
+        &source.replace("value >= 0 && value < 10", "value >= 1 && value < 10"),
+    );
+    let edited = dir.inspect_json("ids.mm");
+    let edited = &edited["obligation_id_poc"]["obligations"][0];
+    assert_eq!(edited["path_id"], original["path_id"]);
+    assert_ne!(edited["query_id"], original["query_id"]);
+    assert_eq!(edited["query_id"], rows[4]["query_id"]);
+}
+
+#[test]
+fn obligation_ids_use_qualified_method_names() {
+    let dir = TestDir::new("obligation_method");
+    dir.write(
+        "method.mm",
+        "struct Counter { value: i64 }\n\
+         impl Counter {\n\
+             atom add(self: Counter, amount: i64) -> i64\n\
+             requires: amount > 0;\n\
+             ensures: true;\n\
+             body: self.value + amount;\n\
+         }\n",
+    );
+    let report = dir.inspect_json("method.mm");
+    let row = &report["obligation_id_poc"]["obligations"][0];
+    assert_eq!(row["path"][0], "Counter::add");
+    assert_eq!(row["query"][2], 1);
+}
+
+#[test]
 fn json_report_splits_clauses_and_stably_hashes_canonical_contract() {
     let dir = TestDir::new("basic");
     dir.write(
@@ -320,6 +394,7 @@ fn impl_methods_use_qualified_names_and_generic_instances_are_monomorphized() {
          body: 1;\n",
     );
     let report = dir.inspect_json("impl.mm");
+    assert!(report.get("obligation_id_poc").is_none());
     assert_eq!(
         atom(&report, "Counter::get")["surface"]["ensures"],
         "result == self.value"
