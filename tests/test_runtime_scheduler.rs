@@ -1,3 +1,6 @@
+use mumei_core::wake_debt::{
+    account_wait, LockOrder, WaitEvent, WaitPoint, WaitScope, WakeDebt, WakeSource,
+};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -373,6 +376,93 @@ fn deterministic_schedules_complete_and_distinguish_all_known_runtime_faults() {
     );
     assert!(report.summary.fault_incomplete_executions >= 1);
     assert!(report.summary.fault_assertion_failures >= 1);
+
+    use WaitPoint::{ChannelReceive, ChannelSend, GroupAny};
+    use WakeSource::{ChannelFilled, CooperativeCancellation, WinnerPublished};
+    for (schedule, wait_prefix, done, point, source) in [
+        (
+            "blocked_recv_woken_by_cancel",
+            "wait_chan_recv_enter(target=0,",
+            "chan_recv_done(target=0,detail=-1)",
+            ChannelReceive,
+            CooperativeCancellation,
+        ),
+        (
+            "nested_group_cancel_wakes_blocked_child",
+            "wait_chan_recv_enter(target=3,",
+            "chan_recv_done(target=3,detail=-1)",
+            ChannelReceive,
+            CooperativeCancellation,
+        ),
+        (
+            "blocked_send_woken_by_cancel",
+            "wait_chan_send_enter(target=1,",
+            "chan_send_done(target=1,detail=0)",
+            ChannelSend,
+            CooperativeCancellation,
+        ),
+        (
+            "blocked_recv_woken_by_send",
+            "wait_chan_recv_enter(target=2,",
+            "chan_recv_done(target=2,detail=41)",
+            ChannelReceive,
+            ChannelFilled,
+        ),
+        (
+            "blocked_group_wait_woken_by_cancel",
+            "wait_group_any_enter(target=3,",
+            "group_wait_done(target=3,detail=0)",
+            GroupAny,
+            CooperativeCancellation,
+        ),
+        (
+            "blocked_group_wait_woken_by_complete",
+            "wait_group_any_enter(target=4,",
+            "group_wait_done(target=4,detail=1)",
+            GroupAny,
+            WinnerPublished,
+        ),
+    ] {
+        let mut observed_completion = false;
+        let mut observed_incomplete = false;
+        for run in report.runs.iter().filter(|run| run.schedule == schedule) {
+            let wait = run
+                .call_path
+                .iter()
+                .position(|event| event.starts_with(wait_prefix))
+                .expect("observed wait entry");
+            let mut events = vec![WaitEvent::Blocked];
+            let expected = if run.incomplete_execution {
+                observed_incomplete = true;
+                assert!(!run.call_path.iter().any(|event| event == done));
+                events.push(WaitEvent::TimeoutElapsed);
+                WakeDebt::Outstanding
+            } else {
+                observed_completion = true;
+                assert!(run.call_path[wait + 1..].iter().any(|event| event == done));
+                events.push(WaitEvent::Exited(source));
+                WakeDebt::Discharged(source)
+            };
+            // These harness-specific exits are observations, not proof of the source rule.
+            let accounting = account_wait(
+                point,
+                WaitScope::OutsideAcquire,
+                LockOrder::NotChecked,
+                &events,
+            )
+            .expect("account for observed wait");
+            assert_eq!(accounting.wake_debt, expected, "{run:?}");
+            assert_eq!(
+                accounting.exit_source,
+                (!run.incomplete_execution).then_some(source),
+                "{run:?}",
+            );
+        }
+        assert!(
+            observed_completion && observed_incomplete,
+            "expected both observations for {schedule}"
+        );
+    }
 
     // Verify JSON serialization round-trips and matches the committed schema.
     let serialized = serde_json::to_value(&report).expect("serialize report");

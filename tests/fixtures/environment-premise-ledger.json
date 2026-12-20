@@ -23,6 +23,28 @@
       "dependent_evidence_refs": [
         "io_observations.json"
       ]
+    },
+    {
+      "id": "concurrency.runtime-resources",
+      "statement": "The wait uses valid channel, group, or thread identities, the required runtime resources are available, and thread and synchronization operations succeed.",
+      "breaker": "The caller, runtime, or host under resource exhaustion.",
+      "status": "assumed",
+      "invalidation_impact": "A wait or release may fail or abort instead of following the recorded progress rule.",
+      "scope": "Representative native channel, group, and join waits.",
+      "dependent_evidence_refs": [
+        "docs/CONCURRENCY.md#wake-debt-and-release-liveness"
+      ]
+    },
+    {
+      "id": "concurrency.waiter-scheduling",
+      "statement": "For the selected wake source, the participating threads get the execution steps and mutex acquisitions needed to perform the transition, notify the waiter, and finish its recheck or join in finite steps.",
+      "breaker": "The host scheduler, mutex contention, or competing participants.",
+      "status": "assumed",
+      "invalidation_impact": "Even a published event and notification need not lead to finite progress for this waiter.",
+      "scope": "Only the participating source and waiter for one representative native wait; no global fairness claim.",
+      "dependent_evidence_refs": [
+        "docs/CONCURRENCY.md#wake-debt-and-release-liveness"
+      ]
     }
   ]
 }

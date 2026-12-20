@@ -50,3 +50,4 @@ pub mod transformation_edge;
 pub mod trust_boundary;
 pub mod verification;
 pub mod verification_evidence;
+pub mod wake_debt;
