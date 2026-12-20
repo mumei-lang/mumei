@@ -20247,7 +20247,7 @@
         "verify_contract"
       ],
       "effect_facets": [
-        "cache_reuse.verification_cache_scope",
+        "cache_reuse.orchestration_result_cache",
         "integration_injection.provenance_metadata"
       ],
       "evidence_identity_roles": [
@@ -20256,7 +20256,7 @@
       ],
       "applicability": {
         "state": "conditionally_applicable",
-        "condition": "explicit solver-configuration fingerprint is recorded in proof-certificate provenance and can affect cache/reuse identity when certificate generation executes",
+        "condition": "MCP parent orchestration result-cache fingerprint forwarded to the child is recorded in proof-certificate provenance when certificate generation executes; it does not control the child project verification cache",
         "applicable_capabilities": [
           "verify_contract"
         ],
@@ -20478,7 +20478,7 @@
         "verify_contract"
       ],
       "effect_facets": [
-        "cache_reuse.verification_cache_scope",
+        "cache_reuse.orchestration_result_cache",
         "integration_injection.provenance_metadata"
       ],
       "evidence_identity_roles": [
@@ -20487,7 +20487,7 @@
       ],
       "applicability": {
         "state": "conditionally_applicable",
-        "condition": "explicit solver-cache key is recorded in proof-certificate provenance and can affect cache/reuse identity when certificate generation executes",
+        "condition": "MCP parent orchestration result-cache key forwarded to the child is recorded in proof-certificate provenance when certificate generation executes; it does not control the child project verification cache",
         "applicable_capabilities": [
           "verify_contract"
         ],

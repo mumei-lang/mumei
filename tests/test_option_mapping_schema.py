@@ -89,6 +89,18 @@ def test_certificate_provenance_and_trust_admission_surfaces_are_not_generic() -
         "cache_or_reuse_identity"
         in ROWS["mumei.env.MUMEI_SOLVER_CACHE_KEY"]["evidence_identity_roles"]
     )
+    for canonical_id in [
+        "mumei.env.MUMEI_SOLVER_CONFIG_FINGERPRINT",
+        "mumei.env.MUMEI_SOLVER_CACHE_KEY",
+    ]:
+        row = ROWS[canonical_id]
+        assert "cache_reuse.orchestration_result_cache" in row["effect_facets"]
+        assert "integration_injection.provenance_metadata" in row["effect_facets"]
+        assert "cache_reuse.verification_cache_scope" not in row["effect_facets"]
+        assert (
+            "does not control the child project verification cache"
+            in row["applicability"]["condition"]
+        )
 
     trust_rows = [
         "mumei.env.MUMEI_ALLOW_UNTESTED_Z3",
