@@ -1163,6 +1163,18 @@ fn legacy_missing_evidence_generation_fails_closed_when_pin_is_supplied() {
     )
     .expect("write legacy-shaped certificate");
 
+    let pinless = verify_cert(&cert_path, &source, false, true);
+    assert!(
+        pinless.status.success(),
+        "pinless strict source freshness must still accept a legacy certificate\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&pinless.stdout),
+        String::from_utf8_lossy(&pinless.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&pinless.stdout).contains("Evidence pin comparison"),
+        "pinless verification must not manufacture an evidence-pin result"
+    );
+
     let pin = write_pin(
         &dir,
         "strict.pin.json",
@@ -1797,4 +1809,93 @@ fn matched_pin_is_not_consumable_when_certificate_verdict_summary_is_negative() 
         stdout.contains("certificate_verdict_or_coverage"),
         "{stdout}"
     );
+}
+
+#[test]
+fn matched_pin_is_not_consumable_when_source_content_freshness_fails() {
+    let dir = fixture_dir("source_content_blocking");
+    let source = write_source(&dir, "inc_small.mm", INC_SMALL_SOURCE);
+    let cert_path = dir.join("inc_small.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let pin = write_pin(
+        &dir,
+        "int.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int", "f64_model": "exact_rational"}}
+        }),
+    );
+
+    std::fs::write(
+        &source,
+        INC_SMALL_SOURCE.replace("body: x + 1;", "body: x;"),
+    )
+    .expect("change certified source body");
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "strict verification must still fail when source content changes"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("inc_small: changed"), "{stdout}");
+    assert!(
+        stdout.contains("Evidence pin comparison: matched"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Evidence consumable under certificate verification: false"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("source_content_freshness"), "{stdout}");
+}
+
+#[test]
+fn matched_pin_is_not_consumable_when_dependency_freshness_fails() {
+    let dir = fixture_dir("dependency_freshness_blocking");
+    let imported = write_source(&dir, "dependency.mm", "enum E { A(v: i64), B }\n");
+    let source = write_source(
+        &dir,
+        "consumer.mm",
+        "import \"./dependency.mm\";\n\
+         atom choose(e: E) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: match e { E::A(v) => v, _ => 0 };\n",
+    );
+    let cert_path = dir.join("consumer.proof.json");
+    let output = certify_with_flags(&source, &cert_path, &[]);
+    assert!(
+        output.status.success(),
+        "dependency certificate generation failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let pin = write_pin(
+        &dir,
+        "int.pin.json",
+        json!({
+            "schema": "mumei.evidence-pin/v1",
+            "defaults": {"semantic_model": {"integer_encoding": "int", "f64_model": "exact_rational"}}
+        }),
+    );
+
+    std::fs::write(&imported, "enum E { A(v: i64), B, C }\n")
+        .expect("change imported enum signature");
+    let recheck = verify_cert_with_evidence_pin(&cert_path, &source, &pin);
+    assert!(
+        !recheck.status.success(),
+        "strict verification must still fail when a dependency changes"
+    );
+    let stdout = String::from_utf8_lossy(&recheck.stdout);
+    assert!(stdout.contains("choose: dependency_changed"), "{stdout}");
+    assert!(
+        stdout.contains("Evidence pin comparison: matched"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Evidence consumable under certificate verification: false"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("dependency_freshness"), "{stdout}");
 }

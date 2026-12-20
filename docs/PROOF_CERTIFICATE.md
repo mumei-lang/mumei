@@ -139,7 +139,10 @@ the certificate is loaded, independently of whether a pin is supplied.
 
 With `--json`, the command emits one JSON document containing
 `evidence_pin_verification` alongside the toolchain `pin_verification` when
-both pins are supplied. The evidence object has `status`
+both pins are supplied. When an evidence pin is supplied, that document is
+printed after certificate freshness and integrity evaluation so `consumable`
+is final; toolchain-pin-only JSON keeps the legacy early-output shape. The
+evidence object has `status`
 `matched`, `mismatch`, or `invalid` and per-atom mismatches containing
 `dimension`, `expected`, `observed`, and `reason`. That status is only the
 recorded-metadata comparison. The separate `consumable` Boolean is true only
@@ -402,7 +405,9 @@ the effective generation configuration; the atom verdict still determines
 whether any proof evidence is green. The exact supported v1 schema is
 `mumei.evidence-generation/v1`; consumers must use that schema value as a
 semantic-schema gate and must not silently interpret a different schema as v1.
-The v1 objects are closed to unknown extension fields; adding a dimension
+The machine-checkable object shape is the `evidenceGeneration` definition in
+[`schema/proof-cert.schema.json`](../schema/proof-cert.schema.json). The v1
+objects are closed to unknown extension fields; adding a dimension
 requires a new additive schema version rather than an
 unversioned v1 extension. Within v1 the authoritative dimensions are:
 
