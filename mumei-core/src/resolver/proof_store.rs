@@ -366,6 +366,8 @@ impl ProofStore {
 fn entry_identity(entry: &VerificationCacheEntry) -> Result<serde_json::Value, String> {
     let mut entry = entry.clone();
     entry.timestamp.clear();
+    // The verifier collects direct dependencies from a HashSet.
+    entry.dependencies.sort_unstable();
     serde_json::to_value(entry).map_err(|_| "cannot normalize proof-store entry".into())
 }
 
@@ -454,11 +456,13 @@ mod tests {
         let store = ProofStore::open(Some(root.path())).unwrap();
         let hash = "proof-hash";
         let solver = "z3-test";
-        let original = cache_entry(hash);
+        let mut original = cache_entry(hash);
+        original.dependencies = vec!["second".into(), "first".into()];
         store.record("atom", hash, solver, &original).unwrap();
 
-        let mut fresh = cache_entry(hash);
+        let mut fresh = original.clone();
         fresh.timestamp = "later".into();
+        fresh.dependencies.reverse();
         assert!(store
             .compare_fresh_entry("atom", hash, solver, &fresh)
             .is_ok());

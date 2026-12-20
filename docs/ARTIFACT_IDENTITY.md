@@ -15,13 +15,14 @@ replace verification of a certificate against its source.
 
 The certificate comparison excludes the generation timestamp, solver process
 start/end timestamps, counterexample validation timestamp and the derived
-certificate hash. The store excludes only the payload timestamp after validating
-the persisted digest. The Lean request bundle excludes only its envelope
+certificate hash. After validating the persisted digest, the store excludes only
+the payload timestamp and sorts the direct dependency list: those names come
+from a set, not a sequence. The Lean request bundle excludes only its envelope
 timestamp. Before normalization, the regeneration gates reject duplicate JSON
 keys and representations that would gain or lose fields during typed decoding
 and re-encoding. Ordinary certificate and store loaders retain their existing
 compatibility behavior. The gates do not compare raw JSON formatting or object
-member order; array order remains significant.
+member order. All other arrays remain ordered.
 
 `scripts/check_proof_bundle_drift.py --certs-dir` independently rebuilds the
 package from the newly generated std certificates and compares the complete JSON
