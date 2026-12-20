@@ -617,6 +617,20 @@ def test_v1_1_projection_requires_the_v1_1_shared_taxonomy() -> None:
         validate_projection_contract(projection)
 
 
+def test_v1_2_projection_and_registry_require_the_v1_2_shared_taxonomy() -> None:
+    projection = fixture("lean_proof_unresolved_not_established")
+    projection["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1_1
+    assert PROJECTION_VALIDATOR.is_valid(projection)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(projection)
+
+    registry = deepcopy(MAPPING)
+    registry["shared_taxonomy_version"] = TAXONOMY_V1_1
+    MAPPING_VALIDATOR.validate(registry)
+    with pytest.raises(AssertionError):
+        validate_mapping_version_compatibility(registry)
+
+
 def test_mapping_covers_the_representative_states_exactly() -> None:
     keys = set(MAPPING_BY_KEY)
     assert len(keys) == len(MAPPING["states"]) == 50
