@@ -3133,7 +3133,11 @@ fn build_single(
         &lowered,
         proof_work.path(),
         &env,
-        &verification::VerificationConfig::default(),
+        &verification::VerificationConfig {
+            timeout_ms: BuildSettings::default().solver_timeout_ms,
+            ignore_ambient_verification_timeout: true,
+            ..Default::default()
+        },
     )
     .map_err(|_| BundleError("source verification failed"))?;
     env.mark_verified(&atom.name);
@@ -3146,6 +3150,9 @@ fn build_single(
     )]);
     let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    for atom_cert in &mut cert.atoms {
+        atom_cert.solver_process_metadata = None;
+    }
     proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
@@ -3282,6 +3289,8 @@ fn emit_module_artifacts(
             proof_work,
             &env,
             &verification::VerificationConfig {
+                timeout_ms: BuildSettings::default().solver_timeout_ms,
+                ignore_ambient_verification_timeout: true,
                 // Composite v19 admits the IEEE 754 `f64` operators in
                 // source contracts, so the contract must verify in the
                 // same encoding — the default exact-rational `Real`
@@ -3317,6 +3326,9 @@ fn emit_module_artifacts(
         None,
         None,
     );
+    for atom_cert in &mut cert.atoms {
+        atom_cert.solver_process_metadata = None;
+    }
     proof_cert::apply_evidence_generation_metadata(
         &mut cert,
         admission.admits_f64_arithmetic(),

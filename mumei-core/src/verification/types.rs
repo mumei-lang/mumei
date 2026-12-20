@@ -845,6 +845,9 @@ pub struct VerificationConfig {
     /// `Int` encoding (`--check-i64-overflow`). Default `false`.
     pub check_i64_overflow: bool,
     pub property_based_test: Option<PropertyBasedTestConfig>,
+    /// When `true`, ignore ambient `MUMEI_VERIFICATION_TIMEOUT_MS` and enforce
+    /// `timeout_ms` directly (used by reproducible native-bundle builds).
+    pub ignore_ambient_verification_timeout: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -876,6 +879,7 @@ impl Default for VerificationConfig {
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_test: None,
+            ignore_ambient_verification_timeout: false,
         }
     }
 }

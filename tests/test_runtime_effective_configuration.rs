@@ -814,3 +814,52 @@ fn review_regression_guards_cover_policy_typing_cached_timeout_trusted_atoms_nul
         Some(0x004d_554d_4549)
     );
 }
+
+#[test]
+fn native_bundle_ignores_ambient_verification_timeout_env() {
+    let dir = fixture_dir("native_bundle_ambient_timeout");
+    let source_path = dir.join("main.mm");
+    let out_dir = dir.join("bundle");
+    std::fs::write(
+        &source_path,
+        "atom main() -> i64\n  requires: true;\n  ensures: result == 0;\n  body: 0;\n",
+    )
+    .expect("write source");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(&dir)
+        .env("MUMEI_VERIFICATION_TIMEOUT_MS", "1")
+        .args(["native-bundle", "build"])
+        .arg(&source_path)
+        .arg("--output")
+        .arg(&out_dir)
+        .output()
+        .expect("run native-bundle build");
+    assert!(
+        output.status.success(),
+        "native-bundle build should ignore ambient MUMEI_VERIFICATION_TIMEOUT_MS=1: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let record: Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("native-bundle.json"))
+            .expect("read native-bundle.json"),
+    )
+    .expect("parse native-bundle.json");
+    assert_eq!(
+        record["settings"]["solver_timeout_ms"].as_u64(),
+        Some(10000)
+    );
+
+    let cert: Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("proof-cert.json")).expect("read proof-cert.json"),
+    )
+    .expect("parse proof-cert.json");
+    for atom in cert["atoms"].as_array().expect("atoms array") {
+        assert!(
+            atom.get("solver_process_metadata").is_none()
+                || atom["solver_process_metadata"].is_null(),
+            "native-bundle proof cert atom must not leak ambient solver_process_metadata: {atom}"
+        );
+    }
+}
