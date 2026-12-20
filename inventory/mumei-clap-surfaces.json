@@ -3119,7 +3119,7 @@
         {
           "action": "Set",
           "default_values": [],
-          "help": "Consumer target triple; defaults to the linked LLVM default target",
+          "help": "Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target",
           "help_heading": null,
           "id": "expected_target",
           "kind": "option",

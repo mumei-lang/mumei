@@ -7,8 +7,8 @@ use mumei_core::{
     native_bundle::{BundleError, BundleFile},
 };
 use mumei_emit_llvm::{
-    codegen::{compile_llvm_ir_to_object_recorded, linked_llvm_toolchain},
-    translation_validation::check_native_main_abi,
+    codegen::compile_llvm_ir_to_object_recorded,
+    translation_validation::{check_native_main_abi, NATIVE_TARGET},
 };
 use object::{Architecture, BinaryFormat, Object, ObjectKind};
 use std::{fs, io::Write, path::Path};
@@ -20,12 +20,11 @@ pub(super) fn run(
     expected_target: Option<&str>,
     json: bool,
 ) -> Result<(), BundleError> {
-    let (_, linked_target) = linked_llvm_toolchain();
     let report = recheck(
         bundle,
         expected_build_id,
         descriptor,
-        expected_target.unwrap_or(&linked_target),
+        expected_target.unwrap_or(NATIVE_TARGET),
     )
     .unwrap_or_else(|error| AbiRecheckReport::rejected(error.dimension, error.reason));
     if json {

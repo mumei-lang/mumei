@@ -102,6 +102,11 @@ fn accepts_real_native_bundle_and_replays_descriptor_without_source_or_executabl
     );
     let descriptor = &report["descriptor"];
     assert_eq!(descriptor["target"]["target_triple"], NATIVE_TARGET);
+    let default_report = read_report(
+        bundle.command(&bundle.id).arg("--json").output().unwrap(),
+        true,
+    );
+    assert_eq!(default_report, report);
     assert_eq!(descriptor["target"]["pointer_width_bits"], 64);
     assert_eq!(descriptor["target"]["integer_width_bits"], 64);
     assert_eq!(descriptor["digest_binding"]["bundle_build_id"], bundle.id);

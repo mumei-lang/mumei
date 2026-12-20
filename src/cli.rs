@@ -1061,7 +1061,7 @@ pub(crate) enum NativeBundleCommand {
         /// Compare a saved ABI assumption descriptor against fresh checks
         #[arg(long)]
         descriptor: Option<String>,
-        /// Consumer target triple; defaults to the linked LLVM default target
+        /// Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target
         #[arg(long)]
         expected_target: Option<String>,
         /// Emit a machine-readable ABI recheck report instead of text

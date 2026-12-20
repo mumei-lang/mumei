@@ -2938,7 +2938,8 @@ mumei native-bundle recheck-abi bundle --expected-build-id "$build_id" --json
 
 Obtain the SHA-256 build ID from a separately trusted channel. This command
 rechecks the single-atom Linux/x86-64 GNU LP64 profile. It compares the LLVM
-target against the linked LLVM default (or an explicit `--expected-target`),
+target against the native bundle producer's default `x86_64-pc-linux-gnu`
+(or an explicit `--expected-target`),
 checks the canonical data layout, LLVM C calling convention, and fixed
 i64-to-i32 C entry wrapper. It rehashes the pinned IR and object and reproduces
 the exact ELF64 object with the pinned LLVM version, without linking or running

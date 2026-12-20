@@ -793,7 +793,7 @@ Usage: mumei native-bundle recheck-abi [OPTIONS] --expected-build-id <EXPECTED_B
 |---|---|---|---|
 | `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
 | `--descriptor <DESCRIPTOR>` | — | — | Compare a saved ABI assumption descriptor against fresh checks |
-| `--expected-target <EXPECTED_TARGET>` | — | — | Consumer target triple; defaults to the linked LLVM default target |
+| `--expected-target <EXPECTED_TARGET>` | — | — | Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target |
 | `--json` | false | — | Emit a machine-readable ABI recheck report instead of text |
 
 ## `mumei native-bundle recheck-llvm`
