@@ -18,7 +18,13 @@ case-sensitive IDs from a single ledger. IDs must be unique within that
 ledger; a ledger with no premises is valid and cannot satisfy a nonempty
 reference list.
 
+The validator uses Python and `jsonschema`. Validate just the sample or
+include a scenario to also check its references:
+
 ```sh
 python3 scripts/validate_environment_premise_ledger.py \
-  tests/fixtures/environment-premise-ledger.json [--scenario path/to/scenario.json]
+  tests/fixtures/environment-premise-ledger.json
+
+python3 scripts/validate_environment_premise_ledger.py \
+  tests/fixtures/environment-premise-ledger.json --scenario path/to/scenario.json
 ```

@@ -20,8 +20,16 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
+def _reject_nonfinite(_value: str) -> None:
+    raise ValueError("non-finite JSON constant")
+
+
 def _load(path: Path) -> object:
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    return json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_nonfinite,
+    )
 
 
 def validate_ledger(ledger: object) -> dict[str, dict]:

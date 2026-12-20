@@ -15,11 +15,11 @@
     },
     {
       "id": "io.fixed-input-stream",
-      "statement": "Each fixed replay uses a single in-memory input stream with no external writers.",
-      "breaker": "The replay fixture maintainer.",
+      "statement": "On the normal fixed replays, the in-memory input stream returns the expected lines followed by EOF.",
+      "breaker": "A change to the stream implementation or replay fixture.",
       "status": "tested",
-      "invalidation_impact": "The finite observations no longer describe the fixed serial replay environment.",
-      "scope": "Finite serial line-reader scenario, fixed in-memory replays.",
+      "invalidation_impact": "The finite observations no longer establish line and EOF conformance for those inputs.",
+      "scope": "Finite serial line-reader scenario, fixed non-failing replays.",
       "dependent_evidence_refs": [
         "io_observations.json"
       ]
