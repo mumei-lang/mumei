@@ -1,0 +1,82 @@
+{
+  "schema_version": "mumei.option-mapping-negative-fixtures/v1",
+  "fixture_revision": "2026-12-20.1",
+  "cases": [
+    {
+      "case_id": "unknown_effect_facet",
+      "mutation": "replace_first_surface_effect_facets",
+      "unknown_value": "semantic_model.unknown_future",
+      "expected_error": "unknown_effect_facet"
+    },
+    {
+      "case_id": "unknown_capability",
+      "mutation": "replace_first_surface_capabilities",
+      "unknown_value": "future_capability",
+      "expected_error": "unknown_capability_id"
+    },
+    {
+      "case_id": "unknown_applicability_state",
+      "mutation": "replace_first_surface_applicability_state",
+      "unknown_value": "sometimes",
+      "expected_error": "unknown_applicability_state"
+    },
+    {
+      "case_id": "unknown_surface_kind",
+      "mutation": "replace_first_surface_kind",
+      "unknown_value": "future_surface",
+      "expected_error": "unknown_surface_kind"
+    },
+    {
+      "case_id": "unknown_provenance_kind",
+      "mutation": "replace_first_surface_provenance_kinds",
+      "unknown_value": "injected_provenance",
+      "expected_error": "unknown_provenance_kind"
+    },
+    {
+      "case_id": "unknown_inventory_state",
+      "mutation": "replace_first_surface_inventory_state",
+      "unknown_value": "visible-ish",
+      "expected_error": "unknown_inventory_state"
+    },
+    {
+      "case_id": "malformed_mapping",
+      "mutation": "add_first_surface_unknown_property",
+      "expected_error_prefix": "malformed_mapping:"
+    },
+    {
+      "case_id": "unmapped_evidence_affecting_surface",
+      "mutation": "semantic_role_with_operational_only_facet",
+      "expected_error": "unmapped_evidence_affecting_surface"
+    },
+    {
+      "case_id": "unknown_canonical_id_resolution",
+      "canonical_id": "mumei.cli.verify.unknown_future",
+      "expected_error": "unknown_canonical_id"
+    },
+    {
+      "case_id": "withdrawn_canonical_id_resolution",
+      "canonical_id": "mumei.cli.verify.legacy_removed_option",
+      "expected_error": "withdrawn_canonical_id"
+    },
+    {
+      "case_id": "unsupported_taxonomy_schema_version",
+      "schema_version": "mumei.option-taxonomy/v2",
+      "expected_error": "unsupported_schema_version:taxonomy"
+    },
+    {
+      "case_id": "unsupported_capability_contract_schema_version",
+      "schema_version": "mumei.capability-contract/v2",
+      "expected_error": "unsupported_schema_version:capability_contract"
+    },
+    {
+      "case_id": "unsupported_surface_mapping_schema_version",
+      "schema_version": "mumei.option-surface-mapping/v2",
+      "expected_error": "unsupported_schema_version:surface_mapping"
+    },
+    {
+      "case_id": "non_inventoried_surface_missing_reason",
+      "mutation": "mark_first_surface_out_of_scope_without_reason",
+      "expected_error": "malformed_mapping:excluded_surface_without_reason"
+    }
+  ]
+}

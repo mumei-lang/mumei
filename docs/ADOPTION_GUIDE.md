@@ -305,14 +305,17 @@ Before treating a green run as assurance, answer these questions:
 
 If any answer is unclear, treat the run as operational evidence or review input rather than portable proof acceptance.
 
-## 11. Known evidence-semantics limitation
+## 11. Evidence-semantics identity and option mapping
 
-Current proof certificates record the effective integer bit-vector encoding (`int` or `bv64`) and verifier/toolchain metadata, but they do not yet expose every run-level semantic/checking mode — notably `ieee754_f64` and fixed-width overflow checking (currently exposed as `--check-i64-overflow`) — as a consumer-visible, machine-checkable evidence identity. This is tracked in [mumei#1819](https://github.com/mumei-lang/mumei/issues/1819). Until that gap is closed, pin the exact verification command in CI and preserve the invocation alongside certificates. Do not compare or reuse green results produced under different semantic/checking modes as if they were interchangeable.
+Current proof certificates expose integer encoding, IEEE754/f64 model, and fixed-width overflow checking through the additive `evidence_generation` metadata introduced for #1819. Strict consumers can pin those modes with `--evidence-pin`; missing legacy metadata remains unknown-generation evidence rather than default-mode evidence. Continue to pin the exact semantic/checking mode that matches the claim instead of comparing green results produced under different modes as interchangeable.
+
+The machine-readable option/effect foundation is now split into the central controlled vocabulary in `conformance/option-taxonomy.v1.json`, the capability contract in `conformance/capability-contract.v1.json`, and this repository's generated static surface inventory in `inventory/mumei-option-surface-mapping.v1.json`. See [Option/effect taxonomy and static capability mapping](OPTION_CAPABILITY_TAXONOMY.md). Runtime effective configuration/provenance is still a later #1827 slice, so command-line pinning and preservation remain necessary until that runtime contract exists.
 
 ## 12. Related references
 
 - [Onboarding Guide](ONBOARDING.md)
 - [CLI Option Reference](CLI_REFERENCE.md)
+- [Option/effect taxonomy and static capability mapping](OPTION_CAPABILITY_TAXONOMY.md)
 - [Proof Certificate](PROOF_CERTIFICATE.md)
 - [Erosion](EROSION.md)
 - [Claim Book](CLAIMBOOK.md)

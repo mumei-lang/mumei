@@ -1,0 +1,5086 @@
+{
+  "schema_version": "mumei.option-surface-annotations/v1",
+  "annotation_revision": "2026-12-20.1",
+  "annotations": {
+    "mumei.cli.build": {
+      "capabilities": [
+        "build_artifact"
+      ]
+    },
+    "mumei.cli.build.allow_lean_verified": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.build.emit": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection",
+        "artifact_output.evidence_emission",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.build.output": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.build.proof_store": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "cache_reuse.proof_store",
+        "trust_admission.proof_store_reuse"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.build.semantic_contract": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.build.strict_imports": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "trust_admission.strict_imports",
+        "trust_admission.import_reuse"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.build": {
+      "capabilities": [
+        "native_bundle_build"
+      ]
+    },
+    "mumei.cli.native_bundle.build.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.build.output": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.chain_coverage": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.chain_coverage.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.chain_coverage.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.check": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.check.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.check.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_evidence": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.recheck_evidence.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.recheck_evidence.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_llvm": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.recheck_llvm.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.recheck_llvm.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_machine_tv": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.recheck_source": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ]
+    },
+    "mumei.cli.native_bundle.recheck_source.enable_bounded_aggregates": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applicable only to native-bundle lanes evaluating the bounded aggregate profile, including chain-coverage; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.native_bundle.recheck_source.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify": {
+      "capabilities": [
+        "verify_contract"
+      ]
+    },
+    "mumei.cli.verify.allow_lean_verified": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.artifact_paths": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.artifact_manifest"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.bitvec_i64": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "semantic_model.integer_encoding"
+      ],
+      "evidence_identity_roles": [
+        "semantic_mode"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.budget_policy_fingerprint": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.cache_scope": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.verification_cache_scope"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.check_i64_overflow": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.fixed_width_overflow_check"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "effect is conditional on fixed-width arithmetic being present in checked source",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.cross_spec_files": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.cross_specification_verification"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.cross_spec_verify": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.cross_specification_verification",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.detect_loops": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.loop_detection"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.disable_spurious_detection": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.spurious_counterexample_detection"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.emit": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.emit_contract_manifest": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "integration_injection.artifact_manifest"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.enable_spurious_detection": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.spurious_counterexample_detection"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.enable_vacuity_check": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.vacuity_check",
+        "solver_resource.property_test_budget"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.escalate_lean": {
+      "capabilities": [
+        "verify_contract",
+        "lean_escalation"
+      ],
+      "effect_facets": [
+        "trust_admission.external_proof_bridge",
+        "execution_behavior.external_tool_invocation",
+        "artifact_output.evidence_emission",
+        "solver_resource.external_tool_timeout"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior",
+        "artifact_shape",
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "composite bridge effect: invokes an external proof pipeline, emits escalation evidence, and crosses an external-proof trust boundary; intentionally not one category",
+        "applicable_capabilities": [
+          "verify_contract",
+          "lean_escalation"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.harness_contract": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.harness_contract"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.ieee754_f64": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "semantic_model.f64_model"
+      ],
+      "evidence_identity_roles": [
+        "semantic_mode"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.intent_fidelity": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.json": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.keep_phase_artifacts": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.diagnostic_emission",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.no_emit": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.output": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "only applicable when proof-certificate or escalation-bundle output is emitted; --out is an alias spelling of this canonical option",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.profile": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "profile_expansion.verify_profile"
+      ],
+      "evidence_identity_roles": [
+        "profile_expansion"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "strict/audit expand to preset flags; runtime expansion provenance is required",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli",
+        "profile_expansion"
+      ]
+    },
+    "mumei.cli.verify.proof_cert": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.proof_store": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.proof_store",
+        "trust_admission.proof_store_reuse"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.property_based_test": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.property_test_budget"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.property_based_test_count": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.property_test_budget"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.property_based_test_max_shrink_steps": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.property_test_budget"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.property_based_test_seed": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.property_test_budget"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.report_dir": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "artifact_output.diagnostic_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.solver_timeout": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.strict_array_types": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.strict_array_types"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.strict_imports": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "trust_admission.strict_imports",
+        "trust_admission.import_reuse"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.suggest_cegis": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.cegis_suggestion",
+        "additional_assurance.loop_detection"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.task_id": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.warn_fragment": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.fragment_warning",
+        "completeness_bound.decidable_fragment"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.warn_untyped_arrays": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.strict_array_types",
+        "artifact_output.diagnostic_emission"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert": {
+      "capabilities": [
+        "verify_certificate"
+      ]
+    },
+    "mumei.cli.verify_cert.allow_lean_verified": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert.evidence_pin": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "consumer_policy.evidence_pin"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert.json": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert.require_z3_match": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "consumer_policy.toolchain_pin"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert.strict": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify_cert.toolchain_pin": {
+      "capabilities": [
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "consumer_policy.toolchain_pin"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.config.build.max_unroll": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "completeness_bound.max_unroll"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.build.verify": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "controls whether build-time verification executes at all",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.effects.allowed": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.effects.denied": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.proof.cache": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "cache_reuse.proof_cache"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "build currently consults [proof].cache, but the current verify lane loads/saves project verification cache unconditionally and does not consult this key",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": [
+          "verify_contract"
+        ]
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.proof.cross_spec_verify": {
+      "capabilities": [
+        "verify_contract",
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "additional_assurance.cross_specification_verification"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract",
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.proof.store": {
+      "capabilities": [
+        "verify_contract",
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "cache_reuse.proof_store",
+        "trust_admission.proof_store_reuse"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract",
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.proof.timeout_ms": {
+      "capabilities": [
+        "verify_contract",
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract",
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.registry.timeout_ms": {
+      "capabilities": [],
+      "effect_facets": [
+        "solver_resource.timeout",
+        "execution_behavior.network_access"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.registry.url": {
+      "capabilities": [],
+      "effect_facets": [
+        "execution_behavior.network_access"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.config.verify.profile": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "profile_expansion.verify_profile"
+      ],
+      "evidence_identity_roles": [
+        "profile_expansion"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "runtime provenance must distinguish config_file profile expansion from explicit CLI",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "config_file"
+      ]
+    },
+    "mumei.env.LIBCLANG_PATH": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "environment.toolchain_resolution",
+        "environment.library_path"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.LLVM_SYS_170_PREFIX": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "environment.toolchain_resolution"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_ARTIFACT_PATHS": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.artifact_manifest"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_BUDGET_POLICY_FINGERPRINT": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES": {
+      "capabilities": [
+        "native_bundle_build",
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.bounded_aggregates_profile"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applies to native-bundle build/check/recheck-source/recheck-llvm/recheck-evidence and chain-coverage lanes; not unrelated verify/build lanes",
+        "applicable_capabilities": [
+          "native_bundle_build",
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": [
+          "verify_contract",
+          "build_artifact"
+        ],
+        "applicable_surface_refs": [
+          "mumei.cli.native_bundle.build",
+          "mumei.cli.native_bundle.check",
+          "mumei.cli.native_bundle.chain_coverage",
+          "mumei.cli.native_bundle.recheck_source",
+          "mumei.cli.native_bundle.recheck_llvm",
+          "mumei.cli.native_bundle.recheck_evidence"
+        ],
+        "not_applicable_surface_refs": [
+          "mumei.cli.native_bundle.recheck_machine_tv",
+          "mumei.cli.verify",
+          "mumei.cli.build"
+        ]
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.env.MUMEI_ENABLE_VACUITY_CHECK": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "additional_assurance.vacuity_check"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "build-only applicability: a set value during verify_contract / mumei verify is not_applicable even though present",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": [
+          "verify_contract"
+        ]
+      }
+    },
+    "mumei.env.MUMEI_HARNESS_CONTRACT": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.harness_contract"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_LEAN_PATH": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "environment.toolchain_resolution",
+        "trust_admission.external_proof_bridge"
+      ],
+      "evidence_identity_roles": [
+        "operational_only",
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_PROOF_STORE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.proof_store"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_QUERY_CACHE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.query_cache"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_REGISTRY_ALLOW_PLAINTEXT": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.network_access",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_REGISTRY_URL": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.network_access"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_TASK_ID": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "may be externally set, internally propagated by verify, or derived and injected by MCP orchestration; runtime provenance must preserve the actual channel",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "internal_propagation",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_TRACE_ID": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.trace_context"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "may be externally set, internally propagated by verify, or derived and injected by MCP orchestration; runtime provenance must preserve the actual channel",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "internal_propagation",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_WORKER_STACK_SIZE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.worker_stack"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.TRACEPARENT": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.trace_context"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.TRACESTATE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.trace_context"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.execute_mm": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "execution_behavior.compilation",
+        "execution_behavior.program_execution"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.execute_mm.command": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "execution_behavior.compilation",
+        "execution_behavior.program_execution"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "selected command determines whether compilation or program execution is applicable",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.forge_blade": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "execution_behavior.compilation",
+        "execution_behavior.verification_execution",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.get_allowed_effects": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.mcp.get_proof_certificate": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.set_allowed_effects": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.mcp.set_allowed_effects.allowed": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.set_allowed_effects.denied": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.validate_logic": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.verify_with_orchestration": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution",
+        "artifact_output.evidence_emission",
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "artifact_shape",
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.verify_with_orchestration.enable_cache": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.orchestration_result_cache"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "controls the parent orchestration result cache keyed by source and solver fingerprint; cache hit/miss is a runtime fact",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp",
+        "default"
+      ]
+    },
+    "mumei.mcp.verify_with_orchestration.task_id": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "caller-supplied task identity is explicit MCP input; an omitted value is generated by the orchestration parent and producer-recorded in verification evidence metadata",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.mcp.verify_with_orchestration.timeout_ms": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout",
+        "solver_resource.external_tool_timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "caller-supplied or defaulted timeout is propagated to verification metadata and independently bounds parent wall-clock worker cancellation; runtime must keep those uses distinct",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_mcp",
+        "default"
+      ]
+    },
+    "mumei.mcp.visualize_proof_graph": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.publish": {
+      "capabilities": [
+        "build_artifact"
+      ]
+    },
+    "mumei.cli.publish.proof_only": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "proof-only publication changes package content to proof-cache evidence rather than source distribution",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.publish.allow_lean_verified": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.run.allow_lean_verified": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.run.emit": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "execution_behavior.compilation",
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.run.output": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.enable_execution_log": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.diagnostic_emission",
+        "execution_behavior.program_execution"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "execution-log emission is conditional on execution-oriented verification paths actually executing",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.disable_execution_log": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.diagnostic_emission",
+        "execution_behavior.program_execution"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "disabling only affects paths that would otherwise emit execution logs",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.verify.detect_spec_drift": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.spec_drift_detection",
+        "artifact_output.diagnostic_emission"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "drift detection is conditional on comparable specification/version metadata being available",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.recheck_source": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.recheck_sidecar": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.accept_sidecar": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "evaluates producer evidence against explicit acceptance, signature, and freshness requirements without treating producer claims as self-authenticating",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "evaluates producer evidence against explicit acceptance, signature, and freshness requirements without treating producer claims as self-authenticating",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.verify_source": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_readonly_slice": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.sign": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.keygen": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_effect_trace": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_schedule": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_adapter": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_attempt_acceptance": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.accept": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "evaluates producer evidence against explicit acceptance, signature, and freshness requirements without treating producer claims as self-authenticating",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "evaluates producer evidence against explicit acceptance, signature, and freshness requirements without treating producer claims as self-authenticating",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.check_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_consistency": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.check_object_acceptance": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.native_bundle.accept_evidence": {
+      "capabilities": [
+        "conformance_traceability"
+      ]
+    },
+    "mumei.cli.evidence.recheck_source.solver_timeout": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.recheck_source.solver_resource_limit": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.recheck_source.produced_at": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer-supplied timestamp input is provenance metadata, not freshness evidence by itself",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.recheck_sidecar.solver_timeout": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.recheck_sidecar.solver_resource_limit": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.solver_timeout": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.solver_resource_limit": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.solver_timeout": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.solver_resource_limit": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.produced_at": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer-supplied timestamp input is provenance metadata, not freshness evidence by itself",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.verify_source.solver_timeout": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver timeout bounds independent rechecking; it is not evidence of termination or runtime resource exhaustion",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.verify_source.solver_resource_limit": {
+      "capabilities": [
+        "verify_contract",
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "resource limits bound independent rechecking; exhaustion is inconclusiveness, not refutation",
+        "applicable_capabilities": [
+          "verify_contract",
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.verify_source.produced_at": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer-supplied timestamp input is provenance metadata, not freshness evidence by itself",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "detached signature bytes are an input to independent validation, never producer self-certification",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer key material is used only for signature validation and is not emitted as evidence content",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.expected_producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "expected producer key is consumer policy pinning the admitted producer identity",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.reference_time": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reference time is consumer policy input to freshness evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.max_age_seconds": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "maximum age is consumer freshness policy, not intrinsic evidence semantics",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.key_registry": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "key registry input is trust-admission data subject to independent validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.registry_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.registry_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.revocation_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation list is trust-admission input subject to validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.revocation_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.revocation_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_sidecar.min_revocation_version": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "minimum revocation version is consumer freshness/revocation policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "detached signature bytes are an input to independent validation, never producer self-certification",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer key material is used only for signature validation and is not emitted as evidence content",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.expected_producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "expected producer key is consumer policy pinning the admitted producer identity",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.reference_time": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reference time is consumer policy input to freshness evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.max_age_seconds": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "maximum age is consumer freshness policy, not intrinsic evidence semantics",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.key_registry": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "key registry input is trust-admission data subject to independent validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.registry_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.registry_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.revocation_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation list is trust-admission input subject to validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.revocation_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.revocation_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_source.min_revocation_version": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "minimum revocation version is consumer freshness/revocation policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "detached signature bytes are an input to independent validation, never producer self-certification",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer key material is used only for signature validation and is not emitted as evidence content",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.expected_producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "expected producer key is consumer policy pinning the admitted producer identity",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.reference_time": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reference time is consumer policy input to freshness evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.max_age_seconds": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "maximum age is consumer freshness policy, not intrinsic evidence semantics",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.key_registry": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "key registry input is trust-admission data subject to independent validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.registry_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.registry_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.revocation_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation list is trust-admission input subject to validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.revocation_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.revocation_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept.min_revocation_version": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "minimum revocation version is consumer freshness/revocation policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "detached signature bytes are an input to independent validation, never producer self-certification",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer key material is used only for signature validation and is not emitted as evidence content",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.expected_producer_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "expected producer key is consumer policy pinning the admitted producer identity",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.reference_time": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reference time is consumer policy input to freshness evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.max_age_seconds": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "maximum age is consumer freshness policy, not intrinsic evidence semantics",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.key_registry": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "key registry input is trust-admission data subject to independent validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.registry_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.registry_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "registry key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.revocation_list": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation list is trust-admission input subject to validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.revocation_signature": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation signature is trust-admission evidence requiring validation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.revocation_key": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "revocation key is trust-admission validation input",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.accept_list.min_revocation_version": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "minimum revocation version is consumer freshness/revocation policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.sign.key_file": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads signing key material from a caller-selected file; key bytes must never be emitted in logs or evidence",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.sign.producer_key_id": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.sign.produced_at": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "producer-selected timestamp is provenance metadata, not trusted freshness evidence",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.keygen.secret_file": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "creates a secret-bearing key file; the artifact path is public but key material is never an inventory value",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.evidence.check_effect_trace.profile": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_evidence.expected_build_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "consumer-supplied artifact identity pin, not evidence by itself",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_evidence.evidence": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_evidence.json": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.chain_coverage.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.build.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.check.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_artifact.caller_memory_store_lift": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "completeness_bound.machine_tv_profile",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "completeness_bound",
+        "execution_behavior"
+      ],
+      "stability_state": "experimental",
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "experimental single-writable-loan native profile; incompatible with bounded aggregate profile where enforced",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.ENABLE_RECONSTRUCTION_LOSS": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "provenance_kinds": [
+        "environment",
+        "internal_propagation"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "applies to verify failure-report reconstruction-loss output; the CLI may propagate it internally when --emit loss-vector behavior is active",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.validate_logic.trace_id": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.forge_blade.trace_id": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.validate_logic.spec_metadata": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.forge_blade.spec_metadata": {
+      "capabilities": [
+        "build_artifact"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "build_artifact"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.analyze_contract_conflicts": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution",
+        "additional_assurance.cross_specification_verification"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.mcp.get_structured_feedback": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution",
+        "artifact_output.diagnostic_emission"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.env.MUMEI_SOLVER_CONFIG_FINGERPRINT": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.orchestration_result_cache",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "MCP parent orchestration result-cache fingerprint forwarded to the child is recorded in proof-certificate provenance when certificate generation executes; it does not control the child project verification cache",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_SOLVER_CACHE_KEY": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.orchestration_result_cache",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "MCP parent orchestration result-cache key forwarded to the child is recorded in proof-certificate provenance when certificate generation executes; it does not control the child project verification cache",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_SOLVER_PROCESS_START_TIME": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "solver process start timestamp is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_GENERATION_ID": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "generation identifier is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "derived",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_CANCEL_REASON": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "cancellation reason is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_INTENT_PROMPT_HASH": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "intent prompt hash is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_SPEC_TRACEABILITY_SCORE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "specification traceability score is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_MANUAL_REVIEW_REQUIRED": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "manual-review requirement is recorded in proof-certificate provenance when certificate generation executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_SEMANTIC_DRIFT_DETECTED": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "additional_assurance.spec_drift_detection",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "semantic-drift result is producer-recorded certificate provenance; it is metadata about additional assurance, not proof that drift detection ran",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection",
+        "producer_recorded"
+      ]
+    },
+    "mumei.env.MUMEI_ALLOW_UNTESTED_Z3": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "exactly `1` or case-insensitive `true` relaxes the machine-code TV tested-Z3 and static object-acceptance gates; it does not change contract verification",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": [
+          "verify_contract"
+        ]
+      },
+      "provenance_kinds": [
+        "environment"
+      ]
+    },
+    "mumei.env.MUMEI_PROOF_BUNDLE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "trust_admission.external_certificate_acceptance",
+        "cache_reuse.import_reuse",
+        "trust_admission.import_reuse",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "cache_or_reuse_identity",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "fallback proof-certificate bundle path used while resolving imported modules; missing or malformed bundles fall through rather than proving anything by themselves",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment"
+      ]
+    },
+    "mumei.cli.native_bundle.recheck_machine_tv.independent_semantics": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "additional_assurance.machine_tv_independent_semantics"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "opt-in disabled/advisory/required independent instruction-semantics double-check; required mode treats unchecked instructions as fail-closed",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance",
+        "execution_behavior.verification_execution"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "produces a bounded object-acceptance descriptor from machine-code TV evaluation",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object.key_file": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "producer signing key file determines signer identity recorded in the acceptance evidence envelope",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object.producer_key_id": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "producer key identifier is recorded in the acceptance evidence envelope",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object.produced_at": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "producer timestamp is recorded in the acceptance evidence envelope",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.accept_object.signature_output": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "writes the detached producer-signature evidence envelope to the selected path",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.native_evidence_acceptance",
+        "execution_behavior.verification_execution"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "replays saved object-acceptance evidence and applies optional signature/freshness trust pins",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.signature": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a signature, registry, or revocation artifact used by the object-acceptance trust-pin checks",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.key_registry": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a signature, registry, or revocation artifact used by the object-acceptance trust-pin checks",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.registry_signature": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a signature, registry, or revocation artifact used by the object-acceptance trust-pin checks",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.revocation_list": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a signature, registry, or revocation artifact used by the object-acceptance trust-pin checks",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.revocation_signature": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a signature, registry, or revocation artifact used by the object-acceptance trust-pin checks",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.producer_key": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pins or supplies a producer/registry/revocation public key for object-acceptance trust validation",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.expected_producer_key": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pins or supplies a producer/registry/revocation public key for object-acceptance trust validation",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.registry_key": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pins or supplies a producer/registry/revocation public key for object-acceptance trust validation",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.revocation_key": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.signature_pinning"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pins or supplies a producer/registry/revocation public key for object-acceptance trust validation",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.reference_time": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_freshness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "constrains object-acceptance evidence freshness or revocation-list freshness during recheck",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.max_age_seconds": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_freshness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "constrains object-acceptance evidence freshness or revocation-list freshness during recheck",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.native_bundle.recheck_object_acceptance.min_revocation_version": {
+      "capabilities": [
+        "native_bundle_recheck"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_freshness"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "constrains object-acceptance evidence freshness or revocation-list freshness during recheck",
+        "applicable_capabilities": [
+          "native_bundle_recheck"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "emits a Claim Book evidence/freshness report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.cert": {
+      "capabilities": [
+        "conformance_traceability",
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "trust_admission.external_certificate_acceptance",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the proof-certificate input consumed by Claim Book evidence evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability",
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.allow_lean_verified": {
+      "capabilities": [
+        "conformance_traceability",
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "opt-in admission of Lean-verified certificate atoms during Claim Book evidence evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability",
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.require_evidence_acceptance": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "requires selected evidence-acceptance triples before the Claim Book can satisfy the consumer policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.require_grade": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "requires a minimum Claim Book grade before the consumer policy passes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.trust_inventory": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "trust_admission.evidence_acceptance",
+        "artifact_output.evidence_emission"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "includes a trust inventory in the Claim Book evidence report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.trust_baseline": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads a trust-inventory baseline used as a consumer comparison policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.trust_approvals": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads approval metadata used when comparing trust-inventory changes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.observations": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads runtime observation evidence consumed by Claim Book evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.chain_coverage": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads native-chain coverage evidence consumed by Claim Book evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.claims.controls": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "additional_assurance.negative_control_evaluation",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "assurance_strength",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads negative-control results consumed by Claim Book evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.charter.check": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.verification_execution"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "checks implementation evidence against locked charter contracts",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.charter.check.cert": {
+      "capabilities": [
+        "conformance_traceability",
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "trust_admission.external_certificate_acceptance",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the proof-certificate input consumed by charter evidence evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability",
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.charter.check.allow_lean_verified": {
+      "capabilities": [
+        "conformance_traceability",
+        "verify_certificate"
+      ],
+      "effect_facets": [
+        "trust_admission.lean_verified_acceptance"
+      ],
+      "evidence_identity_roles": [
+        "trust_admission"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "opt-in admission of Lean-verified certificate atoms during charter evidence evaluation",
+        "applicable_capabilities": [
+          "conformance_traceability",
+          "verify_certificate"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.charter.check.require_grade": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "requires a minimum evidence grade before charter checking satisfies the consumer policy",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    }
+  }
+}

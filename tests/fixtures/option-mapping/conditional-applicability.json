@@ -1,0 +1,134 @@
+{
+  "schema_version": "mumei.option-applicability-fixtures/v1",
+  "fixture_revision": "2026-12-20.1",
+  "cases": [
+    {
+      "case_id": "vacuity_env_set_during_verify_is_not_applicable",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_VACUITY_CHECK",
+      "surface_input_state": "resolved",
+      "provenance_kind": "environment",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "not_applicable",
+      "expected_evidence_effect": "none_because_not_applicable",
+      "rationale": "MUMEI_ENABLE_VACUITY_CHECK is build-only; mumei verify uses --enable-vacuity-check instead"
+    },
+    {
+      "case_id": "vacuity_env_set_during_build_is_applicable",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_VACUITY_CHECK",
+      "surface_input_state": "resolved",
+      "provenance_kind": "environment",
+      "capability_id": "build_artifact",
+      "execution_lane_instance_id": "build-main",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "assurance_strength",
+      "rationale": "the same environment setting is applicable only in the build capability"
+    },
+    {
+      "case_id": "bounded_aggregates_chain_coverage_is_applicable",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES",
+      "surface_input_state": "resolved",
+      "provenance_kind": "environment",
+      "capability_id": "native_bundle_recheck",
+      "execution_lane_instance_id": "native-bundle-chain-coverage",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "completeness_bound",
+      "rationale": "chain-coverage evaluates the same native bounded aggregate profile family"
+    },
+    {
+      "case_id": "bounded_aggregates_machine_tv_recheck_is_not_applicable",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES",
+      "surface_input_state": "resolved",
+      "provenance_kind": "environment",
+      "capability_id": "native_bundle_recheck",
+      "execution_lane_instance_id": "native-bundle-recheck-machine-tv",
+      "expected_applicability_state": "not_applicable",
+      "expected_evidence_effect": "none_because_not_applicable",
+      "rationale": "bounded aggregate profile does not currently apply to the machine-TV recheck lane even though it shares the native_bundle_recheck capability",
+      "surface_ref": "mumei.cli.native_bundle.recheck_machine_tv"
+    },
+    {
+      "case_id": "bounded_aggregates_verify_is_not_applicable",
+      "canonical_id": "mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES",
+      "surface_input_state": "resolved",
+      "provenance_kind": "environment",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "not_applicable",
+      "expected_evidence_effect": "none_because_not_applicable",
+      "rationale": "the native-bundle toggle does not leak into unrelated verify lanes"
+    },
+    {
+      "case_id": "fixed_width_overflow_conditional_on_fixed_width_arithmetic",
+      "canonical_id": "mumei.cli.verify.check_i64_overflow",
+      "surface_input_state": "resolved",
+      "provenance_kind": "explicit_cli",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "conditionally_applicable",
+      "expected_evidence_effect": "assurance_strength_only_when_fixed_width_arithmetic_present",
+      "rationale": "despite the legacy i64 spelling, the canonical meaning is fixed-width overflow checking and depends on checked arithmetic existing"
+    },
+    {
+      "case_id": "strict_profile_expansion_provenance",
+      "canonical_id": "mumei.cli.verify.profile",
+      "surface_input_state": "resolved",
+      "provenance_kind": "explicit_cli",
+      "expansion_provenance_kind": "profile_expansion",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "profile_expansion",
+      "rationale": "strict is a preset whose expanded checks must be distinguishable from individually explicit flags"
+    },
+    {
+      "case_id": "audit_profile_expansion_provenance",
+      "canonical_id": "mumei.cli.verify.profile",
+      "surface_input_state": "resolved",
+      "provenance_kind": "explicit_cli",
+      "expansion_provenance_kind": "profile_expansion",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "profile_expansion",
+      "rationale": "audit is a preset whose expanded checks must be distinguishable from individually explicit flags"
+    },
+    {
+      "case_id": "output_and_out_are_same_canonical_option",
+      "canonical_id": "mumei.cli.verify.output",
+      "surface_input_state": "resolved",
+      "provenance_kind": "explicit_cli",
+      "surface_spellings": [
+        "--output",
+        "--out"
+      ],
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "conditionally_applicable",
+      "expected_evidence_effect": "artifact_shape_when_evidence_output_is_emitted",
+      "rationale": "distinct surface spellings share one canonical identity; aliases are not separate canonical options"
+    },
+    {
+      "case_id": "proof_cache_config_build_is_applicable",
+      "canonical_id": "mumei.config.proof.cache",
+      "surface_input_state": "resolved",
+      "provenance_kind": "config_file",
+      "capability_id": "build_artifact",
+      "execution_lane_instance_id": "build-main",
+      "expected_applicability_state": "applicable",
+      "expected_evidence_effect": "cache_or_reuse_identity",
+      "rationale": "build currently consults [proof].cache when deciding whether proof-cache reuse is enabled"
+    },
+    {
+      "case_id": "proof_cache_config_verify_is_not_applicable_currently",
+      "canonical_id": "mumei.config.proof.cache",
+      "surface_input_state": "resolved",
+      "provenance_kind": "config_file",
+      "capability_id": "verify_contract",
+      "execution_lane_instance_id": "verify-main",
+      "expected_applicability_state": "not_applicable",
+      "expected_evidence_effect": "none_because_not_applicable",
+      "rationale": "the current verify lane loads/saves project verification cache unconditionally and does not consult [proof].cache"
+    }
+  ]
+}
