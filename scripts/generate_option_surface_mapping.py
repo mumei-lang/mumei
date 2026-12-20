@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -190,7 +191,56 @@ def _env_field(block: str, field: str) -> str:
 
 
 def _unescape_rust_string(value: str) -> str:
-    return bytes(value, "utf-8").decode("unicode_escape")
+    output = []
+    index = 0
+    simple_escapes = {
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "\\": "\\",
+        '"': '"',
+        "0": "\0",
+    }
+    while index < len(value):
+        char = value[index]
+        if char != "\\":
+            output.append(char)
+            index += 1
+            continue
+        if index + 1 >= len(value):
+            raise ValueError("unterminated Rust string escape in env registry")
+        escaped = value[index + 1]
+        if escaped in simple_escapes:
+            output.append(simple_escapes[escaped])
+            index += 2
+            continue
+        if escaped == "x":
+            digits = value[index + 2 : index + 4]
+            if len(digits) != 2 or not re.fullmatch(r"[0-9a-fA-F]{2}", digits):
+                raise ValueError("malformed Rust byte escape in env registry")
+            output.append(chr(int(digits, 16)))
+            index += 4
+            continue
+        if escaped == "u":
+            end = value.find("}", index + 3)
+            if not value.startswith("{", index + 2) or end == -1:
+                raise ValueError("malformed Rust unicode escape in env registry")
+            digits = value[index + 3 : end]
+            if not re.fullmatch(r"[0-9a-fA-F]{1,6}", digits):
+                raise ValueError("malformed Rust unicode escape in env registry")
+            codepoint = int(digits, 16)
+            if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                raise ValueError("non-scalar Rust unicode escape in env registry")
+            output.append(chr(codepoint))
+            index = end + 1
+            continue
+        if escaped == "\n":
+            index += 2
+            while index < len(value) and value[index].isspace():
+                index += 1
+            continue
+        raise ValueError(f"unsupported Rust string escape in env registry: \\{escaped}")
+    return "".join(output)
 
 
 def env_rows() -> list[dict]:
@@ -290,22 +340,44 @@ def config_key_rows() -> list[dict]:
     return rows
 
 
-def split_parameters(signature: str) -> list[str]:
+def split_parameters(signature: str) -> list[dict[str, str | None]]:
     if not signature.strip():
         return []
-    parts = []
-    depth = 0
-    start = 0
-    for index, char in enumerate(signature):
-        if char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-        elif char == "," and depth == 0:
-            parts.append(signature[start:index].strip())
-            start = index + 1
-    parts.append(signature[start:].strip())
-    return [part for part in parts if part]
+    try:
+        module = ast.parse(f"def __mumei_tool({signature}):\n    pass")
+    except SyntaxError as exc:
+        raise ValueError(
+            f"MCP tool signature is not parseable Python: {signature}"
+        ) from exc
+    function = module.body[0]
+    if not isinstance(function, ast.FunctionDef):
+        raise TypeError("MCP tool signature did not parse as a function")
+
+    parameters = []
+
+    def add_parameter(arg: ast.arg, default: ast.expr | None) -> None:
+        parameters.append(
+            {
+                "name": arg.arg,
+                "annotation": ast.unparse(arg.annotation) if arg.annotation else "",
+                "default": ast.unparse(default) if default is not None else None,
+            }
+        )
+
+    positional = function.args.posonlyargs + function.args.args
+    positional_defaults = [None] * (len(positional) - len(function.args.defaults))
+    positional_defaults.extend(function.args.defaults)
+    for arg, default in zip(positional, positional_defaults, strict=True):
+        add_parameter(arg, default)
+    if function.args.vararg:
+        add_parameter(function.args.vararg, None)
+    for arg, default in zip(
+        function.args.kwonlyargs, function.args.kw_defaults, strict=True
+    ):
+        add_parameter(arg, default)
+    if function.args.kwarg:
+        add_parameter(function.args.kwarg, None)
+    return parameters
 
 
 def mcp_rows() -> list[dict]:
@@ -327,15 +399,9 @@ def mcp_rows() -> list[dict]:
             | {"provenance_kinds": ["explicit_mcp"]}
         )
         for parameter in split_parameters(tools[tool]):
-            name = parameter.split(":", 1)[0].strip().lstrip("*")
-            annotation = ""
-            default = None
-            if ":" in parameter:
-                rest = parameter.split(":", 1)[1]
-                if "=" in rest:
-                    annotation, default = (part.strip() for part in rest.split("=", 1))
-                else:
-                    annotation = rest.strip()
+            name = parameter["name"]
+            annotation = parameter["annotation"]
+            default = parameter["default"]
             rows.append(
                 default_row(
                     surface_id=f"mcp:{tool}:parameter:{name}",

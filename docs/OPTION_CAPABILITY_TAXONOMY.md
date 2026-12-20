@@ -125,9 +125,11 @@ semantics.
 ## Conditional applicability is not runtime evidence
 
 The mapping records static conditional-applicability constraints. Runtime
-resolution states such as present, absent, defaulted, conflicted, applicable,
-not applicable, `not_evaluated`, and `feature_not_executed` are reserved for the runtime
-slice. The fixtures in
+resolution states (`resolved`, `unresolved`, `absent`, `defaulted`,
+`conflicted`, `unknown`) and applicability states (`applicable`,
+`not_applicable`, `not_evaluated`, `feature_not_executed`,
+`conditionally_applicable`, `unknown`) are reserved for the runtime slice. The
+fixtures in
 `tests/fixtures/option-mapping/conditional-applicability.json` pin the
 required distinctions:
 

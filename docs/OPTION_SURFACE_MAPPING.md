@@ -165,7 +165,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.run.emit` | `--emit` | `execution_behavior.compilation`, `artifact_output.format_selection` | applies whenever the owning capability executes |
 | `mumei.cli.run.output` | `--output` | `artifact_output.path_selection` | applies whenever the owning capability executes |
 | `mumei.cli.run.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |
-| `mumei.env.ENABLE_RECONSTRUCTION_LOSS` | `ENABLE_RECONSTRUCTION_LOSS` | `artifact_output.evidence_emission`, `artifact_output.format_selection` | applies to verify failure-report reconstruction-loss output; the CLI may propagate it internally when --emit-loss-vector behavior is active |
+| `mumei.env.ENABLE_RECONSTRUCTION_LOSS` | `ENABLE_RECONSTRUCTION_LOSS` | `artifact_output.evidence_emission`, `artifact_output.format_selection` | applies to verify failure-report reconstruction-loss output; the CLI may propagate it internally when --emit loss-vector behavior is active |
 | `mumei.env.MUMEI_ENABLE_VACUITY_CHECK` | `MUMEI_ENABLE_VACUITY_CHECK` | `additional_assurance.vacuity_check` | build-only applicability: a set value during verify_contract / mumei verify is not_applicable even though present |
 | `mumei.env.MUMEI_ENABLE_BOUNDED_AGGREGATES` | `MUMEI_ENABLE_BOUNDED_AGGREGATES` | `completeness_bound.bounded_aggregates_profile` | applies to native-bundle build/check/recheck-source/recheck-llvm/recheck-evidence and chain-coverage lanes; not unrelated verify/build lanes |
 | `mumei.env.MUMEI_WORKER_STACK_SIZE` | `MUMEI_WORKER_STACK_SIZE` | `solver_resource.worker_stack` | applies whenever the owning capability executes |
@@ -193,12 +193,14 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.config.effects.denied` | `effects.denied` | `consumer_policy.strictness` | applies whenever the owning capability executes |
 | `mumei.config.registry.url` | `registry.url` | `execution_behavior.network_access` | applies whenever the owning capability executes |
 | `mumei.config.registry.timeout_ms` | `registry.timeout_ms` | `solver_resource.timeout`, `execution_behavior.network_access` | applies whenever the owning capability executes |
+| `mumei.mcp.analyze_contract_conflicts` | `analyze_contract_conflicts` | `execution_behavior.verification_execution`, `additional_assurance.cross_specification_verification` | applies whenever the owning capability executes |
 | `mumei.mcp.execute_mm` | `execute_mm` | `execution_behavior.compilation`, `execution_behavior.program_execution` | applies whenever the owning capability executes |
 | `mumei.mcp.execute_mm.command` | `command` | `execution_behavior.compilation`, `execution_behavior.program_execution` | selected command determines whether compilation or program execution is applicable |
 | `mumei.mcp.forge_blade` | `forge_blade` | `execution_behavior.compilation`, `execution_behavior.verification_execution`, `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.mcp.forge_blade.trace_id` | `trace_id` | `integration_injection.task_identity` | applies whenever the owning capability executes |
 | `mumei.mcp.forge_blade.spec_metadata` | `spec_metadata` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.mcp.get_proof_certificate` | `get_proof_certificate` | `artifact_output.evidence_emission` | applies whenever the owning capability executes |
+| `mumei.mcp.get_structured_feedback` | `get_structured_feedback` | `execution_behavior.verification_execution`, `artifact_output.diagnostic_emission` | applies whenever the owning capability executes |
 | `mumei.mcp.set_allowed_effects.allowed` | `allowed` | `consumer_policy.strictness` | applies whenever the owning capability executes |
 | `mumei.mcp.set_allowed_effects.denied` | `denied` | `consumer_policy.strictness` | applies whenever the owning capability executes |
 | `mumei.mcp.validate_logic` | `validate_logic` | `execution_behavior.verification_execution`, `artifact_output.evidence_emission` | applies whenever the owning capability executes |

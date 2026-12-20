@@ -19298,7 +19298,7 @@
       ],
       "applicability": {
         "state": "conditionally_applicable",
-        "condition": "applies to verify failure-report reconstruction-loss output; the CLI may propagate it internally when --emit-loss-vector behavior is active",
+        "condition": "applies to verify failure-report reconstruction-loss output; the CLI may propagate it internally when --emit loss-vector behavior is active",
         "applicable_capabilities": [
           "verify_contract"
         ],
@@ -22249,17 +22249,23 @@
       "lifecycle_state": "active",
       "stability_state": "stable",
       "inventory_state": "inventoried",
-      "capabilities": [],
+      "capabilities": [
+        "verify_contract"
+      ],
       "effect_facets": [
-        "operational.general"
+        "execution_behavior.verification_execution",
+        "additional_assurance.cross_specification_verification"
       ],
       "evidence_identity_roles": [
-        "operational_only"
+        "execution_behavior",
+        "assurance_strength"
       ],
       "applicability": {
-        "state": "conditionally_applicable",
-        "condition": "static surface existence only; runtime evaluation is deferred to mumei#2046",
-        "applicable_capabilities": [],
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
         "not_applicable_capabilities": []
       },
       "provenance_kinds": [
@@ -22971,7 +22977,7 @@
       "stability_state": "stable",
       "inventory_state": "inventoried",
       "capabilities": [
-        "verify_certificate"
+        "conformance_traceability"
       ],
       "effect_facets": [
         "artifact_output.evidence_emission"
@@ -22983,7 +22989,7 @@
         "state": "applicable",
         "condition": "applies whenever the owning capability executes",
         "applicable_capabilities": [
-          "verify_certificate"
+          "conformance_traceability"
         ],
         "not_applicable_capabilities": []
       },
@@ -23114,17 +23120,23 @@
       "lifecycle_state": "active",
       "stability_state": "stable",
       "inventory_state": "inventoried",
-      "capabilities": [],
+      "capabilities": [
+        "verify_contract"
+      ],
       "effect_facets": [
-        "operational.general"
+        "execution_behavior.verification_execution",
+        "artifact_output.diagnostic_emission"
       ],
       "evidence_identity_roles": [
-        "operational_only"
+        "execution_behavior",
+        "artifact_shape"
       ],
       "applicability": {
-        "state": "conditionally_applicable",
-        "condition": "static surface existence only; runtime evaluation is deferred to mumei#2046",
-        "applicable_capabilities": [],
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
         "not_applicable_capabilities": []
       },
       "provenance_kinds": [

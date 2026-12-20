@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import generate_option_surface_mapping as generation
 import jsonschema
 import validate_option_mapping as validation
 
@@ -28,6 +29,28 @@ FIXTURES = json.loads(
     (ROOT / "tests/fixtures/option-mapping/conditional-applicability.json").read_text()
 )
 ROWS = {row["canonical_id"]: row for row in MAPPING["surfaces"]}
+
+
+def test_mcp_parameter_parser_preserves_nested_defaults_and_annotations() -> None:
+    signature = (
+        "source_code: str, options: dict[str, list[int]] = {'x': [1, 2]}, "
+        "label: str = 'a,b'"
+    )
+    parameters = generation.split_parameters(signature)
+    assert [parameter["name"] for parameter in parameters] == [
+        "source_code",
+        "options",
+        "label",
+    ]
+    assert parameters[1]["annotation"] == "dict[str, list[int]]"
+    assert parameters[1]["default"] is not None
+    assert "," in parameters[1]["default"]
+    assert parameters[2]["default"] == "'a,b'"
+
+
+def test_env_registry_string_unescape_preserves_unicode_and_escapes() -> None:
+    assert generation._unescape_rust_string(r"caf\u{e9}\n") == "café\n"
+    assert generation._unescape_rust_string(r"line\x21") == "line!"
 
 
 def test_closed_contracts_validate_cleanly() -> None:
@@ -598,6 +621,19 @@ def test_unknown_mapping_schema_version_is_rejected() -> None:
     ]
 
 
+def test_runtime_interface_docs_use_exact_controlled_state_names() -> None:
+    docs = (ROOT / "docs/OPTION_CAPABILITY_TAXONOMY.md").read_text()
+    for state in [
+        "`resolved`",
+        "`unresolved`",
+        "`not_applicable`",
+        "`not_evaluated`",
+        "`feature_not_executed`",
+    ]:
+        assert state in docs
+    assert "present, absent, defaulted" not in docs
+
+
 def test_central_taxonomy_is_not_repo_local_inventory_or_adoption_guidance() -> None:
     text = json.dumps(TAXONOMY)
     assert "mumei.cli.verify.output" not in text
@@ -673,6 +709,20 @@ def test_annotations_cover_assurance_relevant_rows() -> None:
     assert "mumei.mcp.validate_logic" in annotated
     assert ROWS["mumei.mcp.validate_logic"]["effect_facets"] != ["operational.general"]
     assert "mumei.mcp.verify_with_orchestration.timeout_ms" in annotated
+    assert "mumei.mcp.analyze_contract_conflicts" in annotated
+    assert "mumei.mcp.get_structured_feedback" in annotated
+    assert ROWS["mumei.mcp.get_proof_certificate"]["capabilities"] == [
+        "conformance_traceability"
+    ]
+    assert (
+        "verify_certificate"
+        not in ROWS["mumei.mcp.get_proof_certificate"]["capabilities"]
+    )
+    condition = ROWS["mumei.env.ENABLE_RECONSTRUCTION_LOSS"]["applicability"][
+        "condition"
+    ]
+    assert "--emit loss-vector" in condition
+    assert "--emit-loss-vector" not in condition
     assert "mumei.cli.native_bundle.build.caller_memory_store_lift" in annotated
     assert (
         ROWS["mumei.cli.native_bundle.build.caller_memory_store_lift"][
