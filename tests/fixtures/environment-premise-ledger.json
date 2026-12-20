@@ -1,0 +1,28 @@
+{
+  "schema_version": "mumei.environment-premise-ledger/v1",
+  "premises": [
+    {
+      "id": "io.trace-capture-fidelity",
+      "statement": "The projection preserves externally visible requests and responses in the order emitted by the instrumented reader.",
+      "breaker": "The instrumentation or projection maintainer.",
+      "status": "assumed",
+      "invalidation_impact": "The reports cannot support conclusions about the reader's externally visible behavior.",
+      "scope": "Finite serial line-reader scenario, projected trace capture.",
+      "dependent_evidence_refs": [
+        "io_observations.json",
+        "io_controls.json"
+      ]
+    },
+    {
+      "id": "io.fixed-input-stream",
+      "statement": "On the normal fixed replays, the in-memory input stream returns the expected lines followed by EOF.",
+      "breaker": "A change to the stream implementation or replay fixture.",
+      "status": "tested",
+      "invalidation_impact": "The finite observations no longer establish line and EOF conformance for those inputs.",
+      "scope": "Finite serial line-reader scenario, fixed non-failing replays.",
+      "dependent_evidence_refs": [
+        "io_observations.json"
+      ]
+    }
+  ]
+}

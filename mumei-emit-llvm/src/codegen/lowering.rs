@@ -2,14 +2,16 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::Module;
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum};
-use inkwell::values::{BasicValueEnum, FunctionValue};
+use inkwell::values::{BasicValueEnum, FunctionValue, InstructionValue};
 use inkwell::AddressSpace;
 use mumei_core::hir::HirTypeRef;
 use mumei_core::lowering::{lower, LoweredType};
 use mumei_core::parser::parse_type_ref;
 use mumei_core::verification::{ModuleEnv, MumeiError, MumeiResult};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 
 pub(crate) fn array_struct_type(context: &Context) -> inkwell::types::StructType<'_> {
     let i64_type = context.i64_type();
@@ -26,6 +28,17 @@ pub(crate) struct ArrayPtrMap<'a> {
     pointers: HashMap<String, ArrayPtr<'a>>,
     pub(crate) stack_backed: HashSet<String>,
     pub(crate) return_contains_array_enum: bool,
+    // Branch lowering clones the locals, but receives in all arms belong to one wrapper.
+    pub(crate) cancellable_receives: Option<Rc<RefCell<Vec<InstructionValue<'a>>>>>,
+}
+
+impl ArrayPtrMap<'_> {
+    pub(crate) fn for_task(cancellable: bool) -> Self {
+        Self {
+            cancellable_receives: cancellable.then(Default::default),
+            ..Self::default()
+        }
+    }
 }
 
 impl<'a> Deref for ArrayPtrMap<'a> {

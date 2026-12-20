@@ -1,3 +1,4 @@
+use crate::codegen::cancellation_lint::warn_unchecked_receives;
 use crate::codegen::lowering::{
     box_payload_to_i64, release_boxed_payload, type_contains_array_enum, unbox_payload_from_i64,
     ArrayPtrMap,
@@ -394,7 +395,7 @@ pub(crate) fn emit_task_spawn_only<'a>(
 
     // Rebuild the array fat pointers the body needs from the args struct, so
     // element reads / stores hit the parent's allocation.
-    let mut inner_array_ptrs = ArrayPtrMap::default();
+    let mut inner_array_ptrs = ArrayPtrMap::for_task(group_fields.is_some());
     for ((name, len_val, elem_ty, data_val), (_, len_idx, data_idx)) in
         array_captures.iter().zip(array_fields.iter())
     {
@@ -566,6 +567,9 @@ pub(crate) fn emit_task_spawn_only<'a>(
 
     let null_ret = ptr_type.const_null();
     llvm!(builder.build_return(Some(&null_ret)));
+    if let Some(receives) = inner_array_ptrs.cancellable_receives {
+        warn_unchecked_receives(wrapper_fn, parent_function, &receives.borrow());
+    }
 
     // 4. Restore builder to parent's insertion point.
     if let Some(block) = parent_insert_block {

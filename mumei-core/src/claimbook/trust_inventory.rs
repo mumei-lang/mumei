@@ -1,4 +1,4 @@
-use crate::parser::{self, Atom, ClauseKind, ClauseTrustMode, Item, TrustLevel};
+use crate::parser::{self, Atom, ClauseKind, ClauseTrustMode, ExternFn, Item, TrustLevel};
 use crate::proof_cert::{status, ProofCertificate, VerificationReuse};
 use crate::resolver::IMPORT_ALIAS_METADATA_KEY;
 use crate::trust_boundary::extern_fn_as_trusted_atom;
@@ -62,6 +62,92 @@ pub struct TrustEntry {
     pub dependent_atoms: BTreeSet<InventoryAtom>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Verified,
+    Unverified,
+    Missing,
+}
+
+impl CheckStatus {
+    fn for_clause(clause: Option<&str>) -> Self {
+        if clause.is_some() {
+            Self::Unverified
+        } else {
+            Self::Missing
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Unverified => "unverified",
+            Self::Missing => "missing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternAxiomRecord {
+    #[serde(flatten)]
+    pub owner: InventoryAtom,
+    pub abi: String,
+    pub backing_symbol: String,
+    pub backing_symbol_origin: String,
+    pub backing_symbol_status: CheckStatus,
+    pub requires: Option<String>,
+    pub requires_status: CheckStatus,
+    pub ensures: Option<String>,
+    pub ensures_status: CheckStatus,
+    pub runtime_premise: String,
+    pub runtime_premise_status: CheckStatus,
+    pub satisfaction_witness: CheckStatus,
+    pub concurrency_soundness: CheckStatus,
+    pub axiom_count: usize,
+    pub dependent_atoms: BTreeSet<InventoryAtom>,
+}
+
+impl ExternAxiomRecord {
+    fn from_declaration(
+        owner: &InventoryAtom,
+        abi: &str,
+        function: &ExternFn,
+        dependent_atoms: &BTreeSet<InventoryAtom>,
+    ) -> Self {
+        let normalize_clause = |clause: &Option<String>| {
+            clause
+                .as_ref()
+                .filter(|text| !text.trim().is_empty())
+                .cloned()
+        };
+        let requires = normalize_clause(&function.requires);
+        let ensures = normalize_clause(&function.ensures);
+        // One record per (module, atom) and at most one text per kind yields
+        // unique (module, atom, kind, text) axioms without counting caller edges.
+        let axiom_count = 2 + usize::from(requires.is_some()) + usize::from(ensures.is_some());
+        Self {
+            owner: owner.clone(),
+            abi: abi.to_owned(),
+            backing_symbol: function.name.clone(),
+            backing_symbol_origin: "extern_declaration".to_owned(),
+            backing_symbol_status: CheckStatus::Unverified,
+            requires_status: CheckStatus::for_clause(requires.as_deref()),
+            requires,
+            ensures_status: CheckStatus::for_clause(ensures.as_deref()),
+            ensures,
+            runtime_premise: format!(
+                "foreign implementation conforms to {abi} ABI and language runtime invariants"
+            ),
+            runtime_premise_status: CheckStatus::Unverified,
+            satisfaction_witness: CheckStatus::Unverified,
+            concurrency_soundness: CheckStatus::Unverified,
+            axiom_count,
+            dependent_atoms: dependent_atoms.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReuseKind {
@@ -84,11 +170,15 @@ pub struct TrustInventory {
     pub by_module: BTreeMap<String, BTreeMap<TrustKind, usize>>,
     pub entries: Vec<TrustEntry>,
     pub non_trust_skips: BTreeSet<NonTrustSkip>,
+    #[serde(default)]
+    pub extern_axiom_count: usize,
+    #[serde(default)]
+    pub extern_axioms: Vec<ExternAxiomRecord>,
 }
 
-struct Declaration {
+struct Declaration<'source> {
     atom: Atom,
-    extern_abi: Option<String>,
+    extern_fn: Option<(&'source str, &'source ExternFn)>,
 }
 
 fn generic_instance(name: &str) -> Option<crate::ast::TypeRef> {
@@ -118,12 +208,12 @@ impl TrustInventory {
         };
         let mut declarations = BTreeMap::new();
         for (module, items) in sources {
-            let mut insert = |atom: Atom, extern_abi| {
+            let mut insert = |atom: Atom, extern_fn| {
                 let owner = InventoryAtom {
                     module: module_name(module),
                     atom: atom.name.clone(),
                 };
-                declarations.insert(owner, Declaration { atom, extern_abi });
+                declarations.insert(owner, Declaration { atom, extern_fn });
             };
             for item in items {
                 match item {
@@ -139,7 +229,7 @@ impl TrustInventory {
                         for function in &block.functions {
                             insert(
                                 extern_fn_as_trusted_atom(function),
-                                Some(block.language.clone()),
+                                Some((block.language.as_str(), function)),
                             );
                         }
                     }
@@ -208,6 +298,8 @@ impl TrustInventory {
                 .collect(),
             entries: Vec::new(),
             non_trust_skips: BTreeSet::new(),
+            extern_axiom_count: 0,
+            extern_axioms: Vec::new(),
         };
         let mut evidence = BTreeMap::<_, Vec<_>>::new();
         for (module, cert) in certificates {
@@ -221,8 +313,8 @@ impl TrustInventory {
         for (owner, declaration) in &declarations {
             let mut boundaries = BTreeSet::new();
             let cert = evidence.get(owner).map(Vec::as_slice).unwrap_or_default();
-            if let Some(abi) = &declaration.extern_abi {
-                boundaries.insert((TrustKind::ExternFfi, Some(abi.clone())));
+            if let Some((abi, _)) = declaration.extern_fn {
+                boundaries.insert((TrustKind::ExternFfi, Some(abi.to_owned())));
             } else if declaration.atom.trust_level == TrustLevel::Trusted
                 || cert.iter().any(|atom| atom.status == status::TRUSTED)
             {
@@ -307,6 +399,12 @@ impl TrustInventory {
                 }));
             if !boundaries.is_empty() {
                 let dependent_atoms = transitive_dependents(owner, &reverse);
+                if let Some((abi, function)) = declaration.extern_fn {
+                    let record =
+                        ExternAxiomRecord::from_declaration(owner, abi, function, &dependent_atoms);
+                    inventory.extern_axiom_count += record.axiom_count;
+                    inventory.extern_axioms.push(record);
+                }
                 for (kind, detail) in boundaries {
                     *inventory.by_kind.entry(kind).or_default() += 1;
                     *inventory
@@ -348,6 +446,9 @@ impl TrustInventory {
             )
             .unwrap();
         }
+        if !self.extern_axioms.is_empty() {
+            writeln!(output, "\nExtern axioms: {}", self.extern_axiom_count).unwrap();
+        }
         output
     }
 
@@ -357,18 +458,6 @@ impl TrustInventory {
         if !self.entries.is_empty() {
             output.push_str("\n| Module | Kind | Atom | Detail | Transitively dependent atoms |\n|---|---|---|---|---|\n");
             for entry in &self.entries {
-                let dependents = entry
-                    .dependent_atoms
-                    .iter()
-                    .map(|atom| {
-                        format!(
-                            "{}: {}",
-                            markdown_cell(&atom.module),
-                            markdown_cell(&atom.atom)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 writeln!(
                     output,
                     "| {} | {} | {} | {} | {} |",
@@ -380,7 +469,7 @@ impl TrustInventory {
                         .as_deref()
                         .map(markdown_cell)
                         .unwrap_or_default(),
-                    dependents,
+                    dependent_atoms_cell(&entry.dependent_atoms),
                 )
                 .unwrap();
             }
@@ -402,8 +491,56 @@ impl TrustInventory {
                 .unwrap();
             }
         }
+        if !self.extern_axioms.is_empty() {
+            output.push_str(
+                "\n### Extern Axiom Inventory\n\n\
+                 | Module | Atom | ABI | Backing symbol (origin; status) | Requires (status) | Ensures (status) | Runtime premise (status) | Satisfaction witness | Concurrency soundness | Axioms | Transitively dependent atoms |\n\
+                 |---|---|---|---|---|---|---|---|---|---:|---|\n",
+            );
+            for record in &self.extern_axioms {
+                writeln!(
+                    output,
+                    "| {} | {} | {} | {} ({}; {}) | {} | {} | {} | {} | {} | {} | {} |",
+                    markdown_cell(&record.owner.module),
+                    markdown_cell(&record.owner.atom),
+                    markdown_cell(&record.abi),
+                    markdown_cell(&record.backing_symbol),
+                    markdown_cell(&record.backing_symbol_origin),
+                    record.backing_symbol_status.label(),
+                    status_cell(record.requires.as_deref(), record.requires_status),
+                    status_cell(record.ensures.as_deref(), record.ensures_status),
+                    status_cell(Some(&record.runtime_premise), record.runtime_premise_status),
+                    record.satisfaction_witness.label(),
+                    record.concurrency_soundness.label(),
+                    record.axiom_count,
+                    dependent_atoms_cell(&record.dependent_atoms),
+                )
+                .unwrap();
+            }
+        }
         output
     }
+}
+
+fn status_cell(text: Option<&str>, status: CheckStatus) -> String {
+    match text {
+        Some(text) => format!("{} ({})", markdown_cell(text), status.label()),
+        None => status.label().to_owned(),
+    }
+}
+
+fn dependent_atoms_cell(atoms: &BTreeSet<InventoryAtom>) -> String {
+    atoms
+        .iter()
+        .map(|atom| {
+            format!(
+                "{}: {}",
+                markdown_cell(&atom.module),
+                markdown_cell(&atom.atom)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn transitive_dependents(
@@ -461,6 +598,107 @@ mod tests {
     #[test]
     fn inventory_cells_do_not_insert_html_or_control_characters() {
         assert_eq!(markdown_cell("<img>|\n\x1b[1m"), r"\<img\>\|  [1m");
+    }
+
+    #[test]
+    fn blank_extern_contracts_are_missing_and_do_not_count_as_axioms() {
+        let function = ExternFn {
+            name: "native".into(),
+            param_names: vec![],
+            param_types: vec![],
+            return_type: "i64".into(),
+            requires: Some("   ".into()),
+            ensures: Some("".into()),
+            span: parser::Span::default(),
+        };
+        let owner = InventoryAtom {
+            module: "main.mm".into(),
+            atom: function.name.clone(),
+        };
+        let record = ExternAxiomRecord::from_declaration(&owner, "C", &function, &BTreeSet::new());
+        assert_eq!(record.requires, None);
+        assert_eq!(record.ensures, None);
+        assert_eq!(record.requires_status, CheckStatus::Missing);
+        assert_eq!(record.ensures_status, CheckStatus::Missing);
+        assert_eq!(record.axiom_count, 2);
+    }
+
+    #[test]
+    fn extern_axioms_are_separate_from_trusted_atoms_and_counted_once_per_kind() {
+        let sources = BTreeMap::from([
+            (
+                "main|ffi.mm".to_owned(),
+                parser::parse_module_checked(
+                    r#"
+extern "C" {
+    fn native(x: i64) -> i64 requires: true; ensures: true;
+    fn native(x: i64) -> i64 requires: true; ensures: true;
+    fn no_contract() -> i64;
+    fn upper(x: i64) -> i64 requires: x < 10;
+}
+trusted atom trusted_leaf() -> i64 body: { 1 }
+atom wrapper(x: i64) -> i64 body: { native(x) }
+atom top(x: i64) -> i64 body: { wrapper(x) }
+"#,
+                )
+                .unwrap(),
+            ),
+            (
+                "other.mm".to_owned(),
+                parser::parse_module_checked(
+                    r#"extern "C" { fn native(x: i64) -> i64 requires: true; ensures: true; }"#,
+                )
+                .unwrap(),
+            ),
+        ]);
+        let inventory = TrustInventory::collect(
+            &sources,
+            &BTreeMap::new(),
+            &ModuleEnv::new(),
+            Path::new("."),
+        );
+        assert_eq!(inventory.by_kind[&TrustKind::TrustedAtom], 1);
+        assert_eq!(inventory.by_kind[&TrustKind::ExternFfi], 4);
+        assert_eq!(inventory.extern_axiom_count, 13);
+        let [native, missing, upper, other] = inventory.extern_axioms.as_slice() else {
+            panic!("expected four externs, got {:?}", inventory.extern_axioms);
+        };
+        assert_eq!(native.owner.atom, "native");
+        assert_eq!(native.backing_symbol, "native");
+        assert_eq!(native.backing_symbol_origin, "extern_declaration");
+        assert_eq!(native.abi, "C");
+        assert_eq!(native.axiom_count, 4);
+        assert_eq!(native.requires.as_deref(), Some("true"));
+        assert_eq!(native.ensures.as_deref(), Some("true"));
+        assert_eq!(native.requires_status, CheckStatus::Unverified);
+        assert_eq!(native.ensures_status, CheckStatus::Unverified);
+        assert_eq!(
+            native.dependent_atoms,
+            BTreeSet::from(["top", "wrapper"].map(|name| InventoryAtom {
+                module: "main|ffi.mm".to_owned(),
+                atom: name.to_owned(),
+            }))
+        );
+        assert_eq!(missing.owner.atom, "no_contract");
+        assert_eq!(missing.axiom_count, 2);
+        assert_eq!(missing.requires, None);
+        assert_eq!(missing.ensures, None);
+        assert_eq!(missing.requires_status, CheckStatus::Missing);
+        assert_eq!(missing.ensures_status, CheckStatus::Missing);
+        assert_eq!(missing.backing_symbol_status, CheckStatus::Unverified);
+        assert_eq!(missing.runtime_premise_status, CheckStatus::Unverified);
+        assert_eq!(missing.satisfaction_witness, CheckStatus::Unverified);
+        assert_eq!(missing.concurrency_soundness, CheckStatus::Unverified);
+        assert!(missing.dependent_atoms.is_empty());
+        assert_eq!(upper.axiom_count, 3);
+        assert_eq!(other.owner.module, "other.mm");
+        assert_eq!(other.axiom_count, 4);
+        assert!(other.dependent_atoms.is_empty());
+
+        let markdown = inventory.render_markdown();
+        assert!(markdown.contains("### Extern Axiom Inventory"));
+        assert!(markdown.contains(r"| main\|ffi.mm | upper | C | upper (extern_declaration; unverified) | x \< 10 (unverified) | missing |"));
+        assert!(markdown.contains(r"| main\|ffi.mm: top, main\|ffi.mm: wrapper |"));
     }
 
     #[test]
