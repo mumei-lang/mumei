@@ -18,6 +18,20 @@ const NOT_COVERED: &[&str] = &[
     "outputs: raw certificate/SMT bytes, counterexample model values, wall-clock timing",
 ];
 
+fn coverage_scope_line() -> String {
+    let scope: BTreeMap<_, Vec<_>> = NOT_COVERED
+        .iter()
+        .map(|entry| {
+            let (category, items) = entry.split_once(": ").expect("labeled coverage category");
+            (category, items.split(", ").collect())
+        })
+        .collect();
+    format!(
+        "fast_reference_not_covered={}",
+        serde_json::to_string(&scope).expect("serialize coverage scope")
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Verdict {
     exit_code: i32,
@@ -251,13 +265,14 @@ fn warm_query_cache_matches_uncached_reference() {
         negative_controls_rejected: 0,
         not_covered: NOT_COVERED,
     };
-    for (fixture, failure) in [
-        ("std/core_ranges.mm", None),
-        ("std/core_guards.mm", None),
-        ("std/stack.mm", None),
-        ("examples/diagnostic_fixes/refuted/fixed.mm", None),
+    for (fixture, atom_count, failure) in [
+        ("std/core_ranges.mm", 4, None),
+        ("std/core_guards.mm", 4, None),
+        ("std/stack.mm", 5, None),
+        ("examples/diagnostic_fixes/refuted/fixed.mm", 1, None),
         (
             "examples/diagnostic_fixes/refuted/broken.mm",
+            1,
             Some("postcondition_violated"),
         ),
     ] {
@@ -279,16 +294,31 @@ fn warm_query_cache_matches_uncached_reference() {
             reference.ensures_hits, 0,
             "{fixture}: reference reused a query"
         );
+        let cold_cache = cold.cache.as_ref().expect("cold query cache enabled");
+        let fast_cache = fast.cache.as_ref().expect("warm query cache enabled");
         assert!(
-            cold.cache.as_ref().unwrap()["stores"].as_u64().unwrap() > 0,
+            cold_cache["stores"].as_u64().unwrap() > 0,
             "{fixture}: cold run did not populate the query cache"
         );
-        let hits = fast.cache.as_ref().unwrap()["hits"].as_u64().unwrap();
-        assert!(hits > 0, "{fixture}: fast path did not fire");
+        let hits = fast_cache["hits"].as_u64().unwrap();
+        assert!(
+            hits > cold_cache["hits"].as_u64().unwrap(),
+            "{fixture}: the warm run did not hit more than the cold run"
+        );
+        // Rejected postconditions require a SAT result, which this cache never stores.
         if failure.is_none() {
             assert!(
-                fast.ensures_hits > 0,
-                "{fixture}: no primary postcondition query cache hit in cost reports"
+                fast.ensures_hits > cold.ensures_hits,
+                "{fixture}: no additional postcondition query cache hit in cost reports"
+            );
+        } else {
+            assert_eq!(
+                fast.ensures_hits, 0,
+                "{fixture}: refuted postcondition reused"
+            );
+            assert!(
+                fast_cache["misses"].as_u64().unwrap() > 0,
+                "{fixture}: no cache miss in the refuted example"
             );
         }
         let actual = &fast.observation;
@@ -334,7 +364,7 @@ fn warm_query_cache_matches_uncached_reference() {
         let comparisons = expected.compare(actual).unwrap_or_else(|field| {
             panic!("{fixture}: {field} diverged\nreference: {expected:?}\nfast: {actual:?}")
         });
-        assert!(comparisons > 0, "{fixture}: no atoms compared");
+        assert_eq!(comparisons, atom_count, "{fixture}: incomplete comparison");
         assert_eq!(
             reference.costs, fast.costs,
             "{fixture}: postcondition cost changed"
@@ -372,4 +402,30 @@ fn warm_query_cache_matches_uncached_reference() {
         require_cache_invalidations: false,
         ..OracleRequirements::cache_oracle()
     });
+    eprintln!("{}", coverage_scope_line());
+}
+
+#[test]
+fn fast_reference_coverage_output_names_options_and_lanes() {
+    let line = coverage_scope_line();
+    let payload = line.strip_prefix("fast_reference_not_covered=").unwrap();
+    let report: Value = serde_json::from_str(payload).unwrap();
+    for category in ["options", "lanes", "inputs", "outputs"] {
+        let entries = report[category].as_array().expect("coverage category");
+        assert!(
+            !entries.is_empty(),
+            "missing coverage entries for {category}"
+        );
+        assert!(entries
+            .iter()
+            .all(|entry| entry.as_str().is_some_and(|text| !text.trim().is_empty())));
+    }
+    assert!(report["options"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("--escalate-lean")));
+    assert!(report["lanes"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("agent orchestration")));
 }
