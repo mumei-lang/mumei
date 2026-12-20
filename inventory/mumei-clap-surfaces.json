@@ -2678,6 +2678,61 @@
       "path": "native-bundle accept-object"
     },
     {
+      "about": "Report bounded semantic closure for a pinned multifile native link",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "",
+          "help_heading": null,
+          "id": "bundle",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "BUNDLE"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Root source in the current dependency tree",
+          "help_heading": null,
+          "id": "source",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "SOURCE"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "SHA-256 of native-bundle.json obtained through a separately trusted channel",
+          "help_heading": null,
+          "id": "expected_build_id",
+          "kind": "option",
+          "long": "expected-build-id",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "EXPECTED_BUILD_ID"
+        }
+      ],
+      "name": "accept-link",
+      "path": "native-bundle accept-link"
+    },
+    {
       "about": "Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance",
       "arguments": [
         {

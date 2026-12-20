@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+pub mod link_closure;
+
 pub const SCHEMA: &str = "mumei.native-bundle/v2";
 pub const LEGACY_SCHEMA_V1: &str = "mumei.native-bundle/v1";
 pub const PROFILE: &str = "mumei.native-pure-i64-main-linux-x86_64/v1";

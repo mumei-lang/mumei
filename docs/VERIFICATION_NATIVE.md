@@ -3711,6 +3711,18 @@ exit-status, ABI/runtime or optimizer-semantics proof. Non-acceptance paths
 emit no stdout: difference or failure exits 1, an inconclusive fresh query
 exits 3.
 
+### Bounded multifile link closure
+
+For a bounded link claim on a pinned multifile bundle, use
+`mumei native-bundle accept-link --expected-build-id <trusted-id> <bundle> <source>`.
+Unlike offline object replay, this command resolves imports from the current
+source tree. Its JSON report (`schema/native-link-closure.schema.json`) uses
+exit 0 for acceptance, 1 for rejection, and 3 when the check is inconclusive.
+Invalid bundle input, such as a mismatched build ID, fails with exit 1 and
+no report. `linked_verified` does not cover type/contract coherence across
+independently built modules or runtime-region isolation; both are reported as
+`unchecked`.
+
 ### Object-route acceptance descriptor contract and Common Evidence projection
 
 ```sh
