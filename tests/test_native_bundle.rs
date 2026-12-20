@@ -8830,6 +8830,102 @@ fn accept_link_rejects_unprovided_effect_after_freshness_check() {
 }
 
 #[test]
+fn accept_link_rejects_an_unprovided_backend_symbol_after_module_verification() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("wide.mm"),
+        include_str!("fixtures/native_link_wide_division.mm"),
+    )
+    .unwrap();
+    let (source, bundle, id) = build_source(
+        root.path(),
+        "import \"wide\" as w;\natom main() -> i64 requires: true; ensures: true; body: { 0 };",
+    );
+    let bytes = fs::read(bundle.join(BundleFile::Object.file_name())).unwrap();
+    let object = object::File::parse(bytes.as_slice()).unwrap();
+    assert!(object
+        .symbols()
+        .any(|symbol| symbol.is_undefined() && symbol.name() == Ok("__divti3")));
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        1,
+        "rejected",
+        &id,
+    );
+    assert_eq!(report["module_verified"], true);
+    assert_eq!(report["dependency_freshness"], "checked");
+    assert_eq!(report["effect_closure"], "inconsistent");
+    assert_eq!(report["reason"], "unprovided_effect");
+}
+
+#[test]
+fn accept_link_rejects_a_changed_root_before_resolving_new_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, bundle, id) = build_multifile(root.path());
+    fs::write(&source, MF_ROOT.replace("\"helpers\"", "\"not_present\"")).unwrap();
+    let report = link_report(
+        &consume("accept-link", &source, &bundle, &id),
+        1,
+        "rejected",
+        &id,
+    );
+    assert_eq!(report["dependency_freshness"], "inconsistent");
+    assert_eq!(report["effect_closure"], "unchecked");
+    assert_eq!(report["reason"], "stale_dependency");
+}
+
+#[test]
+fn accept_link_is_inconclusive_when_linked_function_symbols_are_stripped() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path();
+    let bin = subdir(work, "bin");
+    let driver = bin.join("clang");
+    fs::write(
+        &driver,
+        "#!/bin/sh\nif [ \"$1\" = -O2 ]; then set -- \"$@\" -s; fi\nexec cc \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .env("LLVM_SYS_170_PREFIX", work)
+            .arg("native-bundle")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let source = work.join("app.mm");
+    let bundle = work.join("bundle");
+    fs::write(&source, MF_ROOT).unwrap();
+    fs::write(work.join("helpers.mm"), MF_HELPERS).unwrap();
+    let source = source.to_str().unwrap();
+    let bundle_path = bundle.to_str().unwrap();
+    assert_success(&run(&["build", source, "-o", bundle_path]));
+    let id = native_bundle::sha256(&fs::read(bundle.join(RECORD_FILE)).unwrap());
+    let report = link_report(
+        &run(&[
+            "accept-link",
+            bundle_path,
+            source,
+            "--expected-build-id",
+            &id,
+        ]),
+        3,
+        "inconclusive",
+        &id,
+    );
+    assert_eq!(report["module_verified"], true);
+    assert_eq!(report["dependency_freshness"], "checked");
+    assert_eq!(report["effect_closure"], "checked");
+    assert_eq!(
+        report["reason"],
+        "Native object link correspondence inconclusive; linked function bytes or call targets are not checkable."
+    );
+}
+
+#[test]
 fn accept_link_cannot_establish_freshness_when_current_dependency_is_missing() {
     let root = tempfile::tempdir().unwrap();
     let (source, bundle, id) = build_multifile(root.path());

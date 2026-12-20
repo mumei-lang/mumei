@@ -55,6 +55,29 @@
   "$defs": {
     "check": { "enum": ["checked", "inconsistent", "unchecked"] }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "dependency_freshness": { "const": "inconsistent" } } },
+      "then": {
+        "properties": {
+          "outcome": { "const": "rejected" },
+          "module_verified": { "const": false },
+          "effect_closure": { "const": "unchecked" },
+          "reason": { "const": "stale_dependency" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "effect_closure": { "const": "inconsistent" } } },
+      "then": {
+        "properties": {
+          "outcome": { "const": "rejected" },
+          "dependency_freshness": { "const": "checked" },
+          "reason": { "const": "unprovided_effect" }
+        }
+      }
+    }
+  ],
   "if": { "properties": { "outcome": { "const": "accepted" } } },
   "then": {
     "properties": {

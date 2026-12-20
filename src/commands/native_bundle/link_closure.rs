@@ -6,8 +6,8 @@ use super::{
 };
 use mumei_core::native_bundle::{
     link_closure::{LinkCheck, LinkClosureReport, LinkOutcome},
-    load_pinned_multifile_record, multifile_refined_admission, prepare_multifile_source,
-    BundleError, BundleFile, ContentIdentity, SourceRecheck, RECORD_FILE,
+    load_pinned_multifile_record, member_name, multifile_refined_admission,
+    prepare_multifile_source, BundleError, BundleFile, ContentIdentity, SourceRecheck, RECORD_FILE,
 };
 use std::{io::Write, path::Path};
 
@@ -58,13 +58,32 @@ fn evaluate(
 
     // Offline replay checks archived members. Link admission must also resolve
     // the current tree, then recheck exactly the same bytes it compared.
-    let current =
-        bounded_source_text(source).and_then(|text| collect_multifile_sources(&text, source));
+    let root_text = match bounded_source_text(source) {
+        Ok(text) => text,
+        Err(error) => return Ok((LinkOutcome::Inconclusive, Some(error.0.into()))),
+    };
+    // A changed root is already stale, even if its new imports cannot be resolved.
+    let root_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(BundleError("invalid source member name"))
+        .and_then(member_name);
+    let root_name = match root_name {
+        Ok(name) => name,
+        Err(error) => return Ok((LinkOutcome::Inconclusive, Some(error.0.into()))),
+    };
+    if root_name != record.source_files.root
+        || pinned_members.get(&record.source_files.root) != Some(&root_text)
+    {
+        report.dependency_freshness = LinkCheck::Inconsistent;
+        return Ok((LinkOutcome::Rejected, Some("stale_dependency".into())));
+    }
+    let current = collect_multifile_sources(&root_text, source);
     let current = match current {
         Ok(current) => current,
         Err(error) => return Ok((LinkOutcome::Inconclusive, Some(error.0.into()))),
     };
-    if current.root != record.source_files.root || current.members != pinned_members {
+    if current.members != pinned_members {
         report.dependency_freshness = LinkCheck::Inconsistent;
         return Ok((LinkOutcome::Rejected, Some("stale_dependency".into())));
     }
