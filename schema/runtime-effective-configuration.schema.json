@@ -214,7 +214,7 @@
                   "properties": {
                     "value": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 0
                     }
                   }
                 }
@@ -409,7 +409,7 @@
                   "properties": {
                     "value": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 0
                     }
                   }
                 }
@@ -671,7 +671,7 @@
                           "properties": {
                             "value": {
                               "type": "integer",
-                              "minimum": 1
+                              "minimum": 0
                             }
                           }
                         }
@@ -843,7 +843,7 @@
                           "properties": {
                             "value": {
                               "type": "integer",
-                              "minimum": 1
+                              "minimum": 0
                             }
                           }
                         }
@@ -1289,7 +1289,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }
@@ -1403,7 +1403,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }
@@ -1517,7 +1517,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }
@@ -1650,7 +1650,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }
@@ -1764,7 +1764,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }
@@ -1878,7 +1878,7 @@
                       "properties": {
                         "value": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         }
                       }
                     }

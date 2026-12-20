@@ -239,6 +239,17 @@ def test_valid_runtime_object_conforms_to_schema() -> None:
     jsonschema.validate(_minimal_valid_runtime_object(), _load_runtime_schema())
 
 
+def test_zero_seed_and_zero_shrink_steps_conform_to_schema() -> None:
+    runtime = _minimal_valid_runtime_object()
+    runtime["atoms"][0]["property_based_test"]["configured"] = True
+    runtime["atoms"][0]["property_based_test"]["seed"] = {"kind": "integer", "value": 0}
+    runtime["atoms"][0]["property_based_test"]["max_shrink_steps"] = {
+        "kind": "integer",
+        "value": 0,
+    }
+    jsonschema.validate(runtime, _load_runtime_schema())
+
+
 @pytest.mark.parametrize(
     ("mutator_name", "mutator"),
     [

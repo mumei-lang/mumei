@@ -856,6 +856,14 @@ fn validate_atoms(
             ));
         }
     }
+    for atom_index in 0..cert_atom_count {
+        if !seen.contains(&atom_index) {
+            issues.push(RuntimeValidationIssue::atom(
+                "missing_atom_runtime",
+                atom_index,
+            ));
+        }
+    }
 }
 
 fn validate_semantic_crosscheck(
@@ -1223,10 +1231,28 @@ fn validate_policy_shape(policy: &Value) -> bool {
             };
             match object.get("kind").and_then(Value::as_str) {
                 Some("surface_value") => {
-                    exact_keys(
+                    let keys_ok = exact_keys(
                         requirement,
                         &["kind", "canonical_id", "value", "provenance_any_of"],
-                    ) || exact_keys(requirement, &["kind", "canonical_id", "value"])
+                    ) || exact_keys(requirement, &["kind", "canonical_id", "value"]);
+                    let canonical_ok = requirement
+                        .get("canonical_id")
+                        .and_then(Value::as_str)
+                        .is_some();
+                    let value_ok = requirement
+                        .get("value")
+                        .is_some_and(|v| v.is_boolean() || v.as_u64().is_some() || v.is_string());
+                    let provenance_ok = match requirement.get("provenance_any_of") {
+                        None => true,
+                        Some(Value::Array(items)) if !items.is_empty() => {
+                            let allowed = taxonomy_ids("provenance_kinds");
+                            items.iter().all(|item| {
+                                item.as_str().is_some_and(|kind| allowed.contains(kind))
+                            })
+                        }
+                        Some(_) => false,
+                    };
+                    keys_ok && canonical_ok && value_ok && provenance_ok
                 }
                 Some("atom_execution") => {
                     exact_keys(
@@ -1396,7 +1422,8 @@ pub fn evaluate_runtime_policy(
                     });
                 let matched = atom.is_some_and(|atom| {
                     atom.get("solver_timeout").is_some_and(|timeout| {
-                        timeout.get("base_ms") == requirement.get("base_ms")
+                        timeout.get("resolution_state").and_then(Value::as_str) == Some("resolved")
+                            && timeout.get("base_ms") == requirement.get("base_ms")
                             && timeout.get("multiplier") == requirement.get("multiplier")
                             && timeout.get("effective_ms") == requirement.get("effective_ms")
                     })

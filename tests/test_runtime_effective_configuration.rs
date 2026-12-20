@@ -638,3 +638,167 @@ timeout_ms = 6100
         Some("valid")
     );
 }
+
+#[test]
+fn review_regression_guards_cover_policy_typing_cached_timeout_trusted_atoms_null_and_lanes() {
+    let dir = fixture_dir("review_regressions");
+    let source_path = dir.join("sample.mm");
+    let cert_first = dir.join("first.proof-cert.json");
+    let cert_cached = dir.join("cached.proof-cert.json");
+    std::fs::write(&source_path, SOURCE).expect("write source");
+
+    // 1. Fresh run + cached run
+    assert!(
+        run_verify_cert_emit(&dir, &source_path, &cert_first, &[], &[])
+            .status
+            .success()
+    );
+    assert!(
+        run_verify_cert_emit(&dir, &source_path, &cert_cached, &[], &[])
+            .status
+            .success()
+    );
+
+    // BUG 0008: project-cache-only run must not report verify-query-cache as resolved.
+    let cached_json = parse_cert_json(&cert_cached);
+    let query_cache_lane = cached_json["runtime_effective_configuration"]["lanes"]
+        .as_array()
+        .expect("lanes")
+        .iter()
+        .find(|lane| lane["execution_lane_instance_id"].as_str() == Some("verify-query-cache"))
+        .expect("verify-query-cache lane");
+    assert_eq!(
+        query_cache_lane["execution_state"].as_str(),
+        Some("feature_not_executed")
+    );
+
+    // BUG 0002: cached atom has unresolved timeout and must not satisfy atom_timeout policy.
+    let timeout_policy = dir.join("timeout-policy.json");
+    std::fs::write(
+        &timeout_policy,
+        serde_json::to_string_pretty(&json!({
+            "schema": "mumei.runtime-consumer-policy/v1",
+            "requirements": [
+                {
+                    "kind": "atom_timeout",
+                    "atom_index": 0,
+                    "base_ms": 10000,
+                    "multiplier": 1,
+                    "effective_ms": 10000
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cached_timeout_res =
+        run_verify_cert_check(&cert_cached, &source_path, Some(&timeout_policy));
+    assert!(!cached_timeout_res.status.success());
+    assert_eq!(
+        parse_stdout_json(&cached_timeout_res)["runtime_policy_verification"]["status"].as_str(),
+        Some("rejected")
+    );
+
+    // BUG 0001: non-array provenance_any_of must reject policy as invalid.
+    let bad_prov_policy = dir.join("bad-prov-policy.json");
+    std::fs::write(
+        &bad_prov_policy,
+        serde_json::to_string_pretty(&json!({
+            "schema": "mumei.runtime-consumer-policy/v1",
+            "requirements": [
+                {
+                    "kind": "surface_value",
+                    "canonical_id": "mumei.cli.verify.bitvec_i64",
+                    "value": false,
+                    "provenance_any_of": "explicit_cli"
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let bad_prov_res = run_verify_cert_check(&cert_first, &source_path, Some(&bad_prov_policy));
+    assert!(!bad_prov_res.status.success());
+    assert_eq!(
+        parse_stdout_json(&bad_prov_res)["runtime_policy_verification"]["status"].as_str(),
+        Some("invalid")
+    );
+
+    // BUG 0004: missing atom row in runtime.atoms must fail validation.
+    let mut missing_atoms = parse_cert_json(&cert_first);
+    missing_atoms["runtime_effective_configuration"]["atoms"] = json!([]);
+    let missing_atoms_path = dir.join("missing-atoms.proof-cert.json");
+    write_rewritten_cert(&missing_atoms_path, &missing_atoms);
+    let missing_res = run_verify_cert_check(&missing_atoms_path, &source_path, None);
+    assert!(!missing_res.status.success());
+    assert_eq!(
+        parse_stdout_json(&missing_res)["runtime_effective_configuration_validation"]["status"]
+            .as_str(),
+        Some("invalid")
+    );
+
+    // BUG 0006: explicit null runtime_effective_configuration must fail closed (not treated as legacy absent).
+    let mut null_runtime = parse_cert_json(&cert_first);
+    null_runtime["runtime_effective_configuration"] = Value::Null;
+    let null_runtime_path = dir.join("null-runtime.proof-cert.json");
+    std::fs::write(
+        &null_runtime_path,
+        serde_json::to_string_pretty(&null_runtime).unwrap(),
+    )
+    .unwrap();
+    let null_res = run_verify_cert_check(&null_runtime_path, &source_path, None);
+    assert!(!null_res.status.success());
+    assert_eq!(
+        parse_stdout_json(&null_res)["runtime_effective_configuration_validation"]["status"]
+            .as_str(),
+        Some("invalid")
+    );
+
+    // BUG 0003: trusted atom must not be recorded as fresh_solver_invocation: true.
+    let trusted_dir = dir.join("trusted");
+    std::fs::create_dir_all(&trusted_dir).unwrap();
+    let trusted_src = trusted_dir.join("trusted.mm");
+    let trusted_cert = trusted_dir.join("trusted.proof-cert.json");
+    std::fs::write(
+        &trusted_src,
+        "trusted atom t() -> i64\n  requires: true;\n  ensures: result == 1;\n  body: 1;\n",
+    )
+    .unwrap();
+    assert!(
+        run_verify_cert_emit(&trusted_dir, &trusted_src, &trusted_cert, &[], &[])
+            .status
+            .success()
+    );
+    let trusted_rt = &parse_cert_json(&trusted_cert)["runtime_effective_configuration"];
+    assert_eq!(
+        trusted_rt["atoms"][0]["solver_execution"]["fresh_solver_invocation"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        trusted_rt["atoms"][0]["solver_execution"]["execution_state"].as_str(),
+        Some("not_applicable")
+    );
+
+    // BUG 0007: --property-based-test without explicit seed records the effective default seed.
+    let pbt_dir = dir.join("pbt");
+    std::fs::create_dir_all(&pbt_dir).unwrap();
+    let pbt_cert = pbt_dir.join("pbt.proof-cert.json");
+    assert!(run_verify_cert_emit(
+        &pbt_dir,
+        &source_path,
+        &pbt_cert,
+        &["--property-based-test"],
+        &[],
+    )
+    .status
+    .success());
+    let pbt_rt = &parse_cert_json(&pbt_cert)["runtime_effective_configuration"];
+    assert_eq!(
+        pbt_rt["atoms"][0]["property_based_test"]["seed"]["kind"].as_str(),
+        Some("integer")
+    );
+    assert_eq!(
+        pbt_rt["atoms"][0]["property_based_test"]["seed"]["value"].as_u64(),
+        Some(0x004d_554d_4549)
+    );
+}

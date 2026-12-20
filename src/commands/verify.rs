@@ -1515,22 +1515,34 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     }
 
     if let Some(observation) = ctx.runtime_observations.get_mut(name) {
-        observation.execution_state = "resolved";
-        observation.fresh_solver_invocation = true;
-        observation.reuse_kind = "none";
-        observation.solver_detail = "solver_invocation_observed";
-        observation.project_cache = LaneRuntimeObservation::miss("project_cache_lookup_miss");
-        observation.proof_store = if ctx.proof_store.is_some() {
-            LaneRuntimeObservation::miss("proof_store_lookup_miss")
+        if atom.trust_level == parser::TrustLevel::Trusted {
+            observation.execution_state = "not_applicable";
+            observation.fresh_solver_invocation = false;
+            observation.reuse_kind = "none";
+            observation.solver_detail = "trusted_atom_body_unverified";
+            observation.project_cache =
+                LaneRuntimeObservation::disabled("trusted_atom_no_project_cache");
+            observation.proof_store =
+                LaneRuntimeObservation::disabled("trusted_atom_no_proof_store");
+            observation.property_execution_state = "not_applicable";
         } else {
-            LaneRuntimeObservation::disabled("proof_store_disabled")
-        };
-        observation.property_execution_state =
-            if ctx.verification_config.property_based_test.is_some() {
-                "resolved"
+            observation.execution_state = "resolved";
+            observation.fresh_solver_invocation = true;
+            observation.reuse_kind = "none";
+            observation.solver_detail = "solver_invocation_observed";
+            observation.project_cache = LaneRuntimeObservation::miss("project_cache_lookup_miss");
+            observation.proof_store = if ctx.proof_store.is_some() {
+                LaneRuntimeObservation::miss("proof_store_lookup_miss")
             } else {
-                "feature_not_executed"
+                LaneRuntimeObservation::disabled("proof_store_disabled")
             };
+            observation.property_execution_state =
+                if ctx.verification_config.property_based_test.is_some() {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                };
+        }
     }
     match verification::verify_with_verification_config(
         &hir_atom,
@@ -3481,7 +3493,16 @@ fn build_runtime_effective_configuration(
             "property_based_test": {
                 "configured": facts.property_based_test,
                 "count": rc::tagged_integer(facts.property_based_test_count as u64),
-                "seed": facts.property_based_test_seed.map_or_else(rc::tagged_absent, rc::tagged_integer),
+                "seed": facts.property_based_test_seed.map_or_else(
+                    || {
+                        if facts.property_based_test {
+                            rc::tagged_integer(verification::PropertyBasedTestConfig::default().seed)
+                        } else {
+                            rc::tagged_absent()
+                        }
+                    },
+                    rc::tagged_integer,
+                ),
                 "max_shrink_steps": rc::tagged_integer(facts.property_based_test_max_shrink_steps as u64),
                 "execution_state": observation.property_execution_state,
             },
@@ -3555,9 +3576,29 @@ fn build_runtime_effective_configuration(
             {
                 "execution_lane_instance_id": "verify-query-cache",
                 "capability_id": "verify_contract",
-                "execution_state": if verification::query_cache::enabled() { "resolved" } else { "feature_not_executed" },
+                "execution_state": if verification::query_cache::enabled()
+                    && atoms.iter().any(|atom| {
+                        atom["solver_execution"]["fresh_solver_invocation"]
+                            .as_bool()
+                            .unwrap_or(false)
+                    })
+                {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                },
                 "applicability_state": "applicable",
-                "detail": if verification::query_cache::enabled() { "query_cache_lane_executed" } else { "query_cache_lane_not_executed" },
+                "detail": if verification::query_cache::enabled()
+                    && atoms.iter().any(|atom| {
+                        atom["solver_execution"]["fresh_solver_invocation"]
+                            .as_bool()
+                            .unwrap_or(false)
+                    })
+                {
+                    "query_cache_lane_executed"
+                } else {
+                    "query_cache_lane_not_executed"
+                },
             },
             {
                 "execution_lane_instance_id": "verify-import-reuse",
