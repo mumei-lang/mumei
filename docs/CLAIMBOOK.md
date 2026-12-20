@@ -184,10 +184,11 @@ producer metadata (dual-check results, the harness contract, and additions to
 the translation diagnostics and available bridge lemmas). The profile is
 limited to standalone integer atoms without imports, calls, external effects,
 assumed clauses, or fixed-width overflow checking. Bounded `forall` and
-`exists` expressions are not calls; they can pass when both checkers prove
-the contract. The gate requires at least one atom and a live, current,
-axiom-audited Lean proof alongside each
-Z3 discharge. It checks the evidence but does not execute either checker or
+`exists` postconditions can pass when both checkers prove the contract.
+Precondition quantifiers extracted by the parser are incomparable: the
+specification check covers only the remaining precondition text. The gate
+requires at least one atom and a live, current, axiom-audited Lean proof
+alongside each Z3 discharge. It checks the evidence but does not execute either checker or
 authenticate the producer; the job must run and trust both tools.
 
 The report distinguishes agreement, comparable atoms, and incomparable atoms.

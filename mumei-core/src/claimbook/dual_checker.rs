@@ -99,6 +99,7 @@ enum Reason {
     StaleSource,
     UnsupportedAtom,
     NotFreshZ3,
+    UncheckedQuantifiedPrecondition,
     SpecificationNotValidated,
     UnsatisfiableSpecification,
     NoLeanProof,
@@ -328,6 +329,13 @@ fn compare(
         {
             (Incomparable, NotFreshZ3)
         }
+        // The specification checker reads the residual `requires` text,
+        // not the quantifiers the parser extracted from it.
+        LeanDualCheck::Passed
+            if !source.forall_constraints.is_empty() || !original.forall_constraints.is_empty() =>
+        {
+            (Incomparable, UncheckedQuantifiedPrecondition)
+        }
         LeanDualCheck::Passed => match original.spec_validation_result.as_ref() {
             // A successful query alone does not establish that the primary
             // checker validated the precondition.
@@ -548,6 +556,33 @@ mod tests {
             compare(&atom(), true, &original, &with_lean_proof(&original)),
             (Comparison::Disagreement, Reason::OppositeDecisions),
         );
+    }
+
+    #[test]
+    fn hoisted_quantified_preconditions_are_incomparable_even_when_both_checkers_discharge() {
+        let original = discharged();
+        let bridge = with_lean_proof(&original);
+        for quantifier in ["forall", "exists"] {
+            let items = parser::parse_module_checked(&format!(
+                "atom sample(x: i64) -> i64
+                 requires: {quantifier}(i, 0, 2, i >= 0);
+                 ensures: result == x;
+                 body: x;"
+            ))
+            .unwrap();
+            let Item::Atom(source) = &items[0] else {
+                panic!("expected atom")
+            };
+            assert_eq!(source.requires, "true");
+            assert_eq!(source.forall_constraints.len(), 1);
+            assert_eq!(
+                compare(source, true, &original, &bridge),
+                (
+                    Comparison::Incomparable,
+                    Reason::UncheckedQuantifiedPrecondition
+                ),
+            );
+        }
     }
 
     #[test]
