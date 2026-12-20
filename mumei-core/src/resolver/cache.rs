@@ -179,7 +179,8 @@ use std::path::Path;
 /// accepts source-sibling `.proof.json` certificates written by the default
 /// `--proof-cert` output path.
 /// Version 80 checks explicit task cancellation and normal-exit obligations.
-pub const VERIFIER_POLICY_VERSION: u32 = 80;
+/// Version 81 checks coherence when concrete function references cross annotated callback parameters.
+pub const VERIFIER_POLICY_VERSION: u32 = 81;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3504,7 +3505,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "4db6736ab2fb726723ccdc4720012e5e95b249b52aad67578eaf1a17235d0525"
+            "56a22e10f12dc226e0514109a861527c03eaab8fb04dc7061066c2ade719b1ae"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3535,7 +3536,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_80() {
+    fn effect_free_proof_hash_matches_policy_version_81() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3544,7 +3545,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "90e8e5368e0e86fb9492bfc119b0903d731142c07f97e9f3f250b4d39a4d6758"
+            "2800e3a2839de19d3ed4ead613cab5e5b90cbe06fc4bbbc420b236ee769f7898"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

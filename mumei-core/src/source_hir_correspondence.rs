@@ -281,7 +281,12 @@ fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
     if !atom.type_params.is_empty() || !atom.where_bounds.is_empty() {
         reasons.push("generic_or_where_bound_atom".to_owned());
     }
-    if atom.trace_id.is_some() || atom.spec_metadata.keys().any(|key| key != "source_file") {
+    if atom.trace_id.is_some()
+        || atom
+            .spec_metadata
+            .keys()
+            .any(|key| key != "source_file" && !Atom::is_clause_provenance_key(key))
+    {
         reasons.push("trace_or_spec_metadata_override".to_owned());
     }
     if !atom.clause_modes.is_empty() {

@@ -55,6 +55,8 @@ pub struct CanonicalContractAtom {
     pub warnings: Vec<CanonicalContractWarning>,
     #[serde(skip)]
     obligation_ids: Vec<obligation_id::Obligation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    higher_order_transfers: Vec<crate::verification::higher_order::Transfer>,
 }
 
 #[derive(Debug, Serialize)]
@@ -438,6 +440,11 @@ fn build_canonical_contract_atom(
     } else {
         Vec::new()
     };
+    let higher_order_transfers = if include_obligation_ids {
+        crate::verification::higher_order::inspect(module_env, &hir.body_stmt)
+    } else {
+        Vec::new()
+    };
     CanonicalContractAtom {
         name: display_name,
         surface,
@@ -448,7 +455,12 @@ fn build_canonical_contract_atom(
         atom_content_hash: hir.meta.content_hash,
         warnings,
         obligation_ids,
+        higher_order_transfers,
     }
+}
+
+pub(crate) fn callback_query_id(query: &serde_json::Value) -> String {
+    obligation_id::digest_domain("mumei.higher-order-contract/v1", "query", query)
 }
 
 pub fn report(file: &str, atoms: Vec<CanonicalContractAtom>) -> CanonicalContractReport {

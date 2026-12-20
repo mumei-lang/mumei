@@ -10230,7 +10230,7 @@ fn single_writable_loan_build_and_reproduction_do_not_enable_acceptance() {
         serde_json::json!([0, 9])
     );
     assert_eq!(record["loan"]["stores"], serde_json::json!([[0, 7]]));
-    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 80);
+    assert_eq!(mumei_core::resolver::VERIFIER_POLICY_VERSION, 81);
     let ir = fs::read_to_string(bundle.join(BundleFile::LlvmIr.file_name())).unwrap();
     assert!(ir.contains("call i64 @loan_write("), "{ir}");
     assert!(ir.contains("store i64 7, ptr"), "{ir}");

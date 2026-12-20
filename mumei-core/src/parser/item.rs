@@ -2249,6 +2249,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
         match ctx.peek().clone() {
             Token::Requires => {
                 ctx.advance();
+                spec_metadata.insert(Atom::DECLARED_REQUIRES.to_string(), String::new());
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
@@ -2278,6 +2279,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             }
             Token::Ensures => {
                 ctx.advance();
+                spec_metadata.insert(Atom::DECLARED_ENSURES.to_string(), String::new());
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
@@ -2478,12 +2480,32 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
     }
 
     let mut params = params;
+    let mut seen_contracts = HashSet::new();
     for (param_name, fn_req, fn_ens) in &contracts {
-        for p in params.iter_mut() {
-            if p.name == *param_name {
+        if !seen_contracts.insert(param_name) {
+            ctx.syntax_failure(format!(
+                "ambiguous callback contract for '{param_name}' in '{name}'"
+            ));
+            continue;
+        }
+        let mut targets = params.iter_mut().filter(|p| p.name == *param_name);
+        match (targets.next(), targets.next()) {
+            (Some(p), None) if p.type_ref.as_ref().is_some_and(TypeRef::is_fn_type) => {
+                if fn_req.is_none() && fn_ens.is_none() {
+                    ctx.syntax_failure(format!("missing callback contract clauses for '{param_name}' in '{name}'"));
+                }
+                for clause in [fn_req, fn_ens].into_iter().flatten() {
+                    if let Err(errors) = super::parse_expression_checked(clause) {
+                        ctx.syntax_failure(format!(
+                            "invalid callback contract for '{param_name}' in '{name}': {}",
+                            errors.join("; ")
+                        ));
+                    }
+                }
                 p.fn_contract_requires = fn_req.clone();
                 p.fn_contract_ensures = fn_ens.clone();
             }
+            _ => ctx.syntax_failure(format!("callback contract for '{param_name}' in '{name}' requires a unique atom_ref parameter")),
         }
     }
 

@@ -21,6 +21,7 @@ pub mod contract_view;
 pub mod escape_analysis;
 pub mod executor;
 pub mod fragment;
+pub(crate) mod higher_order;
 pub mod invariant_inference;
 pub mod loop_detector;
 pub mod module_env;

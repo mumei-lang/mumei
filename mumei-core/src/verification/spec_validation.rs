@@ -1509,8 +1509,15 @@ fn effective_trace_id(atom: &Atom) -> Option<String> {
 }
 
 fn effective_spec_metadata(atom: &Atom) -> HashMap<String, String> {
-    if !atom.spec_metadata.is_empty() {
-        return atom.spec_metadata.clone();
+    // A written clause is inspection provenance, not a traceability override.
+    let metadata: HashMap<_, _> = atom
+        .spec_metadata
+        .iter()
+        .filter(|(key, _)| !Atom::is_clause_provenance_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !metadata.is_empty() {
+        return metadata;
     }
 
     std::env::var("MUMEI_SPEC_METADATA")
