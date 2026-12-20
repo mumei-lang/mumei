@@ -254,6 +254,23 @@ bitvector verification is not supported. The existing receive lint still
 applies to ordinary task bodies; the checkpoint's poll guards the normal
 result.
 
+### Deterministic scheduler and runtime mutation tests
+
+`runtime/mumei_runtime.c` includes a test-only hook and fault-injection layer
+guarded by `#ifdef MUMEI_RUNTIME_TEST_HOOKS`. Production builds do not define
+that macro and emit none of the test hooks or fault toggles.
+
+`tests/test_runtime_scheduler.rs` and `tests/fixtures/runtime_scheduler_harness.c`
+replay representative wait, cancellation, notification, and join schedules
+(including waking an already-blocked receiver or sender when cancellation
+arrives, nested group cancellation, and seeded `task_group:any` winner races)
+and run predefined simulated faults in isolated subprocesses under a bounded
+wall-clock protection budget. Each run records its `seed`, ordered `call_path`,
+and whether execution was incomplete (`incomplete_execution`), following
+`schema/runtime-scheduler-report.schema.json`. Assertions check runtime state
+and hook event ordering; the wall-clock budget protects tests against stalled
+mutants and is not a liveness proof.
+
 ## Implementation Status
 
 | Item | Status |

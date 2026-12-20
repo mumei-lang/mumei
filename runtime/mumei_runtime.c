@@ -38,6 +38,92 @@
 #define MUMEI_MAX_CHANNELS 256
 #define MUMEI_MAX_TASK_GROUPS 1024
 
+#ifdef MUMEI_RUNTIME_TEST_HOOKS
+/*
+ * Test-only hook and predefined fault-injection layer for deterministic
+ * scheduler and runtime mutation testing (#2071). Compiled out completely
+ * in production builds so release/default runtime behavior is unchanged.
+ */
+typedef enum {
+    MUMEI_HOOK_SCHED_CHAN_SEND_ENTRY = 1,
+    MUMEI_HOOK_SCHED_CHAN_RECV_ENTRY = 2,
+    MUMEI_HOOK_SCHED_GROUP_WAIT_ENTRY = 3,
+    MUMEI_HOOK_SCHED_GROUP_COMPLETE_ENTRY = 4,
+    MUMEI_HOOK_SCHED_GROUP_CANCEL_ENTRY = 5,
+    MUMEI_HOOK_SCHED_TASK_JOIN_ENTRY = 6,
+    MUMEI_HOOK_WAIT_CHAN_SEND_ENTER = 10,
+    MUMEI_HOOK_WAIT_CHAN_SEND_EXIT = 11,
+    MUMEI_HOOK_WAIT_CHAN_RECV_ENTER = 12,
+    MUMEI_HOOK_WAIT_CHAN_RECV_EXIT = 13,
+    MUMEI_HOOK_WAIT_GROUP_ANY_ENTER = 14,
+    MUMEI_HOOK_WAIT_GROUP_ANY_EXIT = 15,
+    MUMEI_HOOK_NOTIFY_CHAN_SEND = 20,
+    MUMEI_HOOK_NOTIFY_CHAN_RECV = 21,
+    MUMEI_HOOK_NOTIFY_GROUP_COMPLETE = 22,
+    MUMEI_HOOK_NOTIFY_CANCEL_GROUPS = 23,
+    MUMEI_HOOK_NOTIFY_CANCEL_CHANNELS = 24,
+    MUMEI_HOOK_EVENT_CHAN_SEND_DONE = 30,
+    MUMEI_HOOK_EVENT_CHAN_RECV_DONE = 31,
+    MUMEI_HOOK_EVENT_GROUP_WAIT_DONE = 32,
+    MUMEI_HOOK_EVENT_GROUP_COMPLETE_DONE = 33,
+    MUMEI_HOOK_EVENT_GROUP_CANCEL_START = 34,
+    MUMEI_HOOK_EVENT_GROUP_CANCEL_DONE = 35,
+    MUMEI_HOOK_EVENT_TASK_JOIN_EXIT = 36
+} mumei_test_hook_event_t;
+
+typedef enum {
+    MUMEI_FAULT_NONE = 0,
+    MUMEI_FAULT_DROP_CANCEL_CHAN_BROADCAST = 1,
+    MUMEI_FAULT_DROP_CANCEL_GROUP_BROADCAST = 2,
+    MUMEI_FAULT_CANCEL_CONSUMES_QUEUED_VALUE = 3,
+    MUMEI_FAULT_COMPLETE_ALLOWS_DOUBLE_WINNER = 4,
+    MUMEI_FAULT_DROP_SEND_WAKEUP = 5,
+    MUMEI_FAULT_DROP_COMPLETE_SIGNAL = 6
+} mumei_test_fault_t;
+
+typedef void (*mumei_test_hook_fn)(mumei_test_hook_event_t event,
+                                   int64_t target_id,
+                                   int64_t detail);
+
+static _Atomic(mumei_test_hook_fn) g_mumei_test_hook = NULL;
+static _Atomic int g_mumei_test_fault = MUMEI_FAULT_NONE;
+
+void __mumei_test_set_hook(mumei_test_hook_fn fn) {
+    atomic_store_explicit(&g_mumei_test_hook, fn, memory_order_release);
+}
+
+void __mumei_test_set_fault(int fault_kind) {
+    atomic_store_explicit(&g_mumei_test_fault, fault_kind, memory_order_release);
+}
+
+int __mumei_test_get_fault(void) {
+    return atomic_load_explicit(&g_mumei_test_fault, memory_order_acquire);
+}
+
+static inline void mumei_test_emit_hook(mumei_test_hook_event_t ev,
+                                        int64_t target_id,
+                                        int64_t detail) {
+    mumei_test_hook_fn fn = atomic_load_explicit(&g_mumei_test_hook, memory_order_acquire);
+    if (fn != NULL) {
+        fn(ev, target_id, detail);
+    }
+}
+
+int __mumei_test_task_join(pthread_t thread, void **retval, int64_t task_tag) {
+    mumei_test_emit_hook(MUMEI_HOOK_SCHED_TASK_JOIN_ENTRY, task_tag, 0);
+    int rc = pthread_join(thread, retval);
+    mumei_test_emit_hook(MUMEI_HOOK_EVENT_TASK_JOIN_EXIT, task_tag, (int64_t)rc);
+    return rc;
+}
+
+#define MUMEI_TEST_HOOK(ev, target, detail) mumei_test_emit_hook((ev), (target), (detail))
+#define MUMEI_TEST_FAULT_IS(kind) \
+    (atomic_load_explicit(&g_mumei_test_fault, memory_order_acquire) == (kind))
+#else
+#define MUMEI_TEST_HOOK(ev, target, detail) ((void)0)
+#define MUMEI_TEST_FAULT_IS(kind) (0)
+#endif
+
 typedef struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;
@@ -190,44 +276,67 @@ int64_t __mumei_task_group_should_cancel_current(void) {
 }
 
 void __mumei_task_group_cancel(int64_t group_id) {
+    MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_GROUP_CANCEL_ENTRY, group_id, 0);
     MumeiTaskGroupAny *group = mumei_task_group_get(group_id);
     atomic_store_explicit(&group->cancelled, 1, memory_order_release);
-    mumei_task_group_broadcast_waiters();
-    for (int64_t i = 0; i < MUMEI_MAX_CHANNELS; i++) {
-        mumei_chan_t *ch = &g_channels[i];
-        if (!atomic_load_explicit(&ch->initialized, memory_order_acquire)) {
-            continue;
-        }
-        pthread_mutex_lock(&ch->mu);
-        pthread_cond_broadcast(&ch->cv);
-        pthread_mutex_unlock(&ch->mu);
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_GROUP_CANCEL_START, group_id, 0);
+    if (!MUMEI_TEST_FAULT_IS(MUMEI_FAULT_DROP_CANCEL_GROUP_BROADCAST)) {
+        MUMEI_TEST_HOOK(MUMEI_HOOK_NOTIFY_CANCEL_GROUPS, group_id, 0);
+        mumei_task_group_broadcast_waiters();
     }
+    if (!MUMEI_TEST_FAULT_IS(MUMEI_FAULT_DROP_CANCEL_CHAN_BROADCAST)) {
+        MUMEI_TEST_HOOK(MUMEI_HOOK_NOTIFY_CANCEL_CHANNELS, group_id, 0);
+        for (int64_t i = 0; i < MUMEI_MAX_CHANNELS; i++) {
+            mumei_chan_t *ch = &g_channels[i];
+            if (!atomic_load_explicit(&ch->initialized, memory_order_acquire)) {
+                continue;
+            }
+            pthread_mutex_lock(&ch->mu);
+            pthread_cond_broadcast(&ch->cv);
+            pthread_mutex_unlock(&ch->mu);
+        }
+    }
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_GROUP_CANCEL_DONE, group_id, 0);
 }
 
 void __mumei_task_group_any_wait(int64_t group_id) {
+    MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_GROUP_WAIT_ENTRY, group_id, 0);
     MumeiTaskGroupAny *group = mumei_task_group_get(group_id);
     pthread_mutex_lock(&group->mutex);
     while (!mumei_task_group_any_is_done(group) && !__mumei_task_group_should_cancel(group_id)) {
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_GROUP_ANY_ENTER, group_id, 0);
         pthread_cond_wait(&group->cond, &group->mutex);
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_GROUP_ANY_EXIT, group_id, 0);
     }
+#ifdef MUMEI_RUNTIME_TEST_HOOKS
+    int done = mumei_task_group_any_is_done(group);
+#endif
     pthread_mutex_unlock(&group->mutex);
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_GROUP_WAIT_DONE, group_id, done);
 }
 
 int64_t __mumei_task_group_complete(int64_t group_id, int64_t result, int64_t *result_ptr) {
+    MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_GROUP_COMPLETE_ENTRY, group_id, result);
     MumeiTaskGroupAny *group = mumei_task_group_get(group_id);
     int expected = 0;
-    if (atomic_compare_exchange_strong_explicit(
+    int won = 0;
+    if (MUMEI_TEST_FAULT_IS(MUMEI_FAULT_COMPLETE_ALLOWS_DOUBLE_WINNER) ||
+        atomic_compare_exchange_strong_explicit(
             &group->completed, &expected, 1, memory_order_acq_rel, memory_order_acquire)) {
         pthread_mutex_lock(&group->mutex);
         if (result_ptr != NULL) {
             *result_ptr = result;
         }
         atomic_store_explicit(&group->completed, 2, memory_order_release);
-        pthread_cond_signal(&group->cond);
+        if (!MUMEI_TEST_FAULT_IS(MUMEI_FAULT_DROP_COMPLETE_SIGNAL)) {
+            MUMEI_TEST_HOOK(MUMEI_HOOK_NOTIFY_GROUP_COMPLETE, group_id, result);
+            pthread_cond_signal(&group->cond);
+        }
         pthread_mutex_unlock(&group->mutex);
-        return 1;
+        won = 1;
     }
-    return 0;
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_GROUP_COMPLETE_DONE, group_id, won);
+    return won;
 }
 
 static void mumei_unlock_mutex_cleanup(void *arg) {
@@ -271,6 +380,7 @@ static mumei_chan_t *mumei_chan_get(int64_t chan_id) {
  * sender can free a box the runtime never handed to a receiver.
  */
 int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
+    MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_CHAN_SEND_ENTRY, chan_id, value);
     mumei_chan_t *ch = mumei_chan_get(chan_id);
     int cancelled = 0;
     pthread_mutex_lock(&ch->mu);
@@ -286,7 +396,9 @@ int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
             cancelled = 1;
             break;
         }
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_SEND_ENTER, chan_id, value);
         pthread_cond_wait(&ch->cv, &ch->mu);
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_SEND_EXIT, chan_id, value);
     }
     if (!cancelled && __mumei_task_group_should_cancel_current()) {
         cancelled = 1;
@@ -294,9 +406,13 @@ int64_t __mumei_chan_send_owned(int64_t chan_id, int64_t value) {
     if (!cancelled) {
         ch->value = value;
         ch->ready = 1;
-        pthread_cond_broadcast(&ch->cv);
+        if (!MUMEI_TEST_FAULT_IS(MUMEI_FAULT_DROP_SEND_WAKEUP)) {
+            MUMEI_TEST_HOOK(MUMEI_HOOK_NOTIFY_CHAN_SEND, chan_id, value);
+            pthread_cond_broadcast(&ch->cv);
+        }
     }
     pthread_cleanup_pop(1);
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_CHAN_SEND_DONE, chan_id, cancelled ? 0 : 1);
     return cancelled ? 0 : 1;
 }
 
@@ -315,6 +431,7 @@ void __mumei_payload_box_alloc_failed(int64_t size) {
 }
 
 int64_t __mumei_chan_recv(int64_t chan_id) {
+    MUMEI_TEST_HOOK(MUMEI_HOOK_SCHED_CHAN_RECV_ENTRY, chan_id, 0);
     mumei_chan_t *ch = mumei_chan_get(chan_id);
     int64_t v = 0;
     int cancelled = 0;
@@ -329,7 +446,9 @@ int64_t __mumei_chan_recv(int64_t chan_id) {
             cancelled = 1;
             break;
         }
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_RECV_ENTER, chan_id, 0);
         pthread_cond_wait(&ch->cv, &ch->mu);
+        MUMEI_TEST_HOOK(MUMEI_HOOK_WAIT_CHAN_RECV_EXIT, chan_id, 0);
     }
     if (!cancelled && __mumei_task_group_should_cancel_current()) {
         cancelled = 1;
@@ -337,9 +456,14 @@ int64_t __mumei_chan_recv(int64_t chan_id) {
     if (!cancelled) {
         v = ch->value;
         ch->ready = 0;
+        MUMEI_TEST_HOOK(MUMEI_HOOK_NOTIFY_CHAN_RECV, chan_id, v);
+        pthread_cond_broadcast(&ch->cv);
+    } else if (MUMEI_TEST_FAULT_IS(MUMEI_FAULT_CANCEL_CONSUMES_QUEUED_VALUE) && ch->ready) {
+        ch->ready = 0;
         pthread_cond_broadcast(&ch->cv);
     }
     pthread_cleanup_pop(1);
+    MUMEI_TEST_HOOK(MUMEI_HOOK_EVENT_CHAN_RECV_DONE, chan_id, cancelled ? -1 : v);
     if (cancelled) {
         fprintf(stderr,
                 "[mumei runtime] warning: chan_recv on channel %lld "
