@@ -23,6 +23,10 @@ on:
       - 'schema/environment-premise-ledger.schema.json'
       - 'tests/fixtures/environment-premise-ledger.json'
       - 'tests/test_environment_premise_ledger_schema.py'
+      - 'schema/extern-memory-footprint.schema.json'
+      - 'scripts/validate_extern_memory_footprint.py'
+      - 'tests/fixtures/extern-memory-footprint.json'
+      - 'tests/test_extern_memory_footprint_schema.py'
       - 'scripts/verify_sret_runtime_evidence_artifacts.py'
       - 'scripts/measure_sret_runtime_evidence.py'
       - 'scripts/sret_adapter_format.py'
@@ -125,6 +129,10 @@ on:
       - 'schema/environment-premise-ledger.schema.json'
       - 'tests/fixtures/environment-premise-ledger.json'
       - 'tests/test_environment_premise_ledger_schema.py'
+      - 'schema/extern-memory-footprint.schema.json'
+      - 'scripts/validate_extern_memory_footprint.py'
+      - 'tests/fixtures/extern-memory-footprint.json'
+      - 'tests/test_extern_memory_footprint_schema.py'
       - 'scripts/verify_sret_runtime_evidence_artifacts.py'
       - 'scripts/measure_sret_runtime_evidence.py'
       - 'scripts/sret_adapter_format.py'
@@ -233,4 +241,5 @@ jobs:
           check_command: |
             python3 scripts/check_contract_vocabulary.py
             python3 scripts/check_mcp_tool_contract.py
+            python3 -m pytest tests/test_extern_memory_footprint_schema.py -v
             python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_evidence_pin_schema.py tests/test_toolchain_pin_schema.py tests/test_trust_approvals_schema.py tests/test_producer_signature_schema.py tests/test_transformation_edge_schema.py tests/test_source_hir_correspondence_schema.py tests/test_effect_trace_schema.py tests/test_outcome_projection_schema.py tests/test_option_mapping_schema.py tests/test_runtime_effective_configuration_schema.py tests/test_option_mapping_end_to_end_consumer.py tests/test_environment_premise_ledger_schema.py -v
