@@ -46,6 +46,11 @@ on:
       - 'schema/option-surface-annotations.schema.json'
       - 'schema/option-applicability-fixtures.schema.json'
       - 'schema/option-mapping-negative-fixtures.schema.json'
+      - 'schema/runtime-effective-configuration.schema.json'
+      - 'schema/runtime-consumer-policy.schema.json'
+      - 'mumei-core/src/runtime_config.rs'
+      - 'src/commands/verify_cert.rs'
+      - 'tests/test_runtime_effective_configuration_schema.py'
       - 'conformance/**'
       - 'inventory/**'
       - 'scripts/generate_option_surface_mapping.py'
@@ -138,6 +143,11 @@ on:
       - 'schema/option-surface-annotations.schema.json'
       - 'schema/option-applicability-fixtures.schema.json'
       - 'schema/option-mapping-negative-fixtures.schema.json'
+      - 'schema/runtime-effective-configuration.schema.json'
+      - 'schema/runtime-consumer-policy.schema.json'
+      - 'mumei-core/src/runtime_config.rs'
+      - 'src/commands/verify_cert.rs'
+      - 'tests/test_runtime_effective_configuration_schema.py'
       - 'conformance/**'
       - 'inventory/**'
       - 'scripts/generate_option_surface_mapping.py'
@@ -213,4 +223,4 @@ jobs:
           check_command: |
             python3 scripts/check_contract_vocabulary.py
             python3 scripts/check_mcp_tool_contract.py
-            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_evidence_pin_schema.py tests/test_toolchain_pin_schema.py tests/test_trust_approvals_schema.py tests/test_producer_signature_schema.py tests/test_transformation_edge_schema.py tests/test_source_hir_correspondence_schema.py tests/test_effect_trace_schema.py tests/test_outcome_projection_schema.py tests/test_option_mapping_schema.py -v
+            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_evidence_pin_schema.py tests/test_toolchain_pin_schema.py tests/test_trust_approvals_schema.py tests/test_producer_signature_schema.py tests/test_transformation_edge_schema.py tests/test_source_hir_correspondence_schema.py tests/test_effect_trace_schema.py tests/test_outcome_projection_schema.py tests/test_option_mapping_schema.py tests/test_runtime_effective_configuration_schema.py -v

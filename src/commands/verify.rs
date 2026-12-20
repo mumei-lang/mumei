@@ -1424,8 +1424,10 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             };
             observation.proof_store = if proof_store_hit {
                 LaneRuntimeObservation::reused("proof_store_hit")
+            } else if ctx.proof_store.is_some() {
+                LaneRuntimeObservation::not_evaluated()
             } else {
-                LaneRuntimeObservation::miss("proof_store_not_used")
+                LaneRuntimeObservation::disabled("proof_store_disabled")
             };
         }
         if !ctx.reused_atoms.contains(name) {
@@ -2411,7 +2413,7 @@ fn raw_manifest_value(
 ) -> Option<toml::Value> {
     let (directory, _) = manifest_config.as_ref()?;
     let text = std::fs::read_to_string(directory.join("mumei.toml")).ok()?;
-    let value = text.parse::<toml::Value>().ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
     value.get(section)?.get(key).cloned()
 }
 
@@ -2933,8 +2935,7 @@ fn build_runtime_effective_configuration(
             "clap_value_source",
         ));
     }
-    let (seed_provenance, seed_resolution) =
-        runtime_cli_provenance(capture, "property_based_test_seed");
+    let (seed_provenance, _) = runtime_cli_provenance(capture, "property_based_test_seed");
     surface_inputs.push(runtime_surface_input(
         "mumei.cli.verify.property_based_test_seed",
         "cli_option",
@@ -2947,12 +2948,15 @@ fn build_runtime_effective_configuration(
         if facts.property_based_test_seed.is_some() {
             "resolved"
         } else {
-            seed_resolution
+            "absent"
         },
         "applicable",
         "clap_value_source",
     ));
-    let (profile_provenance, profile_resolution) = runtime_cli_provenance(capture, "profile");
+    let (profile_provenance, _) = runtime_cli_provenance(capture, "profile");
+    let cli_profile_present = capture
+        .resolved_profile
+        .is_some_and(|(_, source)| source == ProfileSource::Cli);
     surface_inputs.push(runtime_surface_input(
         "mumei.cli.verify.profile",
         "cli_option",
@@ -2963,15 +2967,16 @@ fn build_runtime_effective_configuration(
                 (source == ProfileSource::Cli).then(|| rc::tagged_string(profile.name()))
             })
             .unwrap_or_else(rc::tagged_absent),
-        profile_provenance,
+        if cli_profile_present {
+            profile_provenance
+        } else {
+            "default"
+        },
         "argv_pre_profile",
-        if capture
-            .resolved_profile
-            .is_some_and(|(_, source)| source == ProfileSource::Cli)
-        {
+        if cli_profile_present {
             "resolved"
         } else {
-            profile_resolution
+            "absent"
         },
         "applicable",
         "clap_value_source",
@@ -3002,6 +3007,7 @@ fn build_runtime_effective_configuration(
             &[
                 "mumei.cli.verify.solver_timeout",
                 "mumei.config.proof.timeout_ms",
+                "mumei.env.MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
                 "mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS",
             ],
             timeout_resolution,
@@ -3157,7 +3163,7 @@ fn build_runtime_effective_configuration(
             },
             if capture.pre_profile_flags.enable_vacuity_check {
                 "explicit_cli"
-            } else if capture.resolved_profile.is_some() {
+            } else if facts.enable_vacuity_check && capture.resolved_profile.is_some() {
                 "profile_expansion"
             } else {
                 "default"
@@ -3181,7 +3187,7 @@ fn build_runtime_effective_configuration(
             },
             if capture.pre_profile_flags.detect_loops {
                 "explicit_cli"
-            } else if capture.resolved_profile.is_some() {
+            } else if facts.detect_loops && capture.resolved_profile.is_some() {
                 "profile_expansion"
             } else {
                 "default"
@@ -3205,7 +3211,7 @@ fn build_runtime_effective_configuration(
             },
             if capture.pre_profile_flags.strict_imports {
                 "explicit_cli"
-            } else if capture.resolved_profile.is_some() {
+            } else if facts.strict_imports && capture.resolved_profile.is_some() {
                 "profile_expansion"
             } else {
                 "default"

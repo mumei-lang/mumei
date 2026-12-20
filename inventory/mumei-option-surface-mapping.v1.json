@@ -17422,6 +17422,48 @@
       }
     },
     {
+      "surface_id": "cli:verify-cert:option:runtime_policy",
+      "canonical_id": "mumei.cli.verify_cert.runtime_policy",
+      "surface_kind": "cli_option",
+      "spelling": "--runtime-policy",
+      "surface_spellings": [
+        "--runtime-policy"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence only; runtime evaluation is deferred to mumei#2046",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "verify-cert runtime_policy"
+      },
+      "command_path": "verify-cert",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:verify-cert:option:json",
       "canonical_id": "mumei.cli.verify_cert.json",
       "surface_kind": "cli_option",
