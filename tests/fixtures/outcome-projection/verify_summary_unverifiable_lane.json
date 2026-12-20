@@ -1,15 +1,15 @@
 {
-  "schema_version": "mumei.evidence-outcome-projection/v1.2",
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
   "projection_id": "verify-summary-unverifiable-lane",
   "provenance": {
-    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.2",
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
     "producer_artifact_schema_version": "mumei.verify-report/v1",
     "producer_tool": {
       "name": "mumei",
       "version": "0.7.6"
     },
     "producer_semantics_version": "mumei.verifier-policy/79",
-    "mapping_revision": "mumei.core-outcome-map/v1.2",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
     "consumer_policy_revision": "consumer-policy/example-v1"
   },
   "row_facts": [],

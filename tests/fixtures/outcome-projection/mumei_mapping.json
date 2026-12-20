@@ -1,7 +1,7 @@
 {
-  "schema_version": "mumei.evidence-outcome-mapping/v1.2",
-  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.2",
-  "mapping_revision": "mumei.core-outcome-map/v1.2",
+  "schema_version": "mumei.evidence-outcome-mapping/v1.3",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+  "mapping_revision": "mumei.core-outcome-map/v1.3",
   "producer_tool_name": "mumei",
   "supported_producer_artifact_schema_versions": [
     "mumei.verify-report/v1",
@@ -10,7 +10,10 @@
     "mumei.audit-findings/v1",
     "mumei.migration-execution/v1",
     "mumei.lean-cert/1.0-lean",
-    "mumei-lean-bridge-harness/v1"
+    "mumei-lean-bridge-harness/v1",
+    "mumei-demo.evidence-completeness-matrix/v0",
+    "mumei-demo.evidence-completeness-matrix/v1",
+    "mumei.chain-coverage/v1"
   ],
   "states": [
     {
@@ -1113,6 +1116,210 @@
         ]
       },
       "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "established_independent",
+      "notes": "Report-only matrix cell fact: independently established evidence is present within the pinned cell boundary; it is not host semantic equivalence, implementation correctness, approval, or production acceptance.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "independent_consumer_recheck"
+        ],
+        "production_causes": [
+          "independent_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "established_finite",
+      "notes": "Report-only matrix cell fact: finite evidence is present within the pinned cell boundary; finite observation is never universal correctness or semantic equivalence evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "finite_observation",
+        "production_mechanisms": [
+          "finite_observation"
+        ],
+        "production_causes": [
+          "finite_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "producer_declared",
+      "notes": "Report-only matrix cell fact: producer-declared evidence is present as producer-declared quality only; the declaration never becomes independent consumer evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "static_analysis",
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "producer_declared_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "historical_reconstruction",
+      "notes": "Report-only matrix cell fact: reconstructed historical evidence is present with historical provenance; it is never contemporaneous evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "static_analysis",
+          "finite_observation"
+        ],
+        "production_causes": [
+          "historical_reconstruction"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "assumed",
+      "notes": "Report-only matrix cell fact: an assumed correspondence is visible as an assumption, not proof-equivalent linkage or established evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "assumed_correspondence"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient",
+          "trust_boundary"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "not_established",
+      "notes": "Report-only matrix cell fact: evidence is absent for the pinned cell; absence of evidence is distinct from unsupported/evidence-of-absence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "missing_evidence",
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "unsupported",
+      "notes": "Report-only matrix cell fact: the pinned cell is unsupported or outside the declared model as an honest boundary; this is distinct from not_established.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "outside_declared_model",
+          "evidence_of_absence"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_native_chain_coverage_state",
+      "local_state": "embedded_cross_checked",
+      "row_presence": "no_row_fact",
+      "notes": "The embedded native chain coverage object is a v1 artifact/lane execution fact cross-checked before embedding; it is separated from matrix cell row facts and never upgrades a cell status.",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v1",
+        "mumei.chain-coverage/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
     }
   ]
 }
