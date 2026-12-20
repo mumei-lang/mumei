@@ -232,6 +232,23 @@ pub fn canonical_contract_atom_with_name(
     module_env: &ModuleEnv,
     display_name: String,
 ) -> CanonicalContractAtom {
+    build_canonical_contract_atom(atom, module_env, display_name, false)
+}
+
+pub fn canonical_contract_atom_for_json_inspection(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    display_name: String,
+) -> CanonicalContractAtom {
+    build_canonical_contract_atom(atom, module_env, display_name, true)
+}
+
+fn build_canonical_contract_atom(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    display_name: String,
+    include_obligation_ids: bool,
+) -> CanonicalContractAtom {
     let mut canonical_source = atom.clone();
     canonical_source.name = display_name.clone();
     let atom = &canonical_source;
@@ -416,7 +433,11 @@ pub fn canonical_contract_atom_with_name(
         effect_post,
     };
     let warnings = warnings_for(atom, &canonical);
-    let obligation_ids = obligation_id::project(&canonical, &hir.contract);
+    let obligation_ids = if include_obligation_ids {
+        obligation_id::project(&canonical, &hir.contract)
+    } else {
+        Vec::new()
+    };
     CanonicalContractAtom {
         name: display_name,
         surface,
@@ -817,6 +838,25 @@ mod tests {
             .clauses
             .iter()
             .any(|clause| clause.kind == "requires" && clause.text == "x < 10"));
+    }
+
+    #[test]
+    fn only_json_inspection_projects_ids_without_changing_atom_serialization() {
+        let atom = parse_first_atom(
+            "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= x; body: x;",
+        );
+        let env = ModuleEnv::new();
+        let standard = canonical_contract_atom(&atom, &env);
+        let inspection =
+            canonical_contract_atom_for_json_inspection(&atom, &env, atom.name.clone());
+        assert_eq!(
+            serde_json::to_value(&standard).unwrap(),
+            serde_json::to_value(&inspection).unwrap()
+        );
+        let standard = serde_json::to_value(report("contract.mm", vec![standard])).unwrap();
+        let inspection = serde_json::to_value(report("contract.mm", vec![inspection])).unwrap();
+        assert!(standard.get("obligation_id_poc").is_none());
+        assert_eq!(inspection["obligation_id_poc"]["status"], "ok");
     }
 
     #[test]

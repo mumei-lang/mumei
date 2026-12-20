@@ -156,8 +156,11 @@ mod tests {
     fn duplicate_path_rejects_entire_projection_even_if_query_matches() {
         let a = obligation("a", "0");
         let b = obligation("b", "0");
-        let outcome = collect([&b, &a, &a]).unwrap().outcome;
-        assert!(matches!(outcome, Outcome::Collision { field: "path_id" }));
+        let rejected = serde_json::to_value(collect([&b, &a, &a]).unwrap()).unwrap();
+        assert_eq!(
+            rejected,
+            serde_json::json!({"schema": SCHEMA, "status": "collision", "field": "path_id"})
+        );
     }
 
     #[test]

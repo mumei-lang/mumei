@@ -153,6 +153,25 @@ fn obligation_ids_use_qualified_method_names() {
 }
 
 #[test]
+fn obligation_ids_preserve_large_literals_without_reordering_operands() {
+    let dir = TestDir::new("obligation_literal");
+    dir.write(
+        "literal.mm",
+        "atom f(x: i64) -> i64
+         requires: 0 <= x && x <= 9223372036854775807;
+         ensures: true;
+         body: x;",
+    );
+    let report = dir.inspect_json("literal.mm");
+    let rows = report["obligation_id_poc"]["obligations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["path"][3], 1);
+    assert_eq!(rows[0]["query"][4], "9223372036854775807");
+}
+
+#[test]
 fn json_report_splits_clauses_and_stably_hashes_canonical_contract() {
     let dir = TestDir::new("basic");
     dir.write(

@@ -3,12 +3,15 @@
 `mumei inspect-contract input.mm --format json` can include an
 `obligation_id_poc` object with schema `mumei.obligation-id-poc/v1`. It
 projects a small subset of declaration-level caller precondition predicates
-from the canonical contract inspection introduced in [#2015](https://github.com/mumei-lang/mumei/issues/2015). The **canonical
+from the canonical contract inspection introduced in
+[#2015](https://github.com/mumei-lang/mumei/issues/2015). The **canonical
 contract hash** describes the entire elaborated contract; it is not the
-obligation **query ID**. The trial uses each canonical clause and its already
-lowered expression, not a new parse of the displayed text. For paths that still
-reinterpret strings in the verifier, see the [inventory PR #2085](https://github.com/mumei-lang/mumei/pull/2085); this trial
-does not depend on that PR.
+obligation **query ID**. Only the JSON inspection command computes the trial
+IDs. It uses each canonical clause and its already lowered expression, not
+a new parse of the displayed text. For paths that still reinterpret strings
+in the verifier, see the
+[inventory PR #2085](https://github.com/mumei-lang/mumei/pull/2085); this
+trial does not depend on that PR.
 
 ## Identity rules
 
