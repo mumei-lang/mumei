@@ -4979,6 +4979,27 @@
         "not_applicable_capabilities": []
       }
     },
+    "mumei.cli.claims.external_check_claim": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "reads the claim and compares four current input digests for reporting only; does not rerun the external check or admit evidence",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.claims.controls": {
       "capabilities": [
         "conformance_traceability"
