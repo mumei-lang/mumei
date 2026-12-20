@@ -15,6 +15,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod obligation_id;
+
 pub const CANONICAL_CONTRACT_REPORT_SCHEMA: &str = "mumei.canonical-contract-report/v1";
 pub const CANONICAL_CONTRACT_BOUNDARY: &str = "read-only elaborated contract inspection; no solver verdict, proof acceptance, termination proof, progress claim, semantic equivalence, or certificate validation";
 pub const CANONICAL_CONTRACT_HASH_ALGORITHM: &str = "sha256(canonical-contract-json-v1)";
@@ -29,6 +31,8 @@ pub struct CanonicalContractReport {
     pub boundary: String,
     pub atoms: Vec<CanonicalContractAtom>,
     pub summary: CanonicalContractSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    obligation_id_poc: Option<obligation_id::Projection>,
 }
 
 #[derive(Debug, Serialize)]
@@ -49,6 +53,8 @@ pub struct CanonicalContractAtom {
     pub canonical_contract_hash_scope: String,
     pub atom_content_hash: String,
     pub warnings: Vec<CanonicalContractWarning>,
+    #[serde(skip)]
+    obligation_ids: Vec<obligation_id::Obligation>,
 }
 
 #[derive(Debug, Serialize)]
@@ -225,6 +231,23 @@ pub fn canonical_contract_atom_with_name(
     atom: &Atom,
     module_env: &ModuleEnv,
     display_name: String,
+) -> CanonicalContractAtom {
+    build_canonical_contract_atom(atom, module_env, display_name, false)
+}
+
+pub fn canonical_contract_atom_for_json_inspection(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    display_name: String,
+) -> CanonicalContractAtom {
+    build_canonical_contract_atom(atom, module_env, display_name, true)
+}
+
+fn build_canonical_contract_atom(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    display_name: String,
+    include_obligation_ids: bool,
 ) -> CanonicalContractAtom {
     let mut canonical_source = atom.clone();
     canonical_source.name = display_name.clone();
@@ -410,6 +433,11 @@ pub fn canonical_contract_atom_with_name(
         effect_post,
     };
     let warnings = warnings_for(atom, &canonical);
+    let obligation_ids = if include_obligation_ids {
+        obligation_id::project(&canonical, &hir.contract)
+    } else {
+        Vec::new()
+    };
     CanonicalContractAtom {
         name: display_name,
         surface,
@@ -419,10 +447,13 @@ pub fn canonical_contract_atom_with_name(
         canonical_contract_hash_scope: CANONICAL_CONTRACT_HASH_SCOPE.to_string(),
         atom_content_hash: hir.meta.content_hash,
         warnings,
+        obligation_ids,
     }
 }
 
 pub fn report(file: &str, atoms: Vec<CanonicalContractAtom>) -> CanonicalContractReport {
+    let obligation_id_poc =
+        obligation_id::collect(atoms.iter().flat_map(|atom| atom.obligation_ids.iter()));
     let warning_count = atoms.iter().map(|atom| atom.warnings.len()).sum();
     let unlowerable_clauses = atoms
         .iter()
@@ -446,6 +477,7 @@ pub fn report(file: &str, atoms: Vec<CanonicalContractAtom>) -> CanonicalContrac
             unlowerable_quantifiers,
         },
         atoms,
+        obligation_id_poc,
     }
 }
 
@@ -806,6 +838,25 @@ mod tests {
             .clauses
             .iter()
             .any(|clause| clause.kind == "requires" && clause.text == "x < 10"));
+    }
+
+    #[test]
+    fn only_json_inspection_projects_ids_without_changing_atom_serialization() {
+        let atom = parse_first_atom(
+            "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= x; body: x;",
+        );
+        let env = ModuleEnv::new();
+        let standard = canonical_contract_atom(&atom, &env);
+        let inspection =
+            canonical_contract_atom_for_json_inspection(&atom, &env, atom.name.clone());
+        assert_eq!(
+            serde_json::to_value(&standard).unwrap(),
+            serde_json::to_value(&inspection).unwrap()
+        );
+        let standard = serde_json::to_value(report("contract.mm", vec![standard])).unwrap();
+        let inspection = serde_json::to_value(report("contract.mm", vec![inspection])).unwrap();
+        assert!(standard.get("obligation_id_poc").is_none());
+        assert_eq!(inspection["obligation_id_poc"]["status"], "ok");
     }
 
     #[test]

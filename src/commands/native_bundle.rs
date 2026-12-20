@@ -3159,7 +3159,7 @@ fn build_single(
     )]);
     let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
-    pin_native_bundle_certificate_timeout(&mut cert);
+    normalize_native_bundle_solver_process_metadata(&mut cert);
     proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
@@ -3231,10 +3231,7 @@ type EmittedModule = (
     String,
 );
 
-/// Verify every admitted atom, emit the shared IR/object/executable into
-/// `stage` and return the component snapshot plus toolchain
-/// observations — the pipeline the module and multifile records both pin.
-fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate) {
+fn normalize_native_bundle_solver_process_metadata(cert: &mut proof_cert::ProofCertificate) {
     let pinned_timeout_ms = BuildSettings::default().solver_timeout_ms;
     let explicit_fingerprint = std::env::var("MUMEI_SOLVER_CONFIG_FINGERPRINT")
         .ok()
@@ -3253,6 +3250,8 @@ fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate
             if !has_non_timeout_metadata {
                 atom_cert.solver_process_metadata = None;
             } else {
+                // The generated wall-clock time is not part of a reproducible bundle.
+                meta.process_end_time.clear();
                 meta.timeout_ms = pinned_timeout_ms;
                 if explicit_fingerprint.is_none() {
                     meta.solver_config_fingerprint =
@@ -3278,6 +3277,9 @@ fn pin_native_bundle_certificate_timeout(cert: &mut proof_cert::ProofCertificate
     }
 }
 
+/// Verify every admitted atom, emit the shared IR/object/executable into
+/// `stage` and return the component snapshot plus toolchain
+/// observations — the pipeline the module and multifile records both pin.
 fn emit_module(
     atoms: &[parser::Atom],
     types: &[parser::RefinedType],
@@ -3377,7 +3379,7 @@ fn emit_module_artifacts(
         None,
         None,
     );
-    pin_native_bundle_certificate_timeout(&mut cert);
+    normalize_native_bundle_solver_process_metadata(&mut cert);
     proof_cert::apply_evidence_generation_metadata(
         &mut cert,
         admission.admits_f64_arithmetic(),
