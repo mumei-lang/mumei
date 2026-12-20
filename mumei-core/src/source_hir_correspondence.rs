@@ -1277,6 +1277,7 @@ fn project_edge(
         input_domain: Some(SOURCE_HIR_INPUT_DOMAIN.to_owned()),
         evidence: None,
         excluded_behavior: excluded.into_iter().collect(),
+        failure_mapping: None,
         assumptions: vec![
             "comparison is representation correspondence, not semantic equivalence".to_owned(),
             "canonical contract hashes and HIR fingerprints are representation identities only".to_owned(),

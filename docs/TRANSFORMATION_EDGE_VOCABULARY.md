@@ -39,10 +39,38 @@ recheck is unavailable, `procedure` is explicit null and `reason` says why.
 | `input_domain` | Recorded input domain, or explicit null when unavailable |
 | `evidence` | Pinned evidence report `kind`/`sha256`/`entry` when the source surface discloses one, otherwise explicit null |
 | `excluded_behavior` | Behavior outside the edge's scope; empty only means none was disclosed |
+| `failure_mapping` | Optional failure dispositions, ledger references, and finite execution metadata; absent on older or unannotated edges |
 | `backend` | Toolchain name plus explicit nullable compiler/LLVM/Z3/target identities |
 | `consumer_recheck` | `available` with a procedure, or `unavailable` with null procedure and reason; chain-coverage availability additionally carries schema-versioned `linkage` metadata |
 | `from` / `to` | Edge node labels; `sha256` records a digest-shaped content or artifact identity disclosed by the source surface (its exact binding is defined by that surface), while `identity` preserves a non-digest logical output identity such as an obligation id. Both are explicit null when absent |
 | `projection.legacy` | The producer vocabulary this edge was projected from |
+
+### Failure mapping and execution evidence
+
+An annotated edge lists one disposition each for `trap`, `kill`,
+`exhaustion` (of target execution resources, not verifier budget), `panic`,
+`abort`, and `no_response`. Each disposition gives a reason and one
+classification: `abnormal_termination` or `incomplete_execution` when modeled,
+and `model_unsupported` (no relevant model), `unmappable` (no faithful
+correspondence), or `check_unimplemented` (no check in this projection) otherwise.
+No classification maps a failure to success. On the machine-lift edge, the
+producer's exact `division_trap` exclusion with a pinned machine-TV report
+reference is `model_unsupported`; it is not
+an observed trap or a new check. An omitted table does not imply that failure
+behavior was checked.
+
+`environment_premise_ids` refer by exact ID to the associated environment
+premise ledger. The surface identifies its ledger and evidence entries; schema
+validation does not resolve them or establish that the premises hold. A null
+`success_witness` records that successful completion was not witnessed.
+`event_occurrences` record individual observed events separately: a request
+may be observed even when the run immediately fails, and no occurrence is a
+general progress claim. A new `finite_execution` surface is always an
+`observation` and must attach the table. It can be `checked` only with an
+explicit profile, input domain, and positive execution witness. The surface
+must check the witness's actual completion.
+
+### Evidence bindings
 
 Endpoint digest bindings remain surface-defined rather than a new claim:
 object-acceptance projections reuse the descriptor's pinned LLVM/object

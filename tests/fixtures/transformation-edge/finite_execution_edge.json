@@ -1,0 +1,53 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "finite_execution:trace->protocol:serial-read",
+  "from": {"node": "trace", "sha256": null, "identity": null},
+  "to": {"node": "protocol", "sha256": null, "identity": null},
+  "relation_kind": "observation",
+  "status": "checked",
+  "bounded_profile": "serial-read/v1",
+  "input_domain": "fixed fixture",
+  "evidence": null,
+  "excluded_behavior": ["external intervention"],
+  "failure_mapping": {
+    "outcomes": {
+      "trap": {"classification": "model_unsupported", "reason": "No instruction model."},
+      "kill": {"classification": "unmappable", "reason": "No external kill correspondence."},
+      "exhaustion": {"classification": "model_unsupported", "reason": "No target resource model."},
+      "panic": {"classification": "check_unimplemented", "reason": "No panic check."},
+      "abort": {"classification": "abnormal_termination", "reason": "Modeled read failure."},
+      "no_response": {"classification": "incomplete_execution", "reason": "A pending request is not completion."}
+    },
+    "environment_premise_ids": ["trace-capture"],
+    "success_witness": {
+      "kind": "finite_execution_observation",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "entry": "normal"
+    },
+    "event_occurrences": [
+      {
+        "event": "request",
+        "evidence": {
+          "kind": "finite_execution_observation",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "entry": "abort_first"
+        }
+      }
+    ]
+  },
+  "assumptions": [],
+  "backend": {
+    "toolchain": "fixture",
+    "compiler_version": null,
+    "llvm_version": null,
+    "z3_version": null,
+    "target_triple": null
+  },
+  "consumer_recheck": {"state": "unavailable", "procedure": null, "reason": "Shape fixture only."},
+  "projection": {
+    "surface": "finite_execution",
+    "surface_schema_version": "io-fixture/v1",
+    "legacy": {"status": "PASS"}
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}

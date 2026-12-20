@@ -66,6 +66,7 @@ pub enum ProjectionSurface {
     SemanticContractSidecar,
     ChainCoverageMatrix,
     SourceHirCorrespondence,
+    FiniteExecution,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -123,6 +124,57 @@ pub struct EvidenceReference {
     pub kind: String,
     pub sha256: String,
     pub entry: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClassification {
+    AbnormalTermination,
+    IncompleteExecution,
+    ModelUnsupported,
+    Unmappable,
+    CheckUnimplemented,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FailureDisposition {
+    pub classification: FailureClassification,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FailureOutcomes {
+    pub trap: FailureDisposition,
+    pub kill: FailureDisposition,
+    pub exhaustion: FailureDisposition,
+    pub panic: FailureDisposition,
+    pub abort: FailureDisposition,
+    pub no_response: FailureDisposition,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EventOccurrence {
+    pub event: String,
+    pub evidence: EvidenceReference,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FailureMapping {
+    pub outcomes: FailureOutcomes,
+    pub environment_premise_ids: Vec<String>,
+    #[serde(deserialize_with = "required_nullable_evidence")]
+    pub success_witness: Option<EvidenceReference>,
+    pub event_occurrences: Vec<EventOccurrence>,
+}
+
+fn failure_mapping_when_present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<FailureMapping>, D::Error> {
+    FailureMapping::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -236,6 +288,12 @@ pub struct TransformationEdge {
     #[serde(deserialize_with = "required_nullable_evidence")]
     pub evidence: Option<EvidenceReference>,
     pub excluded_behavior: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "failure_mapping_when_present"
+    )]
+    pub failure_mapping: Option<FailureMapping>,
     pub assumptions: Vec<String>,
     pub backend: BackendIdentity,
     pub consumer_recheck: ConsumerRecheck,
@@ -377,6 +435,58 @@ fn unique_non_empty(values: &[String]) -> bool {
         && values.iter().collect::<HashSet<_>>().len() == values.len()
 }
 
+impl FailureMapping {
+    fn validate(&self) -> Result<(), RepresentationError> {
+        use RepresentationError::*;
+        let outcomes = &self.outcomes;
+        if [
+            &outcomes.trap,
+            &outcomes.kill,
+            &outcomes.exhaustion,
+            &outcomes.panic,
+            &outcomes.abort,
+            &outcomes.no_response,
+        ]
+        .into_iter()
+        .any(|outcome| outcome.reason.trim().is_empty())
+            || !unique_non_empty(&self.environment_premise_ids)
+            || self
+                .environment_premise_ids
+                .iter()
+                .any(|id| id.trim().is_empty())
+        {
+            return Err(InvalidValue);
+        }
+        let mut occurrences = HashSet::new();
+        for occurrence in &self.event_occurrences {
+            let evidence = &occurrence.evidence;
+            if occurrence.event.trim().is_empty()
+                || !occurrences.insert((
+                    &occurrence.event,
+                    &evidence.kind,
+                    &evidence.sha256,
+                    &evidence.entry,
+                ))
+            {
+                return Err(InvalidValue);
+            }
+        }
+        for evidence in self
+            .success_witness
+            .iter()
+            .chain(self.event_occurrences.iter().map(|event| &event.evidence))
+        {
+            if !non_empty(&evidence.kind) || !non_empty(&evidence.entry) {
+                return Err(InvalidValue);
+            }
+            if !is_digest(&evidence.sha256) {
+                return Err(InvalidDigest);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TransformationEdge {
     /// Validates representation and vocabulary combinations only. A valid edge
     /// is still projection metadata, not proof that the transformation held.
@@ -415,6 +525,20 @@ impl TransformationEdge {
             if !is_digest(&evidence.sha256) {
                 return Err(InvalidDigest);
             }
+        }
+        if let Some(mapping) = &self.failure_mapping {
+            mapping.validate()?;
+        }
+        if self.projection.surface == ProjectionSurface::FiniteExecution
+            && (self.relation_kind != RelationKind::Observation
+                || self.failure_mapping.as_ref().is_none_or(|mapping| {
+                    self.status == EdgeStatus::Checked
+                        && (mapping.success_witness.is_none()
+                            || self.bounded_profile.is_none()
+                            || self.input_domain.is_none())
+                }))
+        {
+            return Err(InconsistentEdge);
         }
         if (self.consumer_recheck.state == RecheckState::Available)
             != self.consumer_recheck.procedure.is_some()
@@ -672,6 +796,7 @@ fn edge_id(surface: ProjectionSurface, from: &str, to: &str, relation: &str) -> 
         ProjectionSurface::SemanticContractSidecar => "semantic_contract_sidecar",
         ProjectionSurface::ChainCoverageMatrix => "chain_coverage_matrix",
         ProjectionSurface::SourceHirCorrespondence => "source_hir_correspondence",
+        ProjectionSurface::FiniteExecution => "finite_execution",
     };
     format!("{surface}:{from}->{to}:{relation}")
 }
@@ -741,6 +866,7 @@ pub fn project_object_acceptance_edge(
         input_domain: Some(descriptor.input_domain.clone()),
         evidence: None,
         excluded_behavior: descriptor.checks_not_performed.clone(),
+        failure_mapping: None,
         assumptions: vec![
             format!(
                 "register_convention_assumed:{}",
@@ -856,6 +982,7 @@ pub fn project_semantic_contract_edge(
             .iter()
             .map(|exclusion| (*exclusion).to_owned())
             .collect(),
+        failure_mapping: None,
         assumptions: contract
             .assumptions
             .iter()
@@ -1165,6 +1292,43 @@ fn chain_consumer_recheck(
     }
 }
 
+fn chain_failure_mapping(cell_name: &str, cell: &ChainCoverageCell) -> Option<FailureMapping> {
+    // The machine-TV report must pin this exact exclusion; a bare matrix
+    // reason or a reason from another evidence kind is not enough.
+    if cell_name != "machine_lift"
+        || cell.status != ChainCoverageLegacyStatus::NotApplicable
+        || cell.reason != "division_trap"
+        || cell
+            .evidence
+            .as_ref()
+            .is_none_or(|evidence| evidence.kind != "machine_tv")
+    {
+        return None;
+    }
+    fn unclassified(reason: &str) -> FailureDisposition {
+        FailureDisposition {
+            classification: FailureClassification::CheckUnimplemented,
+            reason: reason.to_owned(),
+        }
+    }
+    Some(FailureMapping {
+        outcomes: FailureOutcomes {
+            trap: FailureDisposition {
+                classification: FailureClassification::ModelUnsupported,
+                reason: "The division comparison only models non-trapping results.".to_owned(),
+            },
+            kill: unclassified("This comparison does not check external termination."),
+            exhaustion: unclassified("This comparison does not check target resource exhaustion."),
+            panic: unclassified("This comparison does not check language runtime panics."),
+            abort: unclassified("This comparison does not check abnormal process termination."),
+            no_response: unclassified("This comparison does not check pending external requests."),
+        },
+        environment_premise_ids: Vec::new(),
+        success_witness: None,
+        event_occurrences: Vec::new(),
+    })
+}
+
 /// Projects one public chain-coverage cell shape without changing the matrix
 /// producer. The `source` cell is pinned source-proof evidence rather than a
 /// transformation edge, so it is rejected instead of fabricating a relation.
@@ -1229,6 +1393,7 @@ pub fn project_chain_coverage_cell(
         input_domain: domain_string(&cell.domain),
         evidence: cell.evidence.clone(),
         excluded_behavior,
+        failure_mapping: chain_failure_mapping(cell_name, cell),
         assumptions: vec![
             "matrix_producer_authenticity_unverified".to_owned(),
             "pinned_evidence_producer_authenticity_unverified".to_owned(),
