@@ -12,6 +12,30 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[derive(Debug, Clone)]
+pub struct SolverRuntimeRecord {
+    pub base_ms: u64,
+    pub multiplier: u64,
+    pub effective_ms: u64,
+    pub string_constraints: bool,
+    pub array_forall: bool,
+}
+
+thread_local! {
+    static SOLVER_RUNTIME_RECORDS: std::cell::RefCell<std::collections::HashMap<String, SolverRuntimeRecord>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn record_solver_runtime(atom_name: &str, record: SolverRuntimeRecord) {
+    SOLVER_RUNTIME_RECORDS.with(|records| {
+        records.borrow_mut().insert(atom_name.to_string(), record);
+    });
+}
+
+pub fn take_solver_runtime(atom_name: &str) -> Option<SolverRuntimeRecord> {
+    SOLVER_RUNTIME_RECORDS.with(|records| records.borrow_mut().remove(atom_name))
+}
+
 fn clause_label_for<'a>(
     atom: &'a crate::parser::Atom,
     kind: crate::parser::ClauseKind,
@@ -1733,6 +1757,16 @@ fn verify_inner_impl(
         (false, false) => 1,
     };
     let effective_timeout = timeout_ms * timeout_multiplier;
+    record_solver_runtime(
+        &atom.name,
+        SolverRuntimeRecord {
+            base_ms: timeout_ms,
+            multiplier: timeout_multiplier,
+            effective_ms: effective_timeout,
+            string_constraints: has_string_constraints_cell_pre.get(),
+            array_forall: has_array_forall,
+        },
+    );
 
     metrics.timeout_ms = effective_timeout;
     metrics.solver_config_fingerprint = orchestration_solver_config_fingerprint_from_env()

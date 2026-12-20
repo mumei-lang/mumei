@@ -70,6 +70,10 @@ pub struct ProofCertificate {
     /// Observed SHA-256 digest of the source certificate's standard-library tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub std_tree_digest: Option<String>,
+    /// Producer-declared runtime effective configuration and provenance metadata.
+    /// This is operational provenance, not consumer acceptance evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_effective_configuration: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

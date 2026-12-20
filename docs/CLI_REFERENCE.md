@@ -77,7 +77,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei doc` | 2 | Generate documentation from source comments |
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
-| `mumei verify-cert` | 6 | Verify a proof certificate against current source |
+| `mumei verify-cert` | 7 | Verify a proof certificate against current source |
 | `mumei claims` | 15 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
@@ -1674,6 +1674,7 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 | `--require-z3-match` | false | — | Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime |
 | `--toolchain-pin <PATH>` | — | — | Require recorded toolchain values to match the expected pins in PATH |
 | `--evidence-pin <PATH>` | — | — | Require semantic/checking-mode evidence to match the pin in PATH |
+| `--runtime-policy <PATH>` | — | — | Require additive runtime provenance facts to match the closed exact-match policy in PATH |
 
 ## `mumei claims`
 

@@ -5081,6 +5081,152 @@
         ],
         "not_applicable_capabilities": []
       }
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_ACTIVE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "explicit non-secret marker declaring MCP orchestration handoff; it does not authenticate arbitrary ambient environment input",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed solver timeout handoff fact injected by MCP orchestration for runtime provenance",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.external_tool_timeout",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed wall-clock cancellation handoff fact injected by MCP orchestration and kept distinct from solver timeout",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.worker_memory",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed worker memory limit handoff fact injected by MCP orchestration for runtime provenance",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_CACHE_POLICY": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.orchestration_result_cache",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed parent orchestration cache lookup outcome for child execution; hit normally means no child certificate exists",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
+    },
+    "mumei.env.MUMEI_ORCHESTRATION_TASK_ID_SOURCE": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed task identity provenance limited to caller_supplied or generated; raw task identifier text is not runtime configuration evidence",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ]
     }
   }
 }

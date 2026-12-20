@@ -13,7 +13,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `cli_option` | 284 |
 | `cli_positional` | 84 |
 | `config_key` | 25 |
-| `environment_variable` | 49 |
+| `environment_variable` | 55 |
 | `mcp_parameter` | 29 |
 | `mcp_tool` | 19 |
 
@@ -214,6 +214,12 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.env.MUMEI_PROOF_BUNDLE` | `MUMEI_PROOF_BUNDLE` | `trust_admission.external_certificate_acceptance`, `cache_reuse.import_reuse`, `trust_admission.import_reuse`, `execution_behavior.filesystem_read` | fallback proof-certificate bundle path used while resolving imported modules; missing or malformed bundles fall through rather than proving anything by themselves |
 | `mumei.env.MUMEI_REGISTRY_ALLOW_PLAINTEXT` | `MUMEI_REGISTRY_ALLOW_PLAINTEXT` | `execution_behavior.network_access`, `consumer_policy.strictness` | applies whenever the owning capability executes |
 | `mumei.env.MUMEI_REGISTRY_URL` | `MUMEI_REGISTRY_URL` | `execution_behavior.network_access` | applies whenever the owning capability executes |
+| `mumei.env.MUMEI_ORCHESTRATION_ACTIVE` | `MUMEI_ORCHESTRATION_ACTIVE` | `integration_injection.provenance_metadata` | explicit non-secret marker declaring MCP orchestration handoff; it does not authenticate arbitrary ambient environment input |
+| `mumei.env.MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS` | `MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS` | `solver_resource.timeout`, `integration_injection.provenance_metadata` | closed solver timeout handoff fact injected by MCP orchestration for runtime provenance |
+| `mumei.env.MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS` | `MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS` | `solver_resource.external_tool_timeout`, `integration_injection.provenance_metadata` | closed wall-clock cancellation handoff fact injected by MCP orchestration and kept distinct from solver timeout |
+| `mumei.env.MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB` | `MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB` | `solver_resource.worker_memory`, `integration_injection.provenance_metadata` | closed worker memory limit handoff fact injected by MCP orchestration for runtime provenance |
+| `mumei.env.MUMEI_ORCHESTRATION_CACHE_POLICY` | `MUMEI_ORCHESTRATION_CACHE_POLICY` | `cache_reuse.orchestration_result_cache`, `integration_injection.provenance_metadata` | closed parent orchestration cache lookup outcome for child execution; hit normally means no child certificate exists |
+| `mumei.env.MUMEI_ORCHESTRATION_TASK_ID_SOURCE` | `MUMEI_ORCHESTRATION_TASK_ID_SOURCE` | `integration_injection.task_identity` | closed task identity provenance limited to caller_supplied or generated; raw task identifier text is not runtime configuration evidence |
 | `mumei.env.MUMEI_CANCEL_REASON` | `MUMEI_CANCEL_REASON` | `integration_injection.provenance_metadata` | cancellation reason is recorded in proof-certificate provenance when certificate generation executes |
 | `mumei.env.MUMEI_GENERATION_ID` | `MUMEI_GENERATION_ID` | `integration_injection.provenance_metadata` | generation identifier is recorded in proof-certificate provenance when certificate generation executes |
 | `mumei.env.MUMEI_SOLVER_CONFIG_FINGERPRINT` | `MUMEI_SOLVER_CONFIG_FINGERPRINT` | `cache_reuse.orchestration_result_cache`, `integration_injection.provenance_metadata` | MCP parent orchestration result-cache fingerprint forwarded to the child is recorded in proof-certificate provenance when certificate generation executes; it does not control the child project verification cache |

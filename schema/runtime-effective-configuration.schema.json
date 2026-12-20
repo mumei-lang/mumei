@@ -1,0 +1,1990 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/runtime-effective-configuration.schema.json",
+  "title": "Mumei Runtime Effective Configuration",
+  "description": "Producer-declared operational runtime provenance embedded additively in a proof certificate. This metadata is not consumer acceptance evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "taxonomy",
+    "static_mapping",
+    "producer",
+    "lane_binding",
+    "surface_inputs",
+    "effective_settings",
+    "lanes",
+    "atoms",
+    "coverage",
+    "semantic_crosscheck"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mumei.runtime-effective-configuration/v1"
+    },
+    "taxonomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "taxonomy_revision"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "mumei.option-taxonomy/v1"
+        },
+        "taxonomy_revision": {
+          "const": "2026-12-20"
+        }
+      }
+    },
+    "static_mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "mapping_revision"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "mumei.option-surface-mapping/v1"
+        },
+        "mapping_revision": {
+          "const": "2026-12-20.1"
+        }
+      }
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "producer_schema_revision"
+      ],
+      "properties": {
+        "name": {
+          "const": "mumei"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "producer_schema_revision": {
+          "const": "2026-12-20"
+        }
+      }
+    },
+    "lane_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability_id",
+        "execution_lane_instance_id",
+        "invocation_surface"
+      ],
+      "properties": {
+        "capability_id": {
+          "const": "verify_contract"
+        },
+        "execution_lane_instance_id": {
+          "const": "verify-main"
+        },
+        "invocation_surface": {
+          "const": "mumei.cli.verify"
+        }
+      }
+    },
+    "surface_inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "canonical_id",
+          "surface_kind",
+          "spelling",
+          "value",
+          "provenance_kind",
+          "capture_point",
+          "resolution_state",
+          "applicability_state",
+          "secret_value_policy",
+          "source_detail"
+        ],
+        "properties": {
+          "canonical_id": {
+            "type": "string",
+            "pattern": "^mumei\\.[A-Za-z0-9_.-]+$"
+          },
+          "surface_kind": {
+            "enum": [
+              "cli_option",
+              "config_key",
+              "environment_variable",
+              "mcp_parameter"
+            ]
+          },
+          "spelling": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "absent",
+                  "boolean",
+                  "integer",
+                  "string"
+                ]
+              },
+              "value": {
+                "type": [
+                  "boolean",
+                  "integer",
+                  "string"
+                ],
+                "minimum": 0
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "absent"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "value"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "provenance_kind": {
+            "enum": [
+              "explicit_cli",
+              "explicit_mcp",
+              "environment",
+              "internal_propagation",
+              "config_file",
+              "profile_expansion",
+              "default",
+              "integration_injection",
+              "derived",
+              "producer_recorded",
+              "unknown"
+            ]
+          },
+          "capture_point": {
+            "enum": [
+              "argv_pre_profile",
+              "manifest_parse",
+              "process_start",
+              "mcp_tool_input",
+              "pre_internal_propagation",
+              "post_resolution"
+            ]
+          },
+          "resolution_state": {
+            "enum": [
+              "resolved",
+              "unresolved",
+              "absent",
+              "defaulted",
+              "conflicted",
+              "unknown"
+            ]
+          },
+          "applicability_state": {
+            "enum": [
+              "applicable",
+              "not_applicable",
+              "not_evaluated",
+              "feature_not_executed",
+              "conditionally_applicable",
+              "unknown"
+            ]
+          },
+          "secret_value_policy": {
+            "enum": [
+              "not_sensitive",
+              "redacted",
+              "presence_only",
+              "omitted",
+              "fail_closed_if_semantic"
+            ]
+          },
+          "source_detail": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]{1,128}$"
+          }
+        }
+      }
+    },
+    "effective_settings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "facet_id",
+          "value",
+          "input_refs",
+          "resolution_state",
+          "provenance_kind",
+          "applicability_state",
+          "execution_state",
+          "detail"
+        ],
+        "properties": {
+          "facet_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "absent",
+                  "boolean",
+                  "integer",
+                  "string"
+                ]
+              },
+              "value": {
+                "type": [
+                  "boolean",
+                  "integer",
+                  "string"
+                ],
+                "minimum": 0
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "absent"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "value"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "value"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "input_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^mumei\\.[A-Za-z0-9_.-]+$"
+            }
+          },
+          "resolution_state": {
+            "enum": [
+              "resolved",
+              "unresolved",
+              "absent",
+              "defaulted",
+              "conflicted",
+              "unknown"
+            ]
+          },
+          "provenance_kind": {
+            "enum": [
+              "explicit_cli",
+              "explicit_mcp",
+              "environment",
+              "internal_propagation",
+              "config_file",
+              "profile_expansion",
+              "default",
+              "integration_injection",
+              "derived",
+              "producer_recorded",
+              "unknown"
+            ]
+          },
+          "applicability_state": {
+            "enum": [
+              "applicable",
+              "not_applicable",
+              "not_evaluated",
+              "feature_not_executed",
+              "conditionally_applicable",
+              "unknown"
+            ]
+          },
+          "execution_state": {
+            "enum": [
+              "resolved",
+              "not_evaluated",
+              "not_applicable",
+              "feature_not_executed"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]{1,128}$"
+          }
+        }
+      }
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_lane_instance_id",
+          "capability_id",
+          "execution_state",
+          "applicability_state",
+          "detail"
+        ],
+        "properties": {
+          "execution_lane_instance_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "capability_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "execution_state": {
+            "enum": [
+              "resolved",
+              "not_evaluated",
+              "not_applicable",
+              "feature_not_executed"
+            ]
+          },
+          "applicability_state": {
+            "enum": [
+              "applicable",
+              "not_applicable",
+              "not_evaluated",
+              "feature_not_executed",
+              "conditionally_applicable",
+              "unknown"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]{1,128}$"
+          }
+        }
+      }
+    },
+    "atoms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "atom_index",
+          "semantic_model",
+          "solver_timeout",
+          "solver_execution",
+          "cache_reuse",
+          "property_based_test",
+          "assurance_checks"
+        ],
+        "properties": {
+          "atom_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "semantic_model": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "integer_encoding",
+              "f64_model"
+            ],
+            "properties": {
+              "integer_encoding": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "facet_id",
+                  "value",
+                  "input_refs",
+                  "resolution_state",
+                  "provenance_kind",
+                  "crosscheck"
+                ],
+                "properties": {
+                  "facet_id": {
+                    "enum": [
+                      "semantic_model.integer_encoding",
+                      "semantic_model.f64_model"
+                    ]
+                  },
+                  "value": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "absent",
+                          "boolean",
+                          "integer",
+                          "string"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "string"
+                        ],
+                        "minimum": 0
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "absent"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "not": {
+                            "required": [
+                              "value"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "boolean"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "string"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "input_refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "resolution_state": {
+                    "enum": [
+                      "resolved",
+                      "unresolved",
+                      "absent",
+                      "defaulted",
+                      "conflicted",
+                      "unknown"
+                    ]
+                  },
+                  "provenance_kind": {
+                    "enum": [
+                      "explicit_cli",
+                      "explicit_mcp",
+                      "environment",
+                      "internal_propagation",
+                      "config_file",
+                      "profile_expansion",
+                      "default",
+                      "integration_injection",
+                      "derived",
+                      "producer_recorded",
+                      "unknown"
+                    ]
+                  },
+                  "crosscheck": {
+                    "enum": [
+                      "consistent",
+                      "contradictory",
+                      "not_evaluated"
+                    ]
+                  }
+                }
+              },
+              "f64_model": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "facet_id",
+                  "value",
+                  "input_refs",
+                  "resolution_state",
+                  "provenance_kind",
+                  "crosscheck"
+                ],
+                "properties": {
+                  "facet_id": {
+                    "enum": [
+                      "semantic_model.integer_encoding",
+                      "semantic_model.f64_model"
+                    ]
+                  },
+                  "value": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "absent",
+                          "boolean",
+                          "integer",
+                          "string"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "boolean",
+                          "integer",
+                          "string"
+                        ],
+                        "minimum": 0
+                      }
+                    },
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "absent"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "not": {
+                            "required": [
+                              "value"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "boolean"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "integer"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "integer",
+                              "minimum": 1
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "string"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "then": {
+                          "required": [
+                            "value"
+                          ],
+                          "properties": {
+                            "value": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "input_refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "resolution_state": {
+                    "enum": [
+                      "resolved",
+                      "unresolved",
+                      "absent",
+                      "defaulted",
+                      "conflicted",
+                      "unknown"
+                    ]
+                  },
+                  "provenance_kind": {
+                    "enum": [
+                      "explicit_cli",
+                      "explicit_mcp",
+                      "environment",
+                      "internal_propagation",
+                      "config_file",
+                      "profile_expansion",
+                      "default",
+                      "integration_injection",
+                      "derived",
+                      "producer_recorded",
+                      "unknown"
+                    ]
+                  },
+                  "crosscheck": {
+                    "enum": [
+                      "consistent",
+                      "contradictory",
+                      "not_evaluated"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "solver_timeout": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "base_ms",
+              "multiplier",
+              "multiplier_reasons",
+              "effective_ms",
+              "resolution_state"
+            ],
+            "properties": {
+              "base_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "multiplier": {
+                "enum": [
+                  1,
+                  2,
+                  3
+                ]
+              },
+              "multiplier_reasons": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "string_constraints",
+                    "array_forall"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "effective_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "resolution_state": {
+                "enum": [
+                  "resolved",
+                  "unresolved",
+                  "absent",
+                  "defaulted",
+                  "conflicted",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "solver_execution": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "execution_state",
+              "fresh_solver_invocation",
+              "reuse_kind",
+              "detail"
+            ],
+            "properties": {
+              "execution_state": {
+                "enum": [
+                  "resolved",
+                  "not_evaluated",
+                  "not_applicable",
+                  "feature_not_executed"
+                ]
+              },
+              "fresh_solver_invocation": {
+                "type": "boolean"
+              },
+              "reuse_kind": {
+                "enum": [
+                  "none",
+                  "project_cache",
+                  "proof_store",
+                  "import",
+                  "unknown"
+                ]
+              },
+              "detail": {
+                "type": "string",
+                "pattern": "^[a-z0-9_.-]{1,128}$"
+              }
+            }
+          },
+          "cache_reuse": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "project_cache",
+              "proof_store",
+              "query_cache",
+              "import_reuse"
+            ],
+            "properties": {
+              "project_cache": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicability_state",
+                  "execution_state",
+                  "outcome",
+                  "detail"
+                ],
+                "properties": {
+                  "applicability_state": {
+                    "enum": [
+                      "applicable",
+                      "not_applicable",
+                      "not_evaluated",
+                      "feature_not_executed",
+                      "conditionally_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "execution_state": {
+                    "enum": [
+                      "resolved",
+                      "not_evaluated",
+                      "not_applicable",
+                      "feature_not_executed"
+                    ]
+                  },
+                  "outcome": {
+                    "enum": [
+                      "hit",
+                      "miss",
+                      "reused",
+                      "disabled",
+                      "not_executed",
+                      "not_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_.-]{1,128}$"
+                  }
+                }
+              },
+              "proof_store": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicability_state",
+                  "execution_state",
+                  "outcome",
+                  "detail"
+                ],
+                "properties": {
+                  "applicability_state": {
+                    "enum": [
+                      "applicable",
+                      "not_applicable",
+                      "not_evaluated",
+                      "feature_not_executed",
+                      "conditionally_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "execution_state": {
+                    "enum": [
+                      "resolved",
+                      "not_evaluated",
+                      "not_applicable",
+                      "feature_not_executed"
+                    ]
+                  },
+                  "outcome": {
+                    "enum": [
+                      "hit",
+                      "miss",
+                      "reused",
+                      "disabled",
+                      "not_executed",
+                      "not_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_.-]{1,128}$"
+                  }
+                }
+              },
+              "query_cache": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicability_state",
+                  "execution_state",
+                  "outcome",
+                  "detail"
+                ],
+                "properties": {
+                  "applicability_state": {
+                    "enum": [
+                      "applicable",
+                      "not_applicable",
+                      "not_evaluated",
+                      "feature_not_executed",
+                      "conditionally_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "execution_state": {
+                    "enum": [
+                      "resolved",
+                      "not_evaluated",
+                      "not_applicable",
+                      "feature_not_executed"
+                    ]
+                  },
+                  "outcome": {
+                    "enum": [
+                      "hit",
+                      "miss",
+                      "reused",
+                      "disabled",
+                      "not_executed",
+                      "not_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_.-]{1,128}$"
+                  }
+                }
+              },
+              "import_reuse": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicability_state",
+                  "execution_state",
+                  "outcome",
+                  "detail"
+                ],
+                "properties": {
+                  "applicability_state": {
+                    "enum": [
+                      "applicable",
+                      "not_applicable",
+                      "not_evaluated",
+                      "feature_not_executed",
+                      "conditionally_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "execution_state": {
+                    "enum": [
+                      "resolved",
+                      "not_evaluated",
+                      "not_applicable",
+                      "feature_not_executed"
+                    ]
+                  },
+                  "outcome": {
+                    "enum": [
+                      "hit",
+                      "miss",
+                      "reused",
+                      "disabled",
+                      "not_executed",
+                      "not_applicable",
+                      "unknown"
+                    ]
+                  },
+                  "detail": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_.-]{1,128}$"
+                  }
+                }
+              }
+            }
+          },
+          "property_based_test": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "configured",
+              "count",
+              "seed",
+              "max_shrink_steps",
+              "execution_state"
+            ],
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "count": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "seed": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "max_shrink_steps": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "execution_state": {
+                "enum": [
+                  "resolved",
+                  "not_evaluated",
+                  "not_applicable",
+                  "feature_not_executed"
+                ]
+              }
+            }
+          },
+          "assurance_checks": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "vacuity_check",
+              "fixed_width_overflow_check",
+              "loop_detection"
+            ],
+            "properties": {
+              "vacuity_check": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "fixed_width_overflow_check": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "loop_detection": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "absent",
+                      "boolean",
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "string"
+                    ],
+                    "minimum": 0
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "absent"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "complete_for_slice",
+        "unmapped_evidence_affecting_surfaces",
+        "notes"
+      ],
+      "properties": {
+        "complete_for_slice": {
+          "const": true
+        },
+        "unmapped_evidence_affecting_surfaces": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]{1,128}$"
+          }
+        }
+      }
+    },
+    "semantic_crosscheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "checks"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "consistent",
+            "contradictory",
+            "not_evaluated"
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "atom_index",
+              "dimension",
+              "state"
+            ],
+            "properties": {
+              "atom_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "dimension": {
+                "enum": [
+                  "integer_encoding",
+                  "f64_model"
+                ]
+              },
+              "state": {
+                "enum": [
+                  "consistent",
+                  "contradictory",
+                  "not_evaluated"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

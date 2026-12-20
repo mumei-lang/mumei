@@ -33,6 +33,12 @@ Variables are grouped by how they are used. Integration and build variables are 
 |---|---|---|
 | `MUMEI_MACHINE_TV_TRACE` | unset | Emits one stderr trace line per budgeted machine-TV solver run (tier, result, unknown-reason) so wall-clock backstop firing is visible rather than silent. |
 | `MUMEI_PROOF_BUNDLE` | unset | Fallback proof-certificate bundle used when resolving imported modules. |
+| `MUMEI_ORCHESTRATION_ACTIVE` | unset | Explicit non-secret MCP orchestration handoff marker; it declares parent-controlled injection for this process but does not authenticate arbitrary ambient environment variables. |
+| `MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS` | unset | Closed integer solver timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS` | unset | Closed integer wall-clock cancellation timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB` | unset | Closed integer worker memory limit in MiB supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_CACHE_POLICY` | unset | Closed MCP parent cache lookup outcome for the child verification, limited to disabled or miss; a hit normally means no child certificate exists. |
+| `MUMEI_ORCHESTRATION_TASK_ID_SOURCE` | unset | Closed MCP task identifier provenance, limited to caller_supplied or generated; the task identifier value itself is not copied into runtime provenance. |
 | `MUMEI_CANCEL_REASON` | unset | Cancellation reason included in generated proof-certificate provenance. |
 | `MUMEI_GENERATION_ID` | unset | Generation identifier included in proof-certificate provenance. |
 | `MUMEI_SELF_CORRECTION_METADATA` | unset | JSON metadata from self-correction included in proof-certificate provenance. |

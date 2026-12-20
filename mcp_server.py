@@ -1399,6 +1399,7 @@ def verify_with_orchestration(
                 indent=2,
             )
 
+    orchestration_cache_outcome = "disabled"
     if enable_cache:
         cached_result = _task_registry.get_cached_result(cache_key)
         if cached_result is not None:
@@ -1406,6 +1407,7 @@ def verify_with_orchestration(
             response["cache_hit"] = True
             response["cache_key"] = cache_key
             return json.dumps(response, ensure_ascii=False, indent=2)
+        orchestration_cache_outcome = "miss"
 
     if resumed_task is not None:
         active_task_id = resumed_task.task_id
@@ -1430,6 +1432,14 @@ def verify_with_orchestration(
                     "MUMEI_SOLVER_CACHE_KEY": cache_key,
                     "MUMEI_VERIFICATION_TIMEOUT_MS": str(timeout_ms),
                     "MUMEI_SOLVER_PROCESS_START_TIME": process_start_time,
+                    "MUMEI_ORCHESTRATION_ACTIVE": "1",
+                    "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS": str(timeout_ms),
+                    "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS": str(timeout_ms),
+                    "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB": str(_z3_worker_pool.memory_limit_mb),
+                    "MUMEI_ORCHESTRATION_CACHE_POLICY": orchestration_cache_outcome,
+                    "MUMEI_ORCHESTRATION_TASK_ID_SOURCE": (
+                        "caller_supplied" if task_id is not None else "generated"
+                    ),
                 }
             )
             harness_env_vars = _harness_env_vars_from_env()
