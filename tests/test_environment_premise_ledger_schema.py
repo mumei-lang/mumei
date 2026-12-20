@@ -28,6 +28,12 @@ def test_schema_and_exact_ordered_resolution(ledger):
     assert [row["status"] for row in rows] == ["tested", "assumed"]
 
 
+def test_wake_debt_premises_are_assumptions_not_schedule_observations(ledger):
+    refs = ["concurrency.runtime-resources", "concurrency.waiter-scheduling"]
+    rows = resolve_premise_refs(refs, validate_ledger(ledger))
+    assert [row["status"] for row in rows] == ["assumed", "assumed"]
+
+
 @pytest.mark.parametrize("key", ["schema_version", "premises"])
 def test_missing_ledger_fields(ledger, key):
     del ledger[key]

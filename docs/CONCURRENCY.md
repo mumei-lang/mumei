@@ -4,10 +4,10 @@
 
 ## Overview
 
-Mumei adopts **Structured Concurrency**, formally guaranteeing task lifecycle
-properties through the type system and Z3 solver.
-By verifying at compile time that parent tasks do not terminate before child tasks,
-dangling tasks and resource leaks are prevented.
+Mumei adopts **Structured Concurrency**. The type system and solver check
+ownership and lifecycle ordering, including that parent completion implies
+child completion. That implication does not establish that a child finishes
+or that a held guard is eventually released.
 
 ## Existing Async Foundation
 
@@ -270,6 +270,53 @@ and whether execution was incomplete (`incomplete_execution`), following
 `schema/runtime-scheduler-report.schema.json`. Assertions check runtime state
 and hook event ordering; the wall-clock budget protects tests against stalled
 mutants and is not a liveness proof.
+
+### Wake debt and release liveness
+
+[`mumei_core::wake_debt`](../mumei-core/src/wake_debt.rs) is a read-only
+accounting model for one wait invocation. A false exit predicate at the point
+of blocking incurs `WakeDebt::Outstanding`. The debt is discharged only when
+that invocation exits for an applicable `WakeSource`. A fast-path exit incurs
+no debt. A spurious wake, a broadcast for an unrelated group, or another waiter
+consuming the available slot can leave the predicate false; record
+`RecheckedPending` and keep the same debt. An incomplete event prefix can
+end with debt still outstanding.
+
+| Wait point | Normal source and notification | Cooperative cancellation |
+|---|---|---|
+| Channel receive | A sender fills the slot and broadcasts. A value must still be available on recheck. | The current group or an ancestor is cancelled; the runtime broadcasts to initialized channels. |
+| Channel send on a full slot | A receiver drains the slot and broadcasts. The slot must still be free on recheck. | Same group/ancestor check and channel broadcast as receive. |
+| Generated `task_group:any` wait | The winning child publishes completion and signals the waiting parent. | The group or an ancestor is cancelled; the runtime broadcasts to initialized groups. |
+| Task join | The target thread must actually exit and join must succeed. | No direct broadcast to join. Cooperative cancellation can help the child reach an exit, but is not itself a join exit. |
+
+The report keeps three items independent:
+
+- **Lock order** is an input from the resource-order check, or `not_checked`.
+  A pass does not establish that a guard holder will reach its unlock.
+- **Finite progress reasons** are conditional rules, not proofs that a source
+  occurs. The matching event must occur and reach this waiter in finite steps,
+  and the actual exit predicate must hold. The rules reference
+  `concurrency.runtime-resources` and `concurrency.waiter-scheduling` in the
+  [environment premise ledger specimen](../tests/fixtures/environment-premise-ledger.json);
+  both are assumptions, not promoted by a successful schedule replay.
+- **Timeout guarantee** is `not_guaranteed`. An external deadline can stop an
+  observation but neither satisfies the runtime predicate nor releases a guard.
+
+Inside an `acquire` section the current thread holds a named guard across the
+wait: outstanding debt blocks that section, and a successful wait alone does
+not demonstrate release. The local obligation is to reach the section's unlock
+after the wait (including on a cooperative cancellation path); only a separate
+`GuardReleased` event records release. Callers outside an acquire section
+have no such named-guard obligation in this report. This is distinct from
+cross-thread obligations to fill or drain the channel, publish a winner, or
+finish a child. The [receive warning](#channel-receives-during-cancellation) and
+[per-exit postconditions](#checked-task-exits-and-copy-and-commit) still cover
+how the caller handles an exit; they do not prove that it occurs.
+
+This model does not instrument production, derive events from arbitrary runtime
+logs, or change verifier verdicts. It covers the generated group wait, not the
+pointer-based runtime helper, and does not cover arbitrary extern blocking,
+all internal mutex acquisition points, or general scheduler fairness.
 
 ## Implementation Status
 
