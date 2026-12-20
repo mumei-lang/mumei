@@ -16,6 +16,7 @@ pub(crate) enum UnmeasuredObligation {
 #[serde(rename_all = "snake_case")]
 enum WallTimeTimeout {
     NotChecked,
+    NotObserved,
     NotTimedOut,
     TimedOut,
     Unknown,
@@ -27,6 +28,8 @@ pub(crate) struct ObligationCost {
     count: Option<usize>,
     unmeasured_reason: Option<UnmeasuredObligation>,
     wall_time_timeout: WallTimeTimeout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wall_time_timeout_reason: Option<&'static str>,
 }
 
 impl ObligationCost {
@@ -36,6 +39,7 @@ impl ObligationCost {
             count: None,
             unmeasured_reason: Some(reason),
             wall_time_timeout: WallTimeTimeout::NotChecked,
+            wall_time_timeout_reason: None,
         }
     }
 
@@ -45,10 +49,13 @@ impl ObligationCost {
         result: SatResult,
         unknown_reason: Option<&str>,
         timeout_configured: bool,
+        cache_hit: bool,
     ) -> Self {
-        let wall_time_timeout = match result {
-            SatResult::Sat | SatResult::Unsat => WallTimeTimeout::NotTimedOut,
-            SatResult::Unknown => {
+        let wall_time_timeout = match (cache_hit, result) {
+            // The query input is still observable; solver wall time is not.
+            (true, _) => WallTimeTimeout::NotObserved,
+            (false, SatResult::Sat | SatResult::Unsat) => WallTimeTimeout::NotTimedOut,
+            (false, SatResult::Unknown) => {
                 // Match the existing diagnostic classification of solver cancellation.
                 match classify_outcome(OutcomeEvidence::SolverUnknown {
                     reason: unknown_reason.unwrap_or_default(),
@@ -64,6 +71,7 @@ impl ObligationCost {
             count: Some(assertion_count),
             unmeasured_reason: None,
             wall_time_timeout,
+            wall_time_timeout_reason: cache_hit.then_some("query_cache_reused"),
         }
     }
 }
@@ -232,6 +240,7 @@ mod tests {
             SatResult::Unknown,
             Some("timeout"),
             true,
+            false,
         ))
         .unwrap();
         assert_eq!(timed_out["count"], 3);
@@ -244,6 +253,7 @@ mod tests {
             SatResult::Unknown,
             Some("canceled"),
             false,
+            false,
         ))
         .unwrap();
         assert_eq!(canceled["count"], timed_out["count"]);
@@ -255,6 +265,7 @@ mod tests {
             SatResult::Unknown,
             Some("canceled"),
             true,
+            false,
         ))
         .unwrap();
         assert_eq!(canceled_with_timeout, timed_out);
@@ -268,6 +279,7 @@ mod tests {
             SatResult::Sat,
             None,
             true,
+            false,
         ))
         .unwrap();
         assert_eq!(measured["count"], 0);

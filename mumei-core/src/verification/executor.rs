@@ -3031,7 +3031,8 @@ fn verify_inner_impl(
                     solver.push();
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();
-                    let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let (mut ensures_check, cache_hit) =
+                        super::phase_artifacts::check_with_cache_status(&solver);
                     let unknown_reason = (ensures_check == SatResult::Unknown)
                         .then(|| solver.get_reason_unknown().unwrap_or_default());
                     // Reuse the primary query snapshot so retries, replay and wall time do not
@@ -3043,6 +3044,7 @@ fn verify_inner_impl(
                             ensures_check,
                             unknown_reason.as_deref(),
                             effective_timeout > 0,
+                            cache_hit,
                         )
                     });
                     let mut ensures_retry_result = None;

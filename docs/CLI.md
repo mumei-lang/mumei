@@ -448,8 +448,11 @@ conjunct has `count: null` and an `unmeasured_reason`, not a zero count.
 the solver reports a timeout (or cancellation with a timeout configured, as
 in the verification diagnostics), `not_timed_out` for a definitive answer,
 `unknown` for other inconclusive outcomes, and `not_checked` when no query was
-issued. An empty list can indicate no explicit checks; when the phase was
-not reached or the atom was reused from cache, the report-level
+issued. When a query-cache hit answers without running the solver, the count
+is still available, but the timeout is `not_observed` with
+`wall_time_timeout_reason: "query_cache_reused"`. An empty list can indicate
+no explicit checks; when the phase was not reached or the atom was reused
+from cache, the report-level
 `unmeasured_reason` distinguishes those cases. If verification stops partway
 through the phase, only the observations made before it stopped are listed.
 
