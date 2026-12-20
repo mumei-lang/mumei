@@ -99,7 +99,7 @@ def test_fault_evaluation_error_is_incomplete(fixtures):
 
 
 @pytest.mark.parametrize("failure_at", [None, "replace_operator"], ids=["baseline", "probe"])
-def test_adapter_exception_preserves_diagnostics(fixtures, monkeypatch, failure_at):
+def test_adapter_exception_preserves_diagnostics(fixtures, monkeypatch, capsys, failure_at):
     domain = "hir_to_smt"
     adapter, supported = campaign.ADAPTERS[domain]
     sentinel = "FAKE_SECRET_SENTINEL"
@@ -111,6 +111,9 @@ def test_adapter_exception_preserves_diagnostics(fixtures, monkeypatch, failure_
 
     monkeypatch.setitem(campaign.ADAPTERS, domain, (failing_adapter, supported))
     report = campaign.run_campaign(fixtures, [domain, "certificate_io"])
+    captured = capsys.readouterr()
+    assert sentinel not in captured.out
+    assert sentinel not in captured.err
     assert sentinel not in json.dumps(report)
     first, second, *other_domain = report["results"]
     assert first["outcome"] == "incomplete"
