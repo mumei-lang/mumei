@@ -125,12 +125,12 @@ pub(crate) fn apply_refinement_constraint<'a>(
 // are universal validity checks:
 //
 //   ∀ params. contract.requires ⇒ concrete.requires
-//   ∀ params. (concrete.requires ∧ concrete.ensures) ⇒ contract.ensures
+//   ∀ params. (contract.requires ∧ concrete.requires ∧ concrete.ensures) ⇒ contract.ensures
 //
 // If the implication does not hold, verification fails closed.
 
-/// Check that `concrete_atom.requires ∧ concrete_atom.ensures` implies
-/// `contract_ensures`.
+/// Check that the concrete atom fulfills the callback guarantee on the domain
+/// allowed by the callback's precondition.
 ///
 /// Contract clauses are lowered only over positional callback aliases
 /// (`arg{i}`, `x`, `y`, `len_*`, and `result`). References to other callee
@@ -156,9 +156,10 @@ pub(crate) fn check_contract_subsumption<'a>(
     let mut param_values = Vec::with_capacity(concrete_atom.params.len());
     let mut array_len_constraints = Vec::new();
     for (i, param) in concrete_atom.params.iter().enumerate() {
+        let root_name = format!("__sub#arg{i}");
         let z3_var = crate::verification::support::datatype::param_z3_value_for_vc(
             vc,
-            &format!("__sub_{}", param.name),
+            &root_name,
             param.type_name.as_deref(),
         );
         if param
@@ -166,7 +167,6 @@ pub(crate) fn check_contract_subsumption<'a>(
             .as_deref()
             .is_some_and(|type_name| type_name.trim_start().starts_with('['))
         {
-            let root_name = format!("__sub_{}", param.name);
             let len = array_root_len_symbol(ctx, &root_name, vc.bitvec_i64);
             if let Some(nonneg) = nonneg_constraint(ctx, &len) {
                 array_len_constraints.push(nonneg);
@@ -194,15 +194,6 @@ pub(crate) fn check_contract_subsumption<'a>(
     if let Some(second) = param_values.get(1) {
         contract_env.insert("y".to_string(), second.clone());
     }
-
-    // Create a fresh symbolic result that both ensures clauses reference.
-    let result_var = crate::verification::support::datatype::param_z3_value_for_vc(
-        vc,
-        "__sub_result",
-        concrete_atom.return_type.as_deref(),
-    );
-    concrete_env.insert("result".to_string(), result_var.clone());
-    contract_env.insert("result".to_string(), result_var);
 
     // The parser represents `true` / `false` as Expr::Variable("true"|"false").
     // Pre-bind them to Z3 Bool constants so expr_to_z3 produces Bool sort
@@ -308,6 +299,16 @@ pub(crate) fn check_contract_subsumption<'a>(
         return Ok(());
     }
 
+    // Only postconditions bind the return slot; an input named `result` stays
+    // independent of that slot and is still in scope in the precondition.
+    let result_var = crate::verification::support::datatype::param_z3_value_for_vc(
+        vc,
+        "__sub#result",
+        concrete_atom.return_type.as_deref(),
+    );
+    concrete_env.insert("result".to_string(), result_var.clone());
+    contract_env.insert("result".to_string(), result_var);
+
     // Parse and evaluate the concrete atom's ensures.
     let concrete_ensures = crate::verification::contract_view(
         concrete_atom,
@@ -346,13 +347,15 @@ pub(crate) fn check_contract_subsumption<'a>(
             }
         };
 
-    // Check: requires ∧ concrete_ensures ∧ ¬contract_ensures is UNSAT
-    //        ⟺  (requires ∧ concrete_ensures) ⇒ contract_ensures
+    // The callback guarantee only applies on the domain allowed by its type.
     solver.push();
     for constraint in &array_len_constraints {
         solver.assert(constraint);
     }
     if let Some(ref req_bool) = requires_bool_opt {
+        solver.assert(req_bool);
+    }
+    if let Some(ref req_bool) = contract_requires_bool_opt {
         solver.assert(req_bool);
     }
     solver.assert(&concrete_bool);

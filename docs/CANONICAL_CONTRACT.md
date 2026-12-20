@@ -67,6 +67,30 @@ Each atom record contains:
 
 This is the main surface-vs-elaborated diff in the first implementation slice. For example, a `requires assume:` conjunct remains available while checking the body but is not a caller obligation; the report shows that explicitly instead of letting the reader infer it from the surface text.
 
+### Higher-order transfers
+
+A JSON inspection row in `higher_order_transfers` describes a root call that
+passes a value to a typed parameter with a `contract(...)` annotation. The
+row compares the parameter and the concrete `atom_ref` target: their
+signatures, clause origins, flat effect sets, ownership modes, and declared
+termination or cancellation components. An omitted effect set on the type is
+shown as `null`, not an explicit empty list. `not_declared` makes no
+termination or cancellation guarantee. An unresolved value is not treated as
+having a default contract.
+
+The verifier checks this metadata before importing callee facts. This profile
+supports by-value inputs and flat, unconstrained effects. Non-default ownership,
+termination measures, and direct concurrency constructs cannot be erased by
+passing them through the callback type. This check does not infer transitive
+termination, cancellation, or resource behavior.
+
+Boolean literals and comparisons over `i64` slots in integer semantics carry
+a query and a query ID. The slot is stable across renaming, and the origin
+distinguishes an omitted clause from an explicit `true`. Other predicates
+carry no query ID. `metadata_coherent` is not a solver verdict: verification
+still checks both directions of contract subsumption, and equal query IDs do
+not make declarations or proofs interchangeable.
+
 ### Type contracts
 
 `canonical.type_contracts` makes type-induced implicit obligations visible instead of leaving them implicit in the signature:

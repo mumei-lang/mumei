@@ -4448,7 +4448,10 @@ fn validate_atom_annotations(
         || !atom.clause_modes.is_empty()
         || !atom.clause_labels.is_empty()
         || !atom.covers.is_empty()
-        || !atom.spec_metadata.is_empty()
+        || atom
+            .spec_metadata
+            .keys()
+            .any(|key| !Atom::is_clause_provenance_key(key))
         || atom.invariant.is_some()
         || atom.decreases.is_some()
         || atom.max_unroll.is_some()

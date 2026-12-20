@@ -980,6 +980,13 @@ pub struct Atom {
 }
 
 impl Atom {
+    pub(crate) const DECLARED_REQUIRES: &'static str = "declared_requires";
+    pub(crate) const DECLARED_ENSURES: &'static str = "declared_ensures";
+
+    pub(crate) fn is_clause_provenance_key(key: &str) -> bool {
+        matches!(key, Self::DECLARED_REQUIRES | Self::DECLARED_ENSURES)
+    }
+
     /// Canonical view of the parameters this atom consumes. Mumei has two
     /// spellings for the same concept — the `consume` marker on a signature
     /// parameter (`atom f(consume x: T)`) and the `consume x;` clause — and

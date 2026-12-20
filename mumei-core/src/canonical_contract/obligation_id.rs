@@ -46,7 +46,11 @@ enum Outcome {
 }
 
 fn digest(kind: &str, value: &impl Serialize) -> String {
-    let bytes = serde_json::to_vec(&(SCHEMA, kind, value)).expect("ID tuple serializes");
+    digest_domain(SCHEMA, kind, value)
+}
+
+pub(super) fn digest_domain(schema: &str, kind: &str, value: &impl Serialize) -> String {
+    let bytes = serde_json::to_vec(&(schema, kind, value)).expect("ID tuple serializes");
     hex::encode(Sha256::digest(bytes))
 }
 

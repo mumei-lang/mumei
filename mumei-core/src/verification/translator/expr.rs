@@ -12,6 +12,46 @@ use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
 
+fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> MumeiResult<()> {
+    for (index, arg) in args.iter().enumerate() {
+        let Some((transfer, target)) = higher_order::transfer(vc.module_env, callee, index, arg)
+        else {
+            continue;
+        };
+        let param = &callee.params[index];
+        if let Some(reason) = transfer.reason {
+            return Err(MumeiError::verification(format!(
+                "Callback contract coherence for {}.{}: {reason}",
+                callee.name, param.name
+            ))
+            .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+        let target = target.expect("a coherent transfer has a resolved target");
+        let _subsumption = vc
+            .enter_callback_subsumption(&callee.name, index, &target.name)
+            .ok_or_else(|| {
+                MumeiError::verification(format!(
+                    "Recursive callback contract subsumption for {}.{} is not supported",
+                    callee.name, param.name
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive)
+            })?;
+        // Callback subsumption is independent of the caller's path and local bindings.
+        let callback_solver = Solver::new(vc.ctx);
+        check_contract_subsumption(
+            vc,
+            target,
+            param.fn_contract_ensures.as_deref().unwrap_or("true"),
+            param.fn_contract_requires.as_deref(),
+            &callee.name,
+            &param.name,
+            &callback_solver,
+            vc.ctx,
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct MatchArrayResult<'a> {
     len: z3::ast::Dynamic<'a>,
@@ -5064,6 +5104,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 args.len()
                             )));
                         }
+                        check_callback_arguments(vc, &callee, args)?;
                         // 引数を評価
                         let mut arg_vals = Vec::new();
                         let mut arg_leaf_snapshots = Vec::new();
@@ -6035,45 +6076,6 @@ pub(crate) fn expr_to_z3<'a>(
                                 if param.is_ref || param.is_ref_mut {
                                     if let Some(Expr::Variable(arg_name)) = args.get(i) {
                                         lctx_cell.borrow_mut().release_borrow(arg_name, name);
-                                    }
-                                }
-                            }
-                        }
-
-                        // =============================================================
-                        // Subsumption Check: atom_ref argument vs contract ensures
-                        // =============================================================
-                        // When a callee parameter has either callback contract
-                        // clause and the corresponding argument is
-                        // atom_ref(concrete_name), verify both subsumption
-                        // directions. Fail closed when either implication cannot
-                        // be established.
-                        if let Some(solver) = solver_opt {
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.fn_contract_ensures.is_some()
-                                    || param.fn_contract_requires.is_some()
-                                {
-                                    if let Some(Expr::AtomRef {
-                                        name: ref concrete_name,
-                                    }) = args.get(i)
-                                    {
-                                        if let Some(concrete_atom) =
-                                            vc.module_env.get_atom(concrete_name).cloned()
-                                        {
-                                            check_contract_subsumption(
-                                                vc,
-                                                &concrete_atom,
-                                                param
-                                                    .fn_contract_ensures
-                                                    .as_deref()
-                                                    .unwrap_or("true"),
-                                                param.fn_contract_requires.as_deref(),
-                                                name,
-                                                &param.name,
-                                                solver,
-                                                ctx,
-                                            )?;
-                                        }
                                     }
                                 }
                             }
@@ -8170,6 +8172,7 @@ pub(crate) fn expr_to_z3<'a>(
                             args.len()
                         )));
                     }
+                    check_callback_arguments(vc, &callee_atom, args)?;
                     // 引数を Z3 で評価
                     let mut arg_vals = Vec::new();
                     let mut arg_leaf_snapshots = Vec::new();
