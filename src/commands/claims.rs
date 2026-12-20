@@ -1,4 +1,5 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::dual_checker::{self, Blocker};
 use mumei_core::claimbook::external_check::{
     CurrentInputs, ExternalCheckClaim, ExternalCheckProjection,
 };
@@ -9,6 +10,7 @@ use mumei_core::claimbook::{
     fails_discrimination_gate, limiting_premises_text, refresh_upper_summary, render_markdown,
     SealGrade,
 };
+use mumei_core::native_bundle::{is_digest, sha256};
 use mumei_core::parser::Item;
 use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +36,7 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) observations: Option<&'a str>,
     pub(crate) chain_coverage: &'a [String],
     pub(crate) external_check_claim: &'a [PathBuf],
+    pub(crate) require_dual_checker: &'a [String],
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
     pub(crate) require_discriminating: bool,
@@ -139,6 +142,24 @@ fn project_external_check(paths: &[PathBuf]) -> Result<Option<ExternalCheckProje
     })))
 }
 
+fn load_dual_check_bridge(
+    path: &Path,
+    expected_digest: &str,
+) -> Result<proof_cert::ProofCertificate, Blocker> {
+    let expected_digest = expected_digest.to_ascii_lowercase();
+    if !is_digest(&expected_digest) {
+        return Err(Blocker::BridgeDigestMismatch);
+    }
+    let bytes = super::input::read_regular(path, MAX_IMPORTED_CERTIFICATE_BYTES)
+        .map_err(|_| Blocker::BridgeInputUnavailable)?;
+    // The caller supplies this pin from the trusted bridge run. Comparing bytes
+    // binds that output; it does not establish who ran the bridge.
+    if sha256(&bytes) != expected_digest {
+        return Err(Blocker::BridgeDigestMismatch);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| Blocker::BridgeInputInvalid)
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
@@ -151,6 +172,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         observations,
         chain_coverage,
         external_check_claim,
+        require_dual_checker,
         controls_enabled,
         max_mutants,
         require_discriminating,
@@ -208,6 +230,17 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let cert_path = cert_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| super::verify::proof_certificate_path(input, None));
+    if let [bridge, _] = require_dual_checker {
+        for path in [Path::new(bridge), cert_path.as_path(), Path::new(input)] {
+            if report_outputs
+                .iter()
+                .any(|(enabled, name)| *enabled && same_existing_file(path, &output_dir.join(name)))
+            {
+                eprintln!("❌ --require-dual-checker inputs must not refer to a Claim Book output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+    }
     let cert = if cert_path.exists() {
         match proof_cert::load_certificate(&cert_path) {
             Ok(cert) => Some(cert),
@@ -268,6 +301,15 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         Some(&module_env),
     );
     book.external_check = external_check;
+    if let [bridge, digest] = require_dual_checker {
+        let bridge = load_dual_check_bridge(Path::new(bridge), digest);
+        book.dual_checker_release = Some(dual_checker::evaluate(
+            &book,
+            &parser::parse_module(&source),
+            cert.as_ref(),
+            bridge.as_ref().map_err(|reason| *reason),
+        ));
+    }
     if let Some((reference, transformation_cells)) =
         super::native_bundle::chain_coverage::claim_reference(
             chain_coverage,
@@ -411,6 +453,10 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     }
 
     let mut rejected = book.trust_gate.as_ref().is_some_and(|gate| !gate.accepted);
+    if let Some(report) = &book.dual_checker_release {
+        println!("{}", report.summary());
+        rejected |= !report.accepted();
+    }
     if let Some(gate) = &book.trust_gate {
         print!("\n{}", gate.render_summary());
     }

@@ -5021,6 +5021,27 @@
         "not_applicable_capabilities": []
       }
     },
+    "mumei.cli.claims.require_dual_checker": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "consumer_policy.strictness",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "consumer_policy",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "requires a pinned Lean bridge output to agree with fresh Z3 evidence for every in-scope atom without promoting Seal Grade",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.claims.controls": {
       "capabilities": [
         "conformance_traceability"

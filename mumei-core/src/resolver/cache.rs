@@ -2047,7 +2047,14 @@ pub fn collect_callees_from_body(body_expr: &str) -> HashSet<String> {
                     "if", "else", "while", "let", "match", "true", "false", "return", "acquire",
                     "release", "perform", "async", "await", "call",
                 ];
-                if !keywords.contains(&ident.as_str()) {
+                let qualified = chars[..start]
+                    .iter()
+                    .rev()
+                    .find(|c| !c.is_ascii_whitespace())
+                    .is_some_and(|c| matches!(c, '.' | ':'));
+                if !keywords.contains(&ident.as_str())
+                    && (!is_contract_quantifier(&ident) || qualified)
+                {
                     callees.insert(ident);
                 }
             }
@@ -2056,6 +2063,10 @@ pub fn collect_callees_from_body(body_expr: &str) -> HashSet<String> {
         }
     }
     callees
+}
+
+fn is_contract_quantifier(name: &str) -> bool {
+    matches!(name, "forall" | "exists")
 }
 
 /// Collect call names as written, preserving any `::` qualification.
@@ -2113,7 +2124,9 @@ pub fn collect_written_callees_from_body(body_expr: &str) -> HashSet<String> {
                     "if", "else", "while", "let", "match", "true", "false", "return", "acquire",
                     "release", "perform", "async", "await", "call",
                 ];
-                if qualified || !keywords.contains(&name.as_str()) {
+                if qualified
+                    || (!keywords.contains(&name.as_str()) && !is_contract_quantifier(&name))
+                {
                     callees.insert(name);
                 }
             }
@@ -2760,6 +2773,25 @@ atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
         assert_ne!(
             baseline["effect:Work"],
             renamed_hashes["effect:RenamedWork"]
+        );
+    }
+
+    #[test]
+    fn callee_collectors_keep_calls_inside_quantifiers_and_qualified_calls() {
+        let clause = "forall(i, lower(), upper(), exists(j, 0, i, lib::forall(j) && test(j)))";
+        let names = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(
+            collect_callees_from_body(clause),
+            names(&["lower", "upper", "forall", "test"])
+        );
+        assert_eq!(
+            collect_written_callees_from_body(clause),
+            names(&["lower", "upper", "lib::forall", "test"])
         );
     }
 

@@ -17,6 +17,7 @@ use crate::transformation_edge::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod dual_checker;
 pub mod external_check;
 pub mod trust_gate;
 pub mod trust_inventory;
@@ -399,6 +400,8 @@ pub struct ClaimBook {
     pub chain_coverage: Option<ChainCoverageReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_check: Option<ExternalCheckProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dual_checker_release: Option<dual_checker::DualCheckerReport>,
     pub summary: ClaimBookSummary,
     pub claims: Vec<Claim>,
     pub orphaned_entries: Vec<OrphanedEntry>,
@@ -1217,6 +1220,7 @@ pub fn create_claimbook(
         trust_gate: None,
         chain_coverage: None,
         external_check: None,
+        dual_checker_release: None,
         summary: ClaimBookSummary {
             by_effective_grade: BTreeMap::new(),
             by_freshness: BTreeMap::new(),
@@ -2148,6 +2152,9 @@ pub fn render_markdown(book: &ClaimBook) -> String {
     if let Some(external_check) = &book.external_check {
         append_external_check_markdown(&mut markdown, external_check);
     }
+    if let Some(report) = &book.dual_checker_release {
+        report.append_markdown(&mut markdown);
+    }
     append_upper_summary_markdown(&mut markdown, book);
     markdown.push_str("## Summary\n\n| Effective grade | Count |\n|---|---:|\n");
     for grade in SealGrade::all() {
@@ -2812,6 +2819,7 @@ mod tests {
             trust_gate: None,
             chain_coverage: None,
             external_check: None,
+            dual_checker_release: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),
@@ -4638,6 +4646,7 @@ mod tests {
             trust_gate: None,
             chain_coverage: None,
             external_check: None,
+            dual_checker_release: None,
             summary: ClaimBookSummary {
                 by_effective_grade: summary,
                 by_freshness: BTreeMap::from([
@@ -4677,6 +4686,7 @@ mod tests {
             trust_gate: None,
             chain_coverage: None,
             external_check: None,
+            dual_checker_release: None,
             summary: ClaimBookSummary {
                 by_effective_grade: BTreeMap::new(),
                 by_freshness: BTreeMap::new(),
