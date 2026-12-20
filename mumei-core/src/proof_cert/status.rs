@@ -141,7 +141,13 @@ pub fn is_valid_verdict_pair(z3_check_result: &str, verification_status: &str) -
         SKIPPED => z3_check_result == Z3_SKIPPED,
         ESCALATION_CANDIDATE => matches!(
             z3_check_result,
-            Z3_SKIPPED | Z3_UNKNOWN | Z3_TIMEOUT | Z3_RESOURCE_LIMIT | Z3_UNSAT
+            Z3_SKIPPED
+                | Z3_UNKNOWN
+                | Z3_TIMEOUT
+                | Z3_RESOURCE_LIMIT
+                | Z3_UNSAT
+                | Z3_SAT
+                | Z3_SPURIOUS_CANDIDATE
         ),
         UNKNOWN => matches!(z3_check_result, Z3_UNKNOWN | Z3_TIMEOUT | Z3_RESOURCE_LIMIT),
         UNVERIFIABLE => matches!(z3_check_result, Z3_SKIPPED | Z3_UNKNOWN),

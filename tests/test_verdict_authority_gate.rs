@@ -242,6 +242,16 @@ fn permit_constructors_reject_incoherent_verdicts_and_missing_declarations() {
         Err(AuthorityError::InvalidVerdictForPath { .. })
     ));
     assert!(AcceptancePermit::not_accepted("plain", status::Z3_SAT, status::FAILED).is_ok());
+    assert!(
+        AcceptancePermit::not_accepted("plain", status::Z3_SAT, status::ESCALATION_CANDIDATE)
+            .is_ok()
+    );
+    assert!(AcceptancePermit::not_accepted(
+        "plain",
+        status::Z3_SPURIOUS_CANDIDATE,
+        status::ESCALATION_CANDIDATE
+    )
+    .is_ok());
 }
 
 #[test]
