@@ -351,6 +351,7 @@ fn assert_reproducible_build(
         native_bundle::sha256(&first_members[std::path::Path::new(RECORD_FILE)]),
         ids[0]
     );
+    assert_success(&check(source, first_bundle, &ids[0]));
 }
 
 #[test]
