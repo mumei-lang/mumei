@@ -83,6 +83,7 @@
       "required": [
         "parameters",
         "environment_premise_ids",
+        "projection_available",
         "observed_effects",
         "uncovered_responses",
         "terminal_postconditions_evaluated"
@@ -100,10 +101,11 @@
         },
         "environment_premise_ids": {
           "type": "array",
-          "uniqueItems": true,
           "minItems": 1,
-          "items": { "enum": ["io.trace-capture-fidelity", "io.fixed-input-stream"] }
+          "maxItems": 1,
+          "items": { "const": "io.trace-capture-fidelity" }
         },
+        "projection_available": { "type": "boolean" },
         "observed_effects": {
           "type": "array",
           "items": {
@@ -126,7 +128,10 @@
               "request_sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
               "kind": { "enum": ["error_response", "no_response", "aborted"] },
               "classification": { "enum": ["model_unsupported", "incomplete_execution"] }
-            }
+            },
+            "if": { "properties": { "kind": { "const": "error_response" } } },
+            "then": { "properties": { "classification": { "const": "model_unsupported" } } },
+            "else": { "properties": { "classification": { "const": "incomplete_execution" } } }
           }
         },
         "terminal_postconditions_evaluated": { "type": "boolean" }

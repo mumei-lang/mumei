@@ -196,7 +196,7 @@ def test_world_report_separates_event_projection_and_response_coverage() -> None
     )
     known_ids = {premise["id"] for premise in ledger["premises"]}
     premise_schema = REPORT_SCHEMA["properties"]["world"]["properties"]["environment_premise_ids"]
-    assert set(premise_schema["items"]["enum"]) <= known_ids
+    assert premise_schema["items"]["const"] in known_ids
     record["world"] = {
         "parameters": {
             "scheduler": "external_kill",
@@ -204,6 +204,7 @@ def test_world_report_separates_event_projection_and_response_coverage() -> None
             "service_response": "success_only",
         },
         "environment_premise_ids": ["io.trace-capture-fidelity"],
+        "projection_available": True,
         "observed_effects": [{"sequence": 4, "kind": "request"}],
         "uncovered_responses": [{
             "request_sequence": 4,
@@ -212,6 +213,7 @@ def test_world_report_separates_event_projection_and_response_coverage() -> None
         }],
         "terminal_postconditions_evaluated": False,
     }
+    record["status"] = "unchecked"
     REPORT_VALIDATOR.validate(record)
     malformed = deepcopy(record)
     malformed["world"]["observed_effects"][0]["kind"] = "aborted"
@@ -219,8 +221,17 @@ def test_world_report_separates_event_projection_and_response_coverage() -> None
     malformed = deepcopy(record)
     malformed["world"]["uncovered_responses"][0]["kind"] = "commit"
     assert not REPORT_VALIDATOR.is_valid(malformed)
-    record["world"]["environment_premise_ids"] = ["missing-ledger-id"]
-    assert not REPORT_VALIDATOR.is_valid(record)
+    malformed = deepcopy(record)
+    malformed["world"]["uncovered_responses"][0]["classification"] = "model_unsupported"
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(record)
+    malformed["world"]["uncovered_responses"][0]["request_sequence"] = 2**64
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    for premises in [[], ["missing-ledger-id"], ["io.fixed-input-stream"],
+                     ["io.trace-capture-fidelity", "io.trace-capture-fidelity"]]:
+        malformed = deepcopy(record)
+        malformed["world"]["environment_premise_ids"] = premises
+        assert not REPORT_VALIDATOR.is_valid(malformed)
 
 
 def test_boundary_document_names_out_of_scope_and_recheck() -> None:

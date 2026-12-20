@@ -129,18 +129,20 @@ shape. The three independent parameters are:
 | `resources` | `available`, `unspecified` | Availability is assumed, not measured. Without the assumption the trace stays unchecked. |
 | `service_response` | `success_only`, `success_or_error` | Both permit lines and EOF; only the latter covers an observed error response. |
 
-The diagnostic echoes the parameters and lists `environment_premise_ids` from
-the [environment premise ledger fixture](../tests/fixtures/environment-premise-ledger.json):
-`io.trace-capture-fidelity` for the trace projection and `io.fixed-input-stream`
-for a normally terminated replay in a `success_only` world. These are references
-to assumptions under which the report is interpreted, not evidence that the
-assumptions hold. Neither resource availability nor scheduler progress is
-inferred from a response.
+The diagnostic echoes the parameters and lists `io.trace-capture-fidelity` under
+`environment_premise_ids`, referring to the
+[environment premise ledger](../tests/fixtures/environment-premise-ledger.json).
+The reference does not establish that the premise holds. A `success_only` world
+does not establish that the trace came from a fixed-input replay. Nor does a
+response establish resource availability or scheduler progress.
 
 World projection requires a structurally valid, complete finite runtime
 observation. It always checks request/response correlation, ordering and
 uniqueness, even if those invariants are omitted from the profile. The report
-has two distinct lists:
+sets `world.projection_available` to `false` when it cannot extract this
+information. In that case the empty lists do not establish that there were no
+effects or uncovered responses. When the projection is available, the lists
+have distinct meanings:
 
 - `world.observed_effects` identifies each observable `request`, `commit` (a
   successful line or EOF response, not a filesystem mutation), or
@@ -190,6 +192,10 @@ Machine-readable failure kinds include:
 - `external_intervention`
 - `capture_incomplete`
 - `runtime_observation_absent`
+- `kill_prefix_terminal_postconditions`
+- `world_scheduler_mismatch`
+- `world_resources_unspecified`
+- `world_uncovered_responses`
 
 Unsupported effects and unsupported event kinds fail closed as
 `unsupported`, including when a producer marks an unsupported event as internal. Invalid JSON shape, duplicate JSON keys, schema-version mismatch,

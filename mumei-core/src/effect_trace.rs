@@ -14,7 +14,7 @@ use std::fmt;
 mod world;
 pub use world::{
     ObservedEffect, ObservedEffectKind, ResourceWorld, SchedulerWorld, ServiceResponseWorld,
-    UncoveredResponse, UncoveredResponseKind, WorldObservation, WorldParameters,
+    UncoveredResponse, UncoveredResponseKind, WorldObservation, WorldParameters, WorldPremiseId,
 };
 
 pub const PROFILE_SCHEMA: &str = "mumei.effect-trace-profile/v1";

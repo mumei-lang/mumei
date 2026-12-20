@@ -58,19 +58,65 @@ pub enum UncoveredResponseKind {
     Aborted,
 }
 
+impl UncoveredResponseKind {
+    pub fn classification(self) -> FailureClassification {
+        match self {
+            Self::ErrorResponse => FailureClassification::ModelUnsupported,
+            Self::NoResponse | Self::Aborted => FailureClassification::IncompleteExecution,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "UncoveredResponseWire")]
 pub struct UncoveredResponse {
     pub request_sequence: u64,
     pub kind: UncoveredResponseKind,
-    pub classification: FailureClassification,
+    classification: FailureClassification,
+}
+
+impl UncoveredResponse {
+    fn new(request_sequence: u64, kind: UncoveredResponseKind) -> Self {
+        Self {
+            request_sequence,
+            kind,
+            classification: kind.classification(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UncoveredResponseWire {
+    request_sequence: u64,
+    kind: UncoveredResponseKind,
+    classification: FailureClassification,
+}
+
+impl TryFrom<UncoveredResponseWire> for UncoveredResponse {
+    type Error = &'static str;
+
+    fn try_from(wire: UncoveredResponseWire) -> Result<Self, Self::Error> {
+        let response = Self::new(wire.request_sequence, wire.kind);
+        if response.classification != wire.classification {
+            return Err("failure classification does not match the uncovered response");
+        }
+        Ok(response)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum WorldPremiseId {
+    #[serde(rename = "io.trace-capture-fidelity")]
+    TraceCaptureFidelity,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldObservation {
     pub parameters: WorldParameters,
-    pub environment_premise_ids: Vec<String>,
+    pub environment_premise_ids: [WorldPremiseId; 1],
+    pub projection_available: bool,
     pub observed_effects: Vec<ObservedEffect>,
     pub uncovered_responses: Vec<UncoveredResponse>,
     pub terminal_postconditions_evaluated: bool,
@@ -102,14 +148,11 @@ pub(super) fn observe(
     let complete = trace.capture.capture_complete
         && trace.termination.kind != TerminationKind::IncompleteCapture;
     let can_project = failures.is_empty() && complete && runtime_observation_present(trace);
-    // These are references to existing ledger assumptions, not new evidence that they hold.
-    let mut environment_premise_ids = vec!["io.trace-capture-fidelity".to_owned()];
-    if parameters.service_response == ServiceResponseWorld::SuccessOnly && normal {
-        environment_premise_ids.push("io.fixed-input-stream".to_owned());
-    }
     let mut observation = WorldObservation {
         parameters,
-        environment_premise_ids,
+        // A success-only world does not identify a fixed-input replay.
+        environment_premise_ids: [WorldPremiseId::TraceCaptureFidelity],
+        projection_available: can_project,
         observed_effects: Vec::new(),
         uncovered_responses: Vec::new(),
         terminal_postconditions_evaluated: false,
@@ -120,7 +163,7 @@ pub(super) fn observe(
             add_failure(
                 failures,
                 "kill_prefix_terminal_postconditions",
-                "a kill prefix cannot carry normal-completion postconditions",
+                "normal-completion postconditions are incompatible with a kill world or an interrupted trace",
             );
         } else if trace.termination.kind == TerminationKind::Abnormal {
             add_failure(
@@ -168,11 +211,10 @@ pub(super) fn observe(
                     if let Some(sequence) =
                         event.request_id.as_ref().and_then(|id| requests.get(id))
                     {
-                        observation.uncovered_responses.push(UncoveredResponse {
-                            request_sequence: *sequence,
-                            kind: UncoveredResponseKind::ErrorResponse,
-                            classification: FailureClassification::ModelUnsupported,
-                        });
+                        observation.uncovered_responses.push(UncoveredResponse::new(
+                            *sequence,
+                            UncoveredResponseKind::ErrorResponse,
+                        ));
                     }
                 }
                 ObservedEffectKind::ErrorResponse
@@ -188,15 +230,14 @@ pub(super) fn observe(
     for (id, sequence) in requests {
         if !responses.contains_key(id) {
             // Missing confirmation at the boundary is not an observed service abort.
-            observation.uncovered_responses.push(UncoveredResponse {
-                request_sequence: *sequence,
-                kind: if interrupted {
-                    UncoveredResponseKind::Aborted
-                } else {
-                    UncoveredResponseKind::NoResponse
-                },
-                classification: FailureClassification::IncompleteExecution,
-            });
+            let kind = if interrupted {
+                UncoveredResponseKind::Aborted
+            } else {
+                UncoveredResponseKind::NoResponse
+            };
+            observation
+                .uncovered_responses
+                .push(UncoveredResponse::new(*sequence, kind));
         }
     }
     observation

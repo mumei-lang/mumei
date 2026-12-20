@@ -85,6 +85,7 @@ fn line_read_worlds_distinguish_observations_from_uncovered_responses() {
         assert_eq!(output.status.code(), Some(code));
         let world = &report["world"];
         assert_eq!(world["parameters"], profile["world"]);
+        assert_eq!(world["projection_available"], true);
         let effects = world["observed_effects"].as_array().unwrap();
         assert_eq!(effects[0], json!({"sequence": 1, "kind": "request"}));
         assert_eq!(effects[1], json!({"sequence": 3, "kind": "commit"}));
@@ -93,11 +94,7 @@ fn line_read_worlds_distinguish_observations_from_uncovered_responses() {
         assert_eq!(world["terminal_postconditions_evaluated"], terminal);
         assert_eq!(
             world["environment_premise_ids"],
-            if terminal {
-                json!(["io.trace-capture-fidelity", "io.fixed-input-stream"])
-            } else {
-                json!(["io.trace-capture-fidelity"])
-            }
+            json!(["io.trace-capture-fidelity"])
         );
     }
 }
@@ -163,14 +160,21 @@ fn terminal_postconditions_are_rejected_for_a_kill_prefix_under_either_scheduler
 #[test]
 fn a_kill_after_eof_still_cannot_carry_terminal_postconditions() {
     let mut trace = trace_value();
-    trace["termination"]["kind"] = json!("external_intervention");
     let mut profile = parse_fixture(KILL_PROFILE);
     profile["terminal_postconditions"] = json!(["eof_observed"]);
-    let (output, report) = check_with_profile(trace, profile);
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(report["world"]["observed_effects"][3]["kind"], "commit");
-    assert_eq!(report["world"]["uncovered_responses"], json!([]));
-    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+    for termination in ["normal", "external_intervention"] {
+        trace["termination"]["kind"] = json!(termination);
+        let (output, report) = check_with_profile(trace.clone(), profile.clone());
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(report["world"]["observed_effects"][3]["kind"], "commit");
+        assert_eq!(report["world"]["uncovered_responses"], json!([]));
+        assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+        assert!(report["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| failure["kind"] == "kill_prefix_terminal_postconditions"));
+    }
 }
 
 #[test]
@@ -203,6 +207,7 @@ fn insufficient_or_invalid_capture_does_not_project_world_evidence() {
         trace["capture"][capture_key] = json!(false);
         let (output, report) = check_with_profile(trace, parse_fixture(KILL_PROFILE));
         assert_eq!(output.status.code(), Some(expected));
+        assert_eq!(report["world"]["projection_available"], false);
         assert_eq!(report["world"]["observed_effects"], json!([]));
         assert_eq!(report["world"]["uncovered_responses"], json!([]));
     }
@@ -212,6 +217,7 @@ fn insufficient_or_invalid_capture_does_not_project_world_evidence() {
     trace["events"][2]["request_id"] = json!("unmatched");
     let (output, report) = check_with_profile(trace, profile);
     assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["world"]["projection_available"], false);
     assert_eq!(report["world"]["observed_effects"], json!([]));
     assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
 }
@@ -233,6 +239,35 @@ fn invalid_world_parameters_are_rejected_before_diagnostics() {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
     }
+}
+
+#[test]
+fn duplicate_world_axis_is_rejected_before_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = write_fixture(&dir, "trace.json", &trace_value());
+    let profile_path = dir.path().join("profile.json");
+    let duplicate = IDEAL_PROFILE.replace(
+        r#""scheduler": "uninterrupted""#,
+        r#""scheduler": "uninterrupted", "scheduler": "external_kill""#,
+    );
+    assert_ne!(duplicate, IDEAL_PROFILE);
+    fs::write(&profile_path, duplicate).unwrap();
+    let output = run(&trace_path, &profile_path);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn world_projection_preserves_the_maximum_sequence_number() {
+    let mut trace = parse_fixture(KILL_TRACE);
+    trace["events"][3]["sequence"] = json!(u64::MAX);
+    let (output, report) = check_with_profile(trace, parse_fixture(KILL_PROFILE));
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(report["world"]["observed_effects"][2]["sequence"], u64::MAX);
+    assert_eq!(
+        report["world"]["uncovered_responses"][0]["request_sequence"],
+        u64::MAX
+    );
 }
 
 #[test]
@@ -406,6 +441,7 @@ fn human_output_distinguishes_observed_effects_and_uncovered_responses() {
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
     let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("world projection available: true"));
     assert!(stdout.contains("world observed effects: 3"));
     assert!(stdout.contains("world uncovered responses: 1"));
     assert!(stdout.contains("terminal postconditions evaluated: false"));

@@ -376,7 +376,8 @@ fn check_effect_trace(
         );
         if let Some(world) = &report.world {
             text.push_str(&format!(
-                "world observed effects: {}\nworld uncovered responses: {}\nterminal postconditions evaluated: {}\n",
+                "world projection available: {}\nworld observed effects: {}\nworld uncovered responses: {}\nterminal postconditions evaluated: {}\n",
+                world.projection_available,
                 world.observed_effects.len(),
                 world.uncovered_responses.len(),
                 world.terminal_postconditions_evaluated
