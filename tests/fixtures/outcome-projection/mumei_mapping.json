@@ -1,12 +1,14 @@
 {
-  "schema_version": "mumei.evidence-outcome-mapping/v1",
-  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1",
-  "mapping_revision": "mumei.core-outcome-map/v1",
+  "schema_version": "mumei.evidence-outcome-mapping/v1.1",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.1",
+  "mapping_revision": "mumei.core-outcome-map/v1.1",
   "producer_tool_name": "mumei",
   "supported_producer_artifact_schema_versions": [
     "mumei.verify-report/v1",
     "mumei.proof-cert/v1.0",
-    "mumei.proof-cert/v1.1"
+    "mumei.proof-cert/v1.1",
+    "mumei.audit-findings/v1",
+    "mumei.migration-execution/v1"
   ],
   "states": [
     {
@@ -666,6 +668,233 @@
         "mumei.proof-cert/v1.0",
         "mumei.proof-cert/v1.1"
       ]
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "verified_defect_evidence",
+      "row_presence": "row_fact",
+      "notes": "Deterministic audit defect evidence refutes only the pinned proposition within the bounded evidence scope established by the row; it is not an implementation-defect verdict beyond that proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "verified_defect_evidence/verification_basis=z3",
+      "row_presence": "row_fact",
+      "notes": "Solver-backed deterministic audit defect evidence refutes only the pinned proposition through a finite counterexample witness; it is not an implementation-defect verdict beyond that proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "solver_model_witness",
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated",
+          "solver_sat_counterexample"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "llm_hypothesis",
+      "row_presence": "row_fact",
+      "notes": "LLM-influenced extraction alone is only a partial hypothesis about the audited implementation and is not verified defect evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "llm_influenced_extraction"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "llm_hypothesis/verification_basis=z3",
+      "row_presence": "row_fact",
+      "notes": "Composite LLM-influenced extraction plus solver-backed checking is a hypothesis about the audited implementation and is not verified defect evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "llm_influenced_extraction",
+          "solver_model_witness"
+        ],
+        "production_causes": [
+          "solver_sat_counterexample",
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "spec_quality",
+      "row_presence": "row_fact",
+      "notes": "Spec-quality diagnostics are outside implementation correctness propositions and are neither defect evidence nor defect absence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "unsupported_extraction",
+      "row_presence": "row_fact",
+      "notes": "Unsupported extraction rows are outside implementation correctness propositions; they are extraction-coverage facts, never defect evidence or defect absence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "extraction_failure"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "environment",
+      "row_presence": "row_fact",
+      "notes": "Environment rows are operational facts outside implementation correctness propositions; nothing about the audited implementation was learned.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "operational_failure"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "spec_refinement_candidate",
+      "row_presence": "row_fact",
+      "notes": "Reserved spec-refinement candidates are outside implementation correctness propositions in this registry slice.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "migration_execution_state",
+      "local_state": "ready_for_human_review",
+      "row_presence": "no_row_fact",
+      "notes": "Migration execution packaging is reviewer-ready evidence packaging only; it is not positive evidence, approval, correctness, adequacy, or production acceptance. The lane fact is structural manual review routing, not evidence of correctness.",
+      "producer_artifact_schema_versions": [
+        "mumei.migration-execution/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "manual_routing"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
     }
   ]
 }

@@ -1,17 +1,20 @@
 # Three-layer evidence outcome projection
 
 `schema/evidence-outcome-projection.schema.json` defines
-`mumei.evidence-outcome-projection/v1`, the small mumei-owned slice of the
-cross-repo outcome projection contract tracked by #1826. The schema is a
+`mumei.evidence-outcome-projection/v1.1`, the small mumei-owned slice of the
+cross-repo outcome projection contract tracked by #1826, while retaining the
+unchanged v1 shape as a legacy validation subset. The schema is a
 representation contract only. It does not verify implementation correctness,
 find implementation defects, approve a change, accept a release, prove host or
 semantic equivalence, prove producer authenticity, or turn a finite replay,
 hash equality, or an external tool exit code into deductive proof.
 
-The mumei slice intentionally covers only representative mappings for
-`mumei verify` exit/result states, `mumei verify` atom result states, and
-`mumei verify-cert` certificate states. It does not implement the mumei-agent,
-mumei-lean, or mumei-demo mappings and does not complete #1826.
+The mumei slice intentionally covers representative mappings for
+`mumei verify` exit/result states, `mumei verify` atom result states,
+`mumei verify-cert` certificate states, the mumei-agent audit evidence tiers
+listed below, and migration `ready_for_human_review` packaging. It does not
+change mumei-agent, mumei-lean, or mumei-demo producers, does not implement
+their broader mappings, and does not complete #1826.
 
 ## Three layers that must not be flattened
 
@@ -140,10 +143,12 @@ says nothing about proposition correctness.
 
 Every projection carries:
 
-- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1`). In this
-  minimal slice, that identifier pins the synchronized closed enum vocabulary
-  in the projection and mapping schemas plus the meanings in this document;
-- projection `schema_version` (`mumei.evidence-outcome-projection/v1`);
+- `shared_taxonomy_version` (`mumei.evidence-outcome-taxonomy/v1.1` for the
+  current audit/migration slice). That identifier pins the synchronized closed
+  enum vocabulary in the projection and mapping schemas plus the meanings in
+  this document;
+- projection `schema_version` (`mumei.evidence-outcome-projection/v1.1` for
+  projections using the current registry);
 - producer artifact schema version;
 - producer tool name/version;
 - producer semantics version;
@@ -174,12 +179,18 @@ accepted policy disposition, or admitted trust.
 ## Representative mumei mapping
 
 `tests/fixtures/outcome-projection/mumei_mapping.json` is the versioned
-representative mapping registry (`mumei.core-outcome-map/v1`) validated by
+representative mapping registry (`mumei.core-outcome-map/v1.1`) validated by
 `schema/evidence-outcome-mapping.schema.json`. The label
 `mumei.verify-report/v1` is this contract's pin for the current report schema
 documented in `docs/REPORT_SCHEMA.md`; proof-certificate provenance uses the
 artifact lines `mumei.proof-cert/v1.0` and `mumei.proof-cert/v1.1`, matching
 the certificate `version` semantics documented in `docs/PROOF_CERTIFICATE.md`.
+The audit/migration slice pins `mumei.audit-findings/v1` and
+`mumei.migration-execution/v1` as producer artifact identities; it registers
+their outcome projection semantics without changing the mumei-agent producer.
+The top-level registry owner remains `mumei`, while audit/migration state
+entries carry the per-state producer override `mumei-agent` so fixture
+provenance cannot silently confuse the two tools.
 Top-level producer artifact provenance identifies the primary producer artifact
 for the projection, while each artifact entry carries its own schema version
 for row binding. The current upstream verify output does not version the
@@ -266,6 +277,64 @@ Certificate recheck and hash equality are binding/evidence-chain mechanisms.
 They do not regenerate deductive proof by themselves and do not erase the
 original proof assumptions or trust boundaries.
 
+### audit evidence tiers
+
+Audit tiers are producer-local evidence-provenance states, not severity or CI
+acceptance verdicts. The registry keeps that distinction proposition-relative
+and separates extraction/environment lane failure from row-level findings:
+`unsupported_extraction` and `environment` rows are extraction-coverage or
+operational facts, while lane `lane_state` extraction/environment failures
+remain artifact/lane execution facts.
+`mumei.audit-findings/v1` is the pinned artifact identity for these rows.
+Audit tier detail is row-only: `audit_evidence_tier` must not be copied into
+lane producer detail, and `evidence_tier` / `verification_basis` are valid only
+on audit tier row detail, never on verify/verify-cert rows or non-audit lanes.
+The fixture semantics version is the upstream fail-closed tier validation contract
+`mumei.audit-tier-validation/v1`; the canonical effective runtime/evidence
+identity remains #1819/#1827 follow-up work. Rows preserve `evidence_tier` and
+`verification_basis` as non-secret producer detail, and the consumer
+consistency oracle rejects missing, mismatched, or contradictory tier/basis
+metadata using the same fail-closed compatibility matrix instead of guessing
+which field is authoritative. Bare tier states remain conservative; composite
+`tier/verification_basis=...` states are registered only where the preserved
+basis justifies the more precise mechanism and scope. When such a composite is
+registered, a row carrying that basis must use it exactly; bare use of the
+basis, suffix mismatch, tier mismatch, or unregistered composite detail fails
+closed rather than borrowing the nearest tier interpretation.
+
+| Audit tier | Projection treatment |
+| --- | --- |
+| `verified_defect_evidence` | proposition-relative `negative` with bounded scope and checker adjudication; `verified_defect_evidence/verification_basis=z3` uses the more precise finite-witness solver composite; never an implementation-defect verdict beyond the pinned proposition |
+| `llm_hypothesis` | `unsupported` for an implementation correctness proposition; the bare state is mechanism-conservative, while `llm_hypothesis/verification_basis=z3` registers composite `llm_influenced_extraction` plus `solver_model_witness` detail without flattening |
+| `spec_quality` | lane-summary operational fact, `out_of_scope` for implementation correctness |
+| `unsupported_extraction` | lane-summary extraction-coverage fact, `out_of_scope` for implementation correctness; never defect evidence or defect absence |
+| `environment` | lane-summary operational environment fact, `out_of_scope` for implementation correctness; nothing about the implementation was learned |
+| `spec_refinement_candidate` | reserved lane-summary state, `out_of_scope` for implementation correctness |
+
+The `llm_hypothesis/verification_basis=z3` fixture records solver-backed
+checking over an LLM-influenced extraction as multiple mechanisms and causes.
+It does not become verified defect evidence because the extraction chain
+itself is unverified; a bare `llm_hypothesis` without that basis does not
+claim solver-backed checking either. Producer strings claiming independence, freshness, policy
+acceptance, or trust admission remain producer detail only; consumer-side
+evaluation stays unavailable/not-evaluated unless independently established.
+
+### migration execution readiness
+
+`ready_for_human_review` in `mumei.migration-execution/v1` is reviewer-ready
+packaging for generated `.mm` evidence. Migration execution detail is lane-only
+and must not be copied into row producer detail. Structurally it is a completed lane
+carrying the `manual_routing` failure/routing class: completion means only that
+the packaging lane ran, never that a pinned proposition is correct or approved.
+The migration fixture uses that artifact contract as its conservative
+producer-semantics label because the canonical effective configuration identity
+remains #1819/#1827 follow-up work. It is a lane/artifact state, not a
+positive row, approval, correctness evidence, adequacy judgment, semantic
+equivalence claim, or production acceptance. The registry therefore maps it to
+a completed packaging lane with no row fact. Blocked and operational migration
+states are outside this slice unless their producer-local detail is registered
+in a later mapping revision.
+
 The representative mapping uses `checker_adjudication` where the producer state
 establishes a checker outcome but does not expose enough detail to distinguish
 solver deduction, Lean discharge, certificate delegation, or another checker
@@ -275,19 +344,43 @@ the detail unmapped or fail closed.
 
 ## Additive-compatible and breaking changes
 
-A change is additive-compatible only when a consumer that does not use the new
-information can still interpret every existing required field and taxonomy
-value with unchanged meaning. Examples are a newly registered mapping entry for
-previously unknown producer-local detail in a new mapping revision, or
-explanatory producer detail carried outside the closed projection artifact and
-not needed for interpretation. A consumer that does not support the revision
-carrying the addition must still fail closed rather than silently applying the
-old mapping.
+A change is additive-compatible only when every existing required field and
+taxonomy value keeps its prior meaning for a consumer that explicitly supports
+both versions. Minor versioning does **not** mean a v1-only consumer can read
+a v1.1 artifact: because the schema and taxonomy are closed, a v1-only
+consumer must reject the v1.1 version identifiers rather than parse them and
+coerce unfamiliar values into a nearest enum.
 
-The current v1 projection schema is closed: unknown top-level or nested fields
-are not an extension mechanism. Adding a required field, adding a field that
-changes interpretation, or relying on unknown fields is breaking even if the
-producer considers the field optional.
+The audit/migration slice required closed-vocabulary and closed-structure
+extensions, so it is explicitly minor-versioned as:
+
+- projection schema `mumei.evidence-outcome-projection/v1.1`;
+- mapping schema `mumei.evidence-outcome-mapping/v1.1`;
+- shared taxonomy `mumei.evidence-outcome-taxonomy/v1.1`;
+- mapping revision `mumei.core-outcome-map/v1.1`.
+
+The v1.1 extensions are the audit command/state kinds, migration execution
+state kind, `llm_influenced_extraction`, structured audit `evidence_tier` /
+`verification_basis` producer detail, and per-state producer-tool overrides in
+the mapping registry. They do not change the interpretation of the v1
+verify/verify-cert entries. A v1 projection or v1 registry that uses only the
+old fields, values, and `mumei.core-outcome-map/v1` remains a valid legacy
+subset under the v1.1 schemas. Conversely, a v1-labelled artifact that carries
+v1.1 commands, state kinds, fields, mechanisms, or per-state producer overrides
+is version-inconsistent and fails closed even if the unified v1/v1.1 JSON
+Schema can structurally parse it. Revision consistency is also conditional on
+content: a v1.1 projection or registry may pin `mumei.core-outcome-map/v1`
+only when it uses solely the legacy v1 subset. Any audit/migration command or
+state kind, structured audit detail, `llm_influenced_extraction`, per-state
+producer override, or audit/migration producer artifact identity requires
+`mumei.core-outcome-map/v1.1`, including when the extension appears only in
+lane producer detail. Version and revision consistency are therefore required
+consumer-side consistency rules in addition to JSON Schema validation.
+
+Adding a required field, adding a field that changes interpretation, relying
+on unknown fields, or adding closed taxonomy vocabulary without a versioned
+consumer-visible compatibility boundary is breaking even if the producer
+considers the field optional.
 
 Breaking changes include:
 
@@ -318,5 +411,7 @@ or evidence identity pinning work in #1819/#1827. The fixtures use
 `mumei.verifier-policy/79`, the verifier-policy generation currently mixed
 into proof hashes, as a conservative producer-semantics provenance label. This
 is not the canonical semantic/effective configuration identity; that identity
-remains owned by #1819/#1827. Cross-repo mappings for
-mumei-agent, mumei-lean, and mumei-demo remain #1826 follow-up work.
+remains owned by #1819/#1827. The audit/migration slice is registry-only and
+does not change mumei-agent or mumei-demo producers. Mappings for the broader
+mumei-lean harness taxonomy and mumei-demo evidence-matrix states remain #1826
+follow-up work.
