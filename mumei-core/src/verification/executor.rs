@@ -700,6 +700,20 @@ fn normalize_foreign_boolean_literals(clause: &str) -> String {
     FALSE_RE.replace_all(&normalized, "false").into_owned()
 }
 
+fn is_literal_true(mut clause: &str) -> bool {
+    loop {
+        let trimmed = clause.trim();
+        if matches!(trimmed, "true" | "True") {
+            return true;
+        }
+        let unwrapped = super::spec_validation::strip_wrapping_parens(trimmed);
+        if unwrapped == trimmed {
+            return false;
+        }
+        clause = unwrapped;
+    }
+}
+
 fn lower_clause_with_skip<'a>(
     vc: &VCtx<'a>,
     env: &mut Env<'a>,
@@ -2985,7 +2999,11 @@ fn verify_inner_impl(
         // failure or unknown so diagnostics cover every clause. The first
         // error is still the one returned, so atom verdicts are unchanged.
         let mut first_ensures_error: Option<MumeiError> = None;
-        for ens_clause in split_top_level_conjunctions(&body_ensures) {
+        let ens_clauses = split_top_level_conjunctions(&body_ensures);
+        // The parser uses the same default for absent and bare true; omit
+        // a parenthesized literal too without changing the verification path.
+        let omit_cost = ens_clauses.len() == 1 && is_literal_true(&ens_clauses[0]);
+        for ens_clause in ens_clauses {
             match lower_clause_with_skip(
                 &vc,
                 &mut env,
@@ -2998,11 +3016,12 @@ fn verify_inner_impl(
             .map_err(|err| {
                 report_termination_error(err, atom, module_env, output_dir, &diagnostics)
             })? {
-                ClauseLoweringOutcome::Trivial => {
+                ClauseLoweringOutcome::Trivial if !omit_cost => {
                     super::phase_artifacts::record_ensures_cost(|| {
                         ObligationCost::unmeasured(ens_clause.trim(), UnmeasuredObligation::Trivial)
                     });
                 }
+                ClauseLoweringOutcome::Trivial => {}
                 ClauseLoweringOutcome::Skipped => {
                     skipped_ensures = true;
                     super::phase_artifacts::record_ensures_cost(|| {
@@ -3037,16 +3056,18 @@ fn verify_inner_impl(
                         .then(|| solver.get_reason_unknown().unwrap_or_default());
                     // Reuse the primary query snapshot so retries, replay and wall time do not
                     // affect the count for the same encoded obligation.
-                    super::phase_artifacts::record_ensures_cost(|| {
-                        ObligationCost::primary_query(
-                            ens_clause.trim(),
-                            assertions.len(),
-                            ensures_check,
-                            unknown_reason.as_deref(),
-                            effective_timeout > 0,
-                            cache_hit,
-                        )
-                    });
+                    if !omit_cost {
+                        super::phase_artifacts::record_ensures_cost(|| {
+                            ObligationCost::primary_query(
+                                ens_clause.trim(),
+                                assertions.len(),
+                                ensures_check,
+                                unknown_reason.as_deref(),
+                                effective_timeout > 0,
+                                cache_hit,
+                            )
+                        });
+                    }
                     let mut ensures_retry_result = None;
                     if ensures_check == SatResult::Unknown {
                         let tracked_literals = vc.tracked_literals.borrow();

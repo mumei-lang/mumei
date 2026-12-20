@@ -444,6 +444,8 @@ The same encoded query has the same assertion count even when it times out.
 `obligations` lists the observed conjuncts, with assumed conjuncts first,
 then the remaining conjuncts in check order. An assumed, trivial or unsupported
 conjunct has `count: null` and an `unmeasured_reason`, not a zero count.
+A standalone literal `true` postcondition is omitted, with or without
+parentheses, just like the implicit default when no postcondition is given.
 `wall_time_timeout` describes the primary query separately: `timed_out` when
 the solver reports a timeout (or cancellation with a timeout configured, as
 in the verification diagnostics), `not_timed_out` for a definitive answer,

@@ -318,6 +318,120 @@ fn postcondition_costs_match_across_fresh_runs() {
 }
 
 #[test]
+fn unchecked_postconditions_report_why_they_were_not_measured() {
+    let root = temp_dir("unchecked_cost");
+    for (name, source, exit_code, clause, reason) in [
+        (
+            "trivial",
+            r#"
+atom check(x: i64) -> i64
+requires: true;
+ensures: true && result == x;
+body: { x };
+"#,
+            0,
+            "true",
+            "trivial",
+        ),
+        (
+            "unsupported",
+            r#"
+atom check(x: i64, y: i64) -> i64
+requires: x >= 0;
+ensures: result == x ** y && result == x;
+body: { x };
+"#,
+            3,
+            "result == x ** y",
+            "unsupported_clause",
+        ),
+    ] {
+        let cwd = root.join(name);
+        std::fs::create_dir(&cwd).expect("create fixture directory");
+        let input = cwd.join("unchecked.mm");
+        std::fs::write(&input, source).expect("write verification fixture");
+        let artifacts = cwd.join("artifacts");
+        let output = run_verify(
+            &input,
+            &cwd,
+            &cwd.join("reports"),
+            Some(&artifacts),
+            true,
+            None,
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(exit_code), "{stdout}");
+        let report: Value = serde_json::from_str(&stdout).expect("parse verify JSON");
+        assert_eq!(report["exit_code"], exit_code);
+
+        let source_dir = find_artifact_component(&artifacts, input.to_str().unwrap());
+        let atom_dir = find_artifact_component(&source_dir, "check");
+        let trace = read_json(&atom_dir.join("phases.json"));
+        let obligations = trace["cost_report"]["obligations"].as_array().unwrap();
+        assert_eq!(obligations.len(), 2);
+        assert_eq!(
+            obligations[0],
+            serde_json::json!({
+                "clause": clause,
+                "count": null,
+                "unmeasured_reason": reason,
+                "wall_time_timeout": "not_checked",
+            })
+        );
+        assert_eq!(obligations[1]["clause"], "result == x");
+        assert!(obligations[1]["count"]
+            .as_u64()
+            .is_some_and(|count| count > 0));
+        assert_eq!(obligations[1]["wall_time_timeout"], "not_timed_out");
+    }
+    std::fs::remove_dir_all(root).expect("remove fixture directory");
+}
+
+#[test]
+fn solitary_true_postconditions_do_not_create_cost_obligations() {
+    let root = temp_dir("solitary_true_cost");
+    let input = root.join("true.mm");
+    let variants = [
+        ("omitted", ""),
+        ("bare", "ensures: true;"),
+        ("wrapped", "ensures: (true);"),
+        ("wrapped_twice", "ensures: ((true));"),
+    ];
+    let source: String = variants
+        .iter()
+        .map(|(name, ensures)| {
+            format!("atom {name}(x: i64) -> i64\nrequires: true;\n{ensures}\nbody: {{ x }};\n\n")
+        })
+        .collect();
+    std::fs::write(&input, source).expect("write verification fixture");
+    let artifacts = root.join("artifacts");
+    let output = run_verify(
+        &input,
+        &root,
+        &root.join("reports"),
+        Some(&artifacts),
+        true,
+        None,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let source_dir = find_artifact_component(&artifacts, input.to_str().unwrap());
+    for (name, _) in variants {
+        let atom_dir = find_artifact_component(&source_dir, name);
+        let trace = read_json(&atom_dir.join("phases.json"));
+        assert_eq!(trace["outcome"], "verified", "{name}");
+        let cost = &trace["cost_report"];
+        assert_eq!(cost.get("unmeasured_reason"), Some(&Value::Null), "{name}");
+        assert_eq!(cost["obligations"], serde_json::json!([]), "{name}");
+    }
+    std::fs::remove_dir_all(root).expect("remove fixture directory");
+}
+
+#[test]
 fn cache_reuse_is_unchanged_and_cached_atoms_are_marked() {
     let root = temp_dir("cache");
     let input = root.join("cached.mm");
