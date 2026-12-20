@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -188,6 +191,31 @@ def test_lane_and_capability_ids_coordinate_with_outcome_projection_without_flat
 
 def test_secret_sentinel_never_appears_in_mappings_docs_or_fixtures() -> None:
     sentinel = "MUMEI_FAKE_SECRET_SENTINEL_2047"
+    env = {
+        **os.environ,
+        "OPENAI_API_KEY": sentinel,
+        "GITHUB_TOKEN": sentinel,
+        "MUMEI_REGISTRY_TOKEN": sentinel,
+    }
+    for script_args in (
+        [sys.executable, str(REPO_ROOT / "scripts" / "validate_option_mapping.py")],
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "generate_option_surface_mapping.py"),
+            "--check",
+        ],
+    ):
+        proc = subprocess.run(
+            script_args,
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert sentinel not in proc.stdout
+        assert sentinel not in proc.stderr
+
     checked_paths = [
         CONFORMANCE_DIR / "option-taxonomy.v1.json",
         CONFORMANCE_DIR / "capability-contract.v1.json",
@@ -198,7 +226,7 @@ def test_secret_sentinel_never_appears_in_mappings_docs_or_fixtures() -> None:
     for path in checked_paths:
         text = path.read_text(encoding="utf-8")
         assert sentinel not in text
-        # Sensitive env vars must be explicitly marked presence_only_redacted in mapping.
+
     mapping = _load_json(INVENTORY_DIR / "mumei-option-surface-mapping.v1.json")
     taxonomy = _load_json(CONFORMANCE_DIR / "option-taxonomy.v1.json")
     allowed_policies = {entry["id"] for entry in taxonomy["secret_value_policies"]}
