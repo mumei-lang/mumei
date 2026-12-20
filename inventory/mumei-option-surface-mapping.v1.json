@@ -8955,6 +8955,253 @@
       }
     },
     {
+      "surface_id": "cli:native-bundle recheck-abi",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi",
+      "surface_kind": "cli_command",
+      "spelling": "mumei native-bundle recheck-abi",
+      "surface_spellings": [
+        "mumei native-bundle recheck-abi"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command native-bundle recheck-abi"
+      },
+      "command_path": "native-bundle recheck-abi"
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-abi:positional:bundle",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi.bundle",
+      "surface_kind": "cli_positional",
+      "spelling": "BUNDLE",
+      "surface_spellings": [
+        "BUNDLE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-abi bundle"
+      },
+      "command_path": "native-bundle recheck-abi",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-abi:option:expected_build_id",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi.expected_build_id",
+      "surface_kind": "cli_option",
+      "spelling": "--expected-build-id",
+      "surface_spellings": [
+        "--expected-build-id"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-abi expected_build_id"
+      },
+      "command_path": "native-bundle recheck-abi",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-abi:option:descriptor",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi.descriptor",
+      "surface_kind": "cli_option",
+      "spelling": "--descriptor",
+      "surface_spellings": [
+        "--descriptor"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-abi descriptor"
+      },
+      "command_path": "native-bundle recheck-abi",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-abi:option:expected_target",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi.expected_target",
+      "surface_kind": "cli_option",
+      "spelling": "--expected-target",
+      "surface_spellings": [
+        "--expected-target"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-abi expected_target"
+      },
+      "command_path": "native-bundle recheck-abi",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle recheck-abi:option:json",
+      "canonical_id": "mumei.cli.native_bundle.recheck_abi.json",
+      "surface_kind": "cli_option",
+      "spelling": "--json",
+      "surface_spellings": [
+        "--json"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle recheck-abi json"
+      },
+      "command_path": "native-bundle recheck-abi",
+      "value_shape": {
+        "required": false,
+        "takes_value": false,
+        "action": "SetTrue",
+        "default_values": [
+          "false"
+        ],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:native-bundle recheck-llvm",
       "canonical_id": "mumei.cli.native_bundle.recheck_llvm",
       "surface_kind": "cli_command",

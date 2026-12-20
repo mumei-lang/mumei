@@ -2930,6 +2930,37 @@ either side of the call, does not.
 This is bounded evidence for the observed LLVM lowering, not SysV C-ABI
 classification or general ABI validation.
 
+### Static native ABI recheck
+
+```sh
+mumei native-bundle recheck-abi bundle --expected-build-id "$build_id" --json
+```
+
+Obtain the SHA-256 build ID from a separately trusted channel. This command
+rechecks the single-atom Linux/x86-64 GNU LP64 profile. It compares the LLVM
+target against the native bundle producer's default `x86_64-pc-linux-gnu`
+(or an explicit `--expected-target`),
+checks the canonical data layout, LLVM C calling convention, and fixed
+i64-to-i32 C entry wrapper. It rehashes the pinned IR and object and reproduces
+the exact ELF64 object with the pinned LLVM version, without linking or running
+the bundle. Only an acyclic user body is admitted. IR stack allocation,
+flagged integer arithmetic, explicit panic/abort/unwind, and all calls other
+than the fixed wrapper call are outside the accepted profile.
+
+On success the JSON report includes an ABI assumption `descriptor`. Save
+that JSON field separately and pass it with `--descriptor <path>` to compare
+it against fresh consumer checks. A descriptor cannot relax the consumer
+policy. Rejections exit nonzero and report no accepted descriptor.
+
+The report separates checked prerequisites from assumptions about hardware,
+LLVM code generation, the OS/linker and the system CRT caller's stack and
+ABI. It does not establish instruction or runtime semantics, termination,
+definedness, authenticity, or correctness of the source, certificate or
+linked executable. Multi-atom, multifile, and memory/experimental profiles are
+outside this recheck. Use the existing `recheck-machine-tv` or
+`accept-object` independently for their bounded correspondence claims; this
+report neither substitutes for those checks nor promotes any evidence.
+
 ### Object-stage machine-code acceptance (C10 Option B)
 
 `mumei native-bundle accept-object` runs the same artifact, object-correspondence

@@ -9,9 +9,9 @@ This is static producer-local mapping, not runtime effective configuration evide
 
 | Surface kind | Count |
 |---|---:|
-| `cli_command` | 75 |
-| `cli_option` | 285 |
-| `cli_positional` | 84 |
+| `cli_command` | 76 |
+| `cli_option` | 289 |
+| `cli_positional` | 85 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
 | `mcp_parameter` | 29 |

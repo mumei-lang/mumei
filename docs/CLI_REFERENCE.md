@@ -37,6 +37,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
 | `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
 | `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
+| `mumei native-bundle recheck-abi` | 4 | Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics |
 | `mumei native-bundle recheck-llvm` | 3 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
 | `mumei native-bundle recheck-source` | 2 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
 | `mumei native-bundle build` | 3 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
@@ -769,6 +770,31 @@ Usage: mumei native-bundle recheck-object-acceptance [OPTIONS] --expected-build-
 | `--revocation-key <REVOCATION_KEY>` | — | — | 64-char lowercase-hex ed25519 revocation root public key |
 | `--min-revocation-version <MIN_REVOCATION_VERSION>` | — | — | Minimum acceptable v2 version; checks not_after and requires a root-signed list and reference time |
 | `--json` | false | — | Emit a machine-readable recheck report instead of text |
+
+## `mumei native-bundle recheck-abi`
+
+Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics
+
+Usage:
+
+```text
+Usage: mumei native-bundle recheck-abi [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `BUNDLE` | Yes | — |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--descriptor <DESCRIPTOR>` | — | — | Compare a saved ABI assumption descriptor against fresh checks |
+| `--expected-target <EXPECTED_TARGET>` | — | — | Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target |
+| `--json` | false | — | Emit a machine-readable ABI recheck report instead of text |
 
 ## `mumei native-bundle recheck-llvm`
 
