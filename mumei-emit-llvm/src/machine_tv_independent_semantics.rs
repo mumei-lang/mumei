@@ -156,6 +156,146 @@ pub struct ExactSemanticsProfile {
     pub observation_granularity: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProfileEvidenceLevel {
+    Unverified,
+    Assumed,
+    Checked,
+    Proven,
+}
+
+impl ProfileEvidenceLevel {
+    pub fn le(self, other: Self) -> bool {
+        self <= other
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileNondetWidth {
+    Deterministic,
+    Bounded(usize),
+    /// No finite bound is promised.
+    Unbounded,
+}
+
+impl ProfileNondetWidth {
+    /// Compare promised successor bounds: determinism allows at most one successor.
+    pub fn le(self, other: Self) -> bool {
+        match (self, other) {
+            (_, Self::Unbounded) => true,
+            (Self::Unbounded, _) => false,
+            (Self::Deterministic, Self::Deterministic) => true,
+            (Self::Deterministic, Self::Bounded(b)) => 1 <= b,
+            (Self::Bounded(a), Self::Deterministic) => a <= 1,
+            (Self::Bounded(a), Self::Bounded(b)) => a <= b,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileDescriptor {
+    pub profile: ExactSemanticsProfile,
+    pub nondet_width: ProfileNondetWidth,
+    pub premise_evidence: ProfileEvidenceLevel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileMonotonicitySideConditions {
+    pub scope_subset: bool,
+    pub step_preserving: bool,
+    pub observation_agrees: bool,
+    pub nondet_width_monotonic: bool,
+    pub premise_evidence_not_inflated: bool,
+    pub narrow_closed: bool,
+}
+
+impl ProfileMonotonicitySideConditions {
+    pub fn inclusion_holds(&self) -> bool {
+        self.scope_subset
+            && self.step_preserving
+            && self.observation_agrees
+            && self.nondet_width_monotonic
+            && self.premise_evidence_not_inflated
+    }
+
+    pub fn subset_sufficiency_holds(&self) -> bool {
+        self.narrow_closed
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileTransferClaim {
+    NotEstablished,
+    /// Preserves old runs only; does not establish equivalence.
+    InclusionOnly,
+    /// Rules out extra runs on old instructions, but need not preserve old runs.
+    ClosureOnly,
+    /// Equivalence only for programs entirely within the narrow scope.
+    SubsetSufficientEquivalenceOnNarrow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileConformanceResult {
+    pub narrow: ProfileDescriptor,
+    pub wide: ProfileDescriptor,
+    pub side_conditions: ProfileMonotonicitySideConditions,
+    pub claim: ProfileTransferClaim,
+    pub missing_side_conditions: Vec<&'static str>,
+}
+
+/// Classify transfer under the supplied scope, step preservation, and closure
+/// facts. An exact-step observation alone does not establish these facts.
+pub fn evaluate_profile_conformance(
+    narrow: ProfileDescriptor,
+    wide: ProfileDescriptor,
+    scope_subset: bool,
+    step_preserving: bool,
+    narrow_closed: bool,
+) -> ProfileConformanceResult {
+    let side_conditions = ProfileMonotonicitySideConditions {
+        scope_subset,
+        step_preserving,
+        observation_agrees: narrow.profile.observation_granularity
+            == wide.profile.observation_granularity,
+        nondet_width_monotonic: narrow.nondet_width.le(wide.nondet_width),
+        premise_evidence_not_inflated: wide.premise_evidence.le(narrow.premise_evidence),
+        narrow_closed,
+    };
+    let missing_side_conditions = [
+        ("scope_subset", side_conditions.scope_subset),
+        ("step_preserving", side_conditions.step_preserving),
+        ("observation_agrees", side_conditions.observation_agrees),
+        (
+            "nondet_width_monotonic",
+            side_conditions.nondet_width_monotonic,
+        ),
+        (
+            "premise_evidence_not_inflated",
+            side_conditions.premise_evidence_not_inflated,
+        ),
+        ("narrow_closed", side_conditions.narrow_closed),
+    ]
+    .into_iter()
+    .filter_map(|(name, holds)| (!holds).then_some(name))
+    .collect();
+    let claim = match (
+        side_conditions.inclusion_holds(),
+        side_conditions.subset_sufficiency_holds(),
+    ) {
+        (true, true) => ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow,
+        (true, false) => ProfileTransferClaim::InclusionOnly,
+        (false, true) => ProfileTransferClaim::ClosureOnly,
+        (false, false) => ProfileTransferClaim::NotEstablished,
+    };
+    ProfileConformanceResult {
+        narrow,
+        wide,
+        side_conditions,
+        claim,
+        missing_side_conditions,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExactStepClassification {
     Exact,
@@ -3595,5 +3735,180 @@ mod exact_step_tests {
         let view = IndependentSemanticsReport::default().exact_step_observation();
         assert_eq!((view.exact_steps, view.unsupported_steps), (0, 0));
         assert!(!view.is_exact);
+    }
+
+    fn conformance_profiles() -> (ProfileDescriptor, ProfileDescriptor) {
+        let narrow = ProfileDescriptor {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_simple_v1",
+                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+            },
+            nondet_width: ProfileNondetWidth::Deterministic,
+            premise_evidence: ProfileEvidenceLevel::Proven,
+        };
+        let wide = ProfileDescriptor {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_extended_v1",
+                ..narrow.profile
+            },
+            nondet_width: ProfileNondetWidth::Unbounded,
+            ..narrow
+        };
+        (narrow, wide)
+    }
+
+    #[test]
+    fn inclusion_and_closure_establish_equivalence_on_narrow_programs() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert_eq!((result.narrow, result.wide), (narrow, wide));
+        assert!(result.side_conditions.inclusion_holds());
+        assert!(result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(
+            result.claim,
+            ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
+        );
+        assert!(result.missing_side_conditions.is_empty());
+    }
+
+    #[test]
+    fn inclusion_without_closure_is_not_equivalence() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, true, false);
+        assert!(result.side_conditions.inclusion_holds());
+        assert!(!result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(result.claim, ProfileTransferClaim::InclusionOnly);
+        assert_eq!(result.missing_side_conditions, ["narrow_closed"]);
+    }
+
+    #[test]
+    fn closure_without_step_preservation_is_not_equivalence() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, false, true);
+        assert!(!result.side_conditions.inclusion_holds());
+        assert!(result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["step_preserving"]);
+    }
+
+    #[test]
+    fn premise_evidence_order_disallows_inflation() {
+        use ProfileEvidenceLevel::{Assumed, Checked, Proven, Unverified};
+
+        let levels = [Unverified, Assumed, Checked, Proven];
+        for (a_rank, a) in levels.into_iter().enumerate() {
+            for (b_rank, b) in levels.into_iter().enumerate() {
+                assert_eq!(a.le(b), a_rank <= b_rank, "{a:?} <= {b:?}");
+            }
+        }
+
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.premise_evidence = Checked;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.premise_evidence_not_inflated);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(
+            result.missing_side_conditions,
+            ["premise_evidence_not_inflated"]
+        );
+
+        wide.premise_evidence = Assumed;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, false);
+        assert!(result.side_conditions.premise_evidence_not_inflated);
+        assert_eq!(result.claim, ProfileTransferClaim::InclusionOnly);
+    }
+
+    #[test]
+    fn nondeterminism_width_compares_successor_bounds() {
+        use ProfileNondetWidth::{Bounded, Deterministic, Unbounded};
+
+        let widths = [
+            (Bounded(0), Some(0)),
+            (Deterministic, Some(1)),
+            (Bounded(1), Some(1)),
+            (Bounded(2), Some(2)),
+            (Bounded(usize::MAX), Some(usize::MAX)),
+            (Unbounded, None),
+        ];
+        for (a, a_bound) in widths {
+            for (b, b_bound) in widths {
+                let expected = b_bound.is_none() || a_bound.is_some_and(|a| Some(a) <= b_bound);
+                assert_eq!(a.le(b), expected, "{a:?} <= {b:?}");
+            }
+        }
+
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.nondet_width = Unbounded;
+        wide.nondet_width = Deterministic;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.nondet_width_monotonic);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["nondet_width_monotonic"]);
+    }
+
+    #[test]
+    fn observation_mismatch_or_scope_violation_blocks_inclusion() {
+        let (narrow, mut wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, false, true, true);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["scope_subset"]);
+
+        wide.profile.observation_granularity = "symbolic_registers_only";
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.observation_agrees);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["observation_agrees"]);
+    }
+
+    #[test]
+    fn no_transfer_claim_lists_all_missing_conditions() {
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.nondet_width = ProfileNondetWidth::Unbounded;
+        narrow.premise_evidence = ProfileEvidenceLevel::Unverified;
+        wide.nondet_width = ProfileNondetWidth::Deterministic;
+        wide.profile.observation_granularity = "symbolic_registers_only";
+        let result = evaluate_profile_conformance(narrow, wide, false, false, false);
+        assert_eq!(result.claim, ProfileTransferClaim::NotEstablished);
+        assert_eq!(
+            result.missing_side_conditions,
+            [
+                "scope_subset",
+                "step_preserving",
+                "observation_agrees",
+                "nondet_width_monotonic",
+                "premise_evidence_not_inflated",
+                "narrow_closed",
+            ]
+        );
+    }
+
+    #[test]
+    fn narrow_alu_observation_matches_the_conformance_fixture() {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(0, "addq", "$1, %rax", IntegerAlu),
+                checked(4, "subq", "%rdx, %rax", IntegerAlu),
+                checked(8, "cmpq", "$0, %rax", Flags),
+            ],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        let (narrow, wide) = conformance_profiles();
+        assert_eq!(view.profile, narrow.profile);
+        assert_eq!((view.exact_steps, view.unsupported_steps), (3, 0));
+        assert!(view.is_exact);
+
+        let descriptor = ProfileDescriptor {
+            profile: view.profile,
+            ..narrow
+        };
+        let result = evaluate_profile_conformance(descriptor, wide, true, true, true);
+        assert_eq!(
+            result.claim,
+            ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
+        );
+        assert!(result.missing_side_conditions.is_empty());
     }
 }
