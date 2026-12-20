@@ -19,7 +19,8 @@
       "enum": [
         "mumei.evidence-outcome-projection/v1",
         "mumei.evidence-outcome-projection/v1.1",
-        "mumei.evidence-outcome-projection/v1.2"
+        "mumei.evidence-outcome-projection/v1.2",
+        "mumei.evidence-outcome-projection/v1.3"
       ]
     },
     "projection_id": {
@@ -42,7 +43,8 @@
           "enum": [
             "mumei.evidence-outcome-taxonomy/v1",
             "mumei.evidence-outcome-taxonomy/v1.1",
-            "mumei.evidence-outcome-taxonomy/v1.2"
+            "mumei.evidence-outcome-taxonomy/v1.2",
+            "mumei.evidence-outcome-taxonomy/v1.3"
           ]
         },
         "producer_artifact_schema_version": {
@@ -119,7 +121,8 @@
               "correctness_proposition",
               "trust_declaration",
               "certificate_evidence",
-              "operational_fact"
+              "operational_fact",
+              "evidence_quality_fact"
             ]
           },
           "outcome_meaning": {
@@ -165,7 +168,9 @@
                 "llm_influenced_extraction",
                 "manual_review_package",
                 "none",
-                "known_witness_fallback"
+                "known_witness_fallback",
+                "independent_consumer_recheck",
+                "finite_observation"
               ]
             },
             "uniqueItems": true,
@@ -206,7 +211,13 @@
                 "not_applicable",
                 "manual_work_required",
                 "translation_incomplete",
-                "known_witness_fallback"
+                "known_witness_fallback",
+                "independent_evidence_present",
+                "finite_evidence_present",
+                "producer_declared_evidence_present",
+                "historical_reconstruction",
+                "assumed_correspondence",
+                "evidence_of_absence"
               ]
             },
             "uniqueItems": true,
@@ -252,7 +263,8 @@
                   "verify",
                   "verify-cert",
                   "audit",
-                  "lean-bridge"
+                  "lean-bridge",
+                  "demo-evidence-matrix"
                 ]
               },
               "state_kind": {
@@ -267,7 +279,9 @@
                   "artifact_state",
                   "lane_state",
                   "lean_theorem_state",
-                  "lean_bridge_state"
+                  "lean_bridge_state",
+                  "demo_matrix_cell_state",
+                  "demo_native_chain_coverage_state"
                 ]
               },
               "local_outcome": {
@@ -377,6 +391,67 @@
               "z3_check_result": {
                 "type": "string",
                 "minLength": 1
+              },
+              "matrix_lane": {
+                "enum": [
+                  "ymd2ord",
+                  "easter3",
+                  "payment_ledger"
+                ]
+              },
+              "matrix_dimension": {
+                "enum": [
+                  "contract_verification",
+                  "requirement_traceability",
+                  "specification_validation",
+                  "validation_transitions",
+                  "refinement_candidates",
+                  "edge_classification_metadata",
+                  "finite_host_observations",
+                  "consumer_recheck",
+                  "business_approval",
+                  "review_preparation",
+                  "translation_validation",
+                  "declared_boundaries"
+                ]
+              },
+              "contemporaneity": {
+                "enum": [
+                  "contemporaneous",
+                  "historical_reconstruction",
+                  "post_hoc_regeneration",
+                  "not_applicable"
+                ]
+              },
+              "independence": {
+                "enum": [
+                  "independent",
+                  "producer_declared",
+                  "not_applicable"
+                ]
+              },
+              "edge_class": {
+                "enum": [
+                  "content_identity",
+                  "semantic_equality",
+                  "translation_validation",
+                  "finite_observation",
+                  "producer_declared",
+                  "assumed_correspondence",
+                  "unsupported",
+                  "not_established"
+                ]
+              },
+              "native_chain_coverage_schema_version": {
+                "const": "mumei.chain-coverage/v1"
+              },
+              "native_chain_coverage_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "native_bundle_build_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
               }
             },
             "description": "Minimal non-secret producer-local outcome detail needed for mapping drift detection. Producers must omit credential values and environment dumps or use redacted/presence markers; if a secret value itself is needed for interpretation, consumers must fail closed."
@@ -441,7 +516,9 @@
                       "external_proof_bridge",
                       "finite_replay",
                       "runtime_observation",
-                      "static_analysis"
+                      "static_analysis",
+                      "independent_consumer_recheck",
+                      "finite_observation"
                     ]
                   }
                 },
@@ -817,7 +894,8 @@
                       "verify",
                       "verify-cert",
                       "audit",
-                      "lean-bridge"
+                      "lean-bridge",
+                      "demo-evidence-matrix"
                     ]
                   },
                   "state_kind": {
@@ -832,7 +910,9 @@
                       "artifact_state",
                       "lane_state",
                       "lean_theorem_state",
-                      "lean_bridge_state"
+                      "lean_bridge_state",
+                      "demo_matrix_cell_state",
+                      "demo_native_chain_coverage_state"
                     ]
                   },
                   "local_outcome": {
@@ -942,6 +1022,67 @@
                   "z3_check_result": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "matrix_lane": {
+                    "enum": [
+                      "ymd2ord",
+                      "easter3",
+                      "payment_ledger"
+                    ]
+                  },
+                  "matrix_dimension": {
+                    "enum": [
+                      "contract_verification",
+                      "requirement_traceability",
+                      "specification_validation",
+                      "validation_transitions",
+                      "refinement_candidates",
+                      "edge_classification_metadata",
+                      "finite_host_observations",
+                      "consumer_recheck",
+                      "business_approval",
+                      "review_preparation",
+                      "translation_validation",
+                      "declared_boundaries"
+                    ]
+                  },
+                  "contemporaneity": {
+                    "enum": [
+                      "contemporaneous",
+                      "historical_reconstruction",
+                      "post_hoc_regeneration",
+                      "not_applicable"
+                    ]
+                  },
+                  "independence": {
+                    "enum": [
+                      "independent",
+                      "producer_declared",
+                      "not_applicable"
+                    ]
+                  },
+                  "edge_class": {
+                    "enum": [
+                      "content_identity",
+                      "semantic_equality",
+                      "translation_validation",
+                      "finite_observation",
+                      "producer_declared",
+                      "assumed_correspondence",
+                      "unsupported",
+                      "not_established"
+                    ]
+                  },
+                  "native_chain_coverage_schema_version": {
+                    "const": "mumei.chain-coverage/v1"
+                  },
+                  "native_chain_coverage_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "native_bundle_build_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 },
                 "description": "Minimal non-secret producer-local outcome detail needed for mapping drift detection. Producers must omit credential values and environment dumps or use redacted/presence markers; if a secret value itself is needed for interpretation, consumers must fail closed."

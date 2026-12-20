@@ -1,15 +1,15 @@
 {
-  "schema_version": "mumei.evidence-outcome-projection/v1.2",
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
   "projection_id": "lean_manual_lemma_required_not_established",
   "provenance": {
-    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.2",
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
     "producer_artifact_schema_version": "mumei.lean-cert/1.0-lean",
     "producer_tool": {
       "name": "mumei-lean",
       "version": "unversioned"
     },
     "producer_semantics_version": "mumei-lean-bridge-harness/v1",
-    "mapping_revision": "mumei.core-outcome-map/v1.2",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
     "consumer_policy_revision": "consumer-policy/example-v1"
   },
   "row_facts": [

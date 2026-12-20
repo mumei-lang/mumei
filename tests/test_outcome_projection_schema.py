@@ -69,19 +69,31 @@ EXPECTED_FIXTURES = {
     "verify_summary_unverifiable_lane",
     "verify_input_error_lane",
     "verify_internal_error_lane",
+    "demo_matrix_established_independent",
+    "demo_matrix_established_finite",
+    "demo_matrix_producer_declared",
+    "demo_matrix_historical_reconstruction",
+    "demo_matrix_assumed",
+    "demo_matrix_not_established",
+    "demo_matrix_unsupported",
+    "demo_matrix_v1_native_chain_coverage",
 }
 PROJECTION_V1 = "mumei.evidence-outcome-projection/v1"
 PROJECTION_V1_1 = "mumei.evidence-outcome-projection/v1.1"
 PROJECTION_V1_2 = "mumei.evidence-outcome-projection/v1.2"
+PROJECTION_V1_3 = "mumei.evidence-outcome-projection/v1.3"
 MAPPING_V1 = "mumei.evidence-outcome-mapping/v1"
 MAPPING_V1_1 = "mumei.evidence-outcome-mapping/v1.1"
 MAPPING_V1_2 = "mumei.evidence-outcome-mapping/v1.2"
+MAPPING_V1_3 = "mumei.evidence-outcome-mapping/v1.3"
 TAXONOMY_V1 = "mumei.evidence-outcome-taxonomy/v1"
 TAXONOMY_V1_1 = "mumei.evidence-outcome-taxonomy/v1.1"
 TAXONOMY_V1_2 = "mumei.evidence-outcome-taxonomy/v1.2"
+TAXONOMY_V1_3 = "mumei.evidence-outcome-taxonomy/v1.3"
 CORE_MAP_V1 = "mumei.core-outcome-map/v1"
 CORE_MAP_V1_1 = "mumei.core-outcome-map/v1.1"
 CORE_MAP_V1_2 = "mumei.core-outcome-map/v1.2"
+CORE_MAP_V1_3 = "mumei.core-outcome-map/v1.3"
 V1_1_COMMANDS = {"audit"}
 V1_1_STATE_KINDS = {"audit_evidence_tier", "migration_execution_state"}
 V1_1_DETAIL_FIELDS = {"evidence_tier", "verification_basis"}
@@ -115,6 +127,45 @@ V1_2_DETAIL_FIELDS = {
 V1_2_PRODUCER_ARTIFACTS = {
     "mumei.lean-cert/1.0-lean",
     "mumei-lean-bridge-harness/v1",
+}
+V1_3_COMMANDS = {"demo-evidence-matrix"}
+V1_3_STATE_KINDS = {"demo_matrix_cell_state", "demo_native_chain_coverage_state"}
+V1_3_CLAIM_KINDS = {"evidence_quality_fact"}
+V1_3_MECHANISMS = {"independent_consumer_recheck", "finite_observation"}
+V1_3_CAUSES = {
+    "independent_evidence_present",
+    "finite_evidence_present",
+    "producer_declared_evidence_present",
+    "historical_reconstruction",
+    "assumed_correspondence",
+    "evidence_of_absence",
+}
+V1_3_CELL_DETAIL_FIELDS = {
+    "matrix_lane",
+    "matrix_dimension",
+    "contemporaneity",
+    "independence",
+    "edge_class",
+}
+V1_3_NATIVE_DETAIL_FIELDS = {
+    "native_chain_coverage_schema_version",
+    "native_chain_coverage_sha256",
+    "native_bundle_build_id",
+}
+V1_3_DETAIL_FIELDS = V1_3_CELL_DETAIL_FIELDS | V1_3_NATIVE_DETAIL_FIELDS
+V1_3_PRODUCER_ARTIFACTS = {
+    "mumei-demo.evidence-completeness-matrix/v0",
+    "mumei-demo.evidence-completeness-matrix/v1",
+    "mumei.chain-coverage/v1",
+}
+DEMO_MATRIX_CELL_STATUSES = {
+    "established_independent",
+    "established_finite",
+    "producer_declared",
+    "historical_reconstruction",
+    "assumed",
+    "not_established",
+    "unsupported",
 }
 LEAN_TRANSLATOR_VERSION_CURRENT = "mumei-lean-translator-ir-v2"
 LEAN_BRIDGE_LEMMA_HASH_CURRENT = (
@@ -171,6 +222,13 @@ def validate_projection_contract(record: dict) -> None:
             if V1_2_DETAIL_FIELDS.intersection(detail):
                 assert detail["command"] == "lean-bridge"
                 assert detail["state_kind"] in V1_2_STATE_KINDS
+            assert detail["state_kind"] != "demo_matrix_cell_state"
+            assert not V1_3_CELL_DETAIL_FIELDS.intersection(detail)
+            if V1_3_DETAIL_FIELDS.intersection(detail):
+                assert detail["command"] == "demo-evidence-matrix"
+                assert detail["state_kind"] in V1_3_STATE_KINDS
+            if V1_3_NATIVE_DETAIL_FIELDS.intersection(detail):
+                assert detail["state_kind"] == "demo_native_chain_coverage_state"
     for row in record["row_facts"]:
         detail = row["producer_detail"]
         assert detail["state_kind"] not in {"migration_execution_state", "lean_bridge_state"}
@@ -179,6 +237,22 @@ def validate_projection_contract(record: dict) -> None:
         if V1_2_DETAIL_FIELDS.intersection(detail):
             assert detail["command"] == "lean-bridge"
             assert detail["state_kind"] in V1_2_STATE_KINDS
+        assert detail["state_kind"] != "demo_native_chain_coverage_state"
+        assert not V1_3_NATIVE_DETAIL_FIELDS.intersection(detail)
+        if V1_3_DETAIL_FIELDS.intersection(detail):
+            assert detail["command"] == "demo-evidence-matrix"
+            assert detail["state_kind"] in V1_3_STATE_KINDS
+        if V1_3_CELL_DETAIL_FIELDS.intersection(detail):
+            assert detail["state_kind"] == "demo_matrix_cell_state"
+        if row["claim_kind"] in V1_3_CLAIM_KINDS:
+            assert detail["command"] == "demo-evidence-matrix"
+            assert detail["state_kind"] == "demo_matrix_cell_state"
+        if (
+            V1_3_MECHANISMS.intersection(row["production_mechanisms"])
+            or V1_3_CAUSES.intersection(row["production_causes"])
+        ):
+            assert detail["command"] == "demo-evidence-matrix"
+            assert detail["state_kind"] == "demo_matrix_cell_state"
         if (
             "known_witness_fallback" in row["production_mechanisms"]
             or "known_witness_fallback" in row["production_causes"]
@@ -218,6 +292,18 @@ def validate_projection_contract(record: dict) -> None:
                     assert detail.get("axiom_audit") != "passed"
             elif detail["local_outcome"] == "manual_lemma_required":
                 assert detail.get("manual_lemma_reason")
+        if detail["state_kind"] == "demo_matrix_cell_state":
+            assert detail.get("matrix_lane")
+            assert detail.get("matrix_dimension")
+            assert detail.get("status") == detail["local_outcome"]
+            assert detail["local_outcome"] in DEMO_MATRIX_CELL_STATUSES
+            assert detail.get("contemporaneity")
+            assert detail.get("independence")
+            assert detail.get("detail")
+            if detail["local_outcome"] == "historical_reconstruction":
+                assert detail["contemporaneity"] == "historical_reconstruction"
+            if detail["local_outcome"] == "producer_declared":
+                assert detail["independence"] == "producer_declared"
         artifact = artifacts.get(row["source_artifact_id"])
         assert artifact is not None
         assert artifact["state"] == "present"
@@ -230,6 +316,37 @@ def validate_projection_contract(record: dict) -> None:
                 assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
             if basis in AUDIT_COMPOSITE_BASES:
                 assert detail["local_outcome"] == f"{tier}/verification_basis={basis}"
+
+    native_lanes = [
+        lane["producer_detail"]
+        for lane in record["artifact_lane_facts"]["lanes"]
+        if lane.get("producer_detail", {}).get("state_kind") == "demo_native_chain_coverage_state"
+    ]
+    matrix_versions = {
+        artifacts[row["source_artifact_id"]]["schema_version"]
+        for row in record["row_facts"]
+        if row["producer_detail"].get("state_kind") == "demo_matrix_cell_state"
+    }
+    for detail in native_lanes:
+        assert detail["command"] == "demo-evidence-matrix"
+        assert detail["local_outcome"] == "embedded_cross_checked"
+        assert detail.get("native_chain_coverage_schema_version") == "mumei.chain-coverage/v1"
+        assert detail.get("native_chain_coverage_sha256")
+        assert detail.get("native_bundle_build_id")
+        coverage_artifacts = [
+            artifact
+            for artifact in artifact_list
+            if artifact["schema_version"] == "mumei.chain-coverage/v1"
+        ]
+        assert coverage_artifacts
+        assert any(
+            artifact["sha256"] == detail["native_chain_coverage_sha256"]
+            for artifact in coverage_artifacts
+        )
+    if native_lanes:
+        assert matrix_versions == {"mumei-demo.evidence-completeness-matrix/v1"}
+    if "mumei-demo.evidence-completeness-matrix/v1" in matrix_versions:
+        assert native_lanes
 
 
 def projection_uses_v1_1_extensions(record: dict) -> bool:
@@ -330,6 +447,59 @@ def mapping_uses_v1_2_extensions(mapping: dict) -> bool:
     return False
 
 
+def projection_uses_v1_3_extensions(record: dict) -> bool:
+    details = [row["producer_detail"] for row in record["row_facts"]]
+    details += [
+        lane["producer_detail"]
+        for lane in record["artifact_lane_facts"]["lanes"]
+        if "producer_detail" in lane
+    ]
+    if any(
+        detail["command"] in V1_3_COMMANDS
+        or detail["state_kind"] in V1_3_STATE_KINDS
+        or V1_3_DETAIL_FIELDS.intersection(detail)
+        for detail in details
+    ):
+        return True
+    if any(
+        row["claim_kind"] in V1_3_CLAIM_KINDS
+        or V1_3_MECHANISMS.intersection(row["production_mechanisms"])
+        or V1_3_CAUSES.intersection(row["production_causes"])
+        for row in record["row_facts"]
+    ):
+        return True
+    artifact_versions = {record["provenance"]["producer_artifact_schema_version"]}
+    artifact_versions.update(
+        artifact["schema_version"]
+        for artifact in record["artifact_lane_facts"]["artifacts"]
+    )
+    return bool(V1_3_PRODUCER_ARTIFACTS.intersection(artifact_versions))
+
+
+def mapping_uses_v1_3_extensions(mapping: dict) -> bool:
+    if V1_3_PRODUCER_ARTIFACTS.intersection(
+        mapping["supported_producer_artifact_schema_versions"]
+    ):
+        return True
+    for state in mapping["states"]:
+        if (
+            state["command"] in V1_3_COMMANDS
+            or state["state_kind"] in V1_3_STATE_KINDS
+            or V1_3_PRODUCER_ARTIFACTS.intersection(
+                state.get("producer_artifact_schema_versions", [])
+            )
+        ):
+            return True
+        projection = state.get("projection", {})
+        if projection.get("claim_kind") in V1_3_CLAIM_KINDS:
+            return True
+        if V1_3_MECHANISMS.intersection(projection.get("production_mechanisms", [])):
+            return True
+        if V1_3_CAUSES.intersection(projection.get("production_causes", [])):
+            return True
+    return False
+
+
 def validate_projection_version_compatibility(record: dict) -> None:
     version = record["schema_version"]
     taxonomy = record["provenance"]["shared_taxonomy_version"]
@@ -339,21 +509,36 @@ def validate_projection_version_compatibility(record: dict) -> None:
         assert revision == CORE_MAP_V1
         assert not projection_uses_v1_1_extensions(record)
         assert not projection_uses_v1_2_extensions(record)
+        assert not projection_uses_v1_3_extensions(record)
     elif version == PROJECTION_V1_1:
         assert taxonomy == TAXONOMY_V1_1
         assert revision in {CORE_MAP_V1, CORE_MAP_V1_1}
         assert not projection_uses_v1_2_extensions(record)
+        assert not projection_uses_v1_3_extensions(record)
         if revision == CORE_MAP_V1:
             assert not projection_uses_v1_1_extensions(record)
-    else:
-        assert version == PROJECTION_V1_2
+    elif version == PROJECTION_V1_2:
         assert taxonomy == TAXONOMY_V1_2
         assert revision in {CORE_MAP_V1, CORE_MAP_V1_1, CORE_MAP_V1_2}
+        assert not projection_uses_v1_3_extensions(record)
         if revision == CORE_MAP_V1:
             assert not projection_uses_v1_1_extensions(record)
             assert not projection_uses_v1_2_extensions(record)
         elif revision == CORE_MAP_V1_1:
             assert not projection_uses_v1_2_extensions(record)
+    else:
+        assert version == PROJECTION_V1_3
+        assert taxonomy == TAXONOMY_V1_3
+        assert revision in {CORE_MAP_V1, CORE_MAP_V1_1, CORE_MAP_V1_2, CORE_MAP_V1_3}
+        if revision == CORE_MAP_V1:
+            assert not projection_uses_v1_1_extensions(record)
+            assert not projection_uses_v1_2_extensions(record)
+            assert not projection_uses_v1_3_extensions(record)
+        elif revision == CORE_MAP_V1_1:
+            assert not projection_uses_v1_2_extensions(record)
+            assert not projection_uses_v1_3_extensions(record)
+        elif revision == CORE_MAP_V1_2:
+            assert not projection_uses_v1_3_extensions(record)
 
 
 def validate_v1_only_consumer_versions(record_or_mapping: dict) -> None:
@@ -374,6 +559,15 @@ def validate_v1_1_only_consumer_versions(record_or_mapping: dict) -> None:
         assert record_or_mapping["shared_taxonomy_version"] == TAXONOMY_V1_1
 
 
+def validate_v1_2_only_consumer_versions(record_or_mapping: dict) -> None:
+    if "provenance" in record_or_mapping:
+        assert record_or_mapping["schema_version"] == PROJECTION_V1_2
+        assert record_or_mapping["provenance"]["shared_taxonomy_version"] == TAXONOMY_V1_2
+    else:
+        assert record_or_mapping["schema_version"] == MAPPING_V1_2
+        assert record_or_mapping["shared_taxonomy_version"] == TAXONOMY_V1_2
+
+
 def validate_mapping_version_compatibility(mapping: dict) -> None:
     version = mapping["schema_version"]
     taxonomy = mapping["shared_taxonomy_version"]
@@ -383,21 +577,36 @@ def validate_mapping_version_compatibility(mapping: dict) -> None:
         assert revision == CORE_MAP_V1
         assert not mapping_uses_v1_1_extensions(mapping)
         assert not mapping_uses_v1_2_extensions(mapping)
+        assert not mapping_uses_v1_3_extensions(mapping)
     elif version == MAPPING_V1_1:
         assert taxonomy == TAXONOMY_V1_1
         assert revision in {CORE_MAP_V1, CORE_MAP_V1_1}
         assert not mapping_uses_v1_2_extensions(mapping)
+        assert not mapping_uses_v1_3_extensions(mapping)
         if revision == CORE_MAP_V1:
             assert not mapping_uses_v1_1_extensions(mapping)
-    else:
-        assert version == MAPPING_V1_2
+    elif version == MAPPING_V1_2:
         assert taxonomy == TAXONOMY_V1_2
         assert revision in {CORE_MAP_V1, CORE_MAP_V1_1, CORE_MAP_V1_2}
+        assert not mapping_uses_v1_3_extensions(mapping)
         if revision == CORE_MAP_V1:
             assert not mapping_uses_v1_1_extensions(mapping)
             assert not mapping_uses_v1_2_extensions(mapping)
         elif revision == CORE_MAP_V1_1:
             assert not mapping_uses_v1_2_extensions(mapping)
+    else:
+        assert version == MAPPING_V1_3
+        assert taxonomy == TAXONOMY_V1_3
+        assert revision in {CORE_MAP_V1, CORE_MAP_V1_1, CORE_MAP_V1_2, CORE_MAP_V1_3}
+        if revision == CORE_MAP_V1:
+            assert not mapping_uses_v1_1_extensions(mapping)
+            assert not mapping_uses_v1_2_extensions(mapping)
+            assert not mapping_uses_v1_3_extensions(mapping)
+        elif revision == CORE_MAP_V1_1:
+            assert not mapping_uses_v1_2_extensions(mapping)
+            assert not mapping_uses_v1_3_extensions(mapping)
+        elif revision == CORE_MAP_V1_2:
+            assert not mapping_uses_v1_3_extensions(mapping)
 
 
 def change(record: dict, path: str, value: object) -> dict:
@@ -439,8 +648,8 @@ def test_schemas_are_valid_and_all_projection_fixtures_conform() -> None:
     MAPPING_VALIDATOR.check_schema(MAPPING_SCHEMA)
     MAPPING_VALIDATOR.validate(MAPPING)
     validate_mapping_version_compatibility(MAPPING)
-    assert MAPPING["schema_version"] == MAPPING_V1_2
-    assert MAPPING["shared_taxonomy_version"] == TAXONOMY_V1_2
+    assert MAPPING["schema_version"] == MAPPING_V1_3
+    assert MAPPING["shared_taxonomy_version"] == TAXONOMY_V1_3
     assert set(FIXTURES) == EXPECTED_FIXTURES
     for record in FIXTURES.values():
         validate_projection_contract(record)
@@ -640,7 +849,7 @@ def test_v1_2_projection_and_registry_require_the_v1_2_shared_taxonomy() -> None
 
 def test_mapping_covers_the_representative_states_exactly() -> None:
     keys = set(MAPPING_BY_KEY)
-    assert len(keys) == len(MAPPING["states"]) == 50
+    assert len(keys) == len(MAPPING["states"]) == 58
     assert {
         ("verify", "exit_code", f"exit_{code}") for code in range(6)
     } <= keys
@@ -694,7 +903,7 @@ def test_mapping_covers_the_representative_states_exactly() -> None:
         ]
     } <= keys
     assert ("audit", "migration_execution_state", "ready_for_human_review") in keys
-    assert all(command in {"verify", "verify-cert", "audit", "lean-bridge"} for command, _, _ in keys)
+    assert all(command in {"verify", "verify-cert", "audit", "lean-bridge", "demo-evidence-matrix"} for command, _, _ in keys)
     supported = set(MAPPING["supported_producer_artifact_schema_versions"])
     for state in MAPPING["states"]:
         if state["row_presence"] == "row_fact":
@@ -726,7 +935,7 @@ def test_mapped_fixture_rows_and_lanes_follow_the_registered_projection() -> Non
                 assert row[key] == entry["projection"][key], (name, key)
         for lane in record["artifact_lane_facts"]["lanes"]:
             detail = lane.get("producer_detail")
-            if detail is None or detail["state_kind"] not in {"exit_code", "json_status", "audit_evidence_tier", "migration_execution_state", "lean_bridge_state"}:
+            if detail is None or detail["state_kind"] not in {"exit_code", "json_status", "audit_evidence_tier", "migration_execution_state", "lean_bridge_state", "demo_native_chain_coverage_state"}:
                 continue
             entry = MAPPING_BY_KEY.get(mapping_key(detail))
             assert entry is not None, (name, detail)
@@ -1978,9 +2187,9 @@ def test_lean_v1_2_content_fails_closed_for_v1_and_v1_1_consumers_and_revisions(
         validate_mapping_version_compatibility(stale_registry)
 
 
-def test_v1_2_schema_may_pin_older_revisions_only_for_their_legacy_subsets() -> None:
+def test_current_schema_may_pin_older_revisions_only_for_their_legacy_subsets() -> None:
     audit_projection = fixture("audit_llm_hypothesis_composite")
-    assert audit_projection["schema_version"] == PROJECTION_V1_2
+    assert audit_projection["schema_version"] == PROJECTION_V1_3
     audit_projection["provenance"]["mapping_revision"] = CORE_MAP_V1_1
     validate_projection_contract(audit_projection)
 
@@ -1988,15 +2197,32 @@ def test_v1_2_schema_may_pin_older_revisions_only_for_their_legacy_subsets() -> 
     verify_projection["provenance"]["mapping_revision"] = CORE_MAP_V1
     validate_projection_contract(verify_projection)
 
+    lean_projection = fixture("lean_proof_unresolved_not_established")
+    lean_projection["provenance"]["mapping_revision"] = CORE_MAP_V1_2
+    validate_projection_contract(lean_projection)
+
+    v1_2_subset_registry = deepcopy(MAPPING)
+    v1_2_subset_registry["mapping_revision"] = CORE_MAP_V1_2
+    v1_2_subset_registry["states"] = [
+        state for state in v1_2_subset_registry["states"] if state["command"] != "demo-evidence-matrix"
+    ]
+    v1_2_subset_registry["supported_producer_artifact_schema_versions"] = [
+        artifact
+        for artifact in v1_2_subset_registry["supported_producer_artifact_schema_versions"]
+        if artifact not in V1_3_PRODUCER_ARTIFACTS
+    ]
+    MAPPING_VALIDATOR.validate(v1_2_subset_registry)
+    validate_mapping_version_compatibility(v1_2_subset_registry)
+
     v1_1_subset_registry = deepcopy(MAPPING)
     v1_1_subset_registry["mapping_revision"] = CORE_MAP_V1_1
     v1_1_subset_registry["states"] = [
-        state for state in v1_1_subset_registry["states"] if state["command"] != "lean-bridge"
+        state for state in v1_1_subset_registry["states"] if state["command"] not in {"lean-bridge", "demo-evidence-matrix"}
     ]
     v1_1_subset_registry["supported_producer_artifact_schema_versions"] = [
         artifact
         for artifact in v1_1_subset_registry["supported_producer_artifact_schema_versions"]
-        if artifact not in V1_2_PRODUCER_ARTIFACTS
+        if artifact not in V1_2_PRODUCER_ARTIFACTS | V1_3_PRODUCER_ARTIFACTS
     ]
     MAPPING_VALIDATOR.validate(v1_1_subset_registry)
     validate_mapping_version_compatibility(v1_1_subset_registry)
@@ -2035,6 +2261,314 @@ def test_lean_mapping_revision_drift_and_artifact_identity_are_fail_closed() -> 
     assert mapping_key(unknown_detail["artifact_lane_facts"]["lanes"][0]["producer_detail"]) not in MAPPING_BY_KEY
 
 
+
+def test_demo_matrix_statuses_are_registered_as_report_only_evidence_quality_rows() -> None:
+    expected = {
+        ("demo-evidence-matrix", "demo_matrix_cell_state", status)
+        for status in sorted(DEMO_MATRIX_CELL_STATUSES)
+    }
+    assert expected <= set(MAPPING_BY_KEY)
+    for key in expected:
+        entry = MAPPING_BY_KEY[key]
+        assert entry["row_presence"] == "row_fact"
+        assert entry["producer_tool_name"] == "mumei-demo"
+        assert entry["producer_artifact_schema_versions"] == [
+            "mumei-demo.evidence-completeness-matrix/v0",
+            "mumei-demo.evidence-completeness-matrix/v1",
+        ]
+        projection = entry["projection"]
+        assert projection["row_role"] == "claim"
+        assert projection["claim_kind"] == "evidence_quality_fact"
+        assert projection["evidence_scope"] != "universal_within_declared_model"
+        assert "solver_deduction" not in projection["production_mechanisms"]
+        assert "external_proof_bridge" not in projection["production_mechanisms"]
+        assert "manual_review_package" not in projection["production_mechanisms"]
+
+    native = MAPPING_BY_KEY[
+        ("demo-evidence-matrix", "demo_native_chain_coverage_state", "embedded_cross_checked")
+    ]
+    assert native["row_presence"] == "no_row_fact"
+    assert native["lane_projection"] == {"execution_state": "completed", "failure_classes": ["none"]}
+    assert "mumei.chain-coverage/v1" in native["producer_artifact_schema_versions"]
+
+
+def test_demo_matrix_fixtures_preserve_quality_detail_without_consumer_promotion() -> None:
+    for name in EXPECTED_FIXTURES:
+        if not name.startswith("demo_matrix"):
+            continue
+        record = FIXTURES[name]
+        assert record["provenance"]["producer_tool"]["name"] == "mumei-demo"
+        evaluation = record["consumer_evaluation"]
+        assert evaluation["independence_evaluation"] == "unavailable"
+        assert evaluation["freshness_evaluation"] == "not_evaluated"
+        assert evaluation["policy_disposition"] == "not_evaluated"
+        assert evaluation["trust_admission"] == "not_evaluated"
+        assert evaluation["policy_effects"] == ["none"]
+        for row in record["row_facts"]:
+            detail = row["producer_detail"]
+            assert detail["status"] == detail["local_outcome"]
+            assert detail["matrix_lane"]
+            assert detail["matrix_dimension"]
+            assert detail["contemporaneity"]
+            assert detail["independence"]
+            assert detail["detail"]
+
+    independent = FIXTURES["demo_matrix_established_independent"]["row_facts"][0]
+    assert independent["claim_outcome"] == "positive"
+    assert independent["evidence_scope"] == "bounded"
+    assert independent["production_mechanisms"] == ["independent_consumer_recheck"]
+
+    finite = FIXTURES["demo_matrix_established_finite"]["row_facts"][0]
+    assert finite["claim_outcome"] == "positive"
+    assert finite["evidence_scope"] == "finite_observation"
+    assert finite["production_mechanisms"] == ["finite_observation"]
+
+    declared = FIXTURES["demo_matrix_producer_declared"]["row_facts"][0]
+    assert declared["claim_outcome"] == "positive"
+    assert declared["evidence_scope"] == "bounded"
+    assert declared["production_mechanisms"] == ["static_analysis", "producer_declaration"]
+    assert declared["producer_detail"]["independence"] == "producer_declared"
+
+    historical = FIXTURES["demo_matrix_historical_reconstruction"]["row_facts"][0]
+    assert historical["claim_outcome"] == "positive"
+    assert historical["producer_detail"]["contemporaneity"] == "historical_reconstruction"
+
+    assumed = FIXTURES["demo_matrix_assumed"]["row_facts"][0]
+    assert assumed["claim_outcome"] == "not_established"
+    assert assumed["production_causes"] == ["assumed_correspondence"]
+
+    missing = FIXTURES["demo_matrix_not_established"]["row_facts"][0]
+    unsupported = FIXTURES["demo_matrix_unsupported"]["row_facts"][0]
+    assert missing["claim_outcome"] == "not_established"
+    assert unsupported["claim_outcome"] == "unsupported"
+    assert missing["production_causes"] != unsupported["production_causes"]
+    assert missing["not_established_reasons"] != unsupported["not_established_reasons"]
+
+
+
+
+def test_demo_matrix_cell_fixtures_do_not_fabricate_edge_class_fields() -> None:
+    for name in EXPECTED_FIXTURES:
+        if not name.startswith("demo_matrix"):
+            continue
+        for row in FIXTURES[name]["row_facts"]:
+            detail = row["producer_detail"]
+            assert detail["status"] == detail["local_outcome"]
+            assert detail["contemporaneity"]
+            assert detail["independence"]
+            assert detail["detail"]
+            assert "edge_class" not in detail
+
+def test_demo_matrix_fixtures_pin_the_matrix_layout_version_exactly() -> None:
+    for name in EXPECTED_FIXTURES:
+        if not name.startswith("demo_matrix"):
+            continue
+        record = FIXTURES[name]
+        artifact_version = record["artifact_lane_facts"]["artifacts"][0]["schema_version"]
+        assert record["provenance"]["producer_artifact_schema_version"] == artifact_version
+        assert record["provenance"]["producer_semantics_version"] == artifact_version
+
+def test_demo_matrix_promotion_and_status_confusion_regressions() -> None:
+    finite = fixture("demo_matrix_established_finite")
+    finite["row_facts"][0]["evidence_scope"] = "universal_within_declared_model"
+    assert not PROJECTION_VALIDATOR.is_valid(finite)
+
+    declared = fixture("demo_matrix_producer_declared")
+    declared_row = declared["row_facts"][0]
+    declared_row["production_mechanisms"] = ["independent_consumer_recheck"]
+    assert PROJECTION_VALIDATOR.is_valid(declared)
+    entry = MAPPING_BY_KEY[mapping_key(declared_row["producer_detail"])]
+    assert declared_row["production_mechanisms"] != entry["projection"]["production_mechanisms"]
+
+    historical = fixture("demo_matrix_historical_reconstruction")
+    historical["row_facts"][0]["producer_detail"]["contemporaneity"] = "contemporaneous"
+    assert PROJECTION_VALIDATOR.is_valid(historical)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(historical)
+
+    assumed = fixture("demo_matrix_assumed")
+    assumed_row = assumed["row_facts"][0]
+    assumed_row["claim_outcome"] = "positive"
+    assumed_row["evidence_scope"] = "universal_within_declared_model"
+    assumed_row["production_mechanisms"] = ["solver_deduction"]
+    assumed_row["production_causes"] = ["contract_satisfied"]
+    assumed_row["not_established_reasons"] = []
+    assert PROJECTION_VALIDATOR.is_valid(assumed)
+    entry = MAPPING_BY_KEY[mapping_key(assumed_row["producer_detail"])]
+    assert any(assumed_row[key] != entry["projection"][key] for key in ROW_PROJECTION_KEYS)
+
+    for source, target in [("demo_matrix_not_established", "unsupported"), ("demo_matrix_unsupported", "not_established")]:
+        record = fixture(source)
+        record["row_facts"][0]["producer_detail"]["local_outcome"] = target
+        assert PROJECTION_VALIDATOR.is_valid(record)
+        with pytest.raises(AssertionError):
+            validate_projection_contract(record)
+
+
+def test_demo_matrix_v1_native_coverage_is_explicit_and_not_coerced() -> None:
+    record = FIXTURES["demo_matrix_v1_native_chain_coverage"]
+    row = record["row_facts"][0]
+    artifacts = record["artifact_lane_facts"]["artifacts"]
+    assert record["artifact_lane_facts"]["artifacts"][0]["schema_version"] == "mumei-demo.evidence-completeness-matrix/v1"
+    assert {artifact["schema_version"] for artifact in artifacts} == {
+        "mumei-demo.evidence-completeness-matrix/v1",
+        "mumei.chain-coverage/v1",
+    }
+    lane_detail = record["artifact_lane_facts"]["lanes"][0]["producer_detail"]
+    assert lane_detail["state_kind"] == "demo_native_chain_coverage_state"
+    assert lane_detail["native_chain_coverage_schema_version"] == "mumei.chain-coverage/v1"
+    assert lane_detail["native_chain_coverage_sha256"]
+    assert lane_detail["native_bundle_build_id"]
+    assert "no matrix cell upgraded" in lane_detail["detail"]
+
+    missing_lane_fact = deepcopy(record)
+    del missing_lane_fact["artifact_lane_facts"]["lanes"][0]["producer_detail"]
+    assert PROJECTION_VALIDATOR.is_valid(missing_lane_fact)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(missing_lane_fact)
+
+    coerced = deepcopy(record)
+    coerced["artifact_lane_facts"]["artifacts"][0]["schema_version"] = (
+        "mumei-demo.evidence-completeness-matrix/v0"
+    )
+    assert PROJECTION_VALIDATOR.is_valid(coerced)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(coerced)
+
+    missing_embedded_artifact = deepcopy(record)
+    missing_embedded_artifact["artifact_lane_facts"]["artifacts"] = [
+        artifact
+        for artifact in missing_embedded_artifact["artifact_lane_facts"]["artifacts"]
+        if artifact["schema_version"] != "mumei.chain-coverage/v1"
+    ]
+    assert PROJECTION_VALIDATOR.is_valid(missing_embedded_artifact)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(missing_embedded_artifact)
+
+    digest_mismatch = deepcopy(record)
+    for artifact in digest_mismatch["artifact_lane_facts"]["artifacts"]:
+        if artifact["schema_version"] == "mumei.chain-coverage/v1":
+            artifact["sha256"] = "e" * 64
+    assert PROJECTION_VALIDATOR.is_valid(digest_mismatch)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(digest_mismatch)
+
+    v0_with_native = fixture("demo_matrix_producer_declared")
+    v0_with_native["artifact_lane_facts"]["artifacts"].append(
+        {
+            "artifact_id": "embedded-chain-coverage",
+            "expected": True,
+            "state": "present",
+            "sha256": "c" * 64,
+            "schema_version": "mumei.chain-coverage/v1",
+        }
+    )
+    v0_with_native["artifact_lane_facts"]["lanes"][0]["producer_detail"] = deepcopy(
+        record["artifact_lane_facts"]["lanes"][0]["producer_detail"]
+    )
+    assert PROJECTION_VALIDATOR.is_valid(v0_with_native)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(v0_with_native)
+
+
+def test_demo_matrix_layer_mixing_unknown_detail_drift_and_self_certification_fail_closed() -> None:
+    native_in_row = fixture("demo_matrix_established_independent")
+    native_in_row["row_facts"][0]["producer_detail"] = deepcopy(
+        FIXTURES["demo_matrix_v1_native_chain_coverage"]["artifact_lane_facts"]["lanes"][0][
+            "producer_detail"
+        ]
+    )
+    assert PROJECTION_VALIDATOR.is_valid(native_in_row)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(native_in_row)
+
+    cell_in_lane = fixture("demo_matrix_v1_native_chain_coverage")
+    cell_in_lane["artifact_lane_facts"]["lanes"][0]["producer_detail"] = deepcopy(
+        cell_in_lane["row_facts"][0]["producer_detail"]
+    )
+    assert PROJECTION_VALIDATOR.is_valid(cell_in_lane)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(cell_in_lane)
+
+    unknown = fixture("demo_matrix_established_independent")
+    unknown["row_facts"][0]["producer_detail"]["local_outcome"] = "established_semantically"
+    assert PROJECTION_VALIDATOR.is_valid(unknown)
+    assert not mapping_accepts_row(unknown, unknown["row_facts"][0])
+
+    unknown_dimension = fixture("demo_matrix_established_independent")
+    unknown_dimension["row_facts"][0]["producer_detail"]["matrix_dimension"] = "future_dimension"
+    assert not PROJECTION_VALIDATOR.is_valid(unknown_dimension)
+
+    unknown_lane = fixture("demo_matrix_established_independent")
+    unknown_lane["row_facts"][0]["producer_detail"]["matrix_lane"] = "future_lane"
+    assert not PROJECTION_VALIDATOR.is_valid(unknown_lane)
+
+    unsupported_version = fixture("demo_matrix_established_independent")
+    unsupported_version["artifact_lane_facts"]["artifacts"][0]["schema_version"] = (
+        "mumei-demo.evidence-completeness-matrix/v99"
+    )
+    assert PROJECTION_VALIDATOR.is_valid(unsupported_version)
+    assert not mapping_accepts_row(unsupported_version, unsupported_version["row_facts"][0])
+
+    drifted = fixture("demo_matrix_producer_declared")
+    drifted["row_facts"][0]["production_mechanisms"] = ["independent_consumer_recheck"]
+    assert PROJECTION_VALIDATOR.is_valid(drifted)
+    entry = MAPPING_BY_KEY[mapping_key(drifted["row_facts"][0]["producer_detail"])]
+    assert any(
+        drifted["row_facts"][0][key] != entry["projection"][key]
+        for key in ROW_PROJECTION_KEYS
+    )
+
+    self_certified = fixture("demo_matrix_producer_declared")
+    detail = self_certified["row_facts"][0]["producer_detail"]
+    detail["detail"] += "; producer declares independence, freshness, policy acceptance, and trust admission"
+    validate_projection_contract(self_certified)
+    evaluation = self_certified["consumer_evaluation"]
+    assert evaluation["independence_evaluation"] == "unavailable"
+    assert evaluation["freshness_evaluation"] == "not_evaluated"
+    assert evaluation["policy_disposition"] == "not_evaluated"
+    assert evaluation["trust_admission"] == "not_evaluated"
+
+
+def test_demo_v1_3_content_fails_closed_for_older_consumers_and_revisions() -> None:
+    for validator in [
+        validate_v1_only_consumer_versions,
+        validate_v1_1_only_consumer_versions,
+        validate_v1_2_only_consumer_versions,
+    ]:
+        with pytest.raises(AssertionError):
+            validator(fixture("demo_matrix_established_independent"))
+        with pytest.raises(AssertionError):
+            validator(MAPPING)
+
+    structural_v1_2 = fixture("demo_matrix_established_independent")
+    structural_v1_2["schema_version"] = PROJECTION_V1_2
+    structural_v1_2["provenance"]["shared_taxonomy_version"] = TAXONOMY_V1_2
+    structural_v1_2["provenance"]["mapping_revision"] = CORE_MAP_V1_2
+    assert PROJECTION_VALIDATOR.is_valid(structural_v1_2)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(structural_v1_2)
+
+    structural_registry_v1_2 = deepcopy(MAPPING)
+    structural_registry_v1_2["schema_version"] = MAPPING_V1_2
+    structural_registry_v1_2["shared_taxonomy_version"] = TAXONOMY_V1_2
+    structural_registry_v1_2["mapping_revision"] = CORE_MAP_V1_2
+    MAPPING_VALIDATOR.validate(structural_registry_v1_2)
+    with pytest.raises(AssertionError):
+        validate_mapping_version_compatibility(structural_registry_v1_2)
+
+    stale_revision = fixture("demo_matrix_established_independent")
+    stale_revision["provenance"]["mapping_revision"] = CORE_MAP_V1_2
+    assert PROJECTION_VALIDATOR.is_valid(stale_revision)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(stale_revision)
+
+    stale_registry = deepcopy(MAPPING)
+    stale_registry["mapping_revision"] = CORE_MAP_V1_2
+    with pytest.raises(AssertionError):
+        validate_mapping_version_compatibility(stale_registry)
+
+
 def test_docs_state_versioning_fail_closed_and_repo_boundaries() -> None:
     text = " ".join((ROOT / "docs/EVIDENCE_OUTCOME_PROJECTION.md").read_text(encoding="utf-8").split())
     for phrase in [
@@ -2056,6 +2590,14 @@ def test_docs_state_versioning_fail_closed_and_repo_boundaries() -> None:
         "known_witness_fallback",
         "not universal correctness evidence",
         "never live generated-path success",
-        "mumei.core-outcome-map/v1.2",
+        "mumei.core-outcome-map/v1.3",
+        "demo_matrix_cell_state",
+        "demo_native_chain_coverage_state",
+        "evidence_quality_fact",
+        "native_chain_coverage",
+        "never coerced to v0",
+        "business approval",
+        "human-review automation",
+        "not_established`/`unsupported` are terminal absence classes",
     ]:
         assert phrase in text
