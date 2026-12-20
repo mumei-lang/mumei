@@ -2381,6 +2381,12 @@ def test_demo_matrix_promotion_and_status_confusion_regressions() -> None:
     finite["row_facts"][0]["evidence_scope"] = "universal_within_declared_model"
     assert not PROJECTION_VALIDATOR.is_valid(finite)
 
+    independent = fixture("demo_matrix_established_independent")
+    independent["row_facts"][0]["claim_kind"] = "correctness_proposition"
+    assert PROJECTION_VALIDATOR.is_valid(independent)
+    independent_entry = MAPPING_BY_KEY[mapping_key(independent["row_facts"][0]["producer_detail"])]
+    assert independent["row_facts"][0]["claim_kind"] != independent_entry["projection"]["claim_kind"]
+
     declared = fixture("demo_matrix_producer_declared")
     declared_row = declared["row_facts"][0]
     declared_row["production_mechanisms"] = ["independent_consumer_recheck"]

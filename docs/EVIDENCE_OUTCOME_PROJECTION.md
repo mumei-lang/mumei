@@ -430,9 +430,11 @@ conservative producer-semantics labels because the demo producer has no
 separate effective semantics version. In v1 the matrix artifact remains
 the source of matrix cell rows,
 while the embedded `mumei.chain-coverage/v1` object is a separate
-artifact/lane execution fact. The lane fact records the pinned coverage
-schema, coverage digest, and native bundle build id; it does not upgrade any
-matrix cell row.
+artifact/lane execution fact. Because the v1 producer emits the embedded
+object rather than a scalar lane state, `embedded_cross_checked` is the
+registry-defined lane label for the successful embedding/cross-check path.
+The lane fact records the pinned coverage schema, coverage digest, and
+native bundle build id; it does not upgrade any matrix cell row.
 
 Matrix cell detail is strict row-only `demo_matrix_cell_state` detail.
 `demo_native_chain_coverage_state` is lane-only. Cell `contemporaneity`,
