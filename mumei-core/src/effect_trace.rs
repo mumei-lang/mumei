@@ -11,6 +11,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+mod world;
+pub use world::{
+    ObservedEffect, ObservedEffectKind, ResourceWorld, SchedulerWorld, ServiceResponseWorld,
+    UncoveredResponse, UncoveredResponseKind, WorldObservation, WorldParameters, WorldPremiseId,
+};
+
 pub const PROFILE_SCHEMA: &str = "mumei.effect-trace-profile/v1";
 pub const TRACE_SCHEMA: &str = "mumei.effect-trace/v1";
 pub const REPORT_SCHEMA: &str = "mumei.effect-trace-check/v1";
@@ -128,6 +134,12 @@ pub struct TraceProfile {
     pub assumptions: ProfileAssumptions,
     pub consumer_recheck: ConsumerRecheck,
     pub boundary: String,
+    #[serde(
+        default,
+        deserialize_with = "world::parameters_when_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub world: Option<WorldParameters>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -200,6 +212,12 @@ pub struct TraceCheckReport {
     pub internal_event_count: usize,
     pub failures: Vec<TraceFailure>,
     pub boundary: String,
+    #[serde(
+        default,
+        deserialize_with = "world::observation_when_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub world: Option<WorldObservation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +397,13 @@ fn valid_response_result(value: &Value) -> bool {
 
 fn has_invariant(profile: &TraceProfile, invariant: AlwaysInvariant) -> bool {
     profile.always_invariants.contains(&invariant)
+        || (profile.world.is_some()
+            && matches!(
+                invariant,
+                AlwaysInvariant::RequestPrecedesResponse
+                    | AlwaysInvariant::ResponseRequiresRequest
+                    | AlwaysInvariant::AtMostOneResponsePerRequest
+            ))
 }
 
 fn has_postcondition(profile: &TraceProfile, postcondition: TerminalPostcondition) -> bool {
@@ -389,7 +414,10 @@ fn add_failure(failures: &mut Vec<TraceFailure>, kind: &'static str, detail: imp
     failures.push(failure(kind, detail));
 }
 
-fn request_response_failures(profile: &TraceProfile, trace: &EffectTrace) -> Vec<TraceFailure> {
+fn request_response_failures(
+    profile: &TraceProfile,
+    trace: &EffectTrace,
+) -> (Vec<TraceFailure>, Option<WorldObservation>) {
     let capture_incomplete = !trace.capture.capture_complete
         || trace.termination.kind == TerminationKind::IncompleteCapture;
     let mut failures = Vec::new();
@@ -593,11 +621,26 @@ fn request_response_failures(profile: &TraceProfile, trace: &EffectTrace) -> Vec
         }
     }
 
-    let terminal_evaluation_complete = trace.capture.capture_complete
-        && matches!(
-            trace.termination.kind,
-            TerminationKind::Normal | TerminationKind::Abnormal
-        );
+    let world = profile.world.map(|parameters| {
+        world::observe(
+            parameters,
+            trace,
+            &request_positions,
+            &response_positions,
+            &profile.terminal_postconditions,
+            &mut failures,
+        )
+    });
+    let terminal_evaluation_complete = world.as_ref().map_or_else(
+        || {
+            trace.capture.capture_complete
+                && matches!(
+                    trace.termination.kind,
+                    TerminationKind::Normal | TerminationKind::Abnormal
+                )
+        },
+        |observation| observation.terminal_postconditions_evaluated,
+    );
     if terminal_evaluation_complete
         && has_postcondition(profile, TerminalPostcondition::NoUnresolvedRequests)
     {
@@ -621,15 +664,18 @@ fn request_response_failures(profile: &TraceProfile, trace: &EffectTrace) -> Vec
             "no EOF response observed before termination",
         );
     }
-    failures
+    (failures, world)
+}
+
+fn runtime_observation_present(trace: &EffectTrace) -> bool {
+    trace.capture.runtime_observed
+        && trace.capture.observation_kind == ObservationKind::FiniteRuntimeObservation
 }
 
 pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckReport {
-    let mut failures = request_response_failures(profile, trace);
+    let (mut failures, world) = request_response_failures(profile, trace);
 
-    if !trace.capture.runtime_observed
-        || trace.capture.observation_kind != ObservationKind::FiniteRuntimeObservation
-    {
+    if !runtime_observation_present(trace) {
         failures.push(failure(
             "runtime_observation_absent",
             "trace does not contain a finite runtime observation",
@@ -673,6 +719,8 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
                 | "unresolved_request"
                 | "terminal_postcondition_violated"
                 | "abnormal_termination"
+                | "kill_prefix_terminal_postconditions"
+                | "world_scheduler_mismatch"
         )
     }) {
         TraceStatus::Inconsistent
@@ -692,14 +740,14 @@ pub fn check_trace(profile: &TraceProfile, trace: &EffectTrace) -> TraceCheckRep
         profile_id: profile.profile_id.clone(),
         trace_id: trace.trace_id.clone(),
         status,
-        runtime_observation_present: trace.capture.runtime_observed
-            && trace.capture.observation_kind == ObservationKind::FiniteRuntimeObservation,
+        runtime_observation_present: runtime_observation_present(trace),
         proof_relationship: PROOF_RELATIONSHIP.to_owned(),
         total_event_count: trace.events.len(),
         observable_event_count,
         internal_event_count: trace.events.len() - observable_event_count,
         failures,
         boundary: FINITE_OBSERVATION_BOUNDARY.to_owned(),
+        world,
     }
 }
 

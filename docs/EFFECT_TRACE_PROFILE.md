@@ -117,6 +117,64 @@ insufficient, so the result is `unchecked` rather than `checked`. A trace with
 `finite_runtime_observation`, is also `unchecked` even if the event sequence is
 internally coherent.
 
+## World-parameterized line reads
+
+A profile can opt into a `world` without changing the input trace vocabulary.
+Older profiles without `world` retain their original behavior and report
+shape. The three independent parameters are:
+
+| Parameter | Values | What the checker uses it for |
+| --- | --- | --- |
+| `scheduler` | `uninterrupted`, `external_kill` | A complete trace must match the expected absence or presence of external intervention. |
+| `resources` | `available`, `unspecified` | Availability is assumed, not measured. Without the assumption the trace stays unchecked. |
+| `service_response` | `success_only`, `success_or_error` | Both permit lines and EOF; only the latter covers an observed error response. |
+
+The diagnostic echoes the parameters and lists `io.trace-capture-fidelity` under
+`environment_premise_ids`, referring to the
+[environment premise ledger](../tests/fixtures/environment-premise-ledger.json).
+The reference does not establish that the premise holds. A `success_only` world
+does not establish that the trace came from a fixed-input replay. Nor does a
+response establish resource availability or scheduler progress.
+
+World projection requires a structurally valid, complete finite runtime
+observation. It always checks request/response correlation, ordering and
+uniqueness, even if those invariants are omitted from the profile. The report
+sets `world.projection_available` to `false` when it cannot extract this
+information. In that case the empty lists do not establish that there were no
+effects or uncovered responses. When the projection is available, the lists
+have distinct meanings:
+
+- `world.observed_effects` identifies each observable `request`, `commit` (a
+  successful line or EOF response, not a filesystem mutation), or
+  `error_response` by its trace sequence. Internal events are not included.
+- `world.uncovered_responses` identifies the affected request sequence. An
+  `error_response` outside the world's response model is
+  `model_unsupported`; a request still pending at the boundary is
+  `no_response`, or `aborted` if the execution was interrupted, using
+  `incomplete_execution` from the
+  [failure mapping vocabulary](TRANSFORMATION_EDGE_VOCABULARY.md).
+  Neither pending classification is an observed service outcome or implies
+  that the service could not have acted. Uncovered responses prevent a checked
+  result but do not erase earlier observed commits.
+
+`world.terminal_postconditions_evaluated` records whether the declared
+postconditions were evaluated, not whether they passed. The applicable checks
+require a normal or modeled abnormal termination in the declared world with
+no uncovered response. A profile only requires a normal exit if it declares
+`normal_termination`; for example, a covered error can still satisfy
+`no_unresolved_requests`. A kill
+prefix with any terminal postcondition is rejected, even if the supplied
+profile names the uninterrupted scheduler or an EOF was seen before the kill.
+A matching kill prefix without those postconditions is still unchecked as a
+completed run. A covered error can be checked as a finite error observation
+without witnessing successful completion.
+
+The [fixtures](../tests/fixtures/effect_trace/) exercise a normal ideal replay
+(`world_ideal_profile.json` with `line_read_valid_trace.json`), an error response,
+and a kill after a commit with a later request still pending. Compare them
+using the same `mumei evidence check-effect-trace <trace> --profile <profile> --json`
+command.
+
 ## Failure classes and fail-closed behavior
 
 Machine-readable failure kinds include:
@@ -137,6 +195,10 @@ Machine-readable failure kinds include:
 - `external_intervention`
 - `capture_incomplete`
 - `runtime_observation_absent`
+- `kill_prefix_terminal_postconditions`
+- `world_scheduler_mismatch`
+- `world_resources_unspecified`
+- `world_uncovered_responses`
 
 Unsupported effects and unsupported event kinds fail closed as
 `unsupported`, including when a producer marks an unsupported event as internal. Invalid JSON shape, duplicate JSON keys, schema-version mismatch,

@@ -171,6 +171,72 @@ def test_checked_report_is_finite_observation_not_deductive_proof() -> None:
     assert "not that all executions" in REPORT["boundary"]
 
 
+@pytest.mark.parametrize("name", ["ideal", "error", "kill"])
+def test_world_profiles_and_traces_conform(name: str) -> None:
+    world_profile = json.loads((FIXTURE_DIR / f"world_{name}_profile.json").read_text())
+    world_trace = (
+        TRACE if name == "ideal"
+        else json.loads((FIXTURE_DIR / f"world_{name}_trace.json").read_text())
+    )
+    PROFILE_VALIDATOR.validate(world_profile)
+    TRACE_VALIDATOR.validate(world_trace)
+
+    for axis in world_profile["world"]:
+        malformed = deepcopy(world_profile)
+        del malformed["world"][axis]
+        assert not PROFILE_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(world_profile)
+    malformed["world"] = list(world_profile["world"].values())
+    assert not PROFILE_VALIDATOR.is_valid(malformed)
+    world_profile["world"] = None
+    assert not PROFILE_VALIDATOR.is_valid(world_profile)
+
+
+def test_world_report_separates_event_projection_and_response_coverage() -> None:
+    record = report()
+    ledger = json.loads(
+        (FIXTURE_DIR.parent / "environment-premise-ledger.json").read_text(encoding="utf-8")
+    )
+    known_ids = {premise["id"] for premise in ledger["premises"]}
+    premise_schema = REPORT_SCHEMA["properties"]["world"]["properties"]["environment_premise_ids"]
+    assert premise_schema["items"]["const"] in known_ids
+    record["world"] = {
+        "parameters": {
+            "scheduler": "external_kill",
+            "resources": "available",
+            "service_response": "success_only",
+        },
+        "environment_premise_ids": ["io.trace-capture-fidelity"],
+        "projection_available": True,
+        "observed_effects": [{"sequence": 4, "kind": "request"}],
+        "uncovered_responses": [{
+            "request_sequence": 4,
+            "kind": "aborted",
+            "classification": "incomplete_execution",
+        }],
+        "terminal_postconditions_evaluated": False,
+    }
+    record["status"] = "unchecked"
+    REPORT_VALIDATOR.validate(record)
+    malformed = deepcopy(record)
+    malformed["world"]["observed_effects"][0]["kind"] = "aborted"
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(record)
+    malformed["world"]["uncovered_responses"][0]["kind"] = "commit"
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(record)
+    malformed["world"]["uncovered_responses"][0]["classification"] = "model_unsupported"
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(record)
+    malformed["world"]["uncovered_responses"][0]["request_sequence"] = 2**64
+    assert not REPORT_VALIDATOR.is_valid(malformed)
+    for premises in [[], ["missing-ledger-id"], ["io.fixed-input-stream"],
+                     ["io.trace-capture-fidelity", "io.trace-capture-fidelity"]]:
+        malformed = deepcopy(record)
+        malformed["world"]["environment_premise_ids"] = premises
+        assert not REPORT_VALIDATOR.is_valid(malformed)
+
+
 def test_boundary_document_names_out_of_scope_and_recheck() -> None:
     doc = (ROOT / "docs/EFFECT_TRACE_PROFILE.md").read_text(encoding="utf-8")
     for phrase in [

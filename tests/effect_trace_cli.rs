@@ -6,6 +6,11 @@ use std::process::{Command, Output};
 const PROFILE: &str = include_str!("fixtures/effect_trace/line_read_profile.json");
 const TRACE: &str = include_str!("fixtures/effect_trace/line_read_valid_trace.json");
 const EXPECTED_REPORT: &str = include_str!("fixtures/effect_trace/line_read_check_report.json");
+const IDEAL_PROFILE: &str = include_str!("fixtures/effect_trace/world_ideal_profile.json");
+const ERROR_PROFILE: &str = include_str!("fixtures/effect_trace/world_error_profile.json");
+const ERROR_TRACE: &str = include_str!("fixtures/effect_trace/world_error_trace.json");
+const KILL_PROFILE: &str = include_str!("fixtures/effect_trace/world_kill_profile.json");
+const KILL_TRACE: &str = include_str!("fixtures/effect_trace/world_kill_trace.json");
 
 fn profile_value() -> Value {
     serde_json::from_str(PROFILE).unwrap()
@@ -38,12 +43,268 @@ fn report(output: &Output) -> Value {
 }
 
 fn check(trace: Value) -> (Output, Value) {
+    check_with_profile(trace, profile_value())
+}
+
+fn check_with_profile(trace: Value, profile: Value) -> (Output, Value) {
     let dir = tempfile::tempdir().unwrap();
     let trace_path = write_fixture(&dir, "trace.json", &trace);
-    let profile_path = write_fixture(&dir, "profile.json", &profile_value());
+    let profile_path = write_fixture(&dir, "profile.json", &profile);
     let output = run(&trace_path, &profile_path);
     let report = report(&output);
     (output, report)
+}
+
+fn parse_fixture(fixture: &str) -> Value {
+    serde_json::from_str(fixture).unwrap()
+}
+
+#[test]
+fn line_read_worlds_distinguish_observations_from_uncovered_responses() {
+    for (profile, trace, code, effect, uncovered, terminal) in [
+        (IDEAL_PROFILE, TRACE, 0, "commit", json!([]), true),
+        (
+            ERROR_PROFILE,
+            ERROR_TRACE,
+            0,
+            "error_response",
+            json!([]),
+            false,
+        ),
+        (
+            KILL_PROFILE,
+            KILL_TRACE,
+            3,
+            "request",
+            json!([{"request_sequence": 4, "kind": "aborted", "classification": "incomplete_execution"}]),
+            false,
+        ),
+    ] {
+        let profile = parse_fixture(profile);
+        let (output, report) = check_with_profile(parse_fixture(trace), profile.clone());
+        assert_eq!(output.status.code(), Some(code));
+        let world = &report["world"];
+        assert_eq!(world["parameters"], profile["world"]);
+        assert_eq!(world["projection_available"], true);
+        let effects = world["observed_effects"].as_array().unwrap();
+        assert_eq!(effects[0], json!({"sequence": 1, "kind": "request"}));
+        assert_eq!(effects[1], json!({"sequence": 3, "kind": "commit"}));
+        assert_eq!(effects.last().unwrap()["kind"], effect);
+        assert_eq!(world["uncovered_responses"], uncovered);
+        assert_eq!(world["terminal_postconditions_evaluated"], terminal);
+        assert_eq!(
+            world["environment_premise_ids"],
+            json!(["io.trace-capture-fidelity"])
+        );
+    }
+}
+
+#[test]
+fn same_error_is_observable_but_uncovered_when_world_only_models_success() {
+    let mut profile = parse_fixture(ERROR_PROFILE);
+    profile["world"]["service_response"] = json!("success_only");
+    let (output, report) = check_with_profile(parse_fixture(ERROR_TRACE), profile);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        report["world"]["observed_effects"][3],
+        json!({"sequence": 5, "kind": "error_response"})
+    );
+    assert_eq!(
+        report["world"]["uncovered_responses"],
+        json!([
+            {"request_sequence": 4, "kind": "error_response", "classification": "model_unsupported"}
+        ])
+    );
+}
+
+#[test]
+fn covered_error_termination_checks_only_the_declared_postconditions() {
+    for (postcondition, expected_status, evaluated, failure) in [
+        ("no_unresolved_requests", 0, true, None),
+        (
+            "eof_observed",
+            1,
+            true,
+            Some("terminal_postcondition_violated"),
+        ),
+        ("normal_termination", 1, false, Some("abnormal_termination")),
+    ] {
+        let mut profile = parse_fixture(ERROR_PROFILE);
+        profile["terminal_postconditions"] = json!([postcondition]);
+        let (output, report) = check_with_profile(parse_fixture(ERROR_TRACE), profile);
+        assert_eq!(
+            output.status.code(),
+            Some(expected_status),
+            "{postcondition}"
+        );
+        assert_eq!(
+            report["world"]["terminal_postconditions_evaluated"],
+            evaluated
+        );
+        assert_eq!(
+            report["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|failure| failure["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            failure.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn no_response_at_a_complete_boundary_is_not_a_commit_or_an_abort() {
+    let mut trace = trace_value();
+    trace["events"].as_array_mut().unwrap().pop();
+    let (output, report) = check_with_profile(trace, parse_fixture(IDEAL_PROFILE));
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        report["world"]["observed_effects"][2],
+        json!({"sequence": 4, "kind": "request"})
+    );
+    assert_eq!(
+        report["world"]["uncovered_responses"],
+        json!([
+            {"request_sequence": 4, "kind": "no_response", "classification": "incomplete_execution"}
+        ])
+    );
+    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+}
+
+#[test]
+fn terminal_postconditions_are_rejected_for_a_kill_prefix_under_either_scheduler() {
+    for fixture in [IDEAL_PROFILE, KILL_PROFILE] {
+        for postcondition in profile_value()["terminal_postconditions"]
+            .as_array()
+            .unwrap()
+        {
+            let mut profile = parse_fixture(fixture);
+            profile["terminal_postconditions"] = json!([postcondition]);
+            let (output, report) = check_with_profile(parse_fixture(KILL_TRACE), profile);
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+            assert!(report["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|failure| failure["kind"] == "kill_prefix_terminal_postconditions"));
+        }
+    }
+}
+
+#[test]
+fn a_kill_after_eof_still_cannot_carry_terminal_postconditions() {
+    let mut trace = trace_value();
+    let mut profile = parse_fixture(KILL_PROFILE);
+    profile["terminal_postconditions"] = json!(["eof_observed"]);
+    for termination in ["normal", "external_intervention"] {
+        trace["termination"]["kind"] = json!(termination);
+        let (output, report) = check_with_profile(trace.clone(), profile.clone());
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(report["world"]["observed_effects"][3]["kind"], "commit");
+        assert_eq!(report["world"]["uncovered_responses"], json!([]));
+        assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+        assert!(report["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| failure["kind"] == "kill_prefix_terminal_postconditions"));
+    }
+}
+
+#[test]
+fn resource_availability_is_independent_of_observed_commits() {
+    let mut profile = parse_fixture(IDEAL_PROFILE);
+    profile["world"]["resources"] = json!("unspecified");
+    let (output, report) = check_with_profile(trace_value(), profile);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(report["world"]["observed_effects"][1]["kind"], "commit");
+    assert_eq!(report["world"]["uncovered_responses"], json!([]));
+    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+}
+
+#[test]
+fn scheduler_expectation_cannot_override_observed_termination() {
+    let (output, report) = check_with_profile(trace_value(), parse_fixture(KILL_PROFILE));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(report["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|failure| failure["kind"] == "world_scheduler_mismatch"));
+    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+}
+
+#[test]
+fn insufficient_or_invalid_capture_does_not_project_world_evidence() {
+    for (capture_key, expected) in [("runtime_observed", 3), ("capture_complete", 3)] {
+        let mut trace = parse_fixture(KILL_TRACE);
+        trace["capture"][capture_key] = json!(false);
+        let (output, report) = check_with_profile(trace, parse_fixture(KILL_PROFILE));
+        assert_eq!(output.status.code(), Some(expected));
+        assert_eq!(report["world"]["projection_available"], false);
+        assert_eq!(report["world"]["observed_effects"], json!([]));
+        assert_eq!(report["world"]["uncovered_responses"], json!([]));
+    }
+    let mut profile = parse_fixture(IDEAL_PROFILE);
+    profile["always_invariants"] = json!([]);
+    let mut trace = trace_value();
+    trace["events"][2]["request_id"] = json!("unmatched");
+    let (output, report) = check_with_profile(trace, profile);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["world"]["projection_available"], false);
+    assert_eq!(report["world"]["observed_effects"], json!([]));
+    assert_eq!(report["world"]["terminal_postconditions_evaluated"], false);
+}
+
+#[test]
+fn invalid_world_parameters_are_rejected_before_diagnostics() {
+    for world in [
+        json!(null),
+        json!(["uninterrupted", "available", "success_only"]),
+        json!({"scheduler": "uninterrupted", "service_response": "success_only"}),
+        json!({"scheduler": "unknown", "resources": "available", "service_response": "success_only"}),
+        json!({"scheduler": "uninterrupted", "resources": "available", "service_response": "success_only", "proof_verdict": "verified"}),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut profile = parse_fixture(IDEAL_PROFILE);
+        profile["world"] = world;
+        let trace_path = write_fixture(&dir, "trace.json", &trace_value());
+        let profile_path = write_fixture(&dir, "profile.json", &profile);
+        let output = run(&trace_path, &profile_path);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn duplicate_world_axis_is_rejected_before_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = write_fixture(&dir, "trace.json", &trace_value());
+    let profile_path = dir.path().join("profile.json");
+    let duplicate = IDEAL_PROFILE.replace(
+        r#""scheduler": "uninterrupted""#,
+        r#""scheduler": "uninterrupted", "scheduler": "external_kill""#,
+    );
+    assert_ne!(duplicate, IDEAL_PROFILE);
+    fs::write(&profile_path, duplicate).unwrap();
+    let output = run(&trace_path, &profile_path);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn world_projection_preserves_the_maximum_sequence_number() {
+    let mut trace = parse_fixture(KILL_TRACE);
+    trace["events"][3]["sequence"] = json!(u64::MAX);
+    let (output, report) = check_with_profile(trace, parse_fixture(KILL_PROFILE));
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(report["world"]["observed_effects"][2]["sequence"], u64::MAX);
+    assert_eq!(
+        report["world"]["uncovered_responses"][0]["request_sequence"],
+        u64::MAX
+    );
 }
 
 #[test]
@@ -201,6 +462,26 @@ fn human_output_does_not_echo_producer_controlled_ids() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(!stdout.contains("trace-controlled-marker"));
     assert!(!stdout.contains("profile-controlled-marker"));
+}
+
+#[test]
+fn human_output_distinguishes_observed_effects_and_uncovered_responses() {
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = write_fixture(&dir, "trace.json", &parse_fixture(KILL_TRACE));
+    let profile_path = write_fixture(&dir, "profile.json", &parse_fixture(KILL_PROFILE));
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .args(["evidence", "check-effect-trace"])
+        .arg(trace_path)
+        .arg("--profile")
+        .arg(profile_path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("world projection available: true"));
+    assert!(stdout.contains("world observed effects: 3"));
+    assert!(stdout.contains("world uncovered responses: 1"));
+    assert!(stdout.contains("terminal postconditions evaluated: false"));
 }
 
 #[test]

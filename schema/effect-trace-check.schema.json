@@ -77,6 +77,66 @@
         }
       }
     },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parameters",
+        "environment_premise_ids",
+        "projection_available",
+        "observed_effects",
+        "uncovered_responses",
+        "terminal_postconditions_evaluated"
+      ],
+      "properties": {
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scheduler", "resources", "service_response"],
+          "properties": {
+            "scheduler": { "enum": ["uninterrupted", "external_kill"] },
+            "resources": { "enum": ["available", "unspecified"] },
+            "service_response": { "enum": ["success_only", "success_or_error"] }
+          }
+        },
+        "environment_premise_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "const": "io.trace-capture-fidelity" }
+        },
+        "projection_available": { "type": "boolean" },
+        "observed_effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sequence", "kind"],
+            "properties": {
+              "sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+              "kind": { "enum": ["request", "commit", "error_response"] }
+            }
+          }
+        },
+        "uncovered_responses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request_sequence", "kind", "classification"],
+            "properties": {
+              "request_sequence": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+              "kind": { "enum": ["error_response", "no_response", "aborted"] },
+              "classification": { "enum": ["model_unsupported", "incomplete_execution"] }
+            },
+            "if": { "properties": { "kind": { "const": "error_response" } } },
+            "then": { "properties": { "classification": { "const": "model_unsupported" } } },
+            "else": { "properties": { "classification": { "const": "incomplete_execution" } } }
+          }
+        },
+        "terminal_postconditions_evaluated": { "type": "boolean" }
+      }
+    },
     "boundary": {
       "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
     }
