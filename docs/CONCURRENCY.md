@@ -200,6 +200,60 @@ analyze boxed payloads, receives inside called helpers, value flow through
 memory, or guards that carry a poll beyond an immediately preceding
 unconditional jump. It does not change the channel ABI.
 
+### Checked task exits and copy-and-commit
+
+A direct child of `task_group:any` can end in
+`task_exit(value, normal_condition, recovery_invariant, cancellation_condition)`.
+The verifier checks the recovery invariant and cancellation postcondition
+against the local state at the checkpoint. It checks the normal postcondition
+separately, with the successful receive value in scope, if there is one.
+Only the normal path evaluates and publishes `value`. The other path exits the
+child without entering the winner selection. The predicates are proof-only:
+they do not run at runtime. As with `ensures`, `--check-i64-overflow` does
+not check their arithmetic; it still checks executable bindings and the
+result expression. Omit the fourth argument to leave the cancellation
+postcondition **unspecified**, not to assert `true`. A child with no
+`task_exit` has no explicit exit contracts.
+
+Copy inputs into local bindings, return a candidate from each child, and
+commit only the group's winning result in the parent:
+
+```mumei
+atom pick(n: i64) -> i64
+requires: n >= 0 && n < 100;
+ensures: result == n + 1 || result == n + 2;
+body: {
+    let committed = n;
+    let candidate = if true {
+        task_group:any {
+            task {
+                let draft = n + 1;
+                task_exit(draft, draft == n + 1, draft >= 0, draft == n + 1)
+            };
+            task {
+                let draft = n + 2;
+                let signal = recv(0);
+                task_exit(draft, draft == n + 2, draft >= 0, draft == n + 2)
+            }
+        }
+    } else { n + 1 };
+    committed = candidate;
+    committed
+};
+```
+
+This form supports scalar local copies and optionally a single scalar
+`recv` on a literal channel ID immediately before the checkpoint. Explicit
+partial-state predicates describe local work; shared state is unchanged by
+the child. The child can also be skipped before entry, before any local work
+or shared write. Payloads (including a legitimate zero) are unavailable to
+cancellation predicates. This is not a contract for arbitrary loops, writes
+through shared references, nested cancellation, asynchronous interruption,
+or resource-release liveness. This form uses the default integer model;
+bitvector verification is not supported. The existing receive lint still
+applies to ordinary task bodies; the checkpoint's poll guards the normal
+result.
+
 ## Implementation Status
 
 | Item | Status |

@@ -622,6 +622,10 @@ pub struct HirAtomMeta {
     pub span: crate::parser::Span,
 }
 
+pub const TASK_EXIT: &str = "task_exit";
+pub const TASK_EXIT_PLACEMENT: &str =
+    "task_exit must be the final expression of a task_group:any child";
+
 /// Atom の HIR 版: body が String ではなく構造化された HirStmt として保持される
 #[derive(Debug, Clone)]
 pub struct HirAtom {

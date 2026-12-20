@@ -2205,6 +2205,9 @@ pub(crate) fn compile_hir_expr<'a>(
             .ok_or_else(|| MumeiError::codegen(format!("Undefined variable: {}", name))),
 
         HirExpr::Call { name, args, .. } => match name.as_str() {
+            mumei_core::hir::TASK_EXIT => {
+                Err(MumeiError::codegen(mumei_core::hir::TASK_EXIT_PLACEMENT))
+            }
             "sqrt" => {
                 let arg = compile_hir_expr(
                     context, builder, module, function, &args[0], variables, var_types, array_ptrs,
