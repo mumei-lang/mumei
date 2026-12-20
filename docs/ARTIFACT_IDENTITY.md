@@ -31,8 +31,11 @@ translation provenance. Only the package-generation timestamp and the
 caller-supplied distribution label are excluded from equality, but both must
 still be present as nonempty strings. Compiler versions and
 timestamps **inside** the packaged certificates must match their input files.
-This is a packaging check, not raw JSON byte equality. Running without
-`--certs-dir` checks the metrics and verdict baseline only.
+The packaging comparison preserves exact decimal values without requiring
+identical spelling (for example, `1e-1` and `0.1` match). The Rust comparisons
+use values in their typed schema, including its floating-point fields; neither
+is a raw JSON byte comparison. Running without `--certs-dir` checks the metrics
+and verdict baseline only.
 
 The native reproducibility test compares descriptor and member files directly
 as bytes and checks a loaded bundle against the Build ID of a separate build.
@@ -45,3 +48,13 @@ formats. The [obligation ID prototype](OBLIGATION_ID_POC.md) covers only a
 subset of declaration preconditions; it is not used as an equality key for
 complete artifacts. The [acceptance-path inventory](analysis/2026-12-20-acceptance-path-inventory.md)
 describes which checks take place during ordinary verification and reuse.
+
+- [#2073](https://github.com/mumei-lang/mumei/issues/2073): Use the acceptance-path
+  inventory to locate construction and reuse gates; the certificate comparison
+  checks regeneration, not permission to construct or reuse evidence.
+- [#2074](https://github.com/mumei-lang/mumei/issues/2074): Use
+  `ProofStore::compare_fresh_entry` to compare a persisted payload with a fresh
+  reference independently of whether its key permits reuse.
+- [#2075](https://github.com/mumei-lang/mumei/issues/2075): Keep translator, source,
+  toolchain and settings pins separate from the result of a rerun. A matching
+  freshness key does not establish that a check ran again.
