@@ -183,6 +183,23 @@ child, alongside the existing `cancelled ⇒ resource_released`. Under
 5. Check constraint satisfaction → compile error on violation
 ```
 
+## Channel receives during cancellation
+
+An unboxed channel receive can return the same zero slot for a legitimate
+payload and for cooperative cancellation. During native code generation,
+`warning: [unchecked-cancelled-recv]` identifies uses of a receive value in a
+`task_group:any` child that can run without confirming cancellation status.
+Guard the use with a fresh `__mumei_task_group_should_cancel_current()` poll
+after the receive, using the value only when the poll returns `0`. A
+comparison against the payload itself is not a cancellation check. The
+implicit loop-header poll guards execution inside the loop, not code after
+the loop, which the cancellation edge can also reach.
+
+This is a compile-time warning, not a verification verdict. It does not
+analyze boxed payloads, receives inside called helpers, value flow through
+memory, or guards whose poll and branch are in different basic blocks. It does
+not change the channel ABI.
+
 ## Implementation Status
 
 | Item | Status |

@@ -80,12 +80,19 @@ fn native_channel_recv_cancellation_lint() {
         ("overwritten", "let x = recv(0); x = 3; x", false),
         ("guarded", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x } else { 1 }", false),
         ("guarded_else", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { 1 } else { x }", false),
+        ("guarded_with_one", "let x = recv(0); if 1 == __mumei_task_group_should_cancel_current() { 1 } else { x }", false),
+        ("cancelled_with_one", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 1 { x } else { 1 }", true),
         ("cancelled_arm", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }", true),
         ("stale_poll", "let cancelled = __mumei_task_group_should_cancel_current(); let x = recv(0); if cancelled == 0 { x } else { 1 }", true),
         ("ignored_poll", "let x = recv(0); __mumei_task_group_should_cancel_current(); x", true),
         ("later_receive", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x + recv(1) } else { 1 }", true),
         ("unsafe_merge", "let x = recv(0); let y = if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }; y + 1", true),
+        ("dead_receive", "if 1 == 0 { recv(0) + 1 } else { 1 }", false),
+        ("live_receive", "if 1 == 1 { recv(0) + 1 } else { 1 }", true),
+        ("dead_use", "let x = recv(0); if 1 == 0 { x + 1 } else { 1 }", false),
+        ("nested_branch_merge", "let x = if 1 == 1 { recv(0) } else { 1 }; x + 1", true),
         ("loop_body", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { send(1, x); i = i + 1; }; 1", false),
+        ("loop_receive", "let i = 0; while i < 1 invariant: i >= 0 { let x = recv(0); send(1, x); i = i + 1; }; 1", true),
         ("after_loop", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { i = i + 1; }; x", true),
     ];
     let mut source = r#"
@@ -99,6 +106,28 @@ trusted atom outside_group() -> i64
 requires: true;
 ensures: true;
 body: { recv(0) };
+
+trusted atom standalone_task() -> i64
+requires: true;
+ensures: true;
+body: { task { recv(0) + 1 } };
+
+trusted atom all_group() -> i64
+requires: true;
+ensures: true;
+body: { task_group:all { task { recv(0) + 1 }; task { 7 } } };
+
+trusted atom helper_receive() -> i64
+requires: true;
+ensures: true;
+body: { task_group:any { task { outside_group() }; task { 7 } } };
+
+struct Point { x: i64, y: i64 }
+
+trusted atom boxed_receive(ch: chan<Point>) -> i64
+requires: true;
+ensures: true;
+body: { task_group:any { task { let x = recv(ch); x.y }; task { 7 } } };
 "#
     .to_string();
     for (name, body, _) in cases {
@@ -136,6 +165,9 @@ body: { recv(0) };
         .collect();
     expected.sort_unstable();
     assert_eq!(actual, expected, "{stderr}");
+    let boxed_ir = std::fs::read_to_string(dir.join("katana_boxed_receive.ll"))
+        .expect("read boxed receive IR");
+    assert!(boxed_ir.contains("payload_unbox_is_null"), "{boxed_ir}");
     std::fs::remove_dir_all(dir).expect("remove cancellation lint fixture");
 }
 

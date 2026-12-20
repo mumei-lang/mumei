@@ -11,21 +11,44 @@ use std::collections::HashSet;
 ///
 /// A zero payload is not a cancellation check. Only a branch on a fresh
 /// current-group runtime poll is recognized (including the implicit loop
-/// header check). A poll before the receive, or one whose result is ignored,
-/// does not protect the value. Boxed payloads (e.g. structs and enums), calls
-/// into helpers, and value flow through memory are not evaluated by this lint.
+/// header check). The poll and branch must share a block. A poll before the
+/// receive, or one whose result is ignored, does not protect the value.
+/// Boxed payloads (e.g. structs and enums), receives inside helpers, and value
+/// flow through memory are not evaluated by this lint.
 pub(super) fn warn_unchecked_receives(
+    wrapper: FunctionValue<'_>,
     parent: &FunctionValue<'_>,
     receives: &[InstructionValue<'_>],
 ) {
+    if receives.is_empty() {
+        return;
+    }
+    let reachable = reachable_blocks(wrapper);
     for &receive in receives {
-        if has_unchecked_use(receive) {
+        if receive
+            .get_parent()
+            .is_some_and(|bb| reachable.contains(&bb))
+            && has_unchecked_use(receive)
+        {
             eprintln!(
                 "warning: [unchecked-cancelled-recv] in {}: received value may be used without checking task cancellation",
                 parent.get_name().to_string_lossy()
             );
         }
     }
+}
+
+fn reachable_blocks(function: FunctionValue<'_>) -> HashSet<BasicBlock<'_>> {
+    let mut reachable = HashSet::new();
+    let mut pending: Vec<_> = function.get_first_basic_block().into_iter().collect();
+    while let Some(block) = pending.pop() {
+        if reachable.insert(block) {
+            if let Some(terminator) = block.get_terminator() {
+                pending.extend(successors(terminator).map(|(_, successor)| successor));
+            }
+        }
+    }
+    reachable
 }
 
 fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
@@ -51,6 +74,7 @@ fn has_unchecked_use(receive: InstructionValue<'_>) -> bool {
             }
             if inst.get_opcode() != InstructionOpcode::Phi
                 && (0..inst.get_num_operands()).any(|i| {
+                    // Compare identity without trying to wrap non-basic operands as values.
                     (unsafe { LLVMGetOperand(inst.as_value_ref(), i) }) == value.as_value_ref()
                 })
             {
@@ -119,6 +143,17 @@ fn branch_condition(inst: InstructionValue<'_>) -> Option<BasicValueEnum<'_>> {
         .flatten()
 }
 
+fn boolean_constant(value: BasicValueEnum<'_>) -> Option<bool> {
+    if !value.is_int_value() {
+        return None;
+    }
+    match value.into_int_value().get_zero_extended_constant()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 fn cancellation_guard(branch: InstructionValue<'_>) -> Option<(InstructionValue<'_>, u32)> {
     let mut condition = branch_condition(branch)?;
     let mut non_cancelled_edge = 1;
@@ -128,22 +163,28 @@ fn cancellation_guard(branch: InstructionValue<'_>) -> Option<(InstructionValue<
         match inst.get_opcode() {
             InstructionOpcode::ZExt => condition = operand(0)?,
             InstructionOpcode::ICmp => {
-                match inst.get_icmp_predicate()? {
-                    IntPredicate::EQ => non_cancelled_edge = 3 - non_cancelled_edge,
-                    IntPredicate::NE => {}
+                let equal = match inst.get_icmp_predicate()? {
+                    IntPredicate::EQ => true,
+                    IntPredicate::NE => false,
                     _ => return None,
-                }
-                let (lhs, rhs) = (operand(0)?, operand(1)?);
-                condition = if lhs.is_int_value() && lhs.into_int_value().is_null() {
-                    rhs
-                } else if rhs.is_int_value() && rhs.into_int_value().is_null() {
-                    lhs
-                } else {
-                    return None;
                 };
+                let (lhs, rhs) = (operand(0)?, operand(1)?);
+                let (inner, compared_to) = if let Some(bit) = boolean_constant(lhs) {
+                    (rhs, bit)
+                } else {
+                    (lhs, boolean_constant(rhs)?)
+                };
+                // Every accepted chain ends in the runtime's 0-or-1 result.
+                if equal != compared_to {
+                    non_cancelled_edge = 3 - non_cancelled_edge;
+                }
+                condition = inner;
             }
             InstructionOpcode::Call => {
-                let callee = unsafe { LLVMIsAFunction(LLVMGetCalledValue(inst.as_value_ref())) };
+                let callee = unsafe { LLVMGetCalledValue(inst.as_value_ref()) };
+                if callee.is_null() || unsafe { LLVMIsAFunction(callee) }.is_null() {
+                    return None;
+                }
                 let callee = unsafe { FunctionValue::new(callee) }?;
                 return (callee.count_basic_blocks() == 0
                     && callee.get_name().to_bytes()
@@ -152,5 +193,45 @@ fn cancellation_guard(branch: InstructionValue<'_>) -> Option<(InstructionValue<
             }
             _ => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inkwell::context::Context;
+    use inkwell::memory_buffer::MemoryBuffer;
+
+    #[test]
+    fn indirect_condition_through_switch_does_not_prove_cancellation_was_checked() {
+        let context = Context::create();
+        let buffer = MemoryBuffer::create_from_memory_range_copy(
+            br#"
+                declare i64 @__mumei_chan_recv(i64)
+                define i64 @probe(ptr %poll, i64 %selector) {
+                entry:
+                  %received = call i64 @__mumei_chan_recv(i64 0)
+                  switch i64 %selector, label %skip [ i64 1, label %check ]
+                check:
+                  %status = call i64 %poll()
+                  %ok = icmp eq i64 %status, 0
+                  br i1 %ok, label %use, label %skip
+                use:
+                  ret i64 %received
+                skip:
+                  ret i64 0
+                }
+            "#,
+            "indirect_cancel_check",
+        );
+        let module = context.create_module_from_ir(buffer).unwrap();
+        let recv = module
+            .get_function("probe")
+            .unwrap()
+            .get_first_basic_block()
+            .unwrap()
+            .get_first_instruction()
+            .unwrap();
+        assert!(has_unchecked_use(recv));
     }
 }

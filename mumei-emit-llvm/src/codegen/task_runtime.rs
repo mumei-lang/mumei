@@ -568,7 +568,7 @@ pub(crate) fn emit_task_spawn_only<'a>(
     let null_ret = ptr_type.const_null();
     llvm!(builder.build_return(Some(&null_ret)));
     if let Some(receives) = inner_array_ptrs.cancellable_receives {
-        warn_unchecked_receives(parent_function, &receives.borrow());
+        warn_unchecked_receives(wrapper_fn, parent_function, &receives.borrow());
     }
 
     // 4. Restore builder to parent's insertion point.
