@@ -147,6 +147,11 @@ fn identical_modules_reuse_proof_and_certificate_provenance() {
 #[test]
 fn certificate_observations_distinguish_reuse_from_a_fresh_check() {
     let scratch = Scratch::new("acceptance-paths");
+    fs::write(
+        scratch.0.join("mumei.toml"),
+        "[package]\nname = \"acceptance-paths\"\nversion = \"0.1.0\"\n[proof]\nstore = false\n",
+    )
+    .unwrap();
     let store = scratch.0.join("store");
     let source = basic_module("result == a + b");
     let producer = scratch.project("producer", &source);
@@ -154,17 +159,23 @@ fn certificate_observations_distinguish_reuse_from_a_fresh_check() {
     let changed = scratch.project("changed", &basic_module("result == a + b + 0"));
     let isolated = scratch.project("isolated", &source);
 
-    // No shared project cache or opted-in query cache in this specimen.
-    for (project, enable_store, expected_reuse, expected_store_outcome) in [
+    // Only the second consumer run starts with a populated project cache.
+    for (index, (project, enable_store, expected_reuse, expected_store_outcome)) in [
         (&producer, true, "none", "miss"),
         (&consumer, true, "proof_store", "reused"),
         (&consumer, true, "project_cache", "unknown"),
         (&changed, true, "none", "miss"),
         (&isolated, false, "none", "disabled"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cert_path = project.join(format!("run-{index}.proof.json"));
         let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
         command
             .args(["verify", "--proof-cert", "--cache-scope", "module"])
+            .arg("--output")
+            .arg(&cert_path)
             .current_dir(project)
             .env("MUMEI_PROOF_STORE", &store)
             .env("MUMEI_QUERY_CACHE", "off");
@@ -174,8 +185,7 @@ fn certificate_observations_distinguish_reuse_from_a_fresh_check() {
         let output = command.arg("main.mm").output().unwrap();
         assert!(output.status.success(), "{project:?}: {}", text(&output));
 
-        let cert: Value =
-            serde_json::from_slice(&fs::read(project.join("main.proof.json")).unwrap()).unwrap();
+        let cert: Value = serde_json::from_slice(&fs::read(cert_path).unwrap()).unwrap();
         let atom = &cert["atoms"][0];
         let observation = &cert["runtime_effective_configuration"]["atoms"][0];
         assert_eq!(atom["status"], "verified");
@@ -201,6 +211,10 @@ fn certificate_observations_distinguish_reuse_from_a_fresh_check() {
         assert_eq!(
             observation["cache_reuse"]["proof_store"]["outcome"],
             expected_store_outcome
+        );
+        assert_eq!(
+            observation["cache_reuse"]["query_cache"]["outcome"],
+            "disabled"
         );
     }
 }
