@@ -13,6 +13,7 @@ use crate::parser::{
 use std::collections::HashSet;
 
 use super::expr::parse_expr;
+use super::lexer::Lexer;
 use super::token::{SpannedToken, Token};
 use super::ParseContext;
 
@@ -2594,34 +2595,53 @@ fn conjoin_clause(existing: &str, addition: &str) -> String {
 }
 
 fn parse_contract_clauses(clauses: &str) -> (Option<String>, Option<String>) {
-    let mut fn_req: Option<String> = None;
-    let mut fn_ens: Option<String> = None;
-    let req_markers = ["requires :", "requires:"];
-    let ens_markers = ["ensures :", "ensures:"];
-    for req_marker in &req_markers {
-        if let Some(req_idx) = clauses.find(req_marker) {
-            let after_req = &clauses[req_idx + req_marker.len()..];
-            for ens_marker in &ens_markers {
-                if let Some(ens_pos) = after_req.find(ens_marker) {
-                    let req_val = after_req[..ens_pos].trim().trim_end_matches(',').trim();
-                    fn_req = Some(req_val.to_string());
-                    let ens_val = after_req[ens_pos + ens_marker.len()..].trim();
-                    fn_ens = Some(ens_val.to_string());
-                    return (fn_req, fn_ens);
-                }
+    let tokens = Lexer::new(clauses).tokenize();
+    let tokens: Vec<_> = tokens.iter().map(|token| &token.token).collect();
+    let [first @ (Token::Requires | Token::Ensures), Token::Colon, rest @ .., Token::Eof] =
+        tokens.as_slice()
+    else {
+        return (None, None);
+    };
+    let other = if **first == Token::Requires {
+        Token::Ensures
+    } else {
+        Token::Requires
+    };
+    let mut depth = 0;
+    let split = rest.iter().enumerate().find_map(|(index, token)| {
+        match token {
+            Token::LParen | Token::LBrace | Token::LBracket => depth += 1,
+            Token::RParen | Token::RBrace | Token::RBracket => depth -= 1,
+            Token::Comma
+                if depth == 0
+                    && rest.get(index + 1) == Some(&&other)
+                    && rest.get(index + 2) == Some(&&Token::Colon) =>
+            {
+                return Some(index)
             }
-            fn_req = Some(after_req.trim().to_string());
-            return (fn_req, fn_ens);
+            _ => {}
         }
-    }
-    for ens_marker in &ens_markers {
-        if let Some(ens_idx) = clauses.find(ens_marker) {
-            let ens_val = clauses[ens_idx + ens_marker.len()..].trim();
-            fn_ens = Some(ens_val.to_string());
-            return (fn_req, fn_ens);
+        None
+    });
+    let source = |tokens: &[&Token]| {
+        let mut text = String::new();
+        for token in tokens {
+            append_token(&mut text, token);
         }
+        text
+    };
+    let (first_clause, second_clause) = match split {
+        Some(index) => (
+            Some(source(&rest[..index])),
+            Some(source(&rest[index + 3..])),
+        ),
+        None => (Some(source(rest)), None),
+    };
+    if **first == Token::Requires {
+        (first_clause, second_clause)
+    } else {
+        (second_clause, first_clause)
     }
-    (fn_req, fn_ens)
 }
 
 fn parse_trait_method_from_str(line: &str) -> Option<TraitMethod> {

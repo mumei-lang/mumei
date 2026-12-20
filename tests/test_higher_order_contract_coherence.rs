@@ -5,14 +5,78 @@ const FIXTURE: &str = include_str!("fixtures/higher_order_contract_coherence.mm"
 
 fn run(command: &str, source: &str) -> Output {
     let root = tempfile::tempdir().unwrap();
-    let fixture = root.path().join("callback.mm");
+    run_in(root.path(), command, source)
+}
+
+fn run_in(root: &std::path::Path, command: &str, source: &str) -> Output {
+    let fixture = root.join("callback.mm");
     std::fs::write(&fixture, source).unwrap();
     let mut process = Command::new(env!("CARGO_BIN_EXE_mumei"));
-    process.current_dir(root.path()).arg(command).arg(&fixture);
+    process.current_dir(root).arg(command).arg(&fixture);
     if command == "inspect-contract" {
         process.args(["--format", "json"]);
     }
     process.output().unwrap()
+}
+
+#[test]
+fn callback_edits_invalidate_a_verified_caller() {
+    let root = tempfile::tempdir().unwrap();
+    let warm = run_in(root.path(), "verify", FIXTURE);
+    assert!(warm.status.success(), "{}", text(&warm));
+    let cached = run_in(root.path(), "verify", FIXTURE);
+    assert!(text(&cached).contains("'run': skipped (unchanged, cached)"));
+    let broken = FIXTURE.replacen("    ensures: result == n;\n", "", 1);
+    let result = run_in(root.path(), "verify", &broken);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert!(
+        text(&result).contains("Contract subsumption failed"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn callback_ensures_is_not_dropped_when_written_before_requires() {
+    let broken = FIXTURE.replace(
+        "requires: arg0 >= 0, ensures: result == arg0",
+        "ensures: result > arg0, requires: arg0 >= 0",
+    );
+    let result = run("verify", &broken);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert!(
+        text(&result).contains("Contract subsumption failed"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn an_input_named_result_cannot_discharge_the_callback_guarantee() {
+    let broken = FIXTURE
+        .replace("publish(n:", "publish(result:")
+        .replace("requires: n >= 0;", "requires: result >= 0;")
+        .replacen("    ensures: result == n;\n", "", 1)
+        .replace("Audit.write(n); n", "Audit.write(result); result");
+    let result = run("verify", &broken);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result));
+    assert!(
+        text(&result).contains("does not imply contract ensures"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn an_initial_effect_state_is_not_reported_as_flat() {
+    let source = FIXTURE.replace("effect Audit;", "effect Audit initial: Open;");
+    let inspected = run("inspect-contract", &source);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    assert!(
+        text(&inspected).contains("non-flat effect has no callback type representation"),
+        "{}",
+        text(&inspected)
+    );
 }
 
 fn text(output: &Output) -> String {

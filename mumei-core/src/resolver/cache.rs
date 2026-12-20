@@ -1,4 +1,5 @@
 use crate::ast::TypeRef;
+use crate::parser::{lexer::Lexer, token::Token};
 use crate::parser::{parse_body_expr, Atom, Expr, Pattern, Stmt};
 use crate::verification::ModuleEnv;
 use serde::{Deserialize, Serialize};
@@ -660,8 +661,11 @@ pub fn compute_proof_hash_with_policy(
 
     // Collect direct callees (sorted for deterministic hashing)
     let mut effect_names = atom_effect_names(atom);
+    let refs = atom_reference_targets(atom);
+    hash_atom_reference_targets(&mut hasher, &refs, module_env);
     let mut sorted_callees: Vec<String> = proof_hash_callee_names(atom, module_env)
         .into_iter()
+        .chain(refs)
         .collect();
     sorted_callees.sort();
     for callee in sorted_callees {
@@ -679,8 +683,11 @@ pub fn compute_proof_hash_with_policy(
             hash_string_map(&mut hasher, "effect_pre", &callee_atom.effect_pre);
             hash_string_map(&mut hasher, "effect_post", &callee_atom.effect_post);
             effect_names.extend(atom_effect_names(callee_atom));
+            let refs = atom_reference_targets(callee_atom);
+            hash_atom_reference_targets(&mut hasher, &refs, module_env);
             let mut sorted_further: Vec<String> = proof_hash_callee_names(callee_atom, module_env)
                 .into_iter()
+                .chain(refs)
                 .collect();
             sorted_further.sort();
             for fc in sorted_further {
@@ -706,7 +713,82 @@ fn atom_effect_names(atom: &Atom) -> BTreeSet<String> {
         .map(|effect| effect.name.clone())
         .chain(atom.effect_pre.keys().cloned())
         .chain(atom.effect_post.keys().cloned())
+        .chain(
+            atom.params
+                .iter()
+                .filter_map(annotated_callback_type)
+                .flat_map(|ty| ty.effect_set.iter().flatten().cloned()),
+        )
         .collect()
+}
+
+fn annotated_callback_type(param: &crate::parser::Param) -> Option<&TypeRef> {
+    (param.fn_contract_requires.is_some() || param.fn_contract_ensures.is_some())
+        .then_some(param.type_ref.as_ref())
+        .flatten()
+}
+
+fn atom_reference_targets(atom: &Atom) -> BTreeSet<String> {
+    [&atom.body_expr, &atom.requires, &atom.ensures]
+        .into_iter()
+        .chain(atom.invariant.iter())
+        .chain(
+            atom.forall_constraints
+                .iter()
+                .flat_map(|q| [&q.start, &q.end, &q.condition]),
+        )
+        .chain(
+            atom.params
+                .iter()
+                .flat_map(|p| p.fn_contract_requires.iter().chain(&p.fn_contract_ensures)),
+        )
+        .filter(|clause| clause.contains("atom_ref"))
+        .flat_map(|clause| {
+            Lexer::new(clause)
+                .tokenize()
+                .windows(4)
+                .filter_map(|tokens| {
+                    match [
+                        &tokens[0].token,
+                        &tokens[1].token,
+                        &tokens[2].token,
+                        &tokens[3].token,
+                    ] {
+                        [Token::AtomRef, Token::LParen, Token::Ident(name), Token::RParen] => {
+                            Some(name.clone())
+                        }
+                        [Token::AtomRef, Token::LParen, name, Token::RParen] => {
+                            let name = name.to_string();
+                            name.starts_with(char::is_alphabetic).then_some(name)
+                        }
+                        _ => None,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn hash_atom_reference_targets(
+    hasher: &mut Sha256,
+    targets: &BTreeSet<String>,
+    module_env: &ModuleEnv,
+) {
+    for target in targets.iter().filter_map(|name| module_env.get_atom(name)) {
+        hash_atom_reference_target(hasher, target);
+    }
+}
+
+fn hash_atom_reference_target(hasher: &mut Sha256, target: &Atom) {
+    // Callback coherence reads direct control constructs in the body and declared resources.
+    hash_field(hasher, "atom_ref.name", &target.name);
+    hash_field(hasher, "atom_ref.body", &target.body_expr);
+    for resource in &target.resources {
+        hash_field(hasher, "atom_ref.resource", resource);
+    }
+    for param in &target.params {
+        hash_field(hasher, "atom_ref.param", &param.name);
+    }
 }
 
 fn collect_effect_def_closure(
@@ -885,6 +967,16 @@ fn hash_callee_contract(
         }
     }
     for p in &callee_atom.params {
+        if let Some(ty) = annotated_callback_type(p) {
+            hash_field(hasher, "callback.parameter", &p.name);
+            hash_field(hasher, "callback.type", &ty.display_name());
+            if let Some(requires) = &p.fn_contract_requires {
+                hash_field(hasher, "callback.requires", requires);
+            }
+            if let Some(ensures) = &p.fn_contract_ensures {
+                hash_field(hasher, "callback.ensures", ensures);
+            }
+        }
         hasher.update(b",param_type:");
         hasher.update(p.type_name.as_deref().unwrap_or("").as_bytes());
         if let Some(refined) = p.type_name.as_deref().and_then(|t| module_env.get_type(t)) {
@@ -1066,6 +1158,11 @@ fn compute_dependency_hashes_with_names(
     let mut pending = dependency_callees(atom, module_env, legacy_names)
         .into_iter()
         .collect::<BTreeSet<_>>();
+    let mut refs = BTreeSet::new();
+    if !legacy_names {
+        refs.extend(atom_reference_targets(atom));
+        pending.extend(refs.iter().cloned());
+    }
     let mut visited = HashSet::new();
 
     while let Some(callee_name) = pending.pop_first() {
@@ -1083,6 +1180,14 @@ fn compute_dependency_hashes_with_names(
         if !legacy_names {
             effect_names.extend(atom_effect_names(callee_atom));
             collect_atom_signature_type_names(callee_atom, &mut pending_type_names);
+            let callee_refs = atom_reference_targets(callee_atom);
+            pending.extend(
+                callee_refs
+                    .iter()
+                    .filter(|name| !visited.contains(*name))
+                    .cloned(),
+            );
+            refs.extend(callee_refs);
         }
         pending.extend(
             dependency_callees(callee_atom, module_env, legacy_names)
@@ -1092,6 +1197,13 @@ fn compute_dependency_hashes_with_names(
     }
 
     if !legacy_names {
+        for name in refs {
+            if let Some(target) = module_env.get_atom(&name) {
+                let mut hasher = Sha256::new();
+                hash_atom_reference_target(&mut hasher, target);
+                hashes.insert(format!("atom_ref:{name}"), hex::encode(hasher.finalize()));
+            }
+        }
         for name in collect_effect_def_closure(effect_names, module_env) {
             if let Some(effect_def) = module_env.effect_defs.get(&name) {
                 let mut hasher = Sha256::new();

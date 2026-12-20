@@ -44,7 +44,7 @@ impl Clause {
         source: Option<String>,
         origin: &'static str,
         inputs: &[String],
-        output: &str,
+        output: Option<&str>,
         slot: impl Fn(&str) -> Option<usize>,
         int_semantics: bool,
     ) -> Self {
@@ -78,7 +78,7 @@ impl Clause {
 fn query_expr(
     expr: &Expr,
     inputs: &[String],
-    output: &str,
+    output: Option<&str>,
     slot: &impl Fn(&str) -> Option<usize>,
 ) -> Option<Value> {
     if let Expr::Variable(name) = expr {
@@ -102,7 +102,9 @@ fn query_expr(
     };
     let operand = |expr: &Expr| match expr {
         Expr::Number(n) => Some(json!(["i64", n.to_string()])),
-        Expr::Variable(name) if name == "result" && output == "i64" => Some(json!(["result"])),
+        Expr::Variable(name) if name == "result" && output == Some("i64") => {
+            Some(json!(["result"]))
+        }
         Expr::Variable(name) => {
             let index = slot(name)?;
             (inputs.get(index)?.as_str() == "i64").then(|| json!(["arg", index]))
@@ -145,7 +147,7 @@ fn expected_contract(
     let inputs: Vec<_> = inputs.iter().map(|ty| ty.display_name()).collect();
     let output = output.display_name();
     let int_mode = source_int_mode(owner, env);
-    let clause = |source: &Option<String>| {
+    let clause = |source: &Option<String>, output| {
         Clause::new(
             source.clone(),
             if source.is_some() {
@@ -154,7 +156,7 @@ fn expected_contract(
                 "default"
             },
             &inputs,
-            &output,
+            output,
             callback_slot,
             int_mode,
         )
@@ -162,8 +164,8 @@ fn expected_contract(
     Some(Contract {
         owner: owner.name.clone(),
         parameter: Some(index),
-        requires: clause(&param.fn_contract_requires),
-        ensures: clause(&param.fn_contract_ensures),
+        requires: clause(&param.fn_contract_requires, None),
+        ensures: clause(&param.fn_contract_ensures, Some(output.as_str())),
         effects: ty.effect_set.clone(),
         ownership: vec!["value"; inputs.len()],
         termination: None,
@@ -195,11 +197,12 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
         } else {
             "default"
         };
+        let output = (name == Atom::DECLARED_ENSURES).then_some(output.as_str());
         Clause::new(
             (origin != "default").then_some(effective),
             origin,
             &inputs,
-            &output,
+            output,
             slot,
             int_mode,
         )
@@ -302,6 +305,8 @@ fn mismatch(
             if !def.includes.is_empty()
                 || !def.parent.is_empty()
                 || !def.states.is_empty()
+                || def.initial_state.is_some()
+                || !def.transitions.is_empty()
                 || !def.params.is_empty()
                 || def.constraint.is_some()
                 || def.refinement.is_some()
