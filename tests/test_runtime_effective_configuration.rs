@@ -764,11 +764,15 @@ fn review_regression_guards_cover_policy_typing_cached_timeout_trusted_atoms_nul
         "trusted atom t() -> i64\n  requires: true;\n  ensures: result == 1;\n  body: 1;\n",
     )
     .unwrap();
-    assert!(
-        run_verify_cert_emit(&trusted_dir, &trusted_src, &trusted_cert, &[], &[])
-            .status
-            .success()
-    );
+    assert!(run_verify_cert_emit(
+        &trusted_dir,
+        &trusted_src,
+        &trusted_cert,
+        &["--property-based-test"],
+        &[],
+    )
+    .status
+    .success());
     let trusted_rt = &parse_cert_json(&trusted_cert)["runtime_effective_configuration"];
     assert_eq!(
         trusted_rt["atoms"][0]["solver_execution"]["fresh_solver_invocation"].as_bool(),
@@ -777,6 +781,14 @@ fn review_regression_guards_cover_policy_typing_cached_timeout_trusted_atoms_nul
     assert_eq!(
         trusted_rt["atoms"][0]["solver_execution"]["execution_state"].as_str(),
         Some("not_applicable")
+    );
+    assert_eq!(
+        trusted_rt["atoms"][0]["cache_reuse"]["project_cache"]["outcome"].as_str(),
+        Some("miss")
+    );
+    assert_eq!(
+        trusted_rt["atoms"][0]["property_based_test"]["execution_state"].as_str(),
+        Some("resolved")
     );
 
     // BUG 0007: --property-based-test without explicit seed records the effective default seed.

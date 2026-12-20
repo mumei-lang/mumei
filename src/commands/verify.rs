@@ -1520,11 +1520,15 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             observation.fresh_solver_invocation = false;
             observation.reuse_kind = "none";
             observation.solver_detail = "trusted_atom_body_unverified";
-            observation.project_cache =
-                LaneRuntimeObservation::disabled("trusted_atom_no_project_cache");
+            observation.project_cache = LaneRuntimeObservation::miss("project_cache_lookup_miss");
             observation.proof_store =
                 LaneRuntimeObservation::disabled("trusted_atom_no_proof_store");
-            observation.property_execution_state = "not_applicable";
+            observation.property_execution_state =
+                if ctx.verification_config.property_based_test.is_some() {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                };
         } else {
             observation.execution_state = "resolved";
             observation.fresh_solver_invocation = true;
