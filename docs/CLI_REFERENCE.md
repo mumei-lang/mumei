@@ -1731,7 +1731,7 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--trust-approvals <PATH>` | — | — | Approval records for added trust boundaries (requires --trust-baseline) |
 | `--observations <OBSERVATIONS>` | — | — | Attach observations from a mumei.test-harvest/v1 file |
 | `--chain-coverage <PATH>` | — | — | Reference a native chain coverage matrix pinned by its SHA-256 |
-| `--external-check-claim <CLAIM>` | — | — | Compare a recorded external check claim to current input bytes without rerunning the check |
+| `--external-check-claim <CLAIM>` | — | — | Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check |
 | `--controls` | false | — | Attach negative-control results to claims |
 | `--max-mutants <MAX_MUTANTS>` | 32 | — | Maximum mutants to test per atom (requires --controls) |
 | `--require-discriminating` | false | — | Fail if any checked claim has weak or inconclusive controls |

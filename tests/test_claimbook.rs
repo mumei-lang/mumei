@@ -182,16 +182,36 @@ fn external_check_claim_reports_freshness_without_upgrading_verdict() {
         assert!(!markdown.contains("Reported outcome:"));
         std::fs::write(&path, bytes).unwrap();
     }
+    for (dimension, _) in EXTERNAL_CHECK_INPUTS {
+        std::fs::write(dir.join(dimension), b"changed bytes").unwrap();
+    }
+    let (projection, _, markdown) = run();
+    assert_eq!(
+        projection,
+        json!({
+            "status": "stale",
+            "check": "translator_acceptance",
+            "changed_dimensions": ["artifact", "toolchain", "options", "profile"]
+        })
+    );
+    assert!(markdown.contains("changed: artifact, toolchain, options, profile"));
+    for (dimension, bytes) in EXTERNAL_CHECK_INPUTS {
+        std::fs::write(dir.join(dimension), bytes).unwrap();
+    }
     assert_eq!(std::fs::read(&claim_path).unwrap(), claim_bytes);
     assert_eq!(run().0["reported_outcome"], "failed");
 
     let mut replacement = claim;
-    replacement["reported_outcome"] = json!("passed");
     replacement["provenance"]["report_sha256"] = json!("b".repeat(64));
-    std::fs::write(&claim_path, serde_json::to_vec(&replacement).unwrap()).unwrap();
-    let (projection, _, _) = run();
-    assert_eq!(projection["reported_outcome"], "passed");
-    assert_eq!(projection["provenance"], replacement["provenance"]);
+    for outcome in ["inconclusive", "passed"] {
+        replacement["reported_outcome"] = json!(outcome);
+        std::fs::write(&claim_path, serde_json::to_vec(&replacement).unwrap()).unwrap();
+        let (projection, _, markdown) = run();
+        assert_eq!(projection["status"], "freshness_only");
+        assert_eq!(projection["reported_outcome"], outcome);
+        assert_eq!(projection["provenance"], replacement["provenance"]);
+        assert!(markdown.contains(&format!("Reported outcome: `{outcome}`")));
+    }
     let mut gate_args = EXTERNAL_CHECK_ARGS.to_vec();
     gate_args.extend(["--require-grade", "G4"]);
     assert_eq!(claims(&dir, &source, &gate_args).status.code(), Some(1));
@@ -258,10 +278,41 @@ fn external_check_claim_rejects_missing_malformed_or_ambiguous_inputs() {
     );
     std::fs::write(&claim_path, duplicate).unwrap();
     reject("invalid external check claim");
+    let duplicate_digest = valid.to_string().replacen(
+        "\"report_sha256\":",
+        &format!(
+            "\"report_sha256\":\"{}\",\"report_sha256\":",
+            "d".repeat(64)
+        ),
+        1,
+    );
+    std::fs::write(&claim_path, duplicate_digest).unwrap();
+    reject("invalid external check claim");
 
     std::fs::write(&claim_path, serde_json::to_vec(&valid).unwrap()).unwrap();
-    std::fs::remove_file(dir.join("profile")).unwrap();
-    reject("cannot read profile");
+    for (dimension, bytes) in EXTERNAL_CHECK_INPUTS {
+        let input = dir.join(dimension);
+        std::fs::remove_file(&input).unwrap();
+        reject(&format!("cannot read {dimension}"));
+        std::fs::write(input, bytes).unwrap();
+    }
+    for (name, len) in [
+        ("claim.json", 64 * 1024 + 1),
+        ("artifact", 32 * 1024 * 1024 + 1),
+    ] {
+        let path = dir.join(name);
+        let original = std::fs::read(&path).unwrap();
+        std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+        reject("unsupported component type or size");
+        std::fs::write(path, original).unwrap();
+    }
+    let too_few = claims(&dir, &source, &EXTERNAL_CHECK_ARGS[..7]);
+    assert_eq!(too_few.status.code(), Some(2), "{:?}", too_few);
+    let mut repeated = EXTERNAL_CHECK_ARGS.to_vec();
+    repeated.extend_from_slice(&EXTERNAL_CHECK_ARGS[2..]);
+    let repeated = claims(&dir, &source, &repeated);
+    assert_eq!(repeated.status.code(), Some(2), "{:?}", repeated);
+    assert!(!dir.join("report").exists());
 
     let output_path = dir.join("CLAIMBOOK.md");
     std::fs::write(&output_path, b"must not be overwritten").unwrap();
@@ -277,6 +328,41 @@ fn external_check_claim_rejects_missing_malformed_or_ambiguous_inputs() {
         std::fs::read(&output_path).unwrap(),
         b"must not be overwritten"
     );
+}
+
+#[test]
+fn external_check_claim_does_not_echo_raw_inputs_or_invalid_values() {
+    const SENTINEL: &str = "obviously-fake-external-check-secret";
+    let dir = fresh_dir("external_check_output");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let mut claim = external_check_claim(&dir);
+    std::fs::write(dir.join("options"), SENTINEL).unwrap();
+    claim["freshness_key"]["options_sha256"] =
+        json!(mumei_core::native_bundle::sha256(SENTINEL.as_bytes()));
+    let claim_path = dir.join("claim.json");
+    std::fs::write(&claim_path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    let output = claims(&dir, &source, &EXTERNAL_CHECK_ARGS);
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(
+        json_report(&dir.join("report/claimbook.json"))["external_check"]["status"],
+        "freshness_only"
+    );
+    for bytes in [
+        output.stdout,
+        output.stderr,
+        std::fs::read(dir.join("report/claimbook.json")).unwrap(),
+        std::fs::read(dir.join("report/CLAIMBOOK.md")).unwrap(),
+    ] {
+        assert!(!String::from_utf8_lossy(&bytes).contains(SENTINEL));
+    }
+    claim["provenance"]["report_sha256"] = json!(SENTINEL);
+    std::fs::write(&claim_path, serde_json::to_vec(&claim).unwrap()).unwrap();
+    let output = claims(&dir, &source, &EXTERNAL_CHECK_ARGS);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(SENTINEL));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("invalid external check claim"));
+    assert!(!error.contains(SENTINEL));
 }
 
 fn files_under(root: &Path) -> BTreeSet<PathBuf> {

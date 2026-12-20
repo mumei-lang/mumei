@@ -333,16 +333,19 @@ contents of every component; file names and paths alone do not bind them.
 The producer and consumer hash the same exact bytes in each dimension.
 
 Claim Book JSON reports `external_check.status = "freshness_only"` when
-all four digests match. The reported outcome and the checker's report digest
-remain a historical claim; Claim Book does not authenticate the producer,
-read the historical report, rerun the check, or issue a verdict. Only a
-new run of the external check can produce a new outcome. The producer records
-that outcome and the digest of the new report in a new claim.
+all four digests match. The producer must rerun the check before recording
+a new outcome and report digest. Claim Book checks only the four digests;
+it does not authenticate the producer, read the historical report, or verify
+that the producer reran the check. The outcome remains a historical claim,
+not a verdict.
 
-A mismatch yields `external_check.status = "stale"` (the general case of a
-stale translator or bridge inventory). Claim Book reports the changed
-dimensions and excludes the recorded outcome without failing the command.
-Invalid or missing inputs produce an input error rather than a projection.
+A mismatch yields `external_check.status = "stale"`; `changed_dimensions`
+lists the mismatched keys by dimension, and the recorded outcome is excluded
+without failing the command. Translator or bridge inventory drift is one
+example of a toolchain mismatch when the toolchain file binds those versions.
+A match is not a replacement for the external checker's translator gate.
+Invalid or missing inputs produce an input error rather than a projection;
+consumers must check the command succeeded before using an output file.
 These statuses describe the claim, not the freshness or integrity of a proof
 certificate; neither affects Seal Grades, acceptance paths, or grade gates.
 Without the option, the field is omitted and the existing output is unchanged.

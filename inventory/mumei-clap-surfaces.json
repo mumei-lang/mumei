@@ -6292,7 +6292,7 @@
         {
           "action": "Set",
           "default_values": [],
-          "help": "Compare a recorded external check claim to current input bytes without rerunning the check",
+          "help": "Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check",
           "help_heading": null,
           "id": "external_check_claim",
           "kind": "option",

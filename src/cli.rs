@@ -515,7 +515,7 @@ pub(crate) enum Command {
         /// Reference a native chain coverage matrix pinned by its SHA-256
         #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
         chain_coverage: Vec<String>,
-        /// Compare a recorded external check claim to current input bytes without rerunning the check
+        /// Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check
         #[arg(long, action = clap::ArgAction::Set, num_args = 5, value_names = ["CLAIM", "ARTIFACT", "TOOLCHAIN", "OPTIONS", "PROFILE"])]
         external_check_claim: Vec<std::path::PathBuf>,
         /// Attach negative-control results to claims

@@ -22,9 +22,12 @@ impl TryFrom<String> for Digest {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalCheckClaim(ClaimWire);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ExternalCheckClaim {
+struct ClaimWire {
     schema: ClaimSchema,
     check: ExternalCheckKind,
     freshness_key: FreshnessKey,
@@ -128,29 +131,32 @@ pub enum ExternalCheckProjection {
 
 impl ExternalCheckClaim {
     pub fn parse(bytes: &[u8]) -> Result<Self, &'static str> {
-        crate::strict_json::decode_generated(bytes).map_err(|_| "invalid external check claim")
+        crate::strict_json::decode_generated(bytes)
+            .map(Self)
+            .map_err(|_| "invalid external check claim")
     }
 
     pub fn project(self, inputs: CurrentInputs<'_>) -> ExternalCheckProjection {
+        let Self(claim) = self;
         let changed_dimensions = [
             (
                 FreshnessDimension::Artifact,
-                self.freshness_key.artifact_sha256,
+                claim.freshness_key.artifact_sha256,
                 inputs.artifact,
             ),
             (
                 FreshnessDimension::Toolchain,
-                self.freshness_key.toolchain_sha256,
+                claim.freshness_key.toolchain_sha256,
                 inputs.toolchain,
             ),
             (
                 FreshnessDimension::Options,
-                self.freshness_key.options_sha256,
+                claim.freshness_key.options_sha256,
                 inputs.options,
             ),
             (
                 FreshnessDimension::Profile,
-                self.freshness_key.profile_sha256,
+                claim.freshness_key.profile_sha256,
                 inputs.profile,
             ),
         ]
@@ -162,13 +168,13 @@ impl ExternalCheckClaim {
         if changed_dimensions.is_empty() {
             // Matching bytes do not re-run the checker or grant verdict authority.
             ExternalCheckProjection::FreshnessOnly {
-                check: self.check,
-                provenance: self.provenance,
-                reported_outcome: self.reported_outcome,
+                check: claim.check,
+                provenance: claim.provenance,
+                reported_outcome: claim.reported_outcome,
             }
         } else {
             ExternalCheckProjection::Stale {
-                check: self.check,
+                check: claim.check,
                 changed_dimensions,
             }
         }

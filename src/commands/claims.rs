@@ -161,14 +161,15 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
-    for (enabled, artifact) in [
+    let report_outputs = [
         (write_json, CLAIMBOOK_JSON),
         (
             write_json && (trust_inventory || trust_baseline.is_some()),
             TRUST_INVENTORY_JSON,
         ),
         (write_markdown, CLAIMBOOK_MARKDOWN),
-    ] {
+    ];
+    for (enabled, artifact) in report_outputs {
         if enabled
             && external_check_claim
                 .iter()
@@ -183,14 +184,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         std::process::exit(super::verify::EXIT_INPUT_ERROR);
     });
     if let Some(matrix) = chain_coverage.first() {
-        for (enabled, artifact) in [
-            (write_json, CLAIMBOOK_JSON),
-            (
-                write_json && (trust_inventory || trust_baseline.is_some()),
-                TRUST_INVENTORY_JSON,
-            ),
-            (write_markdown, CLAIMBOOK_MARKDOWN),
-        ] {
+        for (enabled, artifact) in report_outputs {
             if enabled && same_existing_file(Path::new(matrix), &output_dir.join(artifact)) {
                 eprintln!("❌ --chain-coverage must not refer to the {artifact} output");
                 std::process::exit(super::verify::EXIT_INPUT_ERROR);
@@ -198,17 +192,12 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         }
     }
     if let Some(baseline) = trust_baseline {
-        let artifacts = [
-            (write_json, CLAIMBOOK_JSON),
-            (write_json, TRUST_INVENTORY_JSON),
-            (write_markdown, CLAIMBOOK_MARKDOWN),
-        ];
         for (flag, path) in [
             ("--trust-baseline", Some(baseline)),
             ("--trust-approvals", trust_approvals),
         ] {
             let Some(path) = path else { continue };
-            for (enabled, artifact) in artifacts {
+            for (enabled, artifact) in report_outputs {
                 if enabled && same_existing_file(Path::new(path), &output_dir.join(artifact)) {
                     eprintln!("❌ {flag} must not refer to the {artifact} output");
                     std::process::exit(super::verify::EXIT_INPUT_ERROR);

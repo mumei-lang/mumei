@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/external-check-claim.schema.json",
   "title": "Mumei External Check Claim",
-  "description": "An external producer's reported outcome, not proof evidence or a certificate verdict. Only the producer reruns the check and writes a new outcome. A consumer compares the four digests to independently selected current input bytes, without rerunning the check.",
+  "description": "An external producer's reported outcome, not proof evidence or a certificate verdict. The producer must rerun the check before recording a new outcome. A consumer compares the four digests to independently selected current input bytes; it does not rerun the check or validate that it was rerun.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "check", "freshness_key", "provenance", "reported_outcome"],
