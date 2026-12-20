@@ -1968,7 +1968,8 @@ pub mod single_writable_loan;
 
 pub use independent_semantics::{
     apply_independent_semantics, double_check_independent_semantics, independent_boundary_model,
-    independent_entry_wrapper_model, IndependentBoundaryInput,
+    independent_entry_wrapper_model, ExactSemanticsProfile, ExactStepClassification,
+    ExactStepEvidence, ExactStepObservationView, IndependentBoundaryInput,
     IndependentSemanticsCheckedInstruction, IndependentSemanticsFamily,
     IndependentSemanticsMismatch, IndependentSemanticsMode, IndependentSemanticsReport,
     IndependentSemanticsUncheckedInstruction, INDEPENDENT_SEMANTICS_MISMATCH,

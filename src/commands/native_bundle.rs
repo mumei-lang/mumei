@@ -6853,12 +6853,25 @@ fn independent_semantics_json(
             for instruction in &report.checked {
                 *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
             }
+            let exact = report.exact_step_observation();
             let value = serde_json::json!({
                 "status": report.status(),
                 "checked_instruction_count": report.checked.len(),
                 "unchecked_instruction_count": report.unchecked.len(),
                 "mismatch_count": report.mismatches.len(),
                 "checked_forms": checked_forms,
+                "exact_step_observation": {
+                    "profile": {
+                        "target_profile": exact.profile.target_profile,
+                        "observation_granularity": exact.profile.observation_granularity,
+                    },
+                    "replay": { "status": exact.replay.status, "steps": exact.replay.steps },
+                    "reachability": { "status": exact.reachability.status, "steps": exact.reachability.steps },
+                    "hardware_observation": exact.hardware_observation,
+                    "exact_steps": exact.exact_steps,
+                    "unsupported_steps": exact.unsupported_steps,
+                    "is_exact": exact.is_exact,
+                },
                 "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
                     "offset": unchecked.offset,
                     "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
@@ -10347,6 +10360,26 @@ entry:
         assert_eq!(descriptor["mismatch_count"], 0);
         assert_eq!(descriptor["unchecked_reasons"], serde_json::json!([]));
         assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
+        let exact = &descriptor["functions"]["add"]["exact_step_observation"];
+        assert_eq!(
+            exact["profile"]["target_profile"],
+            "x86_64_finite_simple_v1"
+        );
+        assert_eq!(
+            exact["profile"]["observation_granularity"],
+            "symbolic_registers_modeled_flags_and_step_location"
+        );
+        assert_eq!(
+            exact["replay"],
+            serde_json::json!({"status": "not_performed", "steps": 0})
+        );
+        assert_eq!(
+            exact["reachability"],
+            serde_json::json!({"status": "not_performed", "steps": 0})
+        );
+        assert_eq!(exact["hardware_observation"], "not_observed");
+        assert_eq!(exact["is_exact"], false);
+        assert!(exact["unsupported_steps"].as_u64().unwrap() > 0);
 
         // Required: signed and unsigned division, `add` and `diff` all stay
         // proved once the unsigned wide division boundary is covered.
