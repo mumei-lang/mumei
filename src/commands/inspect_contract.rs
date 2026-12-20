@@ -1,6 +1,7 @@
 use crate::pipeline::try_load_and_prepare_with_full_options_and_persistence;
 use mumei_core::canonical_contract::{
-    canonical_contract_atom, canonical_contract_atom_with_name, report, CanonicalContractReport,
+    canonical_contract_atom_for_json_inspection, canonical_contract_atom_with_name, report,
+    CanonicalContractReport,
 };
 use mumei_core::parser::Item;
 use std::path::Path;
@@ -22,18 +23,19 @@ pub(crate) fn cmd_inspect_contract(input: &str, format: &str) {
             }
         };
 
+    let build_atom = if format == "json" {
+        canonical_contract_atom_for_json_inspection
+    } else {
+        canonical_contract_atom_with_name
+    };
     let mut atoms = Vec::new();
     for item in &items {
         match item {
-            Item::Atom(atom) => atoms.push(canonical_contract_atom(atom, &module_env)),
+            Item::Atom(atom) => atoms.push(build_atom(atom, &module_env, atom.name.clone())),
             Item::ImplBlock(impl_block) => {
                 for method in &impl_block.methods {
                     let qualified_name = format!("{}::{}", impl_block.struct_name, method.name);
-                    atoms.push(canonical_contract_atom_with_name(
-                        method,
-                        &module_env,
-                        qualified_name,
-                    ));
+                    atoms.push(build_atom(method, &module_env, qualified_name));
                 }
             }
             _ => {}

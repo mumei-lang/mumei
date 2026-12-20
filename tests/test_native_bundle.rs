@@ -277,15 +277,25 @@ fn assert_reproducible_build(
     expected_scope: &str,
     expected_schema: &str,
 ) {
-    let first = build_to(source, first_bundle);
-    let second = build_to(source, second_bundle);
+    let build_with_metadata = |bundle: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .env("MUMEI_TASK_ID", "native-bundle-repro")
+            .args(["native-bundle", "build"])
+            .arg(source)
+            .arg("-o")
+            .arg(bundle)
+            .output()
+            .unwrap()
+    };
+    let first = build_with_metadata(first_bundle);
+    let second = build_with_metadata(second_bundle);
     assert_success(&first);
     assert_success(&second);
     let first_members = bundle_members(first_bundle);
     let second_members = bundle_members(second_bundle);
     assert_eq!(first_members, second_members);
     fs::remove_dir_all(first_bundle).unwrap();
-    let third = build_to(source, first_bundle);
+    let third = build_with_metadata(first_bundle);
     assert_success(&third);
     assert_eq!(first_members, bundle_members(first_bundle));
 
@@ -326,6 +336,13 @@ fn assert_reproducible_build(
         certificate["timestamp"],
         mumei_core::proof_cert::REPRODUCIBLE_CERTIFICATE_TIMESTAMP
     );
+    for atom in certificate["atoms"].as_array().unwrap() {
+        assert_eq!(
+            atom["solver_process_metadata"]["task_id"],
+            "native-bundle-repro"
+        );
+        assert_eq!(atom["solver_process_metadata"]["process_end_time"], "");
+    }
     let llvm_ir =
         String::from_utf8(first_members[std::path::Path::new("program.ll")].clone()).unwrap();
     assert!(llvm_ir.contains("; ModuleID = 'program.ll'"));
@@ -334,6 +351,7 @@ fn assert_reproducible_build(
         native_bundle::sha256(&first_members[std::path::Path::new(RECORD_FILE)]),
         ids[0]
     );
+    assert_success(&check(source, first_bundle, &ids[0]));
 }
 
 #[test]
