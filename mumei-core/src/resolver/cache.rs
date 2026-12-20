@@ -728,6 +728,16 @@ fn annotated_callback_type(param: &crate::parser::Param) -> Option<&TypeRef> {
         .flatten()
 }
 
+fn callback_contract_clauses(atom: &Atom) -> impl Iterator<Item = &String> {
+    atom.params
+        .iter()
+        .flat_map(|p| p.fn_contract_requires.iter().chain(&p.fn_contract_ensures))
+}
+
+fn callback_contract_callees(atom: &Atom) -> impl Iterator<Item = String> + '_ {
+    callback_contract_clauses(atom).flat_map(|clause| collect_written_callees_from_body(clause))
+}
+
 fn atom_reference_targets(atom: &Atom) -> BTreeSet<String> {
     [&atom.body_expr, &atom.requires, &atom.ensures]
         .into_iter()
@@ -737,11 +747,7 @@ fn atom_reference_targets(atom: &Atom) -> BTreeSet<String> {
                 .iter()
                 .flat_map(|q| [&q.start, &q.end, &q.condition]),
         )
-        .chain(
-            atom.params
-                .iter()
-                .flat_map(|p| p.fn_contract_requires.iter().chain(&p.fn_contract_ensures)),
-        )
+        .chain(callback_contract_clauses(atom))
         .filter(|clause| clause.contains("atom_ref"))
         .flat_map(|clause| {
             Lexer::new(clause)
@@ -1833,8 +1839,9 @@ fn dependency_callees(atom: &Atom, module_env: &ModuleEnv, legacy_names: bool) -
         collect_callees_from_atom(atom)
     } else {
         collect_written_callees_from_atom(atom)
-            .iter()
-            .map(|name| resolve_written_callee(name, module_env))
+            .into_iter()
+            .chain(callback_contract_callees(atom))
+            .map(|name| resolve_written_callee(&name, module_env))
             .collect()
     }
 }
@@ -1870,6 +1877,9 @@ fn proof_hash_callee_names(atom: &Atom, module_env: &ModuleEnv) -> HashSet<Strin
         }
         names.insert(qualified);
     }
+    names.extend(
+        callback_contract_callees(atom).map(|name| resolve_written_callee(&name, module_env)),
+    );
     names
 }
 
@@ -2327,6 +2337,24 @@ mod nominal_hash_tests {
         dependency_hashes_for(source, root_name)
             .remove(dependency_key)
             .unwrap()
+    }
+
+    #[test]
+    fn dependency_hashes_track_calls_in_callback_contracts() {
+        let source = r#"
+atom target(x: i64) -> i64 body: x;
+atom pre_helper(f: atom_ref(i64) -> i64) -> i64 body: 0;
+atom post_helper(f: atom_ref(i64) -> i64) -> i64 ensures: result >= 0; body: 1;
+atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64
+    contract(f): requires: pre_helper(atom_ref(target)) >= 0, ensures: post_helper(atom_ref(target)) >= 0;
+    body: x;
+atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
+"#;
+        let before = dependency_hashes_for(source, "run");
+        let after = dependency_hashes_for(&source.replace("result >= 0", "result == 1"), "run");
+        assert_ne!(before["atom:post_helper"], after["atom:post_helper"]);
+        assert_eq!(before["atom:pre_helper"], after["atom:pre_helper"]);
+        assert_eq!(before["atom_ref:target"], after["atom_ref:target"]);
     }
 
     fn dependency_hashes_for(source: &str, root_name: &str) -> BTreeMap<String, String> {

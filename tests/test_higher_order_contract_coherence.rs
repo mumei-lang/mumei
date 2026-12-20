@@ -46,6 +46,43 @@ fn callback_edits_invalidate_a_verified_caller() {
 }
 
 #[test]
+fn editing_a_helper_called_from_a_callback_contract_invalidates_its_callers() {
+    let source = r#"
+atom target(x: i64) -> i64 body: x;
+atom helper(f: atom_ref(i64) -> i64) -> i64 ensures: result >= 0; body: 1;
+atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64
+    contract(f): requires: helper(atom_ref(target)) >= 0;
+    body: x;
+atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let initial = run_in(root.path(), "verify", source);
+    assert!(initial.status.success(), "{}", text(&initial));
+    let warm = run_in(root.path(), "verify", source);
+    assert!(warm.status.success(), "{}", text(&warm));
+    let changed = source.replace("result >= 0", "result == 1");
+    let rechecked = run_in(root.path(), "verify", &changed);
+    assert!(rechecked.status.success(), "{}", text(&rechecked));
+    for atom in ["apply", "run"] {
+        assert!(
+            text(&warm).contains(&format!("'{atom}': skipped (unchanged, cached)")),
+            "{}",
+            text(&warm)
+        );
+        assert!(
+            text(&rechecked).contains(&format!("'{atom}': verified")),
+            "{}",
+            text(&rechecked)
+        );
+    }
+    assert!(
+        text(&rechecked).contains("'target': skipped (unchanged, cached)"),
+        "{}",
+        text(&rechecked)
+    );
+}
+
+#[test]
 fn callback_ensures_is_not_dropped_when_written_before_requires() {
     let broken = FIXTURE.replace(
         "requires: arg0 >= 0, ensures: result == arg0",
