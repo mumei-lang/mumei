@@ -1,3 +1,4 @@
+use super::evidence::{deserialize_optional_evidence_generation, EvidenceGenerationMetadata};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::verification::{
     self, EscalationReason, LogicFragment, SymbolProvenance, TranslatorIRMetadata,
@@ -187,6 +188,15 @@ pub struct AtomCertificate {
     /// SMT encoding this obligation was verified under; see [`ProofEncoding`].
     #[serde(default)]
     pub encoding: ProofEncoding,
+    /// Structured evidence-generation metadata for semantic-model and
+    /// checking-mode dimensions. Absent on legacy certificates means
+    /// unknown-generation evidence, never default-mode evidence.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_evidence_generation"
+    )]
+    pub evidence_generation: Option<EvidenceGenerationMetadata>,
     /// Reason this atom should be escalated to Lean, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation_reason: Option<EscalationReason>,

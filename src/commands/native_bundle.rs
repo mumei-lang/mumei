@@ -3146,6 +3146,7 @@ fn build_single(
     )]);
     let mut cert =
         proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.path().join(BundleFile::Certificate.file_name()),
@@ -3315,6 +3316,12 @@ fn emit_module_artifacts(
         None,
         None,
         None,
+    );
+    proof_cert::apply_evidence_generation_metadata(
+        &mut cert,
+        admission.admits_f64_arithmetic(),
+        false,
+        false,
     );
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(

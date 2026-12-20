@@ -440,6 +440,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 } else {
                     super::models::ProofEncoding::Int
                 },
+                evidence_generation: None,
                 escalation_reason: classification.escalation_reason,
                 logic_fragment_tag: classification.logic_fragment_tag,
                 logic_fragment_tags: classification.logic_fragment_tags,

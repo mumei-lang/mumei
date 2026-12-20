@@ -232,6 +232,54 @@
         }
       ]
     },
+    "evidenceGeneration": {
+      "type": "object",
+      "description": "Structured evidence-generation metadata. It records semantic models, additional safety checks, assurance checks, and an explicitly deferred execution-envelope extension point. It is authoritative for those dimensions; exported proof_hash remains an obligation/cache fingerprint and solver_config_fingerprint is not semantic evidence identity.",
+      "required": ["schema", "semantic_model", "additional_checks", "assurance_checks", "execution_envelope"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "mumei.evidence-generation/v1" },
+        "semantic_model": {
+          "type": "object",
+          "required": ["integer_encoding", "f64_model"],
+          "additionalProperties": false,
+          "properties": {
+            "integer_encoding": { "enum": ["int", "bv64"] },
+            "f64_model": { "enum": ["exact_rational", "ieee754"] }
+          }
+        },
+        "additional_checks": {
+          "type": "object",
+          "required": ["fixed_width_overflow_check"],
+          "additionalProperties": false,
+          "properties": {
+            "fixed_width_overflow_check": { "type": "boolean" }
+          }
+        },
+        "assurance_checks": {
+          "type": "object",
+          "required": ["vacuity_check"],
+          "additionalProperties": false,
+          "properties": {
+            "vacuity_check": { "type": "boolean" }
+          }
+        },
+        "execution_envelope": {
+          "type": "object",
+          "required": ["status", "detail"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "deferred" },
+            "detail": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "Non-normative producer explanation. It is not evidence identity, does not represent solver timeout/resource bounds, and must not be pin-compared."
+            }
+          }
+        }
+      }
+    },
     "atomCertificate": {
       "type": "object",
       "required": ["name", "z3_check_result", "content_hash", "status"],
@@ -293,6 +341,14 @@
         "z3_result_class": {
           "type": "string",
           "description": "Deterministic Z3 outcome class used by Lean escalation routing."
+        },
+        "encoding": {
+          "enum": ["int", "bv64"],
+          "description": "Legacy-compatible integer encoding field. It must agree with evidence_generation.semantic_model.integer_encoding when that structured metadata is present; the structured metadata is authoritative for semantic-evidence pins."
+        },
+        "evidence_generation": {
+          "description": "Optional additive structured evidence-generation metadata. Absent means unknown-generation evidence for semantic/checking-mode-sensitive consumers, never default-mode evidence.",
+          "$ref": "#/$defs/evidenceGeneration"
         },
         "escalation_reason": { "type": ["string", "object", "null"] },
         "logic_fragment_tag": { "type": ["string", "null"] },

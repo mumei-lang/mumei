@@ -270,3 +270,84 @@ def test_assurance_classification_rejects_drifted_shape(mutate):
     instance["atoms"][0]["assurance_classification"] = classification
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance, _load_schema())
+
+
+def _evidence_generation():
+    return {
+        "schema": "mumei.evidence-generation/v1",
+        "semantic_model": {
+            "integer_encoding": "int",
+            "f64_model": "exact_rational",
+        },
+        "additional_checks": {
+            "fixed_width_overflow_check": False,
+        },
+        "assurance_checks": {
+            "vacuity_check": False,
+        },
+        "execution_envelope": {
+            "status": "deferred",
+            "detail": "execution-envelope provenance is operational policy, not semantic evidence identity",
+        },
+    }
+
+
+def test_evidence_generation_shape_is_accepted():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = _evidence_generation()
+    jsonschema.validate(instance, _load_schema())
+
+
+@pytest.mark.parametrize(
+    ("mutate",),
+    [
+        (lambda value: value.update(schema="mumei.evidence-generation/v2"),),
+        (lambda value: value["semantic_model"].update(integer_encoding="bv32"),),
+        (lambda value: value["semantic_model"].update(f64_model="default"),),
+        (lambda value: value["additional_checks"].update(fixed_width_overflow_check="on"),),
+        (lambda value: value["assurance_checks"].update(vacuity_check="on"),),
+        (lambda value: value["execution_envelope"].update(status="recorded"),),
+        (lambda value: value.pop("execution_envelope"),),
+    ],
+    ids=[
+        "unsupported-schema",
+        "noncanonical-integer-encoding",
+        "noncanonical-f64-model",
+        "overflow-check-not-boolean",
+        "vacuity-check-not-boolean",
+        "execution-envelope-not-deferred",
+        "execution-envelope-missing",
+    ],
+)
+def test_evidence_generation_rejects_drifted_shape(mutate):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    metadata = _evidence_generation()
+    mutate(metadata)
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = metadata
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+def test_legacy_certificate_without_evidence_generation_remains_schema_compatible():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0].pop("evidence_generation", None)
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_evidence_generation_unknown_extension_fields_are_rejected():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    metadata = _evidence_generation()
+    metadata["semantic_model"]["future_mode"] = "unknown"
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = metadata
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+def test_explicit_null_evidence_generation_is_malformed_not_legacy_absence() -> None:
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0]["evidence_generation"] = None
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())

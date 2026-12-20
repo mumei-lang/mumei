@@ -2739,6 +2739,22 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 atom.encoding = proof_cert::ProofEncoding::Bv64;
             }
         }
+        proof_cert::apply_evidence_generation_metadata(
+            &mut cert,
+            verification_config.ieee754_f64,
+            verification_config.check_i64_overflow,
+            verification_config.enable_vacuity_check,
+        );
+        // Import reuse contract-trusts evidence produced by another certificate.
+        // That certificate's generation metadata is not yet propagated through
+        // ModuleEnv, so this run must not relabel it with its own solver modes.
+        // Project-cache and proof-store reuse are safe to label because their
+        // proof-cache keys include the effective semantic/checking-mode flags.
+        for atom in &mut cert.atoms {
+            if verification_reuse.get(&atom.name) == Some(&proof_cert::VerificationReuse::Import) {
+                atom.evidence_generation = None;
+            }
+        }
         let mut details_by_atom = std::collections::HashMap::<_, Vec<_>>::new();
         for detail in &skipped_clause_details {
             if let (Some(atom), Some(message)) =

@@ -4,7 +4,7 @@ use mumei_core::{parser, proof_cert, verification};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const MAX_TOOLCHAIN_PIN_BYTES: u64 = 64 * 1024;
+const MAX_PIN_BYTES: u64 = 64 * 1024;
 
 fn display_toolchain_value(value: &Value) -> String {
     if value.is_null() {
@@ -14,31 +14,29 @@ fn display_toolchain_value(value: &Value) -> String {
     }
 }
 
-fn print_toolchain_json(
+struct ToolchainReport {
     observed: Value,
-    status: &str,
-    mismatches: &[proof_cert::ToolchainPinMismatch],
-    error: Option<&str>,
-) {
-    println!(
-        "{}",
-        json!({
-            "observed_toolchain": observed,
-            "pin_verification": {
-                "status": status,
-                "mismatches": mismatches,
-                "error": error,
-            },
-        })
-    );
+    status: &'static str,
+    mismatches: Vec<proof_cert::ToolchainPinMismatch>,
+    error: Option<&'static str>,
+    failure: bool,
 }
 
-fn report_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>, json: bool) -> bool {
+struct EvidencePinReport {
+    status: &'static str,
+    mismatches: Vec<proof_cert::EvidencePinMismatch>,
+    error: Option<String>,
+    failure: bool,
+    consumable: bool,
+    blocking_checks: Vec<&'static str>,
+}
+
+fn evaluate_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>) -> ToolchainReport {
     let observed = proof_cert::ObservedToolchain::from(cert);
     let pin = path.map(|path| {
-        let bytes = super::input::read_regular_no_symlinks(path, MAX_TOOLCHAIN_PIN_BYTES).map_err(
-            |_| "cannot read toolchain pin as a regular, non-symlink file of at most 64 KiB",
-        )?;
+        let bytes = super::input::read_regular_no_symlinks(path, MAX_PIN_BYTES).map_err(|_| {
+            "cannot read toolchain pin as a regular, non-symlink file of at most 64 KiB"
+        })?;
         proof_cert::ToolchainPin::parse(&bytes)
     });
     let (status, mismatches, error) = match pin {
@@ -54,30 +52,118 @@ fn report_toolchain(cert: &proof_cert::ProofCertificate, path: Option<&Path>, js
             (status, mismatches, None)
         }
     };
-    let observed = json!(observed);
-    if json {
-        print_toolchain_json(observed, status, &mismatches, error);
-    } else {
-        println!("Observed toolchain (recorded in certificate):");
-        if let Value::Object(fields) = observed {
-            for (field, value) in fields {
-                println!("  {field}: {}", display_toolchain_value(&value));
-            }
-        }
-        println!("Toolchain pin verification: {status}");
-        for mismatch in mismatches {
-            println!(
-                "  {}: expected {}, observed {}",
-                mismatch.field,
-                display_toolchain_value(&mismatch.expected),
-                display_toolchain_value(&mismatch.observed)
-            );
+    let failure = matches!(status, "invalid" | "mismatch");
+    ToolchainReport {
+        observed: json!(observed),
+        status,
+        mismatches,
+        error,
+        failure,
+    }
+}
+
+fn print_toolchain_human(report: &ToolchainReport) {
+    println!("Observed toolchain (recorded in certificate):");
+    if let Value::Object(fields) = &report.observed {
+        for (field, value) in fields {
+            println!("  {field}: {}", display_toolchain_value(value));
         }
     }
-    if let Some(error) = error {
+    println!("Toolchain pin verification: {}", report.status);
+    for mismatch in &report.mismatches {
+        println!(
+            "  {}: expected {}, observed {}",
+            mismatch.field,
+            display_toolchain_value(&mismatch.expected),
+            display_toolchain_value(&mismatch.observed)
+        );
+    }
+    if let Some(error) = report.error {
         eprintln!("❌ --toolchain-pin: {error}");
     }
-    matches!(status, "invalid" | "mismatch")
+}
+
+fn evaluate_evidence_pin(
+    cert: &proof_cert::ProofCertificate,
+    path: Option<&Path>,
+) -> Option<EvidencePinReport> {
+    let path = path?;
+    let pin = super::input::read_regular_no_symlinks(path, MAX_PIN_BYTES)
+        .map_err(|_| {
+            "cannot read evidence pin as a regular, non-symlink file of at most 64 KiB".to_string()
+        })
+        .and_then(|bytes| proof_cert::EvidencePin::parse(&bytes));
+    let (status, mismatches, error) = match pin {
+        Err(error) => ("invalid", Vec::new(), Some(error)),
+        Ok(pin) => {
+            let mismatches = pin.mismatches(cert);
+            let status = if mismatches.is_empty() {
+                "matched"
+            } else {
+                "mismatch"
+            };
+            (status, mismatches, None)
+        }
+    };
+    let failure = matches!(status, "invalid" | "mismatch");
+    Some(EvidencePinReport {
+        status,
+        mismatches,
+        error,
+        failure,
+        consumable: false,
+        blocking_checks: Vec::new(),
+    })
+}
+
+fn print_evidence_pin_human(report: &EvidencePinReport) {
+    println!("Evidence pin comparison: {}", report.status);
+    println!(
+        "Evidence consumable under certificate verification: {}",
+        report.consumable
+    );
+    if !report.blocking_checks.is_empty() {
+        println!("  blocking_checks: [{}]", report.blocking_checks.join(", "));
+    }
+    for mismatch in &report.mismatches {
+        println!(
+            "  {} {}: expected {}, observed {} ({})",
+            mismatch.atom,
+            mismatch.dimension,
+            mismatch.expected,
+            mismatch.observed,
+            mismatch.reason
+        );
+    }
+    if let Some(error) = &report.error {
+        eprintln!("❌ --evidence-pin: {error}");
+    }
+}
+
+fn print_pin_json(toolchain: &ToolchainReport, evidence: Option<&EvidencePinReport>) {
+    let mut output = json!({
+        "observed_toolchain": toolchain.observed,
+        "pin_verification": {
+            "status": toolchain.status,
+            "mismatches": toolchain.mismatches,
+            "error": toolchain.error,
+        },
+    });
+    if let Some(evidence) = evidence {
+        output["evidence_pin_verification"] = json!({
+            "status": evidence.status,
+            "mismatches": evidence.mismatches,
+            "error": evidence.error,
+            "consumable": evidence.consumable,
+            "blocking_checks": evidence.blocking_checks,
+        });
+    }
+    println!("{output}");
+}
+
+pub(crate) struct VerifyCertPins<'a> {
+    pub toolchain_pin: Option<&'a Path>,
+    pub evidence_pin: Option<&'a Path>,
 }
 
 pub(crate) fn cmd_verify_cert(
@@ -86,7 +172,7 @@ pub(crate) fn cmd_verify_cert(
     allow_lean_verified: bool,
     strict: bool,
     require_z3_match: bool,
-    toolchain_pin: Option<&Path>,
+    pins: VerifyCertPins<'_>,
     json: bool,
 ) {
     macro_rules! human {
@@ -110,11 +196,16 @@ pub(crate) fn cmd_verify_cert(
     let cert = match proof_cert::load_certificate(Path::new(cert_path)) {
         Ok(c) => c,
         Err(_) if json => {
-            print_toolchain_json(
-                Value::Null,
-                "unchecked",
-                &[],
-                Some("could not load proof certificate"),
+            println!(
+                "{}",
+                json!({
+                    "observed_toolchain": Value::Null,
+                    "pin_verification": {
+                        "status": "unchecked",
+                        "mismatches": [],
+                        "error": "could not load proof certificate",
+                    },
+                })
             );
             std::process::exit(1);
         }
@@ -123,7 +214,19 @@ pub(crate) fn cmd_verify_cert(
             std::process::exit(1);
         }
     };
-    let pin_failure = report_toolchain(&cert, toolchain_pin, json);
+    let toolchain_report = evaluate_toolchain(&cert, pins.toolchain_pin);
+    let mut evidence_report = evaluate_evidence_pin(&cert, pins.evidence_pin);
+    if json {
+        if evidence_report.is_none() {
+            print_pin_json(&toolchain_report, None);
+        }
+    } else {
+        print_toolchain_human(&toolchain_report);
+    }
+    let pin_failure = toolchain_report.failure;
+    let evidence_pin_failure = evidence_report
+        .as_ref()
+        .is_some_and(|report| report.failure);
     let runtime_z3 = verification::linked_z3_version();
     let runtime_z3_string = verification::linked_z3_version_string();
     let z3_version_mismatch = match verification::parse_z3_version(&cert.z3_version) {
@@ -330,12 +433,14 @@ pub(crate) fn cmd_verify_cert(
     // this a hand-edited certificate is echoed back unchallenged.
     let mut tampered = false;
     let mut unhashed = false;
+    let mut integrity_unestablished = false;
     match proof_cert::check_certificate_hash(&cert) {
         proof_cert::CertificateHashCheck::Match => {
             human!("  ✅ certificate_hash recomputed: match");
         }
         proof_cert::CertificateHashCheck::Absent => {
             unhashed = true;
+            integrity_unestablished = true;
             human!("  ⚠️  certificate_hash absent: integrity cannot be checked");
         }
         proof_cert::CertificateHashCheck::Mismatch {
@@ -351,6 +456,7 @@ pub(crate) fn cmd_verify_cert(
                     recomputed
                 );
             } else {
+                integrity_unestablished = true;
                 human!(
                     "  ⚠️  certificate_hash mismatch: recomputed {} (certificate written by mumei v{}, this build is v{}). Serialization may differ across versions; re-run `mumei verify --proof-cert` to refresh.",
                     recomputed,
@@ -429,8 +535,48 @@ pub(crate) fn cmd_verify_cert(
             "❌ --require-z3-match: certificate Z3 version does not match the linked verifier"
         );
     }
+    if let Some(report) = evidence_report.as_mut() {
+        let mut blocking_checks = Vec::new();
+        if report.status != "matched" {
+            blocking_checks.push("evidence_pin");
+        }
+        if tampered {
+            blocking_checks.push("certificate_integrity");
+        }
+        if integrity_unestablished {
+            blocking_checks.push("certificate_integrity_unestablished");
+        }
+        if changed > 0 {
+            blocking_checks.push("source_content_freshness");
+        }
+        if dependency_changed > 0 || dependency_unchecked > 0 {
+            blocking_checks.push("dependency_freshness");
+        }
+        if !cert.all_verified || unproven > 0 || axiom_rejected > 0 || missing > 0 {
+            blocking_checks.push("certificate_verdict_or_coverage");
+        }
+        if pin_failure {
+            blocking_checks.push("toolchain_pin");
+        }
+        if strict_unaudited_failure {
+            blocking_checks.push("strict_lean_axiom_audit");
+        }
+        if z3_version_failure {
+            blocking_checks.push("runtime_z3_version");
+        }
+        report.consumable = blocking_checks.is_empty();
+        report.blocking_checks = blocking_checks;
+    }
+    if json {
+        if evidence_report.is_some() {
+            print_pin_json(&toolchain_report, evidence_report.as_ref());
+        }
+    } else if let Some(report) = &evidence_report {
+        print_evidence_pin_human(report);
+    }
     if tampered
         || pin_failure
+        || evidence_pin_failure
         || strict_failure
         || z3_version_failure
         || unproven > 0

@@ -70,6 +70,7 @@ fn lean_verified_atom(
         body_expr: "0".to_string(),
         body_summary: "0".to_string(),
         encoding: ProofEncoding::Int,
+        evidence_generation: None,
         z3_result_class: "unknown".to_string(),
         escalation_reason: reason,
         logic_fragment_tag: Some(LogicFragment::NonlinearArithmetic),

@@ -134,9 +134,11 @@ pub(crate) enum Command {
         /// (keeps `Int` semantics and existing proof certificates).
         #[arg(long, help_heading = "Solver and proof")]
         bitvec_i64: bool,
-        /// Opt-in fixed-width check under the default `Int` encoding: reject a
-        /// body `+`, `-` or `*` whose `i64` operands give a result outside the
-        /// `i64` range, where compiled code would wrap or panic. Contracts keep
+        /// Opt-in fixed-width integer check: reject a body `+`, `-` or `*`
+        /// whose operands give a result outside the target fixed-width integer
+        /// range, where compiled code would wrap or panic. The legacy flag
+        /// name mentions `i64`, but the check
+        /// also covers narrower fixed-width types such as `u8`. Contracts keep
         /// unbounded arithmetic. Default off.
         #[arg(long, help_heading = "Solver and proof")]
         check_i64_overflow: bool,
@@ -390,6 +392,9 @@ pub(crate) enum Command {
         /// Require recorded toolchain values to match the expected pins in PATH
         #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
         toolchain_pin: Option<std::path::PathBuf>,
+        /// Require semantic/checking-mode evidence to match the pin in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        evidence_pin: Option<std::path::PathBuf>,
         /// Print the recorded toolchain and pin verification result as JSON
         #[arg(long)]
         json: bool,

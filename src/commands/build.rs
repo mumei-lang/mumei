@@ -290,6 +290,7 @@ pub(crate) fn cmd_build(
     let mut escalation_cert_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
     let mut reused_store_atoms = std::collections::HashSet::new();
+    let mut import_reused_atoms = std::collections::HashSet::new();
 
     let mut atom_count = 0;
     let mut artifacts_journal = ArtifactJournal::default();
@@ -514,6 +515,7 @@ pub(crate) fn cmd_build(
                         module_env.mark_verified(&qualified_name);
                     } else if module_env.is_verified(&qualified_name) {
                         println!("  ⚖️  [2/3] Verification: Skipped (imported, contract-trusted).");
+                        import_reused_atoms.insert(qualified_name.clone());
                     } else {
                         let proof_flags =
                             build_proof_flags(&qualified_method, &module_env, &verification_config);
@@ -776,6 +778,7 @@ pub(crate) fn cmd_build(
                 } else if module_env.is_verified(&atom.name) {
                     // インポートされた atom は検証済み（契約のみ信頼）なのでスキップ
                     println!("  ⚖️  [2/3] Verification: Skipped (imported, contract-trusted).");
+                    import_reused_atoms.insert(atom.name.clone());
                 } else {
                     // Feature 2: Use compute_proof_hash with dependency-aware hashing
                     let proof_flags = build_proof_flags(atom, &module_env, &verification_config);
@@ -1166,6 +1169,23 @@ pub(crate) fn cmd_build(
         );
         for atom in &mut cert.atoms {
             atom.reused_from_store = reused_store_atoms.contains(&atom.name);
+        }
+        if !skip_verify {
+            proof_cert::apply_evidence_generation_metadata(
+                &mut cert,
+                verification_config.ieee754_f64,
+                verification_config.check_i64_overflow,
+                verification_config.enable_vacuity_check,
+            );
+        }
+        // Import reuse contract-trusts evidence produced by another certificate.
+        // That certificate's generation metadata is not propagated through
+        // ModuleEnv, so this run must not relabel it with its own solver modes.
+        for atom in &mut cert.atoms {
+            if import_reused_atoms.contains(&atom.name) {
+                atom.evidence_generation = None;
+                atom.verification_reuse = Some(proof_cert::VerificationReuse::Import);
+            }
         }
         super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
