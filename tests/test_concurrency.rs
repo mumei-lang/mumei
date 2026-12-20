@@ -518,6 +518,183 @@ fn assert_rejected(output: &std::process::Output, expected_fragment: &str, conte
     );
 }
 
+#[test]
+fn task_exit_checks_each_clause_independently() {
+    let cases = [
+        (
+            "both",
+            "draft == n + 1",
+            "draft >= 0",
+            ", draft == n + 1",
+            None,
+        ),
+        (
+            "normal",
+            "draft == n",
+            "draft >= 0",
+            ", true",
+            Some("task_exit normal postcondition failed"),
+        ),
+        (
+            "recovery",
+            "true",
+            "draft < 0",
+            ", true",
+            Some("task_exit recovery invariant failed"),
+        ),
+        (
+            "cancelled",
+            "true",
+            "draft >= 0",
+            ", draft == n",
+            Some("task_exit cancellation postcondition failed"),
+        ),
+        (
+            "non_bool",
+            "true",
+            "draft >= 0",
+            ", draft",
+            Some("task_exit cancellation postcondition must be boolean"),
+        ),
+        (
+            "payload_cancelled",
+            "true",
+            "draft >= 0",
+            ", payload == 0",
+            Some("task_exit cancellation postcondition must be a scalar predicate"),
+        ),
+        ("omitted", "draft == n + 1", "draft >= 0", "", None),
+        (
+            "explicit_true",
+            "draft == n + 1",
+            "draft >= 0",
+            ", true",
+            None,
+        ),
+    ];
+    for (name, normal, recovery, cancelled, rejection) in cases {
+        let source = format!(
+            r#"
+atom check(n: i64) -> i64
+requires: n >= 0 && n < 100;
+ensures: result == n + 1;
+body: {{
+    task_group:any {{
+        task {{
+            let draft = n + 1;
+            let payload = recv(0);
+            task_exit(draft, {normal}, {recovery}{cancelled})
+        }}
+    }}
+}};
+"#,
+        );
+        let output = verify_fixture(&format!("task_exit_{name}"), &source);
+        if let Some(diagnostic) = rejection {
+            assert_rejected(&output, diagnostic, name);
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{name}\n{stdout}\n{stderr}");
+            assert_eq!(
+                stderr.contains("cancellation postcondition: unspecified"),
+                name == "omitted"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_exit_rejects_unmodelled_placement_and_mutation() {
+    let cases = [
+        (
+            "outside",
+            "task_exit(n, true, true, true)",
+            "task_exit must be the final expression",
+        ),
+        (
+            "all",
+            "task_group:all { task { task_exit(n, true, true, true) } }",
+            "task_exit must be the final expression",
+        ),
+        (
+            "nonterminal",
+            "task_group:any { task { task_exit(n, true, true, true); n } }",
+            "task_exit must be the final expression",
+        ),
+        (
+            "write",
+            "task_group:any { task { n = 1; task_exit(n, true, true, true) } }",
+            "task_exit requires local scalar let bindings",
+        ),
+        (
+            "arity",
+            "task_group:any { task { task_exit(n, true) } }",
+            "task_exit expects",
+        ),
+    ];
+    for (name, body, diagnostic) in cases {
+        let source = format!(
+            "atom check(n: i64) -> i64\nrequires: true;\nensures: result == result;\nbody: {{ {body} }};"
+        );
+        assert_rejected(
+            &verify_fixture(&format!("task_exit_{name}"), &source),
+            diagnostic,
+            name,
+        );
+    }
+}
+
+#[test]
+fn native_task_exit_copy_and_commit_uses_only_the_winner() {
+    for (name, setup, children, expected) in [
+        ("cancel", "", "task { task_exit(7, true, true, true) };", 7),
+        ("receive_zero", "send(0, 0);", "", 10),
+    ] {
+        let source = format!(
+            r#"
+atom main() -> i64
+requires: true;
+ensures: true;
+body: {{
+    {setup}
+    let committed = 3;
+    let winner = if true {{
+        task_group:any {{
+            {children}
+            task {{
+                let draft = 10;
+                let payload = recv(0);
+                task_exit(draft + payload, draft == 10 && payload == payload, draft >= 0, draft == 10)
+            }}
+        }}
+    }} else {{ 0 }};
+    committed = winner;
+    committed
+}};
+"#,
+        );
+        let fixture = write_fixture(&format!("task_exit_{name}"), &source);
+        let output = Command::new("timeout")
+            .arg("10s")
+            .arg(env!("CARGO_BIN_EXE_mumei"))
+            .arg("run")
+            .arg(&fixture)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("run task exit fixture");
+        std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{name}\n{stdout}\n{stderr}"
+        );
+        assert!(!stderr.contains("[unchecked-cancelled-recv]"), "{stderr}");
+    }
+}
+
 const CONSUMING_ATOM: &str = r#"
 atom take_buffer(buf: [i64])
 requires: len(buf) >= 0;

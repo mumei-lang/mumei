@@ -1,4 +1,5 @@
 use crate::codegen::cancellation_lint::warn_unchecked_receives;
+use crate::codegen::expr_emit::compile_hir_expr;
 use crate::codegen::lowering::{
     box_payload_to_i64, release_boxed_payload, type_contains_array_enum, unbox_payload_from_i64,
     ArrayPtrMap,
@@ -11,7 +12,7 @@ use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, FunctionValue};
 use inkwell::AddressSpace;
 use inkwell::IntPredicate;
-use mumei_core::hir::{collect_free_variables_stmt, HirStmt};
+use mumei_core::hir::{collect_free_variables_stmt, HirExpr, HirStmt, TASK_EXIT};
 use mumei_core::verification::{ModuleEnv, MumeiError, MumeiResult};
 use std::collections::HashMap;
 
@@ -501,17 +502,79 @@ pub(crate) fn emit_task_spawn_only<'a>(
 
     // Compile the task body inside the wrapper, with the captured arrays
     // visible as fat pointers into the parent's element storage.
-    let body_result = compile_hir_stmt(
-        context,
-        builder,
-        module,
-        &wrapper_fn,
-        body,
-        &mut inner_vars,
-        &mut inner_var_types,
-        &mut inner_array_ptrs,
-        module_env,
-    )?;
+    let (prefix, tail) = match body {
+        HirStmt::Block { stmts, tail_expr } => (stmts.as_slice(), tail_expr.as_deref()),
+        HirStmt::Expr(expr) => ([].as_slice(), Some(expr)),
+        _ => ([].as_slice(), None),
+    };
+    let body_result = if let Some(HirExpr::Call { name, args, .. }) =
+        tail.filter(|expr| matches!(expr, HirExpr::Call { name, .. } if name == TASK_EXIT))
+    {
+        if task_group_runtime.is_none() {
+            return Err(MumeiError::codegen(mumei_core::hir::TASK_EXIT_PLACEMENT));
+        }
+        let value = match args.as_slice() {
+            [value, _, _] | [value, _, _, _] => value,
+            _ => return Err(MumeiError::codegen(format!("invalid {name} arity"))),
+        };
+        for stmt in prefix {
+            compile_hir_stmt(
+                context,
+                builder,
+                module,
+                &wrapper_fn,
+                stmt,
+                &mut inner_vars,
+                &mut inner_var_types,
+                &mut inner_array_ptrs,
+                module_env,
+            )?;
+        }
+        let poll = declare_task_group_should_cancel_current_extern(context, module);
+        let status = llvm!(builder.build_call(poll, &[], "task_exit_poll"))
+            .try_as_basic_value()
+            .left()
+            .ok_or_else(|| MumeiError::codegen("cancel check returned void".to_string()))?
+            .into_int_value();
+        let cancelled = llvm!(builder.build_int_compare(
+            IntPredicate::NE,
+            status,
+            i64_type.const_zero(),
+            "task_exit_cancelled",
+        ));
+        let cancel_block = context.append_basic_block(wrapper_fn, "task_exit_cancel");
+        let normal_block = context.append_basic_block(wrapper_fn, "task_exit_normal");
+        llvm!(builder.build_conditional_branch(cancelled, cancel_block, normal_block));
+        builder.position_at_end(cancel_block);
+        let (_, _, _, _, _, _, _, leave) = declare_task_group_any_externs(context, module);
+        llvm!(builder.build_call(leave, &[], "task_exit_leave"));
+        // The cancellation edge never evaluates or publishes a normal result.
+        llvm!(builder.build_return(Some(&ptr_type.const_null())));
+        builder.position_at_end(normal_block);
+        compile_hir_expr(
+            context,
+            builder,
+            module,
+            &wrapper_fn,
+            value,
+            &mut inner_vars,
+            &mut inner_var_types,
+            &mut inner_array_ptrs,
+            module_env,
+        )?
+    } else {
+        compile_hir_stmt(
+            context,
+            builder,
+            module,
+            &wrapper_fn,
+            body,
+            &mut inner_vars,
+            &mut inner_var_types,
+            &mut inner_array_ptrs,
+            module_env,
+        )?
+    };
 
     // P25 — encode the body result into the i64 slot without losing bits:
     // f64 is bitcast, pointers go through `ptrtoint`, aggregates are boxed

@@ -2328,6 +2328,147 @@ fn enum_struct_payload_field_assign<'a>(
     result
 }
 
+fn task_exit_parts(child: &Stmt) -> Option<(&[Stmt], &[Expr])> {
+    let body = match child {
+        Stmt::Task { body, .. } => body.as_ref(),
+        other => other,
+    };
+    let (tail, prefix) = match body {
+        Stmt::Block(stmts, _) => stmts.split_last()?,
+        other => (other, [].as_slice()),
+    };
+    match tail {
+        Stmt::Expr(Expr::Call(name, args), _) if name == crate::hir::TASK_EXIT => {
+            Some((prefix, args))
+        }
+        _ => None,
+    }
+}
+
+fn task_exit_term(expr: &Expr, env: &Env<'_>) -> bool {
+    match expr {
+        Expr::Number(_) => true,
+        Expr::Variable(name) if matches!(name.as_str(), "true" | "false") => true,
+        Expr::Variable(name) => env
+            .get(name)
+            .is_some_and(|value| value.as_bool().is_some() || value.as_int().is_some()),
+        Expr::BinaryOp(
+            left,
+            Op::Add
+            | Op::Sub
+            | Op::Eq
+            | Op::Neq
+            | Op::Lt
+            | Op::Le
+            | Op::Gt
+            | Op::Ge
+            | Op::And
+            | Op::Or,
+            right,
+        ) => task_exit_term(left, env) && task_exit_term(right, env),
+        _ => false,
+    }
+}
+
+fn verify_task_exit<'a>(
+    vc: &VCtx<'a>,
+    prefix: &[Stmt],
+    args: &[Expr],
+    mut env: Env<'a>,
+    solver: &Solver<'a>,
+) -> DynResult<'a> {
+    let (result, normal, recovery, cancelled) = match args {
+        [result, normal, recovery, cancelled] => (result, normal, recovery, Some(cancelled)),
+        [result, normal, recovery] => (result, normal, recovery, None),
+        _ => return Err(MumeiError::verification(
+            "task_exit expects (value, normal_condition, recovery_invariant[, cancellation_condition])",
+        )),
+    };
+    if vc.bitvec_i64 {
+        return Err(
+            MumeiError::verification("task_exit is not supported with bitvector integers")
+                .with_verdict(VerdictKind::Inconclusive),
+        );
+    }
+    let mut receive = None;
+    for (index, stmt) in prefix.iter().enumerate() {
+        // Local copies and a terminal receive are the only supported prefix.
+        // In particular there is no shared write or unmodelled cancellation
+        // point between wrapper entry and this checkpoint.
+        let Stmt::Let { var, value, .. } = stmt else {
+            return Err(MumeiError::verification(
+                "task_exit requires local scalar let bindings and at most one final receive",
+            ));
+        };
+        match value.as_ref() {
+            Expr::ChanRecv { channel }
+                if index + 1 == prefix.len() && matches!(channel.as_ref(), Expr::Number(_)) =>
+            {
+                receive = Some((var, value.as_ref()));
+            }
+            expr if task_exit_term(expr, &env) => {
+                let value = expr_to_z3(vc, expr, &mut env, Some(solver))?;
+                env.insert(var.clone(), value);
+            }
+            _ => {
+                return Err(MumeiError::verification(
+                    "task_exit requires local scalar let bindings and at most one final receive",
+                ))
+            }
+        }
+    }
+    let check = |clause: &Expr, name: &str, env: &mut Env<'a>| -> MumeiResult<()> {
+        if !task_exit_term(clause, env) {
+            return Err(MumeiError::verification(format!(
+                "task_exit {name} must be a scalar predicate over state available on that exit"
+            )));
+        }
+        let condition = expr_to_z3(vc, clause, env, Some(solver))?
+            .as_bool()
+            .ok_or_else(|| MumeiError::type_error(format!("task_exit {name} must be boolean")))?;
+        solver.push();
+        solver.assert(&vc.path_cond_conj());
+        solver.assert(&condition.not());
+        let verdict = crate::verification::phase_artifacts::check(solver);
+        solver.pop(1);
+        match verdict {
+            SatResult::Unsat => Ok(()),
+            SatResult::Sat => Err(MumeiError::verification(format!("task_exit {name} failed"))
+                .with_verdict(VerdictKind::Rejected)),
+            SatResult::Unknown => Err(MumeiError::verification(format!(
+                "task_exit {name} could not be proved"
+            ))
+            .with_verdict(VerdictKind::Inconclusive)),
+        }
+    };
+    // A cancelled receive does not supply a value, including when the ABI
+    // returns the same zero as a successful receive.
+    if let Some((name, _)) = receive {
+        env.remove(name);
+    }
+    check(recovery, "recovery invariant", &mut env)?;
+    if let Some(cancelled) = cancelled {
+        check(cancelled, "cancellation postcondition", &mut env)?;
+    } else {
+        eprintln!("task_exit cancellation postcondition: unspecified");
+    }
+    if let Some((name, recv)) = receive {
+        let value = expr_to_z3(vc, recv, &mut env, Some(solver))?;
+        env.insert(name.clone(), value);
+    }
+    check(normal, "normal postcondition", &mut env)?;
+    if !task_exit_term(result, &env) {
+        return Err(MumeiError::verification(
+            "task_exit result must be a scalar expression",
+        ));
+    }
+    let value = expr_to_z3(vc, result, &mut env, Some(solver))?;
+    if value.as_int().is_none() {
+        return Err(MumeiError::type_error("task_exit result must be i64"));
+    }
+    Ok(value)
+}
+
 /// `let a = arr` / `a = arr` where `arr` is an array name: alias the backing
 /// Z3 array const and `len_<name>` symbol so `a[i]` accesses and stores share
 /// `arr`'s constraint state instead of starting over with an unconstrained
@@ -3258,6 +3399,24 @@ pub(crate) fn stmt_to_z3<'a>(
             join_semantics,
             ..
         } => {
+            // Check each independently in the group's entry state, before
+            // translating any ordinary child that could modify that state.
+            let contracted_results = children
+                .iter()
+                .map(|child| match task_exit_parts(child) {
+                    Some((prefix, args)) if *join_semantics == JoinSemantics::Any => {
+                        let solver = solver_opt.ok_or_else(|| {
+                            MumeiError::verification("task_exit requires body verification")
+                        })?;
+                        solver.push();
+                        let result = verify_task_exit(vc, prefix, args, env.clone(), solver);
+                        solver.pop(1);
+                        result.map(Some)
+                    }
+                    Some(_) => Err(MumeiError::verification(crate::hir::TASK_EXIT_PLACEMENT)),
+                    None => Ok(None),
+                })
+                .collect::<MumeiResult<Vec<_>>>()?;
             static TASK_GROUP_COUNTER: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
             let task_group_uid =
@@ -3267,11 +3426,14 @@ pub(crate) fn stmt_to_z3<'a>(
             let mut child_done_vars = Vec::new();
             let mut child_cancelled_vars = Vec::new();
             let mut child_resource_released_vars = Vec::new();
-            for (i, child) in children.iter().enumerate() {
+            for (i, (child, contracted)) in children.iter().zip(contracted_results).enumerate() {
                 let child_id = format!("{task_group_id}_child_{i}");
                 let child_alive = Bool::new_const(ctx, format!("{}_alive", child_id).as_str());
                 env.insert(format!("{}_alive", child_id), child_alive.clone().into());
-                let result = stmt_to_z3(vc, child, env, solver_opt)?;
+                let result = match contracted {
+                    Some(result) => result,
+                    None => stmt_to_z3(vc, child, env, solver_opt)?,
+                };
                 child_results.push(result);
                 let done_var = Bool::new_const(ctx, format!("{}_done", child_id).as_str());
                 child_done_vars.push(done_var.clone());

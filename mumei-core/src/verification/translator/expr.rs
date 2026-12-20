@@ -4467,6 +4467,9 @@ pub(crate) fn expr_to_z3<'a>(
                 return temporal_witness_call_to_z3(vc, name, args, env, solver_opt);
             }
             match name.as_str() {
+                crate::hir::TASK_EXIT => {
+                    Err(MumeiError::verification(crate::hir::TASK_EXIT_PLACEMENT))
+                }
                 // =============================================================
                 // ensures / invariant 内の forall/exists 量化子サポート
                 // =============================================================
