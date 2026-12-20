@@ -83,6 +83,10 @@ def test_failure_mapping_lists_every_outcome_without_mapping_any_to_success(outc
     [
         ("failure_mapping", None),
         ("relation_kind", "equivalence"),
+        ("bounded_profile", None),
+        ("input_domain", None),
+        ("bounded_profile", " "),
+        ("input_domain", " "),
         ("failure_mapping.success_witness", None),
         ("failure_mapping.success_witness.sha256", "A" * 64),
         ("failure_mapping.environment_premise_ids", ["duplicate", "duplicate"]),

@@ -771,6 +771,8 @@
         "if": {"properties": {"status": {"const": "checked"}}},
         "then": {
           "properties": {
+            "bounded_profile": {"$ref": "#/$defs/non_blank"},
+            "input_domain": {"$ref": "#/$defs/non_blank"},
             "failure_mapping": {"properties": {"success_witness": {"type": "object"}}}
           }
         }

@@ -54,7 +54,8 @@ classification: `abnormal_termination` or `incomplete_execution` when modeled,
 and `model_unsupported` (no relevant model), `unmappable` (no faithful
 correspondence), or `check_unimplemented` (no check in this projection) otherwise.
 No classification maps a failure to success. On the machine-lift edge, the
-producer's exact `division_trap` exclusion is `model_unsupported`; it is not
+producer's exact `division_trap` exclusion with a pinned machine-TV report
+reference is `model_unsupported`; it is not
 an observed trap or a new check. An omitted table does not imply that failure
 behavior was checked.
 
@@ -65,8 +66,9 @@ validation does not resolve them or establish that the premises hold. A null
 `event_occurrences` record individual observed events separately: a request
 may be observed even when the run immediately fails, and no occurrence is a
 general progress claim. A new `finite_execution` surface is always an
-`observation` and must attach the table. It can be `checked` only with a
-positive execution witness, whose actual completion the surface must check.
+`observation` and must attach the table. It can be `checked` only with an
+explicit profile, input domain, and positive execution witness. The surface
+must check the witness's actual completion.
 
 ### Evidence bindings
 

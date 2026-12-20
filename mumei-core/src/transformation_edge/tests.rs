@@ -87,6 +87,23 @@ fn failure_mapping_decode_rejects_absent_outcomes_and_unknown_classifications() 
 }
 
 #[test]
+fn checked_finite_execution_needs_both_profile_and_input_domain() {
+    let bytes =
+        include_bytes!("../../../tests/fixtures/transformation-edge/finite_execution_edge.json");
+    let fixture: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    for field in ["bounded_profile", "input_domain"] {
+        let mut record = fixture.clone();
+        record[field] = serde_json::Value::Null;
+        assert_eq!(
+            decode(&serde_json::to_vec(&record).unwrap()),
+            Err(RepresentationError::InconsistentEdge)
+        );
+        record["status"] = json!("unchecked");
+        assert!(decode(&serde_json::to_vec(&record).unwrap()).is_ok());
+    }
+}
+
+#[test]
 fn object_acceptance_projection_uses_common_vocabulary_without_verdict_change() {
     let descriptor = object_descriptor();
     let projected = project_object_acceptance_edge(
@@ -304,6 +321,19 @@ fn chain_coverage_projection_maps_outside_profile_to_unsupported() {
 fn chain_coverage_classifies_a_reported_division_trap_without_claiming_an_occurrence() {
     let mut raw = chain_outside_profile_cell();
     raw["reason"] = json!("division_trap");
+    for evidence in [
+        serde_json::Value::Null,
+        json!({"kind": "object_acceptance", "sha256": digest(3), "entry": "__mumei_user_main"}),
+    ] {
+        raw["evidence"] = evidence;
+        let cell: ChainCoverageCell = serde_json::from_value(raw.clone()).unwrap();
+        let projected =
+            project_chain_coverage_cell("machine_lift", &cell, &chain_test_context()).unwrap();
+        assert_eq!(projected.status, EdgeStatus::Unsupported);
+        assert!(projected.failure_mapping.is_none());
+    }
+    raw["evidence"] =
+        json!({"kind": "machine_tv", "sha256": digest(3), "entry": "__mumei_user_main"});
     let cell: ChainCoverageCell = serde_json::from_value(raw).unwrap();
     let projected =
         project_chain_coverage_cell("machine_lift", &cell, &chain_test_context()).unwrap();

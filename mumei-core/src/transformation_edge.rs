@@ -532,7 +532,10 @@ impl TransformationEdge {
         if self.projection.surface == ProjectionSurface::FiniteExecution
             && (self.relation_kind != RelationKind::Observation
                 || self.failure_mapping.as_ref().is_none_or(|mapping| {
-                    self.status == EdgeStatus::Checked && mapping.success_witness.is_none()
+                    self.status == EdgeStatus::Checked
+                        && (mapping.success_witness.is_none()
+                            || self.bounded_profile.is_none()
+                            || self.input_domain.is_none())
                 }))
         {
             return Err(InconsistentEdge);
@@ -1290,11 +1293,15 @@ fn chain_consumer_recheck(
 }
 
 fn chain_failure_mapping(cell_name: &str, cell: &ChainCoverageCell) -> Option<FailureMapping> {
-    // Only the exact producer reason identifies this exclusion; other
-    // outside-profile outcomes need not involve a trap.
+    // The machine-TV report must pin this exact exclusion; a bare matrix
+    // reason or a reason from another evidence kind is not enough.
     if cell_name != "machine_lift"
         || cell.status != ChainCoverageLegacyStatus::NotApplicable
         || cell.reason != "division_trap"
+        || cell
+            .evidence
+            .as_ref()
+            .is_none_or(|evidence| evidence.kind != "machine_tv")
     {
         return None;
     }
