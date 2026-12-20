@@ -1,3 +1,8 @@
+mod common;
+
+use common::{
+    assert_validator_rejects_vacuous_reports, OracleNonVacuityReport, OracleRequirements,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -59,6 +64,11 @@ fn verification_cache_reuse_requires_the_linked_z3_version() {
 
     let first = run_verify(root, &home, &reports, &input);
     assert_success(&first, "initial verification");
+    assert_ne!(
+        read_report(&reports)["reason"].as_str(),
+        Some("Verified (cached, unchanged)"),
+        "cold verification must not report a cache hit"
+    );
     let mut cache = read_cache(root);
     assert_eq!(
         cache["cache_z3_version"]["z3_version"].as_str(),
@@ -112,4 +122,111 @@ fn verification_cache_reuse_requires_the_linked_z3_version() {
         read_cache(root)["cache_z3_version"]["z3_version"].as_str(),
         Some(linked_z3_version.as_str())
     );
+}
+
+const INVALID_SOURCE: &str = r#"
+atom cache_z3_version(x: i64) -> i64
+requires: x >= 0;
+ensures: result == x + 1;
+body: x;
+"#;
+
+#[test]
+fn verification_cache_oracle_non_vacuity_and_controls() {
+    assert_validator_rejects_vacuous_reports();
+
+    let fixture = tempfile::tempdir().expect("create isolated project directory");
+    let root = fixture.path();
+    let home = root.join("home");
+    let reports = root.join("reports");
+    std::fs::create_dir_all(&home).expect("create isolated HOME");
+    std::fs::create_dir_all(&reports).expect("create report directory");
+    let input = root.join("cache.mm");
+    std::fs::write(&input, SOURCE).expect("write positive source");
+    let linked_z3_version = mumei_core::verification::linked_z3_version_string();
+
+    let mut comparisons = 0u64;
+    let mut cache_hits = 0u64;
+    let mut cache_invalidations = 0u64;
+    let mut positive_controls_fired = 0u64;
+    let mut negative_controls_rejected = 0u64;
+
+    // 1. Cold run on known-positive control.
+    let cold = run_verify(root, &home, &reports, &input);
+    assert_success(&cold, "cold positive verification");
+    assert_ne!(
+        read_report(&reports)["reason"].as_str(),
+        Some("Verified (cached, unchanged)"),
+        "cold run must solve rather than hit cache"
+    );
+    comparisons += 1;
+    positive_controls_fired += 1;
+
+    // 2. Warm run on unchanged positive control -> cache hit.
+    let warm = run_verify(root, &home, &reports, &input);
+    assert_success(&warm, "warm positive verification");
+    assert_eq!(
+        read_report(&reports)["reason"].as_str(),
+        Some("Verified (cached, unchanged)"),
+        "unchanged input must hit verification cache"
+    );
+    comparisons += 1;
+    cache_hits += 1;
+    positive_controls_fired += 1;
+
+    // 3. Z3 version mismatch -> invalidation.
+    let mut cache = read_cache(root);
+    cache["cache_z3_version"]["z3_version"] = json!("1.2.3.0");
+    std::fs::write(
+        root.join(".mumei/cache/verification_cache.json"),
+        serde_json::to_vec_pretty(&cache).expect("serialize mismatched cache"),
+    )
+    .expect("write mismatched cache");
+    let mismatched = run_verify(root, &home, &reports, &input);
+    assert_success(&mismatched, "verification after Z3 mismatch");
+    assert_ne!(
+        read_report(&reports)["reason"].as_str(),
+        Some("Verified (cached, unchanged)"),
+        "mismatched Z3 version must invalidate cache"
+    );
+    assert_eq!(
+        read_cache(root)["cache_z3_version"]["z3_version"].as_str(),
+        Some(linked_z3_version.as_str())
+    );
+    comparisons += 1;
+    cache_invalidations += 1;
+
+    // 4. Negative control: mutate contract after cache warm -> invalidation + rejection.
+    std::fs::write(&input, INVALID_SOURCE).expect("write negative control source");
+    let negative = run_verify(root, &home, &reports, &input);
+    assert!(
+        !negative.status.success(),
+        "negative control must be rejected even after warm cache"
+    );
+    assert_ne!(
+        read_report(&reports)["reason"].as_str(),
+        Some("Verified (cached, unchanged)"),
+        "mutated contract must invalidate cached positive verdict"
+    );
+    comparisons += 1;
+    cache_invalidations += 1;
+    negative_controls_rejected += 1;
+
+    let report = OracleNonVacuityReport {
+        oracle_name: "verification_cache_z3",
+        comparisons,
+        cache_hits,
+        cache_invalidations,
+        positive_controls_fired,
+        negative_controls_rejected,
+        not_covered: &[
+            "multi_file_transitive_callee_invalidation",
+            "concurrent_cache_file_contention",
+            "proof_store_remote_sharing",
+            "lean_escalation_lane",
+        ],
+    };
+    let summary = report.assert_non_vacuous(&OracleRequirements::cache_oracle());
+    assert!(summary.contains("verification_cache_z3:"));
+    assert!(summary.contains("not_covered=["));
 }

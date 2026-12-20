@@ -1,4 +1,10 @@
+mod common;
+
+use common::{
+    assert_validator_rejects_vacuous_reports, OracleNonVacuityReport, OracleRequirements,
+};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -72,6 +78,8 @@ fn strong_contract_is_discriminating_and_weak_contract_fails() {
     let report = parse(&output.stdout);
     assert_eq!(report["status"], "fail");
     assert_eq!(report["atoms"][0]["status"], "weak");
+    assert!(report["atoms"][0]["tested"].as_u64().unwrap() > 0);
+    assert!(report["atoms"][0]["survived"].as_u64().unwrap() > 0);
     assert!(report["atoms"][0]["detail"]
         .as_str()
         .unwrap()
@@ -371,4 +379,136 @@ fn verify_json_does_not_expose_internal_verdict_metadata() {
     assert_eq!(payload["status"], "failed");
     assert!(payload.get("diagnostics").is_some());
     assert!(payload.to_string().find("\"verdict\"").is_none());
+}
+
+#[test]
+fn controls_oracle_non_vacuity_and_self_controls() {
+    assert_validator_rejects_vacuous_reports();
+
+    let positive_controls = [
+        (
+            "strong_add",
+            "atom strong_add(x: i64, y: i64) -> i64\n\
+             requires: true;\n\
+             ensures: result == x + y;\n\
+             body: x + y;\n",
+        ),
+        (
+            "strong_nonnegative",
+            "atom strong_nonnegative(x: i64) -> i64\n\
+             requires: true;\n\
+             ensures: (x >= 0 && result == x + 1) || (x < 0 && result == 0);\n\
+             body: if x >= 0 { x + 1 } else { 0 };\n",
+        ),
+    ];
+    let negative_controls = [
+        (
+            "weak_add",
+            "atom weak_add(x: i64, y: i64) -> i64\n\
+             requires: x >= 0 && y >= 0;\n\
+             ensures: result >= 0;\n\
+             body: x + y + 1;\n",
+        ),
+        (
+            "trivial_inc",
+            "atom trivial_inc(x: i64) -> i64\n\
+             requires: true;\n\
+             ensures: true;\n\
+             body: x + 1;\n",
+        ),
+    ];
+
+    let mut comparisons = 0u64;
+    let mut mutants_tested = 0u64;
+    let mut positive_controls_fired = 0u64;
+    let mut negative_controls_rejected = 0u64;
+    let mut operators_fired = BTreeSet::new();
+
+    for (name, source) in positive_controls {
+        let fixture = Fixture::new(source);
+        let output = run(&fixture.input(), &["--json"]);
+        assert_eq!(output.status.code(), Some(0), "positive control {name}");
+        let report = parse(&output.stdout);
+        let atom = &report["atoms"][0];
+        assert_eq!(atom["name"], name);
+        assert_eq!(atom["status"], "discriminating");
+        let tested = atom["tested"].as_u64().unwrap_or(0);
+        let killed = atom["killed"].as_u64().unwrap_or(0);
+        let survived = atom["survived"].as_u64().unwrap_or(0);
+        assert!(tested > 0, "positive control {name} must test >= 1 mutant");
+        assert!(killed > 0, "positive control {name} must kill >= 1 mutant");
+        assert_eq!(survived, 0, "positive control {name} must have 0 survivors");
+        for mutant in atom["mutants"].as_array().unwrap() {
+            if let Some(op) = mutant["operator"].as_str() {
+                operators_fired.insert(op.to_string());
+            }
+        }
+        comparisons += 1;
+        mutants_tested += tested;
+        positive_controls_fired += 1;
+    }
+
+    for (name, source) in negative_controls {
+        let fixture = Fixture::new(source);
+        let output = run(&fixture.input(), &["--json"]);
+        assert_eq!(output.status.code(), Some(1), "negative control {name}");
+        let report = parse(&output.stdout);
+        assert_eq!(report["status"], "fail");
+        let atom = &report["atoms"][0];
+        assert_eq!(atom["name"], name);
+        assert_eq!(atom["status"], "weak");
+        let tested = atom["tested"].as_u64().unwrap_or(0);
+        let survived = atom["survived"].as_u64().unwrap_or(0);
+        assert!(tested > 0, "negative control {name} must test >= 1 mutant");
+        assert!(
+            survived > 0,
+            "negative control {name} must observe >= 1 surviving mutant"
+        );
+        for mutant in atom["mutants"].as_array().unwrap() {
+            if let Some(op) = mutant["operator"].as_str() {
+                operators_fired.insert(op.to_string());
+            }
+        }
+        comparisons += 1;
+        mutants_tested += tested;
+        negative_controls_rejected += 1;
+    }
+
+    // Confirm a no_mutants fixture is not conflated with a discriminating positive control.
+    let no_mutants_fixture = Fixture::new(
+        "atom identity(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x;\n",
+    );
+    let no_mutants_out = run(&no_mutants_fixture.input(), &["--json"]);
+    assert_eq!(no_mutants_out.status.code(), Some(0));
+    let no_mutants_report = parse(&no_mutants_out.stdout);
+    assert_eq!(no_mutants_report["atoms"][0]["status"], "no_mutants");
+    assert_eq!(no_mutants_report["atoms"][0]["tested"], 0);
+
+    assert!(
+        mutants_tested >= 4,
+        "expected >= 4 mutants tested across controls"
+    );
+    assert!(
+        operators_fired.len() >= 2,
+        "expected >= 2 distinct mutation operators to fire, got {operators_fired:?}"
+    );
+
+    let report = OracleNonVacuityReport {
+        oracle_name: "controls_cli",
+        comparisons,
+        cache_hits: 0,
+        cache_invalidations: 0,
+        positive_controls_fired,
+        negative_controls_rejected,
+        not_covered: &[
+            "generic_template_atoms_not_checked",
+            "trusted_atoms_not_checked",
+            "unverified_original_atoms_not_checked",
+            "solver_timeout_inconclusive_lane",
+            "cross_module_mutation",
+        ],
+    };
+    let summary = report.assert_non_vacuous(&OracleRequirements::controls_oracle());
+    assert!(summary.contains("controls_cli:"));
+    assert!(summary.contains("not_covered=["));
 }
