@@ -427,7 +427,8 @@ supports both `mumei-demo.evidence-completeness-matrix/v0` and
 to v0, and its embedded `native_chain_coverage` object is never silently
 discarded. The fixtures use those artifact contract identifiers as the
 conservative producer-semantics labels because the demo producer has no
-separate effective semantics version. In v1 the matrix artifact remains the source of matrix cell rows,
+separate effective semantics version. In v1 the matrix artifact remains
+the source of matrix cell rows,
 while the embedded `mumei.chain-coverage/v1` object is a separate
 artifact/lane execution fact. The lane fact records the pinned coverage
 schema, coverage digest, and native bundle build id; it does not upgrade any
@@ -438,13 +439,17 @@ Matrix cell detail is strict row-only `demo_matrix_cell_state` detail.
 `independence`, `detail`, lane and dimension are preserved as non-secret
 producer detail rather than compressed away into the coarse claim outcome.
 Current matrix cells do not emit per-cell edge-class fields, so the fixtures
-do not fabricate them; optional `edge_class` detail is reserved for producer
-artifacts that actually carry the chain-evidence taxonomy. the exact cell `status` must match the
-mapped local outcome; historical reconstruction must keep historical
-contemporaneity, producer-declared cells must keep producer-declared
-independence. A v1 matrix row must be accompanied by the
-lane-only native coverage fact, with the matrix artifact identity carrying
-the v0/v1 schema version rather than a coerced copy.
+do not fabricate them; optional `edge_class` detail is reserved for
+matrix-cell producer detail when the artifact itself carries the
+chain-evidence taxonomy. The exact cell `status` must match the mapped local
+outcome; independent establishment must keep independent provenance, finite
+establishment must not erase whether it was independent or producer-declared,
+historical reconstruction must keep historical contemporaneity and
+producer-declared reconstruction provenance, producer-declared cells must
+keep producer-declared independence, and `not_established` cells keep
+contemporaneity/independence `not_applicable`. A v1 matrix row must be
+accompanied by the lane-only native coverage fact, with the matrix artifact
+identity carrying the v0/v1 schema version rather than a coerced copy.
 
 Matrix rows use `row_role=claim` and
 `claim_kind=evidence_quality_fact`. They are report-only
