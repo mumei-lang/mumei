@@ -172,6 +172,33 @@ fn obligation_ids_preserve_large_literals_without_reordering_operands() {
 }
 
 #[test]
+fn obligation_ids_do_not_depend_on_consume_spelling() {
+    let dir = TestDir::new("obligation_consume");
+    let plain_source = "atom f(x: i64) -> i64 requires: x >= 0; ensures: true; body: x;";
+    dir.write("inline.mm", &plain_source.replace("f(x:", "f(consume x:"));
+    dir.write(
+        "clause.mm",
+        &plain_source.replace("ensures:", "consume x; ensures:"),
+    );
+    dir.write("plain.mm", plain_source);
+
+    let inline = dir.inspect_json("inline.mm");
+    let clause = dir.inspect_json("clause.mm");
+    let plain = dir.inspect_json("plain.mm");
+    for report in [&inline, &clause] {
+        assert_eq!(
+            atom(report, "f")["canonical"]["consumed_params"],
+            serde_json::json!(["x"])
+        );
+    }
+    let expected = &plain["obligation_id_poc"];
+    assert_eq!(expected["status"], "ok");
+    assert_eq!(expected["obligations"].as_array().unwrap().len(), 1);
+    assert_eq!(inline["obligation_id_poc"], *expected);
+    assert_eq!(clause["obligation_id_poc"], *expected);
+}
+
+#[test]
 fn json_report_splits_clauses_and_stably_hashes_canonical_contract() {
     let dir = TestDir::new("basic");
     dir.write(

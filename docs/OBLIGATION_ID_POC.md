@@ -31,8 +31,10 @@ tuple at different paths is valid.
 
 The supported shape is a plain `requires` conjunct in integer mode with
 a uniquely bound, explicit by-value `i64` parameter on the left and a
-lowered integer literal on the right. An atom rename changes the path but
-not an otherwise unchanged query. A parameter rename preserves both IDs.
+lowered integer literal on the right. Ownership is outside this predicate
+fragment: neither `consume x: i64` nor `consume x;` changes its IDs. An
+atom rename changes the path but not an otherwise unchanged query. A
+parameter rename preserves both IDs.
 A changed bound at the same declaration site changes the query but not
 the path. An equal query is a candidate for comparison, **not** proof of
 a rename (independent atoms can have the same query). Insertion or

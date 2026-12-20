@@ -90,13 +90,13 @@ pub(super) fn project(canonical: &CanonicalContract, hir: &HirContract) -> Vec<O
             if bindings.next().is_some()
                 || param.type_name.as_deref() != Some("i64")
                 || param.reference != "value"
-                || param.consume
                 || param.fn_contract_requires.is_some()
                 || param.fn_contract_ensures.is_some()
             {
                 return None;
             }
             // The slot preserves binding identity without making a parameter rename a query edit.
+            // Ownership does not change this predicate fragment, regardless of its spelling.
             let query = Query("int", "i64", position, op, number.to_string());
             let path = Path(
                 canonical.signature.name.clone(),
