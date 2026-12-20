@@ -185,6 +185,9 @@ def test_world_profiles_and_traces_conform(name: str) -> None:
         malformed = deepcopy(world_profile)
         del malformed["world"][axis]
         assert not PROFILE_VALIDATOR.is_valid(malformed)
+    malformed = deepcopy(world_profile)
+    malformed["world"] = list(world_profile["world"].values())
+    assert not PROFILE_VALIDATOR.is_valid(malformed)
     world_profile["world"] = None
     assert not PROFILE_VALIDATOR.is_valid(world_profile)
 

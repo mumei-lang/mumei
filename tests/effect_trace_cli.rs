@@ -262,6 +262,7 @@ fn insufficient_or_invalid_capture_does_not_project_world_evidence() {
 fn invalid_world_parameters_are_rejected_before_diagnostics() {
     for world in [
         json!(null),
+        json!(["uninterrupted", "available", "success_only"]),
         json!({"scheduler": "uninterrupted", "service_response": "success_only"}),
         json!({"scheduler": "unknown", "resources": "available", "service_response": "success_only"}),
         json!({"scheduler": "uninterrupted", "resources": "available", "service_response": "success_only", "proof_verdict": "verified"}),

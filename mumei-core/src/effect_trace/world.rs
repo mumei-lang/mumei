@@ -3,8 +3,10 @@ use super::{
     TraceFailure, Visibility, REQUEST_KIND, RESPONSE_KIND,
 };
 use crate::transformation_edge::FailureClassification;
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
+use std::{fmt, marker::PhantomData};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -114,10 +116,13 @@ pub enum WorldPremiseId {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldObservation {
+    #[serde(deserialize_with = "deserialize_object")]
     pub parameters: WorldParameters,
     pub environment_premise_ids: [WorldPremiseId; 1],
     pub projection_available: bool,
+    #[serde(deserialize_with = "deserialize_objects")]
     pub observed_effects: Vec<ObservedEffect>,
+    #[serde(deserialize_with = "deserialize_objects")]
     pub uncovered_responses: Vec<UncoveredResponse>,
     pub terminal_postconditions_evaluated: bool,
 }
@@ -125,13 +130,48 @@ pub struct WorldObservation {
 pub(super) fn parameters_when_present<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorldParameters>, D::Error> {
-    WorldParameters::deserialize(deserializer).map(Some)
+    deserialize_object(deserializer).map(Some)
 }
 
 pub(super) fn observation_when_present<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<WorldObservation>, D::Error> {
-    WorldObservation::deserialize(deserializer).map(Some)
+    deserialize_object(deserializer).map(Some)
+}
+
+fn deserialize_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    struct ObjectVisitor<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+        type Value = T;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_map(ObjectVisitor(PhantomData))
+}
+
+#[derive(Deserialize)]
+#[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
+struct ObjectOnly<T>(#[serde(deserialize_with = "deserialize_object")] T);
+
+fn deserialize_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    Vec::<ObjectOnly<T>>::deserialize(deserializer).map(|objects| {
+        objects
+            .into_iter()
+            .map(|ObjectOnly(object)| object)
+            .collect()
+    })
 }
 
 pub(super) fn observe(

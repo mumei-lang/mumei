@@ -274,6 +274,43 @@ fn world_report_rejects_inconsistent_failure_classes_and_unknown_premises() {
 }
 
 #[test]
+fn world_report_object_fields_reject_positional_arrays() {
+    let profile = include_bytes!("../../../tests/fixtures/effect_trace/world_kill_profile.json");
+    let trace = include_bytes!("../../../tests/fixtures/effect_trace/world_kill_trace.json");
+    let report = serde_json::to_value(check_trace_bytes(profile, trace).unwrap()).unwrap();
+    let world = &report["world"];
+    for (pointer, positional) in [
+        (
+            "/world/parameters",
+            json!(["external_kill", "available", "success_only"]),
+        ),
+        ("/world/observed_effects/0", json!([1, "request"])),
+        (
+            "/world/uncovered_responses/0",
+            json!([4, "aborted", "incomplete_execution"]),
+        ),
+        (
+            "/world",
+            json!([
+                world["parameters"],
+                world["environment_premise_ids"],
+                world["projection_available"],
+                world["observed_effects"],
+                world["uncovered_responses"],
+                world["terminal_postconditions_evaluated"],
+            ]),
+        ),
+    ] {
+        let mut malformed = report.clone();
+        *malformed.pointer_mut(pointer).unwrap() = positional;
+        assert!(
+            serde_json::from_value::<TraceCheckReport>(malformed).is_err(),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_observable_effect_is_fail_closed() {
     let trace = mutate_events(&valid_trace_json(), |events| {
         events[0]["effect"] = json!("network_send");
