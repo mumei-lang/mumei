@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, process::Command};
 
 const ROOT: &str = "caller";
+const CALLEE: &str = "read";
 const SENTINEL: &str = "unrelated";
 const SOURCE: &str = r#"
 effect File
@@ -97,6 +98,12 @@ fn verify(project: &Path, source: &str) -> Run {
     fs::create_dir_all(project).unwrap();
     fs::write(project.join("main.mm"), source).unwrap();
     let before = read_cache(project);
+    let certificate_path = project.join("proof.json");
+    match fs::remove_file(&certificate_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => panic!("remove previous proof certificate: {error}"),
+    }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mumei"));
     cmd.env_clear();
     for key in [
@@ -137,7 +144,7 @@ fn verify(project: &Path, source: &str) -> Run {
     let exit_code = output.status.code().expect("verify exited normally");
     assert_eq!(report["exit_code"], exit_code);
     let cert: ProofCertificate = serde_json::from_slice(
-        &fs::read(project.join("proof.json"))
+        &fs::read(certificate_path)
             .unwrap_or_else(|e| panic!("read proof certificate ({e}): {output:?}")),
     )
     .expect("parse proof certificate");
@@ -213,8 +220,8 @@ fn assert_same_result_and_state(reference: &Run, actual: &Run) {
 }
 
 fn model_verdict<'a>(original: &'a Run, changed: &'a Run, omit: Option<&str>) -> &'a Verdict {
-    // Model one caller's key reads in memory. All other atoms use the fresh
-    // result; a missing read can only reuse the caller's old result.
+    // Only the caller's verdict changes in these controls, so reusing its
+    // old verdict is equivalent to returning the baseline verdict.
     let original_key = &original.identity[ROOT];
     let changed_key = &changed.identity[ROOT];
     let keep = |name: &str| Some(name) != omit;
@@ -255,15 +262,30 @@ fn project_cache_distinguishes_retained_invalidated_and_rebuilt_entries() {
         ],
     };
 
-    for source in [
-        SOURCE.replace("    requires: x >= 0;", "  requires:  x>=0  ;"),
-        SOURCE.replace("atom caller", "// Caller description.\n\natom caller"),
+    for (name, source) in [
+        (
+            "whitespace",
+            SOURCE.replace("    requires: x >= 0;", "  requires:  x>=0  ;"),
+        ),
+        (
+            "comment",
+            SOURCE.replace("atom caller", "// Caller description.\n\natom caller"),
+        ),
     ] {
-        assert_ne!(source, SOURCE);
+        assert_ne!(source, SOURCE, "{name}");
         let edited = verify(&project, &source);
-        assert!(edited.lookups.values().all(|path| *path == Lookup::Hit));
-        assert_same_result_and_state(&baseline, &edited);
-        coverage.comparisons += 1;
+        let fresh = verify(&scratch.path().join(name), &source);
+        assert!(
+            edited.lookups.values().all(|path| *path == Lookup::Hit),
+            "{name}"
+        );
+        assert!(
+            fresh.lookups.values().all(|path| *path == Lookup::Miss),
+            "{name}"
+        );
+        assert_same_result_and_state(&baseline, &fresh);
+        assert_same_result_and_state(&fresh, &edited);
+        coverage.comparisons += 2;
         coverage.cache_hits += 1;
         coverage.positive_controls_fired += 1;
     }
@@ -292,6 +314,7 @@ fn project_cache_distinguishes_retained_invalidated_and_rebuilt_entries() {
         let edited = verify(&project, &changed);
         let fresh = verify(&scratch.path().join(name), &changed);
         assert_eq!(edited.lookups[ROOT], Lookup::Invalidation, "{name}");
+        assert_eq!(edited.lookups[CALLEE], Lookup::Invalidation, "{name}");
         assert_eq!(edited.lookups[SENTINEL], Lookup::Hit, "{name}");
         assert!(fresh.lookups.values().all(|path| *path == Lookup::Miss));
         assert_ne!(
@@ -309,8 +332,12 @@ fn project_cache_distinguishes_retained_invalidated_and_rebuilt_entries() {
 
         if accepts {
             let warm = verify(&project, &changed);
-            assert_eq!(warm.lookups[ROOT], Lookup::Hit, "{name}");
+            assert!(
+                warm.lookups.values().all(|path| *path == Lookup::Hit),
+                "{name}"
+            );
             assert_same_result_and_state(&edited, &warm);
+            coverage.comparisons += 1;
             coverage.cache_hits += 1;
         } else {
             let before = &baseline.identity[ROOT].dependencies;
@@ -320,7 +347,7 @@ fn project_cache_distinguishes_retained_invalidated_and_rebuilt_entries() {
                 baseline.identity[ROOT].content_hash,
                 fresh.identity[ROOT].content_hash
             );
-            assert_eq!(baseline.verdict.atoms["read"], fresh.verdict.atoms["read"]);
+            assert_eq!(baseline.verdict.atoms[CALLEE], fresh.verdict.atoms[CALLEE]);
             assert_eq!(
                 baseline.verdict.atoms[SENTINEL],
                 fresh.verdict.atoms[SENTINEL]
@@ -349,6 +376,7 @@ fn project_cache_distinguishes_retained_invalidated_and_rebuilt_entries() {
             }
         );
         assert_eq!(undo.lookups[SENTINEL], Lookup::Hit);
+        assert_eq!(undo.lookups[CALLEE], Lookup::Invalidation);
         assert_same_result_and_state(&baseline, &undo);
         let warm = verify(&project, SOURCE);
         assert!(warm.lookups.values().all(|path| *path == Lookup::Hit));
