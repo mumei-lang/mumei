@@ -17422,6 +17422,48 @@
       }
     },
     {
+      "surface_id": "cli:verify-cert:option:runtime_policy",
+      "canonical_id": "mumei.cli.verify_cert.runtime_policy",
+      "surface_kind": "cli_option",
+      "spelling": "--runtime-policy",
+      "surface_spellings": [
+        "--runtime-policy"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence only; runtime evaluation is deferred to mumei#2046",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "verify-cert runtime_policy"
+      },
+      "command_path": "verify-cert",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:verify-cert:option:json",
       "canonical_id": "mumei.cli.verify_cert.json",
       "surface_kind": "cli_option",
@@ -20097,6 +20139,284 @@
         "default": "unset",
         "sensitive": false,
         "description": "Additional directory searched for Mumei standard-library modules."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_ACTIVE",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_ACTIVE",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_ACTIVE",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_ACTIVE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "explicit non-secret marker declaring MCP orchestration handoff; it does not authenticate arbitrary ambient environment input",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Explicit non-secret MCP orchestration handoff marker; it declares parent-controlled injection for this process but does not authenticate arbitrary ambient environment variables."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.timeout",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed solver timeout handoff fact injected by MCP orchestration for runtime provenance",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Closed integer solver timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.external_tool_timeout",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed wall-clock cancellation handoff fact injected by MCP orchestration and kept distinct from solver timeout",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Closed integer wall-clock cancellation timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.worker_memory",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed worker memory limit handoff fact injected by MCP orchestration for runtime provenance",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Closed integer worker memory limit in MiB supplied by the MCP orchestration parent for runtime provenance."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_CACHE_POLICY",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_CACHE_POLICY",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_CACHE_POLICY",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_CACHE_POLICY"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "cache_reuse.orchestration_result_cache",
+        "integration_injection.provenance_metadata"
+      ],
+      "evidence_identity_roles": [
+        "cache_or_reuse_identity",
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed parent orchestration cache lookup outcome for child execution; hit normally means no child certificate exists",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Closed MCP parent cache lookup outcome for the child verification, limited to disabled or miss; a hit normally means no child certificate exists."
+      }
+    },
+    {
+      "surface_id": "env:MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+      "canonical_id": "mumei.env.MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+      "surface_spellings": [
+        "MUMEI_ORCHESTRATION_TASK_ID_SOURCE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "integration_injection.task_identity"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "closed task identity provenance limited to caller_supplied or generated; raw task identifier text is not runtime configuration evidence",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment",
+        "integration_injection"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "integration",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Closed MCP task identifier provenance, limited to caller_supplied or generated; the task identifier value itself is not copied into runtime provenance."
       }
     },
     {

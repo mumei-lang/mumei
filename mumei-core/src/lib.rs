@@ -38,6 +38,7 @@ pub mod proof_graph;
 pub mod reconstruction_loss;
 pub mod registry;
 pub mod resolver;
+pub mod runtime_config;
 pub mod semantic_contract;
 pub mod source_evidence;
 pub mod source_hir_correspondence;

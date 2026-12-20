@@ -140,7 +140,92 @@ fn print_evidence_pin_human(report: &EvidencePinReport) {
     }
 }
 
-fn print_pin_json(toolchain: &ToolchainReport, evidence: Option<&EvidencePinReport>) {
+struct RuntimeReport {
+    validation: mumei_core::runtime_config::RuntimeValidation,
+    policy: Option<mumei_core::runtime_config::RuntimePolicyEvaluation>,
+    failure: bool,
+}
+
+fn evaluate_runtime(cert: &proof_cert::ProofCertificate, path: Option<&Path>) -> RuntimeReport {
+    let validation = mumei_core::runtime_config::validate_runtime_effective_configuration(cert);
+    let policy = path.map(|path| {
+        let runtime = if matches!(
+            validation,
+            mumei_core::runtime_config::RuntimeValidation::Valid
+        ) {
+            cert.runtime_effective_configuration.as_ref()
+        } else {
+            None
+        };
+        super::input::read_regular_no_symlinks(path, MAX_PIN_BYTES).map_or(
+            mumei_core::runtime_config::RuntimePolicyEvaluation::InvalidPolicy,
+            |bytes| mumei_core::runtime_config::evaluate_runtime_policy(&bytes, runtime),
+        )
+    });
+    let failure = matches!(
+        validation,
+        mumei_core::runtime_config::RuntimeValidation::Invalid(_)
+    ) || policy
+        .as_ref()
+        .is_some_and(mumei_core::runtime_config::RuntimePolicyEvaluation::failure);
+    RuntimeReport {
+        validation,
+        policy,
+        failure,
+    }
+}
+
+fn print_runtime_human(report: &RuntimeReport) {
+    println!(
+        "Runtime effective-configuration validation: {}",
+        report.validation.status()
+    );
+    for issue in report.validation.issues() {
+        if let Some(atom_index) = issue.atom_index {
+            println!("  atom[{atom_index}]: {}", issue.code);
+        } else {
+            println!("  {}", issue.code);
+        }
+    }
+    if let Some(policy) = &report.policy {
+        println!("Runtime policy verification: {}", policy.status());
+        for failure in policy.failures() {
+            if let Some(atom_index) = failure.atom_index {
+                println!(
+                    "  requirement[{}] atom[{atom_index}]: {}",
+                    failure.requirement_index, failure.code
+                );
+            } else {
+                println!(
+                    "  requirement[{}]: {}",
+                    failure.requirement_index, failure.code
+                );
+            }
+        }
+    }
+}
+
+fn runtime_json(report: &RuntimeReport) -> Value {
+    let mut output = json!({
+        "runtime_effective_configuration_validation": {
+            "status": report.validation.status(),
+            "issues": report.validation.issues().iter().map(mumei_core::runtime_config::RuntimeValidationIssue::as_json).collect::<Vec<_>>(),
+        },
+    });
+    if let Some(policy) = &report.policy {
+        output["runtime_policy_verification"] = json!({
+            "status": policy.status(),
+            "failures": policy.failures().iter().map(mumei_core::runtime_config::RuntimePolicyFailure::as_json).collect::<Vec<_>>(),
+        });
+    }
+    output
+}
+
+fn print_pin_json(
+    toolchain: &ToolchainReport,
+    evidence: Option<&EvidencePinReport>,
+    runtime: &RuntimeReport,
+) {
     let mut output = json!({
         "observed_toolchain": toolchain.observed,
         "pin_verification": {
@@ -158,12 +243,18 @@ fn print_pin_json(toolchain: &ToolchainReport, evidence: Option<&EvidencePinRepo
             "blocking_checks": evidence.blocking_checks,
         });
     }
+    if let Value::Object(runtime_fields) = runtime_json(runtime) {
+        for (key, value) in runtime_fields {
+            output[key] = value;
+        }
+    }
     println!("{output}");
 }
 
 pub(crate) struct VerifyCertPins<'a> {
     pub toolchain_pin: Option<&'a Path>,
     pub evidence_pin: Option<&'a Path>,
+    pub runtime_policy: Option<&'a Path>,
 }
 
 pub(crate) fn cmd_verify_cert(
@@ -216,9 +307,10 @@ pub(crate) fn cmd_verify_cert(
     };
     let toolchain_report = evaluate_toolchain(&cert, pins.toolchain_pin);
     let mut evidence_report = evaluate_evidence_pin(&cert, pins.evidence_pin);
+    let runtime_report = evaluate_runtime(&cert, pins.runtime_policy);
     if json {
         if evidence_report.is_none() {
-            print_pin_json(&toolchain_report, None);
+            print_pin_json(&toolchain_report, None, &runtime_report);
         }
     } else {
         print_toolchain_human(&toolchain_report);
@@ -564,19 +656,36 @@ pub(crate) fn cmd_verify_cert(
         if z3_version_failure {
             blocking_checks.push("runtime_z3_version");
         }
+        if matches!(
+            runtime_report.validation,
+            mumei_core::runtime_config::RuntimeValidation::Invalid(_)
+        ) {
+            blocking_checks.push("runtime_effective_configuration");
+        }
+        if runtime_report
+            .policy
+            .as_ref()
+            .is_some_and(mumei_core::runtime_config::RuntimePolicyEvaluation::failure)
+        {
+            blocking_checks.push("runtime_policy");
+        }
         report.consumable = blocking_checks.is_empty();
         report.blocking_checks = blocking_checks;
     }
     if json {
         if evidence_report.is_some() {
-            print_pin_json(&toolchain_report, evidence_report.as_ref());
+            print_pin_json(&toolchain_report, evidence_report.as_ref(), &runtime_report);
         }
     } else if let Some(report) = &evidence_report {
         print_evidence_pin_human(report);
     }
+    if !json {
+        print_runtime_human(&runtime_report);
+    }
     if tampered
         || pin_failure
         || evidence_pin_failure
+        || runtime_report.failure
         || strict_failure
         || z3_version_failure
         || unproven > 0

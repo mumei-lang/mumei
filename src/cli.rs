@@ -1,5 +1,87 @@
 use clap::{Parser, Subcommand, ValueEnum};
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RuntimeInputCapture {
+    pub(crate) process_env: std::collections::BTreeMap<String, String>,
+    pub(crate) verify_value_sources: std::collections::BTreeMap<String, String>,
+}
+
+impl RuntimeInputCapture {
+    pub(crate) fn capture_process_env() -> Self {
+        const RUNTIME_ENV_KEYS: &[&str] = &[
+            "MUMEI_VERIFICATION_TIMEOUT_MS",
+            "MUMEI_QUERY_CACHE",
+            "MUMEI_ENABLE_VACUITY_CHECK",
+            "MUMEI_WORKER_STACK_SIZE",
+            "MUMEI_ENABLE_BOUNDED_AGGREGATES",
+            "MUMEI_ORCHESTRATION_ACTIVE",
+            "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+            "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+            "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+            "MUMEI_ORCHESTRATION_CACHE_POLICY",
+            "MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+            "MUMEI_TASK_ID",
+            "MUMEI_GENERATION_ID",
+            "MUMEI_SOLVER_CONFIG_FINGERPRINT",
+            "MUMEI_SOLVER_CACHE_KEY",
+            "MUMEI_SOLVER_PROCESS_START_TIME",
+        ];
+        let process_env = RUNTIME_ENV_KEYS
+            .iter()
+            .filter_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .map(|value| ((*key).to_string(), value))
+            })
+            .collect();
+        Self {
+            process_env,
+            verify_value_sources: Default::default(),
+        }
+    }
+
+    pub(crate) fn with_verify_matches(mut self, matches: &clap::ArgMatches) -> Self {
+        const VERIFY_VALUE_KEYS: &[&str] = &[
+            "solver_timeout",
+            "cache_scope",
+            "proof_store",
+            "escalate_lean",
+            "allow_lean_verified",
+            "bitvec_i64",
+            "ieee754_f64",
+            "check_i64_overflow",
+            "enable_vacuity_check",
+            "detect_loops",
+            "strict_imports",
+            "strict_array_types",
+            "warn_fragment",
+            "warn_untyped_arrays",
+            "property_based_test",
+            "property_based_test_count",
+            "property_based_test_seed",
+            "property_based_test_max_shrink_steps",
+            "profile",
+        ];
+        if let Some(verify) = matches.subcommand_matches("verify") {
+            for key in VERIFY_VALUE_KEYS {
+                if let Some(source) = verify.value_source(key) {
+                    self.verify_value_sources.insert(
+                        (*key).to_string(),
+                        match source {
+                            clap::parser::ValueSource::CommandLine => "command_line",
+                            clap::parser::ValueSource::EnvVariable => "env_variable",
+                            clap::parser::ValueSource::DefaultValue => "default_value",
+                            _ => "unknown",
+                        }
+                        .to_string(),
+                    );
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "mumei",
@@ -395,6 +477,9 @@ pub(crate) enum Command {
         /// Require semantic/checking-mode evidence to match the pin in PATH
         #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
         evidence_pin: Option<std::path::PathBuf>,
+        /// Require additive runtime provenance facts to match the closed exact-match policy in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        runtime_policy: Option<std::path::PathBuf>,
         /// Print the recorded toolchain and pin verification result as JSON
         #[arg(long)]
         json: bool,

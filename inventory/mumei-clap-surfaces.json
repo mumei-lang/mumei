@@ -5988,6 +5988,22 @@
           "value_name": "PATH"
         },
         {
+          "action": "Set",
+          "default_values": [],
+          "help": "Require additive runtime provenance facts to match the closed exact-match policy in PATH",
+          "help_heading": "Certificate verification",
+          "id": "runtime_policy",
+          "kind": "option",
+          "long": "runtime-policy",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
+        },
+        {
           "action": "SetTrue",
           "default_values": [
             "false"

@@ -567,6 +567,7 @@ mod tests {
             verifier_policy_version: 1,
             core_build_identity: None,
             std_tree_digest: None,
+            runtime_effective_configuration: None,
         }
     }
 
