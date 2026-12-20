@@ -186,6 +186,8 @@ def validate_projection_contract(record: dict) -> None:
             assert detail["command"] == "lean-bridge"
             assert detail["state_kind"] == "lean_theorem_state"
         if detail["state_kind"] == "lean_theorem_state":
+            assert detail.get("translator_version")
+            assert detail.get("bridge_lemma_hash")
             if detail["local_outcome"] == "known_witness_fallback":
                 assert detail.get("status") == "lean_verified"
                 assert detail.get("known_witness_used") is True
@@ -1778,6 +1780,27 @@ def test_lean_structured_detail_is_required_for_witness_stale_and_manual_states(
     assert PROJECTION_VALIDATOR.is_valid(manual)
     with pytest.raises(AssertionError):
         validate_projection_contract(manual)
+
+
+@pytest.mark.parametrize(
+    "fixture_name",
+    [
+        "lean_partial_translation_not_established",
+        "lean_manual_lemma_required_not_established",
+        "lean_stale_translator_not_established",
+        "lean_proof_unresolved_not_established",
+        "lean_known_witness_fallback_not_live",
+    ],
+)
+@pytest.mark.parametrize("field", ["translator_version", "bridge_lemma_hash"])
+def test_lean_theorem_rows_require_translator_contract_metadata_surface(
+    fixture_name: str, field: str
+) -> None:
+    record = fixture(fixture_name)
+    record["row_facts"][0]["producer_detail"].pop(field)
+    assert PROJECTION_VALIDATOR.is_valid(record)
+    with pytest.raises(AssertionError):
+        validate_projection_contract(record)
 
 
 def test_lean_witness_positive_requires_current_contract_audit_and_exact_binding() -> None:

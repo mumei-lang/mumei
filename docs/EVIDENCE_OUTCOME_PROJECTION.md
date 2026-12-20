@@ -374,11 +374,12 @@ proof text as a validated witness. The object is not stringified because that wo
 The pinned proposition statement must carry the exact committed witness
 theorem identity for that positive row; a missing or mismatched binding fails
 closed. Here `status` is the producer's Lean metadata status, while
-`z3_check_result` preserves the certificate atom result. `stale_translator`
-rows must preserve the translator version and bridge lemma hash being
-rejected; at least one must differ from the current bridge contract, or the
-stale state itself is inconsistent and fails closed. `manual_lemma_required`
-rows must preserve the manual lemma reason. These Lean-specific detail fields are valid only on Lean
+`z3_check_result` preserves the certificate atom result. Every theorem row
+must preserve the translator version and bridge lemma hash metadata surface;
+`stale_translator` rows use the rejected values, and at least one must differ
+from the current bridge contract, or the stale state itself is inconsistent
+and fails closed. `manual_lemma_required` rows must preserve the manual lemma
+reason. These Lean-specific detail fields are valid only on Lean
 theorem/bridge detail, never on verify/audit rows or non-Lean lanes.
 `known_witness_fallback` as a row production mechanism or cause is likewise
 valid only on `lean_theorem_state` rows.
