@@ -552,6 +552,25 @@ impl<'a> VCtx<'a> {
             .any(|entry| entry == atom)
     }
 
+    pub(crate) fn enter_callback_subsumption(
+        &self,
+        callee: &str,
+        index: usize,
+        target: &str,
+    ) -> Option<ContractInstantiationGuard<'_, 'a>> {
+        // Separate transfer keys from atom names without changing type bindings.
+        let key = format!("#callback:{index}:{callee}({target})");
+        if self.is_instantiating_contract(&key) {
+            return None;
+        }
+        self.contracts_in_instantiation.borrow_mut().push(key);
+        Some(ContractInstantiationGuard {
+            vc: self,
+            saved: Vec::new(),
+            params_pushed: 0,
+        })
+    }
+
     pub(crate) fn enter_contract_instantiation(
         &self,
         atom: &crate::parser::ast::Atom,

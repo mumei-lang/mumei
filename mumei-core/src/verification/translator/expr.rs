@@ -27,6 +27,15 @@ fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> 
             .with_verdict(crate::verification::VerdictKind::Rejected));
         }
         let target = target.expect("a coherent transfer has a resolved target");
+        let _subsumption = vc
+            .enter_callback_subsumption(&callee.name, index, &target.name)
+            .ok_or_else(|| {
+                MumeiError::verification(format!(
+                    "Recursive callback contract subsumption for {}.{} is not supported",
+                    callee.name, param.name
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive)
+            })?;
         // Callback subsumption is independent of the caller's path and local bindings.
         let callback_solver = Solver::new(vc.ctx);
         check_contract_subsumption(

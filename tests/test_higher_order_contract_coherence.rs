@@ -3,6 +3,15 @@ use std::process::{Command, Output};
 
 const FIXTURE: &str = include_str!("fixtures/higher_order_contract_coherence.mm");
 
+fn pure_fixture() -> String {
+    FIXTURE
+        .replace("effect Audit;\neffect Other;\n", "")
+        .replace("    effects: [Audit];\n", "")
+        .replace("    effects: [Audit, Other];\n", "")
+        .replace(" with [Audit]", "")
+        .replace("{ perform Audit.write(n); n }", "n")
+}
+
 fn run(command: &str, source: &str) -> Output {
     let root = tempfile::tempdir().unwrap();
     run_in(root.path(), command, source)
@@ -89,16 +98,10 @@ fn text(output: &Output) -> String {
 
 #[test]
 fn a_callback_transfer_in_a_match_guard_needs_no_ambient_solver() {
-    let source = FIXTURE
-        .replace("effect Audit;\neffect Other;\n", "")
-        .replace("    effects: [Audit];\n", "")
-        .replace("    effects: [Audit, Other];\n", "")
-        .replace(" with [Audit]", "")
-        .replace("{ perform Audit.write(n); n }", "n")
-        .replace(
-            "    ensures: result == x;\n    body: apply(atom_ref(publish), x);",
-            "    body: match x { _ if apply(atom_ref(publish), x) >= 0 => x, _ => 0 };",
-        );
+    let source = pure_fixture().replace(
+        "    ensures: result == x;\n    body: apply(atom_ref(publish), x);",
+        "    body: match x { _ if apply(atom_ref(publish), x) >= 0 => x, _ => 0 };",
+    );
     let result = run("verify", &source);
     assert!(result.status.success(), "{}", text(&result));
 }
@@ -116,6 +119,25 @@ fn the_callback_guarantee_only_applies_on_its_declared_domain() {
         let result = run("verify", &candidate);
         assert!(result.status.success(), "{}", text(&result));
     }
+}
+
+#[test]
+fn recursive_callback_contract_subsumption_fails_closed() {
+    let source = pure_fixture().replace(
+        "ensures: result == arg0;",
+        "ensures: result == apply(atom_ref(publish), arg0);",
+    );
+    let result = run("verify", &source);
+    assert!(
+        result.status.code().is_some() && !result.status.success(),
+        "{}",
+        text(&result)
+    );
+    assert!(
+        text(&result).contains("Recursive callback contract subsumption for apply.f"),
+        "{}",
+        text(&result)
+    );
 }
 
 #[test]
