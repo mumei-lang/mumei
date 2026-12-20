@@ -2,7 +2,7 @@ use mumei_core::ffi::{crypto::*, file::*, http::*, http_server::*, json::*};
 use std::{
     ffi::{c_char, CStr, CString},
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     thread,
     time::{Duration, Instant},
 };
@@ -141,6 +141,10 @@ fn managed_strings_and_file_operations_follow_the_handle_lifecycle() {
     assert_eq!(mumei_str_clone(empty).as_deref(), Some(""));
     assert_ffi_string(mumei_str_get(empty), c"");
     assert_missing_string(read, path);
+    for unsupported in [b"embedded\0nul".as_slice(), &[0xff]] {
+        std::fs::write(&filename, unsupported).unwrap();
+        assert_eq!(file_read(path), 0);
+    }
     assert_eq!(file_delete(path), 1);
     assert_eq!(file_delete(path), 0);
     assert_eq!(mumei_str_free(empty), 1);
@@ -276,17 +280,29 @@ fn http_server_and_request_handles_follow_independent_lifecycles() {
         client
             .write_all(b"GET /fixture HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
         (http_server_accept(server), client)
     };
-    let (request, mut client) = accept_request();
+    let (request, client) = accept_request();
     assert!(request > 0);
     assert_ffi_string(http_request_path(request), c"/fixture");
     assert_ffi_string(http_request_method(request), c"GET");
     assert_eq!(http_server_respond(request, 200, c"ok".as_ptr()), 1);
     assert_eq!(http_server_respond(request, 200, c"".as_ptr()), 0);
-    let mut response = String::new();
-    client.read_to_string(&mut response).unwrap();
-    assert!(response.ends_with("\r\n\r\nok"));
+    let mut reader = BufReader::new(client);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line, "HTTP/1.1 200 OK\r\n");
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut body = [0; 2];
+    reader.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"ok");
     assert_ffi_string(http_request_path(request), c"/fixture");
     assert_eq!(http_request_free(request), 1);
     assert_missing_request(request);
