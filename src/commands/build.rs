@@ -1198,9 +1198,6 @@ pub(crate) fn cmd_build(
             .unwrap_or_else(|err| {
                 panic!("internal error: build certificate minting rejected by authority: {err}")
             });
-        for atom in &mut cert.atoms {
-            atom.reused_from_store = reused_store_atoms.contains(&atom.name);
-        }
         if !skip_verify {
             proof_cert::apply_evidence_generation_metadata(
                 &mut cert,
@@ -1215,7 +1212,6 @@ pub(crate) fn cmd_build(
         for atom in &mut cert.atoms {
             if import_reused_atoms.contains(&atom.name) {
                 atom.evidence_generation = None;
-                atom.verification_reuse = Some(proof_cert::VerificationReuse::Import);
             }
         }
         super::source_cert_identity::record(&mut cert, input);

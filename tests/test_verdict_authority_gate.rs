@@ -297,7 +297,7 @@ fn mint_authority_rejects_missing_swapped_and_misclassified_permits() {
         }
     );
 
-    // Atom with assumed clauses cannot be minted as FreshZ3
+    // Atom with assumed clauses cannot be minted as FreshZ3 or FreshLean
     let fresh_for_assumed =
         AcceptancePermit::fresh_z3("assumed", status::Z3_UNSAT, status::VERIFIED).expect("permit");
     let err = authority
@@ -318,6 +318,49 @@ fn mint_authority_rejects_missing_swapped_and_misclassified_permits() {
             atom: "assumed".to_string(),
         }
     );
+
+    let fresh_lean_for_assumed = AcceptancePermit::fresh_lean(
+        "assumed",
+        &LeanResultMetadata {
+            status: status::LEAN_STATUS_VERIFIED.to_string(),
+            theorem_name: "assumed_thm".to_string(),
+            ..Default::default()
+        },
+    )
+    .expect("lean permit");
+    let err = authority
+        .mint_certificate(
+            "authority_test.mm",
+            &[&assumed],
+            &HashMap::from([("assumed".to_string(), fresh_lean_for_assumed)]),
+            &env,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect_err("assumed atom minted as fresh_lean must fail");
+    assert_eq!(
+        err,
+        AuthorityError::AssumedClausesRequireAssumedPath {
+            atom: "assumed".to_string(),
+        }
+    );
+
+    // Contradictory reuse flags are rejected by from_verification_outcome
+    let err = AcceptancePermit::from_verification_outcome(
+        &plain,
+        status::Z3_UNSAT,
+        status::VERIFIED,
+        true,
+        Some(VerificationReuse::ProjectCache),
+        &ReusePolicy::allow_all(),
+    )
+    .expect_err("contradictory reuse flags must fail");
+    assert!(matches!(
+        err,
+        AuthorityError::InconsistentCertificateField { .. }
+    ));
 }
 
 #[test]

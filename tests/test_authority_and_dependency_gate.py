@@ -226,3 +226,13 @@ mod tests {
     )
     rc, payload = _run_gate(repo)
     assert rc == 0, payload
+
+
+def test_raw_strings_do_not_desync_scanner_or_false_positive(tmp_path: Path) -> None:
+    repo = _make_minimal_valid_repo(tmp_path)
+    _write(
+        repo / "mumei-emit-json" / "src" / "lib.rs",
+        'pub const DOC: &str = r#"ProofCertificate { atoms: vec![] } "quote" generate_certificate()"#;\n',
+    )
+    rc, payload = _run_gate(repo)
+    assert rc == 0, payload

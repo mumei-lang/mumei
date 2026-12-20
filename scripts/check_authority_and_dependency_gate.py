@@ -143,6 +143,26 @@ def strip_comments_and_strings(source: str) -> str:
                     out.append("\n" if source[i] == "\n" else " ")
                     i += 1
             continue
+        # Rust raw string literals: r"...", r#"..."#, br"...", br#"..."#
+        if ch == "r" or (ch == "b" and nxt == "r"):
+            r_start = i + 1 if ch == "r" else i + 2
+            j = r_start
+            while j < n and source[j] == "#":
+                j += 1
+            if j < n and source[j] == '"':
+                hashes = j - r_start
+                # Blank out prefix + opening quote
+                out.append(" " * (j - i + 1))
+                i = j + 1
+                closing = '"' + ("#" * hashes)
+                while i < n:
+                    if source.startswith(closing, i):
+                        out.append(" " * len(closing))
+                        i += len(closing)
+                        break
+                    out.append("\n" if source[i] == "\n" else " ")
+                    i += 1
+                continue
         if ch == '"':
             out.append(" ")
             i += 1

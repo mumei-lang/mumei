@@ -604,6 +604,12 @@ impl AcceptancePermit {
         verification_reuse: Option<VerificationReuse>,
         policy: &ReusePolicy,
     ) -> Result<Self, AuthorityError> {
+        if reused_from_store && verification_reuse.is_some() {
+            return Err(AuthorityError::InconsistentCertificateField {
+                atom: atom.name.clone(),
+                detail: "reused_from_store and verification_reuse cannot both be set".to_string(),
+            });
+        }
         if reused_from_store {
             return Self::proof_store(&atom.name, policy, z3_check_result, verification_status);
         }
@@ -716,7 +722,9 @@ impl CertificateMintAuthority {
                         atom: atom.name.clone(),
                     });
                 }
-                AcceptancePath::FreshZ3 if has_assumed_clauses(atom) => {
+                AcceptancePath::FreshZ3 | AcceptancePath::FreshLean
+                    if has_assumed_clauses(atom) =>
+                {
                     return Err(AuthorityError::AssumedClausesRequireAssumedPath {
                         atom: atom.name.clone(),
                     });
