@@ -20,9 +20,12 @@ jobs:
       - run: python -m pip install -r requirements-mcp.txt pytest pyyaml
       - name: Check Python test lane registration
         run: python scripts/check_test_lane_registration.py
+      - name: Check verdict/certificate authority and dependency gate
+        run: python scripts/check_authority_and_dependency_gate.py
       - name: Run distribution and MCP tests
         run: |
           python -m pytest tests/test_lane_registration.py \
+            tests/test_authority_and_dependency_gate.py \
             tests/test_ci_workflow_pages_installer.py tests/test_release_distribution.py \
             tests/test_release_tag_verification.py \
             tests/test_verify_packaged_certs.py tests/test_proof_graph_lib.py \

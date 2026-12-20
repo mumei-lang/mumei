@@ -98,6 +98,7 @@ fn lean_verified_atom(
         cost_success_metrics: None,
         reused_from_store: false,
         verification_reuse: None,
+        acceptance_path: None,
         skipped_clause_details: Vec::new(),
     }
 }

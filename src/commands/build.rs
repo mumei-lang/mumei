@@ -292,6 +292,7 @@ pub(crate) fn cmd_build(
         std::collections::HashMap::new();
     let mut reused_store_atoms = std::collections::HashSet::new();
     let mut import_reused_atoms = std::collections::HashSet::new();
+    let mut project_cache_reused_atoms = std::collections::HashSet::new();
 
     let mut atom_count = 0;
     let mut artifacts_journal = ArtifactJournal::default();
@@ -529,6 +530,9 @@ pub(crate) fn cmd_build(
                         let project_cache_hit = verification_cache
                             .get(&qualified_name)
                             .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                        if project_cache_hit {
+                            project_cache_reused_atoms.insert(qualified_name.clone());
+                        }
                         let store_entry = if project_cache_hit {
                             None
                         } else {
@@ -789,6 +793,9 @@ pub(crate) fn cmd_build(
                     let project_cache_hit = verification_cache
                         .get(&atom.name)
                         .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                    if project_cache_hit {
+                        project_cache_reused_atoms.insert(atom.name.clone());
+                    }
                     let store_entry = if project_cache_hit {
                         None
                     } else {
@@ -1132,6 +1139,15 @@ pub(crate) fn cmd_build(
                             proof_cert::status::TRUSTED.to_string(),
                         ),
                     );
+                } else if skip_verify {
+                    cert_results
+                        .entry(atom_ref.name.clone())
+                        .or_insert_with(|| {
+                            (
+                                proof_cert::status::Z3_SKIPPED.to_string(),
+                                proof_cert::status::SKIPPED.to_string(),
+                            )
+                        });
                 } else {
                     cert_results
                         .entry(atom_ref.name.clone())
@@ -1154,23 +1170,52 @@ pub(crate) fn cmd_build(
             (None, None)
         };
 
-        let mut cert = proof_cert::generate_certificate(
-            input,
-            &cert_atoms,
-            &cert_results,
-            &module_env,
-            pkg_name,
-            pkg_version,
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: proof_cert::harness_contract_from_env(),
-                intent_fidelity: proof_cert::intent_fidelity_from_env(),
-                artifact_paths: proof_cert::artifact_paths_from_env(),
-                budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
-            }),
-        );
-        for atom in &mut cert.atoms {
-            atom.reused_from_store = reused_store_atoms.contains(&atom.name);
+        let reuse_policy =
+            proof_cert::ReusePolicy::new(proof_cfg.cache, proof_store.is_some(), true, true);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(cert_atoms.len());
+        for atom in &cert_atoms {
+            let (z3_result, status) = cert_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let reuse = if import_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::Import)
+            } else if project_cache_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::ProjectCache)
+            } else {
+                None
+            };
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                reused_store_atoms.contains(&atom.name),
+                reuse,
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| panic!("internal error: invalid build acceptance permit: {err}"));
+            acceptance_permits.insert(atom.name.clone(), permit);
         }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                input,
+                &cert_atoms,
+                &acceptance_permits,
+                &module_env,
+                pkg_name,
+                pkg_version,
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: proof_cert::harness_contract_from_env(),
+                    intent_fidelity: proof_cert::intent_fidelity_from_env(),
+                    artifact_paths: proof_cert::artifact_paths_from_env(),
+                    budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
+                }),
+                None,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: build certificate minting rejected by authority: {err}")
+            });
         if !skip_verify {
             proof_cert::apply_evidence_generation_metadata(
                 &mut cert,
@@ -1185,7 +1230,6 @@ pub(crate) fn cmd_build(
         for atom in &mut cert.atoms {
             if import_reused_atoms.contains(&atom.name) {
                 atom.evidence_generation = None;
-                atom.verification_reuse = Some(proof_cert::VerificationReuse::Import);
             }
         }
         super::source_cert_identity::record(&mut cert, input);

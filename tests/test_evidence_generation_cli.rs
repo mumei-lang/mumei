@@ -206,4 +206,7 @@ fn build_with_verification_disabled_does_not_invent_generation_metadata() {
         "verification-disabled builds must leave generation evidence unknown: {}",
         cert["atoms"][0]
     );
+    assert_eq!(cert["atoms"][0]["status"], "skipped");
+    assert_eq!(cert["atoms"][0]["z3_check_result"], "skipped");
+    assert_eq!(cert["atoms"][0]["acceptance_path"], "not_accepted");
 }
