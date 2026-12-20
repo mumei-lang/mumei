@@ -317,6 +317,36 @@ the trusted base, and the Claim Book does not run any of the native checks.
 It does project the matrix's transformation cells into the additive upper
 summary described below; this projection is reporting only.
 
+## External check claim
+
+```sh
+mumei claims source.mm --external-check-claim \
+  claim.json replay.json toolchain.json options.json profile.json
+```
+
+The [external check claim schema](../schema/external-check-claim.schema.json)
+currently recognizes `translator_acceptance`. The four inputs are the replay
+artifact and the current toolchain, effective options, and checking profile.
+Supply these independently of the recorded claim, from the configuration you
+intend to use now. A file representing more than one component must bind the
+contents of every component; file names and paths alone do not bind them.
+The producer and consumer hash the same exact bytes in each dimension.
+
+Claim Book JSON reports `external_check.status = "freshness_only"` when
+all four digests match. The reported outcome and the checker's report digest
+remain a historical claim; Claim Book does not authenticate the producer,
+read the historical report, rerun the check, or issue a verdict. Only a
+new run of the external check can produce a new outcome. The producer records
+that outcome and the digest of the new report in a new claim.
+
+A mismatch yields `external_check.status = "stale"` (the general case of a
+stale translator or bridge inventory). Claim Book reports the changed
+dimensions and excludes the recorded outcome without failing the command.
+Invalid or missing inputs produce an input error rather than a projection.
+These statuses describe the claim, not the freshness or integrity of a proof
+certificate; neither affects Seal Grades, acceptance paths, or grade gates.
+Without the option, the field is omitted and the existing output is unchanged.
+
 ## Assurance upper summary
 
 `summary.upper` is a schema-versioned upper projection

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/external-check-claim.schema.json",
+  "title": "Mumei External Check Claim",
+  "description": "An external producer's reported outcome, not proof evidence or a certificate verdict. Only the producer reruns the check and writes a new outcome. A consumer compares the four digests to independently selected current input bytes, without rerunning the check.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "check", "freshness_key", "provenance", "reported_outcome"],
+  "properties": {
+    "schema": { "const": "mumei.external-check-claim/v1" },
+    "check": { "const": "translator_acceptance" },
+    "freshness_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_sha256", "toolchain_sha256", "options_sha256", "profile_sha256"],
+      "properties": {
+        "artifact_sha256": { "$ref": "#/$defs/sha256" },
+        "toolchain_sha256": { "$ref": "#/$defs/sha256" },
+        "options_sha256": { "$ref": "#/$defs/sha256" },
+        "profile_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["report_sha256"],
+      "properties": {
+        "report_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "Digest of the exact report bytes produced by the named check; a reference, not checked or authenticated by the freshness-only consumer."
+        }
+      }
+    },
+    "reported_outcome": { "enum": ["passed", "failed", "inconclusive"] }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

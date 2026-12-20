@@ -1,4 +1,7 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::external_check::{
+    CurrentInputs, ExternalCheckClaim, ExternalCheckProjection,
+};
 use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
@@ -14,6 +17,8 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_EXTERNAL_CHECK_CLAIM_BYTES: u64 = 64 * 1024;
+const MAX_EXTERNAL_CHECK_INPUT_BYTES: u64 = 32 * 1024 * 1024;
 const CLAIMBOOK_JSON: &str = "claimbook.json";
 const TRUST_INVENTORY_JSON: &str = "trust-inventory.json";
 const CLAIMBOOK_MARKDOWN: &str = "CLAIMBOOK.md";
@@ -28,6 +33,7 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) trust_approvals: Option<&'a str>,
     pub(crate) observations: Option<&'a str>,
     pub(crate) chain_coverage: &'a [String],
+    pub(crate) external_check_claim: &'a [PathBuf],
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
     pub(crate) require_discriminating: bool,
@@ -111,6 +117,28 @@ fn same_existing_file(input: &Path, output: &Path) -> bool {
     false
 }
 
+fn project_external_check(paths: &[PathBuf]) -> Result<Option<ExternalCheckProjection>, String> {
+    let [claim, artifact, toolchain, options, profile] = paths else {
+        return if paths.is_empty() {
+            Ok(None)
+        } else {
+            Err("expected claim, artifact, toolchain, options and profile".to_owned())
+        };
+    };
+    let read = |label, path: &Path, limit| {
+        super::input::read_regular(path, limit)
+            .map_err(|error| format!("cannot read {label}: {error}"))
+    };
+    let claim = ExternalCheckClaim::parse(&read("claim", claim, MAX_EXTERNAL_CHECK_CLAIM_BYTES)?)?;
+    let read_input = |label, path: &Path| read(label, path, MAX_EXTERNAL_CHECK_INPUT_BYTES);
+    Ok(Some(claim.project(CurrentInputs {
+        artifact: &read_input("artifact", artifact)?,
+        toolchain: &read_input("toolchain", toolchain)?,
+        options: &read_input("options", options)?,
+        profile: &read_input("profile", profile)?,
+    })))
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
@@ -122,6 +150,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         trust_approvals,
         observations,
         chain_coverage,
+        external_check_claim,
         controls_enabled,
         max_mutants,
         require_discriminating,
@@ -132,6 +161,27 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
+    for (enabled, artifact) in [
+        (write_json, CLAIMBOOK_JSON),
+        (
+            write_json && (trust_inventory || trust_baseline.is_some()),
+            TRUST_INVENTORY_JSON,
+        ),
+        (write_markdown, CLAIMBOOK_MARKDOWN),
+    ] {
+        if enabled
+            && external_check_claim
+                .iter()
+                .any(|path| same_existing_file(path, &output_dir.join(artifact)))
+        {
+            eprintln!("❌ --external-check-claim must not refer to the {artifact} output");
+            std::process::exit(super::verify::EXIT_INPUT_ERROR);
+        }
+    }
+    let external_check = project_external_check(external_check_claim).unwrap_or_else(|error| {
+        eprintln!("❌ --external-check-claim: {error}");
+        std::process::exit(super::verify::EXIT_INPUT_ERROR);
+    });
     if let Some(matrix) = chain_coverage.first() {
         for (enabled, artifact) in [
             (write_json, CLAIMBOOK_JSON),
@@ -228,6 +278,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
+    book.external_check = external_check;
     if let Some((reference, transformation_cells)) =
         super::native_bundle::chain_coverage::claim_reference(
             chain_coverage,
@@ -356,6 +407,16 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         "Claim Book: {} atoms; effective grades: {}; freshness: {}",
         book.summary.total, grades, freshness
     );
+    if let Some(external_check) = &book.external_check {
+        match external_check {
+            ExternalCheckProjection::FreshnessOnly { .. } => {
+                println!("External check claim: freshness only (not re-run)");
+            }
+            ExternalCheckProjection::Stale { .. } => {
+                println!("External check claim: stale; claim excluded");
+            }
+        }
+    }
     if let Some(inventory) = &book.trust_inventory {
         print!("\nTrust Inventory\n\n{}", inventory.render_summary());
     }
