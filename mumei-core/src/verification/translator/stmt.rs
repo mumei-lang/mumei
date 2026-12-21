@@ -544,18 +544,14 @@ fn check_while_invariant<'a>(
     result
 }
 
-/// Record the fixed-width integer type of a let/assign binding (`i64` when
-/// the value declares none), so a local shadowing a `u64` parameter is
-/// checked as `i64` and a local computed from one is checked as `u64`.
+/// Record the integer width of a let/assign binding, including unknown widths.
 fn record_binding_int_type(vc: &VCtx, var: &str, value: &Expr, lowered: &Dynamic) {
     let ty = if vc.check_i64_overflow.get() && lowered.as_int().is_some() {
-        super::expr::overflow_operand_int_type(vc, value)
+        super::expr::overflow_binding_int_type(vc, value)
     } else {
-        super::expr::fixed_width_int_type(vc, value)
+        Some(super::expr::fixed_width_int_type(vc, value).unwrap_or("i64"))
     };
-    vc.local_int_types
-        .borrow_mut()
-        .insert(var.to_string(), ty.unwrap_or("i64"));
+    vc.local_int_types.borrow_mut().insert(var.to_string(), ty);
 }
 
 /// Record (or clear, when the value has no inferable enum type) the

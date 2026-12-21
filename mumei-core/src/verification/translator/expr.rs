@@ -1883,6 +1883,11 @@ pub(crate) fn overflow_operand_int_type(vc: &VCtx, expr: &Expr) -> Option<&'stat
     infer_int_type(vc, expr, true)
 }
 
+pub(crate) fn overflow_binding_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    overflow_operand_int_type(vc, expr)
+        .or_else(|| constant_int_value(expr).is_some().then_some("i64"))
+}
+
 fn infer_int_type(vc: &VCtx, expr: &Expr, for_overflow: bool) -> Option<&'static str> {
     let local_lambdas = for_overflow.then(|| vc.local_lambdas.borrow());
     fixed_width_int_type_in_scope(
@@ -1907,7 +1912,7 @@ fn fixed_width_int_type_in_scope<'a>(
     for_overflow: bool,
     in_lambda: bool,
 ) -> Option<&'static str> {
-    let default = for_overflow.then_some("i64");
+    let default = (for_overflow && !in_lambda).then_some("i64");
     let infer = |expr: &Expr| {
         fixed_width_int_type_in_scope(
             vc,
@@ -1956,7 +1961,7 @@ fn fixed_width_int_type_in_scope<'a>(
                 }
             }
             if let Some(ty) = vc.local_int_types.borrow().get(name) {
-                return Some(ty);
+                return *ty;
             }
             contract_name_int_type(vc, atom, name).or(default)
         }
@@ -2015,10 +2020,13 @@ fn fixed_width_int_type_in_scope<'a>(
             }
         }
         Expr::IfThenElse {
+            cond,
             then_branch,
             else_branch,
-            ..
         } => {
+            if in_lambda && local_types.keys().any(|name| cond.rebinds_name(name)) {
+                return None;
+            }
             let then_ty = stmt_tail_int_type(
                 vc,
                 then_branch,
@@ -2061,8 +2069,21 @@ fn fixed_width_int_type_in_scope<'a>(
                 if let Pattern::Variable(name) = &arm.pattern {
                     scoped.insert(name.clone(), infer(target));
                 } else {
-                    let target_enum = datatype::infer_expr_enum_name(vc, target);
+                    let target_enum = (!in_lambda)
+                        .then(|| datatype::infer_expr_enum_name(vc, target))
+                        .flatten();
                     bind_pattern_int_types(vc, &arm.pattern, target_enum.as_deref(), &mut scoped);
+                }
+                if in_lambda
+                    && local_types.keys().any(|name| {
+                        target.rebinds_name(name)
+                            || arm
+                                .guard
+                                .as_ref()
+                                .is_some_and(|guard| guard.rebinds_name(name))
+                    })
+                {
+                    return None;
                 }
                 stmt_tail_int_type(
                     vc,
@@ -2260,6 +2281,14 @@ fn stmt_tail_int_type<'a>(
             let mut scoped_types = local_types.clone();
             let mut scoped_struct_types = local_struct_types.clone();
             for stmt in preceding {
+                if for_overflow {
+                    for (name, ty) in &mut scoped_types {
+                        if stmt.rebinds_name(name) {
+                            *ty = None;
+                            scoped_struct_types.remove(name);
+                        }
+                    }
+                }
                 if let Stmt::Let { var, value, .. } = stmt {
                     let ty = fixed_width_int_type_in_scope(
                         vc,
@@ -7450,17 +7479,17 @@ pub(crate) fn expr_to_z3<'a>(
                 }
             }
             *vc.local_struct_types.borrow_mut() = merged_struct;
-            // A local keeps its integer type only when both branches agree;
-            // otherwise the checker falls back to the declared parameter or i64.
+            // Keep a binding even when the branches disagree on its type,
+            // so a shadowed parameter cannot supply the wrong width.
             let else_int_types = vc.local_int_types.borrow().clone();
-            let mut merged_int = int_types_before;
-            merged_int.retain(|k, v| {
-                then_int_types.get(k) == Some(v) && else_int_types.get(k) == Some(v)
-            });
-            for (k, v) in then_int_types.iter() {
-                if else_int_types.get(k) == Some(v) {
-                    merged_int.insert(k.clone(), v);
+            let mut merged_int = then_int_types;
+            for (name, ty) in &mut merged_int {
+                if else_int_types.get(name) != Some(ty) {
+                    *ty = None;
                 }
+            }
+            for (name, _) in else_int_types {
+                merged_int.entry(name).or_insert(None);
             }
             *vc.local_int_types.borrow_mut() = merged_int;
             // Same merge rule as the value env: a binding only on one
@@ -7867,7 +7896,11 @@ pub(crate) fn expr_to_z3<'a>(
                 let int_types_before_arm = vc.local_int_types.borrow().clone();
                 let array_elem_types_before_arm = vc.local_array_elem_types.borrow().clone();
                 if let Pattern::Variable(name) = &arm.pattern {
-                    let ty = fixed_width_int_type(vc, target).unwrap_or("i64");
+                    let ty = if vc.check_i64_overflow.get() {
+                        overflow_binding_int_type(vc, target)
+                    } else {
+                        Some(fixed_width_int_type(vc, target).unwrap_or("i64"))
+                    };
                     vc.local_int_types.borrow_mut().insert(name.clone(), ty);
                 }
 
@@ -9633,7 +9666,7 @@ fn lambda_expr_to_z3<'a>(
         {
             vc.local_int_types
                 .borrow_mut()
-                .insert(p.name.clone(), int_type);
+                .insert(p.name.clone(), Some(int_type));
         }
         if let Some(element_type) = type_ref.array_element_type() {
             let length = super::z3_types::array_root_len_value(
@@ -10064,16 +10097,24 @@ fn apply_local_lambda<'a>(
         }
     }
     let int_types_before = vc.local_int_types.borrow().clone();
-    let param_int_types: Vec<&'static str> = params
+    let param_int_types: Vec<Option<&'static str>> = params
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            p.type_ref
-                .as_ref()
-                .and_then(|t| fixed_width_int(&vc.module_env.resolve_base_type(&t.name)))
-                .map(|(ty, _, _)| ty)
-                .or_else(|| args.get(i).and_then(|a| fixed_width_int_type(vc, a)))
-                .unwrap_or("i64")
+            if vc.check_i64_overflow.get() {
+                match &p.type_ref {
+                    Some(annotation) => int_type_from_annotation(vc, Some(&annotation.name)),
+                    None => args.get(i).and_then(|a| overflow_binding_int_type(vc, a)),
+                }
+            } else {
+                Some(
+                    p.type_ref
+                        .as_ref()
+                        .and_then(|t| int_type_from_annotation(vc, Some(&t.name)))
+                        .or_else(|| args.get(i).and_then(|a| fixed_width_int_type(vc, a)))
+                        .unwrap_or("i64"),
+                )
+            }
         })
         .collect();
     for (p, ty) in params.iter().zip(param_int_types) {

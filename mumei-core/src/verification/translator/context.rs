@@ -289,7 +289,8 @@ pub(crate) struct VCtx<'a> {
     /// Fixed-width integer type (`"u64"`, `"i32"`, ...) of `let`/assign
     /// bound locals, so `--check-i64-overflow` checks arithmetic on them
     /// against their own range rather than `i64`.
-    pub(crate) local_int_types: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    pub(crate) local_int_types:
+        std::cell::RefCell<std::collections::HashMap<String, Option<&'static str>>>,
     pub(crate) refined_operand_types: std::cell::RefCell<Vec<(String, &'static str)>>,
     /// Clause booleans asserted so far during spec validation, in source
     /// order. Deferred obligations are conditioned on the clauses already in
