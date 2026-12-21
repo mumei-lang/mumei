@@ -651,7 +651,18 @@ fn bounded_verify_preserves_certificate_backed_import_trust() {
         .unwrap()
         .iter()
         .any(|entry| { entry["atom"] == "caller" && entry["code"] == "unproven_import" }));
-    assert_exit(&bounded_verify(true), EXIT_INPUT_ERROR);
+    let output = bounded_verify(true);
+    assert_exit(&output, EXIT_INPUT_ERROR);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["exit_code"], EXIT_INPUT_ERROR);
+    assert!(
+        json["diagnostics"].as_array().unwrap().iter().any(|entry| {
+            entry["message"].as_str().is_some_and(|message| {
+                message.contains("atom 'dep' failed certificate verification")
+            })
+        }),
+        "{json:#}"
+    );
 }
 
 #[test]

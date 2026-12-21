@@ -473,6 +473,8 @@ body: { x * x * x + y * y * y - z * z * z };
     assert_eq!(json["exit_code"], 1);
     assert_eq!(json["status"], "failed");
     assert_eq!(report["status"], "failed");
+    assert_eq!(json["failure_type"], "postcondition_violated");
+    assert_eq!(report["failure_type"], json["failure_type"]);
     let counterexample = &json["counterexample"];
     for parameter in ["x", "y", "z"] {
         assert!(counterexample[parameter].is_string(), "{json:#}");
