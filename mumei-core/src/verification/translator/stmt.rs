@@ -547,8 +547,12 @@ fn check_while_invariant<'a>(
 /// Record the fixed-width integer type of a let/assign binding (`i64` when
 /// the value declares none), so a local shadowing a `u64` parameter is
 /// checked as `i64` and a local computed from one is checked as `u64`.
-fn record_binding_int_type(vc: &VCtx, var: &str, value: &Expr) {
-    let ty = crate::verification::translator::expr::fixed_width_int_type(vc, value);
+fn record_binding_int_type(vc: &VCtx, var: &str, value: &Expr, lowered: &Dynamic) {
+    let ty = if vc.check_i64_overflow.get() && lowered.as_int().is_some() {
+        super::expr::overflow_operand_int_type(vc, value)
+    } else {
+        super::expr::fixed_width_int_type(vc, value)
+    };
     vc.local_int_types
         .borrow_mut()
         .insert(var.to_string(), ty.unwrap_or("i64"));
@@ -2408,7 +2412,7 @@ fn verify_task_exit<'a>(
             }
             expr if task_exit_term(expr, &env) => {
                 let value = expr_to_z3(vc, expr, &mut env, Some(solver))?;
-                record_binding_int_type(vc, var, expr);
+                record_binding_int_type(vc, var, expr, &value);
                 env.insert(var.clone(), value);
             }
             _ => {
@@ -2458,7 +2462,7 @@ fn verify_task_exit<'a>(
     }
     if let Some((name, recv)) = receive {
         let value = expr_to_z3(vc, recv, &mut env, Some(solver))?;
-        record_binding_int_type(vc, name, recv);
+        record_binding_int_type(vc, name, recv, &value);
         env.insert(name.clone(), value);
     }
     check(normal, "normal postcondition", &mut env)?;
@@ -2521,7 +2525,7 @@ pub(crate) fn stmt_to_z3<'a>(
             let shared = val.as_array().is_some() && array_binding_is_shared_source(value, env);
             super::z3_types::clear_array_shared(ctx, env, var);
             record_binding_enum_type(vc, var, value);
-            record_binding_int_type(vc, var, value);
+            record_binding_int_type(vc, var, value, &val);
             record_binding_struct_type(vc, var, value);
             record_binding_lambda(vc, var, value, env, solver_opt);
             env.insert(var.clone(), val.clone());
@@ -2591,7 +2595,7 @@ pub(crate) fn stmt_to_z3<'a>(
             let shared = val.as_array().is_some() && array_binding_is_shared_source(value, env);
             super::z3_types::clear_array_shared(ctx, env, var);
             record_binding_enum_type(vc, var, value);
-            record_binding_int_type(vc, var, value);
+            record_binding_int_type(vc, var, value, &val);
             record_binding_struct_type(vc, var, value);
             record_binding_lambda(vc, var, value, env, solver_opt);
             env.insert(var.clone(), val.clone());

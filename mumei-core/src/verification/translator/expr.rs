@@ -1757,6 +1757,42 @@ fn wider_int_type(left: Option<&'static str>, right: Option<&'static str>) -> Op
     }
 }
 
+fn overflow_binary_int_type(
+    left: &Expr,
+    right: &Expr,
+    lt: Option<&'static str>,
+    rt: Option<&'static str>,
+) -> Option<&'static str> {
+    fn literal(expr: &Expr) -> Option<i64> {
+        match expr {
+            Expr::Number(n) => Some(*n),
+            Expr::Paren(inner) => literal(inner),
+            Expr::BinaryOp(l, Op::Add, r) => literal(l)?.checked_add(literal(r)?),
+            Expr::BinaryOp(l, Op::Sub, r) => literal(l)?.checked_sub(literal(r)?),
+            Expr::BinaryOp(l, Op::Mul, r) => literal(l)?.checked_mul(literal(r)?),
+            Expr::BinaryOp(l, Op::Div, r) => literal(l)?.checked_div_euclid(literal(r)?),
+            Expr::BinaryOp(l, Op::Rem, r) => literal(l)?.checked_rem_euclid(literal(r)?),
+            _ => None,
+        }
+    }
+    fn adjust_literal(
+        expr: &Expr,
+        own: Option<&'static str>,
+        other: Option<&'static str>,
+    ) -> Option<&'static str> {
+        if own.is_none() {
+            if let (Some(n), Some((_, min, max))) = (literal(expr), other.and_then(fixed_width_int))
+            {
+                if !(min..=max).contains(&i128::from(n)) {
+                    return Some("i64");
+                }
+            }
+        }
+        own
+    }
+    wider_int_type(adjust_literal(left, lt, rt), adjust_literal(right, rt, lt))
+}
+
 /// The declared fixed-width integer type of a name bound inside an atom's
 /// contract vocabulary: `result` is the return value, every other name is
 /// a parameter. `None` for anything else.
@@ -1834,11 +1870,20 @@ fn expr_struct_type(vc: &VCtx, expr: &Expr) -> Option<String> {
 /// (such as literals and lengths). The overflow check defaults to `i64`
 /// when neither operand declares a type.
 pub(crate) fn fixed_width_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    infer_int_type(vc, expr, false)
+}
+
+pub(crate) fn overflow_operand_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    infer_int_type(vc, expr, true)
+}
+
+fn infer_int_type(vc: &VCtx, expr: &Expr, for_overflow: bool) -> Option<&'static str> {
     fixed_width_int_type_in_scope(
         vc,
         expr,
         &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
+        for_overflow,
     )
 }
 
@@ -1847,11 +1892,16 @@ fn fixed_width_int_type_in_scope(
     expr: &Expr,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    for_overflow: bool,
 ) -> Option<&'static str> {
+    let default = for_overflow.then_some("i64");
+    let infer = |expr| {
+        fixed_width_int_type_in_scope(vc, expr, local_types, local_struct_types, for_overflow)
+    };
     match expr {
         Expr::Variable(name) => {
             if let Some(ty) = local_types.get(name) {
-                return *ty;
+                return ty.or(default);
             }
             if let Some((_, ty)) = vc
                 .refined_operand_types
@@ -1869,10 +1919,13 @@ fn fixed_width_int_type_in_scope(
             // happens to hold a same-named local of a different type. The
             // innermost instantiation names that atom.
             let instantiated = vc.contracts_in_instantiation.borrow().last().cloned();
-            let atom = instantiated
+            let Some(atom) = instantiated
                 .as_deref()
                 .and_then(|name| vc.module_env.get_atom(name))
-                .or(vc.current_atom)?;
+                .or(vc.current_atom)
+            else {
+                return default;
+            };
             if instantiated.is_some() {
                 if let Some(ty) = contract_name_int_type(vc, atom, name) {
                     return Some(ty);
@@ -1881,18 +1934,39 @@ fn fixed_width_int_type_in_scope(
             if let Some(ty) = vc.local_int_types.borrow().get(name) {
                 return Some(ty);
             }
-            contract_name_int_type(vc, atom, name)
+            contract_name_int_type(vc, atom, name).or(default)
         }
         Expr::Call(name, _) => {
             // A call's declared return type fixes its signedness: `f()`
             // returning `i64` in a `u64` operand context must still be
             // caught as a mixed pair rather than adapting.
-            let atom = vc.module_env.get_atom(name)?;
-            let base = vc
-                .module_env
-                .resolve_base_type(atom.return_type.as_deref()?);
-            fixed_width_int(&base).map(|(ty, _, _)| ty)
+            if for_overflow {
+                if let Some(lambda) = vc.local_lambdas.borrow().get(name) {
+                    return lambda_return_int_type(vc, lambda);
+                }
+            }
+            vc.module_env
+                .get_atom(name)
+                .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
+                .or(default)
         }
+        Expr::CallRef { callee, .. } if for_overflow => match callee.as_ref() {
+            Expr::Lambda { return_type, .. } => {
+                int_type_from_annotation(vc, return_type.as_deref()).or(default)
+            }
+            Expr::Variable(name) => vc
+                .local_lambdas
+                .borrow()
+                .get(name)
+                .and_then(|lambda| lambda_return_int_type(vc, lambda))
+                .or(default),
+            Expr::AtomRef { name } => vc
+                .module_env
+                .get_atom(name)
+                .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
+                .or(default),
+            _ => default,
+        },
         Expr::BinaryOp(
             l,
             op @ (Op::Add
@@ -1907,21 +1981,63 @@ fn fixed_width_int_type_in_scope(
             | Op::Shr),
             r,
         ) => {
-            let left = fixed_width_int_type_in_scope(vc, l, local_types, local_struct_types);
-            let right = || fixed_width_int_type_in_scope(vc, r, local_types, local_struct_types);
-            if matches!(op, Op::Add | Op::Sub | Op::Mul) {
-                wider_int_type(left, right())
+            let lt = infer(l);
+            if for_overflow && !matches!(op, Op::Shl | Op::Shr) {
+                overflow_binary_int_type(l, r, lt, infer(r))
+            } else if matches!(op, Op::Add | Op::Sub | Op::Mul) {
+                wider_int_type(lt, infer(r))
             } else {
-                left.or_else(right)
+                lt.or_else(|| infer(r))
             }
         }
         Expr::IfThenElse {
             then_branch,
             else_branch,
             ..
-        } => stmt_tail_int_type(vc, then_branch, local_types, local_struct_types)
-            .or_else(|| stmt_tail_int_type(vc, else_branch, local_types, local_struct_types)),
-        Expr::Block(stmt) => stmt_tail_int_type(vc, stmt, local_types, local_struct_types),
+        } => {
+            let then_ty = stmt_tail_int_type(
+                vc,
+                then_branch,
+                local_types,
+                local_struct_types,
+                for_overflow,
+            );
+            let else_ty = || {
+                stmt_tail_int_type(
+                    vc,
+                    else_branch,
+                    local_types,
+                    local_struct_types,
+                    for_overflow,
+                )
+            };
+            if for_overflow {
+                wider_int_type(then_ty, else_ty())
+            } else {
+                then_ty.or_else(else_ty)
+            }
+        }
+        Expr::Block(stmt) => {
+            stmt_tail_int_type(vc, stmt, local_types, local_struct_types, for_overflow)
+        }
+        Expr::Match { target, arms } if for_overflow => arms.iter().fold(None, |ty, arm| {
+            let mut scoped = local_types.clone();
+            let mut names = std::collections::HashSet::new();
+            crate::hir::collect_pattern_bindings(&arm.pattern.clone().into(), &mut names);
+            scoped.extend(names.into_iter().map(|name| (name, default)));
+            if let Pattern::Variable(name) = &arm.pattern {
+                scoped.insert(name.clone(), infer(target).or(default));
+            }
+            wider_int_type(
+                ty,
+                stmt_tail_int_type(vc, &arm.body, &scoped, local_struct_types, for_overflow),
+            )
+        }),
+        Expr::ArrayAccess(name, _) if for_overflow => {
+            let ty = super::z3_types::array_element_type_name(name, vc);
+            int_type_from_annotation(vc, Some(&ty)).or(default)
+        }
+        Expr::Paren(inner) => infer(inner),
         Expr::FieldAccess(inner, field) => {
             // Preserve the declared width through nested structs and named
             // enum payloads, not only fields whose receiver is a struct.
@@ -1948,11 +2064,31 @@ fn fixed_width_int_type_in_scope(
                         .iter()
                         .find(|candidate| candidate.name == *field)
                         .map(|candidate| candidate.type_name.clone())
-                })?;
-            let base = vc.module_env.resolve_base_type(&declared);
-            fixed_width_int(&base).map(|(ty, _, _)| ty)
+                });
+            int_type_from_annotation(vc, declared.as_deref()).or(default)
         }
-        _ => None,
+        Expr::Number(_) => None,
+        _ => default,
+    }
+}
+
+fn int_type_from_annotation(vc: &VCtx, ty: Option<&str>) -> Option<&'static str> {
+    fixed_width_int(&vc.module_env.resolve_base_type(ty?)).map(|(ty, _, _)| ty)
+}
+
+fn lambda_return_int_type(vc: &VCtx, lambda: &LocalLambda) -> Option<&'static str> {
+    match lambda {
+        LocalLambda::Closure {
+            expr: Expr::Lambda { return_type, .. },
+            ..
+        } => int_type_from_annotation(vc, return_type.as_deref()).or(Some("i64")),
+        LocalLambda::Ite {
+            then_lam, else_lam, ..
+        } => wider_int_type(
+            lambda_return_int_type(vc, then_lam),
+            lambda_return_int_type(vc, else_lam),
+        ),
+        _ => Some("i64"),
     }
 }
 
@@ -1961,9 +2097,12 @@ fn stmt_tail_int_type(
     stmt: &Stmt,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    for_overflow: bool,
 ) -> Option<&'static str> {
     match stmt {
-        Stmt::Expr(e, _) => fixed_width_int_type_in_scope(vc, e, local_types, local_struct_types),
+        Stmt::Expr(e, _) => {
+            fixed_width_int_type_in_scope(vc, e, local_types, local_struct_types, for_overflow)
+        }
         Stmt::Block(stmts, _) => {
             let (tail, preceding) = stmts.split_last()?;
             let mut scoped_types = local_types.clone();
@@ -1975,6 +2114,7 @@ fn stmt_tail_int_type(
                         value,
                         &scoped_types,
                         &scoped_struct_types,
+                        for_overflow,
                     );
                     scoped_types.insert(var.clone(), ty);
                     let struct_type = match value.as_ref() {
@@ -1988,7 +2128,7 @@ fn stmt_tail_int_type(
                     }
                 }
             }
-            stmt_tail_int_type(vc, tail, &scoped_types, &scoped_struct_types)
+            stmt_tail_int_type(vc, tail, &scoped_types, &scoped_struct_types, for_overflow)
         }
         _ => None,
     }
@@ -6930,7 +7070,13 @@ pub(crate) fn expr_to_z3<'a>(
                             && vc.recursion.lambda_bind_depth.get() == 0
                             && vc.contracts_in_instantiation.borrow().is_empty()
                         {
-                            let ty = wider_int_type(lt, rt).unwrap_or("i64");
+                            let ty = overflow_binary_int_type(
+                                left,
+                                right,
+                                overflow_operand_int_type(vc, left),
+                                overflow_operand_int_type(vc, right),
+                            )
+                            .unwrap_or("i64");
                             let overflows = i64_overflow_condition(vc, &li, &ri, &result, ty);
                             match solver_opt {
                                 Some(solver) => check_i64_range(vc, solver, &overflows, ty)?,

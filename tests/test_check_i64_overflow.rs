@@ -384,6 +384,86 @@ fn mixed_width_arithmetic_checks_the_wider_range() {
 }
 
 #[test]
+fn mixed_width_checks_value_producing_subexpressions() {
+    for (case, body) in [
+        ("if", "let n = if b < 0 { a } else { b }; a + n"),
+        ("match", "a + match b { 0 => a, _ => b }"),
+        ("lambda", "let f = |n: i64| -> i64 { n }; a + f(b)"),
+        ("inferred_lambda", "let f = |n: i64| n; a + f(b)"),
+        ("unary", "-(a + b - 1)"),
+        ("comparison", "if a + b > 0 { 1 } else { 0 }"),
+    ] {
+        let bound = if case == "unary" {
+            "-9223372036854775807 - 1"
+        } else {
+            "9223372036854775807"
+        };
+        let source = format!(
+            "atom check(a: u8, b: i64) -> i64\nrequires: a == 1 && b == {bound};\nensures: true;\nbody: {{ {body} }};\n"
+        );
+        let output = verify(case, &source, &["--check-i64-overflow"]);
+        assert_eq!(output.status.code(), Some(1), "{case}: {}", text(&output));
+        assert!(
+            text(&output).contains("Integer arithmetic may overflow i64"),
+            "{case}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn mixed_width_checks_array_reads_and_large_literals() {
+    for (case, params, requires, value, ty) in [
+        (
+            "wide_array",
+            "a: u8, b: [i64]",
+            "a == 1 && len(b) == 1 && b[0] == 9223372036854775807",
+            "b[0]",
+            "i64",
+        ),
+        (
+            "narrow_array",
+            "a: u8, b: [u16]",
+            "a == 1 && len(b) == 1 && b[0] == 65535",
+            "b[0]",
+            "u16",
+        ),
+        (
+            "large_literal",
+            "a: u8",
+            "a == 1",
+            "9223372036854775807",
+            "i64",
+        ),
+        (
+            "large_constant",
+            "a: u8",
+            "a == 1",
+            "(9223372036854775807 - 0)",
+            "i64",
+        ),
+        ("small_literal", "a: u8", "a == 255", "1", "u8"),
+    ] {
+        for (order, body) in [
+            ("left", format!("a + {value}")),
+            ("right", format!("{value} + a")),
+        ] {
+            let source = format!(
+                "atom check({params}) -> i64\nrequires: {requires};\nensures: true;\nbody: {{ {body} }};\n"
+            );
+            let tag = format!("{case}_{order}");
+            let output = verify(&tag, &source, &["--check-i64-overflow"]);
+            assert_eq!(output.status.code(), Some(1), "{tag}: {}", text(&output));
+            assert!(
+                text(&output).contains(&format!("Integer arithmetic may overflow {ty}")),
+                "{tag}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
 fn narrow_bindings_keep_their_type_through_lambdas_matches_and_branches() {
     let flag = &["--check-i64-overflow"];
     let cases = [
