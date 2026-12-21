@@ -1,3 +1,9 @@
+### Unreleased
+
+- `mumei verify --verifier-resource-limit` opts into a per-query Z3 resource
+  limit for normal verification, including specification checks and Unknown
+  retries. The verification reports distinguish exhaustion and retry execution.
+
 ### v0.7.6 release
 
 - **Parser fail-closed behavior**: the checked parser now reports a parse

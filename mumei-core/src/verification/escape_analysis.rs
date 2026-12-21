@@ -225,7 +225,7 @@ pub fn analyze_spec_escapes(
         return finish(atom, z3_version, queries, negative_space);
     }
 
-    let mut cfg = Config::new();
+    let mut cfg = crate::verification::resource_limit::config();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = setup_solver(&cfg);
     let vc = validation_ctx(&ctx, module_env, atom, false, false, false);

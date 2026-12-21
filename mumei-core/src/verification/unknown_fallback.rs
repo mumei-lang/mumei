@@ -32,7 +32,10 @@ pub(crate) fn smt_tactic_solver<'ctx>(
     let retry_solver = tactic.solver();
     let mut params = z3::Params::new(ctx);
     params.set_u32("timeout", u32::try_from(budget_ms).unwrap_or(u32::MAX));
-    params.set_u32("rlimit", UNKNOWN_FALLBACK_RESOURCE_LIMIT);
+    params.set_u32(
+        "rlimit",
+        super::resource_limit::retry_limit(UNKNOWN_FALLBACK_RESOURCE_LIMIT),
+    );
     retry_solver.set_params(&params);
 
     for assertion in assertions {
@@ -101,5 +104,23 @@ mod tests {
         assert_eq!(unknown_fallback_budget_ms(10_000), 5_000);
         assert_eq!(unknown_fallback_budget_ms(1), 1);
         assert_eq!(unknown_fallback_budget_ms(0), 1);
+    }
+
+    #[test]
+    fn unknown_fallback_honors_the_verifier_resource_limit() {
+        let check = || {
+            let ctx = Context::new(&Config::new());
+            let x = Int::new_const(&ctx, "retry_resource_x");
+            let zero = Int::from_i64(&ctx, 0);
+            let assertions = [x.lt(&zero), x.ge(&zero)];
+            recheck_unknown_with_smt_tactic(&ctx, &assertions, &[], 1000)
+        };
+        let (bounded, resource) =
+            super::super::with_verifier_resource_limit(std::num::NonZeroU32::new(1), check);
+        assert_eq!(bounded, SatResult::Unknown);
+        let resource = resource.unwrap();
+        assert!(resource.unknown_retry_fired);
+        assert!(resource.exhausted);
+        assert_eq!(check(), SatResult::Unsat);
     }
 }

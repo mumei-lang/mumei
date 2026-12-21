@@ -3,12 +3,14 @@ use mumei_core::parser::{parse_module_checked, Item, TrustLevel};
 use mumei_core::structured_feedback::{classify_outcome, OutcomeClass, OutcomeEvidence};
 use mumei_core::verification::{
     linked_z3_version_string, query_cache, verify_with_verification_config,
-    z3_result_from_error_message, ModuleEnv, MumeiError, VerdictKind, VerificationConfig,
-    COVER_SOLVER_UNKNOWN, TEMPORAL_MERGE_BUDGET_EXCEEDED,
+    with_verifier_resource_limit, z3_result_from_error_message, ModuleEnv, MumeiError, VerdictKind,
+    VerificationConfig, VerifierResourceReport, COVER_SOLVER_UNKNOWN,
+    TEMPORAL_MERGE_BUDGET_EXCEEDED,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::Path;
 
 const CORPUS: &[(&str, &str)] = &[
@@ -48,18 +50,28 @@ impl Fixture {
         Ok(Self { name, atom, env })
     }
 
-    fn run(&self, config: &VerificationConfig, z3_version: &str) -> (Outcome, Option<String>) {
+    fn run(
+        &self,
+        config: &VerificationConfig,
+        z3_version: &str,
+        limit: Option<NonZeroU32>,
+    ) -> (Outcome, Option<String>, Option<VerifierResourceReport>) {
         let output = match tempfile::tempdir() {
             Ok(output) => output,
-            Err(error) => return (Outcome::NotRun, Some(error.to_string())),
+            Err(error) => return (Outcome::NotRun, Some(error.to_string()), None),
         };
-        match verify_with_verification_config(&self.atom, output.path(), &self.env, config) {
+        let (result, resource) = with_verifier_resource_limit(limit, || {
+            verify_with_verification_config(&self.atom, output.path(), &self.env, config)
+                .map_err(Box::new)
+        });
+        let (outcome, detail) = match result {
             Ok(_) => match check_verified_report(output.path(), &self.atom.atom.name, z3_version) {
                 Ok(()) => (Outcome::Verified, None),
                 Err(error) => (Outcome::NotRun, Some(error)),
             },
             Err(error) => (classify_error(&error), Some(error.to_string())),
-        }
+        };
+        (outcome, detail, resource)
     }
 }
 
@@ -142,14 +154,6 @@ fn classify_error(error: &MumeiError) -> Outcome {
     }
 }
 
-struct RestoreRlimit(String);
-
-impl Drop for RestoreRlimit {
-    fn drop(&mut self) {
-        z3::set_global_param("rlimit", &self.0);
-    }
-}
-
 #[test]
 fn resource_limit_ladder_preserves_verified_or_inconclusive_outcomes() {
     use Outcome::*;
@@ -173,13 +177,11 @@ fn resource_limit_ladder_preserves_verified_or_inconclusive_outcomes() {
         "run the ladder without an ambient timeout override"
     );
 
-    let default_rlimit = z3::get_global_param("rlimit").expect("Z3 exposes its resource limit");
-    assert_eq!(default_rlimit, "0", "baseline must use the default rlimit");
-    let _restore = RestoreRlimit(default_rlimit);
     let config = VerificationConfig::default();
     for fixture in &fixtures {
-        let (outcome, detail) = fixture.run(&config, &z3_version);
+        let (outcome, detail, resource) = fixture.run(&config, &z3_version, None);
         assert_eq!(outcome, Verified, "{} baseline: {detail:?}", fixture.name);
+        assert!(resource.is_none());
     }
 
     let mut totals = BTreeMap::from([(Verified, 0), (Inconclusive, 0), (Failed, 0), (NotRun, 0)]);
@@ -189,12 +191,16 @@ fn resource_limit_ladder_preserves_verified_or_inconclusive_outcomes() {
     let mut steps = Vec::new();
     let mut steps_compared = 0;
     for limit in LIMITS {
-        // Only this test in the integration binary uses Z3; its fresh contexts inherit this default.
-        z3::set_global_param("rlimit", &limit.to_string());
         let mut comparisons = 0;
         let mut runs = Vec::new();
         for (index, fixture) in fixtures.iter().enumerate() {
-            let (outcome, detail) = fixture.run(&config, &z3_version);
+            let (outcome, detail, resource) =
+                fixture.run(&config, &z3_version, NonZeroU32::new(limit));
+            let resource = resource.expect("bounded run reports its resource limit");
+            assert_eq!(resource.limit.get(), limit);
+            if resource.exhausted {
+                assert_eq!(outcome, Inconclusive);
+            }
             match outcome {
                 WallTimeTimeout => wall_time_timeouts += 1,
                 _ => {
@@ -211,15 +217,16 @@ fn resource_limit_ladder_preserves_verified_or_inconclusive_outcomes() {
                     fixture.name
                 ));
             }
-            runs.push(json!({"fixture": fixture.name, "outcome": outcome}));
+            runs.push(json!({
+                "fixture": fixture.name,
+                "outcome": outcome,
+                "verifier_resource": resource,
+            }));
         }
-        // Normal reports do not reliably mark all retries, including successful ones.
-        // The fallback can use rlimit 1,000,000, so no lower run certifies its requested bound.
         steps_compared += usize::from(comparisons > 0);
         steps.push(json!({
             "requested_rlimit": limit,
             "comparisons": comparisons,
-            "bounded_unconfirmed": runs.len(),
             "runs": runs,
         }));
     }
@@ -236,8 +243,6 @@ fn resource_limit_ladder_preserves_verified_or_inconclusive_outcomes() {
         "ladder_outcomes": totals,
         "steps": steps,
         "not_covered": {
-            "bounded_unconfirmed": attempts,
-            "verified_bounded_unconfirmed": totals[&Verified],
             "wall_time_timeout": wall_time_timeouts,
             "diagnostic_runs": "excluded",
             "dependency_and_cache_oracle": "#2056 not used",

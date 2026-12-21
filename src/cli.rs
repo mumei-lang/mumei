@@ -181,6 +181,9 @@ pub(crate) enum Command {
         /// Override Z3 solver timeout in milliseconds
         #[arg(long, help_heading = "Solver and proof")]
         solver_timeout: Option<u64>,
+        /// Limit Z3 resource units per normal verification query, including spec checks and retries
+        #[arg(long, help_heading = "Solver and proof")]
+        verifier_resource_limit: Option<std::num::NonZeroU32>,
         /// Verification cache scope: module (input directory) or global (current workspace)
         #[arg(
             long,

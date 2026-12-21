@@ -182,7 +182,7 @@ impl<'a> IncrementalProfiler<'a> {
     }
 }
 
-fn extract_rlimit_from_stats(stats: &Statistics<'_>) -> u64 {
+pub(crate) fn extract_rlimit_from_stats(stats: &Statistics<'_>) -> u64 {
     for key in ["rlimit count", ":rlimit-count", "rlimit-count", "rlimit"] {
         if let Some(value) = stats.value(key) {
             return statistics_value_to_u64(value);

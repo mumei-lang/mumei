@@ -15,7 +15,7 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 use z3::ast::{Array, Ast, Bool, Dynamic, Float, Int, Real, String as Z3String, BV};
-use z3::{Config, Context, SatResult, Solver};
+use z3::{Context, SatResult, Solver};
 
 // =============================================================================
 // impl の法則充足性検証 (Law Verification)
@@ -258,6 +258,17 @@ pub fn verify_impl_with_options(
     ieee754_f64: bool,
     bitvec_i64: bool,
 ) -> MumeiResult<()> {
+    let result = verify_impl_inner(impl_def, module_env, output_dir, ieee754_f64, bitvec_i64);
+    crate::verification::resource_limit::exhaustion_error(&impl_def.span).map_or(result, Err)
+}
+
+fn verify_impl_inner(
+    impl_def: &ImplDef,
+    module_env: &ModuleEnv,
+    output_dir: &Path,
+    ieee754_f64: bool,
+    bitvec_i64: bool,
+) -> MumeiResult<()> {
     let trait_def = module_env.get_trait(&impl_def.trait_name).ok_or_else(|| {
         MumeiError::type_error_at(
             format!(
@@ -286,7 +297,7 @@ pub fn verify_impl_with_options(
     }
 
     // 各 law を Z3 で検証
-    let mut cfg = Config::new();
+    let mut cfg = crate::verification::resource_limit::config();
     cfg.set_timeout_msec(5000);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);

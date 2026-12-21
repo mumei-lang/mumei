@@ -5,9 +5,7 @@ use super::translator::{
     VCtx, DEFAULT_CONSTRAINT_BUDGET, I64_BITS,
 };
 use super::types::Env;
-use super::{
-    parse_body_expr, parse_expression, Atom, Bool, Config, Dynamic, Int, SatResult, Solver,
-};
+use super::{parse_body_expr, parse_expression, Atom, Bool, Dynamic, Int, SatResult, Solver};
 use crate::parser::{Expr, Op, Param, Stmt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -834,7 +832,7 @@ fn assignment_satisfies_preconditions(
     assignment: &HashMap<String, GeneratedValue>,
     bitvec_i64: bool,
 ) -> bool {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -859,7 +857,7 @@ fn assignment_satisfies_ensures(
     result: &GeneratedValue,
     bitvec_i64: bool,
 ) -> bool {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -880,7 +878,7 @@ fn evaluate_body(
     assignment: &HashMap<String, GeneratedValue>,
     bitvec_i64: bool,
 ) -> Option<GeneratedValue> {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);

@@ -403,6 +403,30 @@ files in a directory run); `executionSuccessful` is true for exit codes 0, 1,
 and 3. Requesting SARIF does not change verification verdicts, the `--json`
 payload, or the exit-code contract above.
 
+### Bounding normal verification
+
+`mumei verify --verifier-resource-limit N` sets a positive Z3 `rlimit` for
+each solver query in normal verification, including specification checks,
+body and law checks, and Unknown retries. A retry never uses more than the
+smaller of `N` and its existing limit. This is not a wall-clock timeout or a
+shared budget across queries, atoms or files. If a query exhausts the limit,
+the atom is inconclusive rather than verified (exit code 3 when there is no
+definite rejection). Omitting the flag keeps existing solver and cache behavior.
+
+Bounded verification bypasses the project verification cache, proof store,
+and SMT query cache so a pre-existing proof cannot stand in for a bounded
+query. Existing import trust rules still apply to imported contracts.
+`--solver-resource-limit` belongs to the separate evidence commands and is
+not an alias for this flag. Independently requested Lean checks and
+cross-spec reports are not part of the normal Z3 solver budget.
+
+The opt-in `verifier_resource` object has `limit`,
+`unknown_retry_fired`, and `exhausted`. It appears per atom in
+`report.json` and `phases.json`. In `--json` output the booleans summarize
+the run and `checks` maps atom or trait implementation names to their
+individual observations. Checks not executed (for example, an imported
+contract trusted under the existing import policy) have no entry.
+
 ### Preserving phase artifacts
 
 `mumei verify <file-or-directory> --keep-phase-artifacts <DIR>` preserves each

@@ -1387,7 +1387,7 @@ fn termination_obligation_at_call<'a>(
             solver.assert(cond);
         }
         solver.assert(&obligation.not());
-        let check = solver.check();
+        let check = crate::verification::resource_limit::check(solver);
         let err = match check {
             SatResult::Sat => Some(termination_violation_error(
                 vc,

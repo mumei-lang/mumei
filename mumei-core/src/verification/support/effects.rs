@@ -887,7 +887,7 @@ pub(crate) fn verify_effect_params(atom: &Atom, module_env: &ModuleEnv) -> Mumei
                     // Create a fresh Z3 context and solver to check the constraint
                     // is satisfiable for the symbolic parameter.
                     if let Some(ref constraint) = def.constraint {
-                        let z3_cfg = z3::Config::new();
+                        let z3_cfg = crate::verification::resource_limit::config();
                         let z3_ctx = z3::Context::new(&z3_cfg);
                         let solver = z3::Solver::new(&z3_ctx);
                         // Timeout: 500ms for string constraints
