@@ -431,6 +431,9 @@ If the run generates a proof certificate, its separate checks for
 specification metadata are reported under `certificate_spec_validation`.
 Exhausted metadata checks leave the certificate's corresponding
 `spec_validation_result` unset; they do not change the verdict.
+The certificate also records an explicit limit as
+`mumei.cli.verify.verifier_resource_limit`, which a
+`verify-cert --runtime-policy` `surface_value` requirement can match.
 
 ### Preserving phase artifacts
 

@@ -2316,7 +2316,7 @@ fn create_private_staging_dir() -> Option<PathBuf> {
 
 struct RuntimeBuildFacts<'a> {
     solver_timeout: Option<u64>,
-    bounded_verification: bool,
+    verifier_resource_limit: Option<NonZeroU32>,
     effective_timeout_ms: u64,
     cache_scope: &'a str,
     proof_store_flag: bool,
@@ -2583,7 +2583,8 @@ fn build_runtime_effective_configuration(
 ) -> serde_json::Value {
     use mumei_core::runtime_config as rc;
     let orchestration_active = runtime_orchestration_active(capture);
-    let query_cache_active = !facts.bounded_verification && verification::query_cache::enabled();
+    let bounded_verification = facts.verifier_resource_limit.is_some();
+    let query_cache_active = !bounded_verification && verification::query_cache::enabled();
     let mut surface_inputs = Vec::new();
 
     let (mut cli_timeout_provenance, cli_timeout_resolution) =
@@ -2607,6 +2608,20 @@ fn build_runtime_effective_configuration(
         "applicable",
         "clap_value_source",
     ));
+    if let Some(limit) = facts.verifier_resource_limit {
+        let (provenance, resolution) = runtime_cli_provenance(capture, "verifier_resource_limit");
+        surface_inputs.push(runtime_surface_input(
+            "mumei.cli.verify.verifier_resource_limit",
+            "cli_option",
+            "--verifier-resource-limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            provenance,
+            "argv_pre_profile",
+            resolution,
+            "applicable",
+            "clap_value_source",
+        ));
+    }
     surface_inputs.push(runtime_manifest_input(
         manifest_config,
         "proof",
@@ -3090,12 +3105,12 @@ fn build_runtime_effective_configuration(
             cache_scope_resolution,
             cache_scope_provenance,
             "applicable",
-            if facts.bounded_verification {
+            if bounded_verification {
                 "feature_not_executed"
             } else {
                 "resolved"
             },
-            if facts.bounded_verification {
+            if bounded_verification {
                 "verifier_resource_limit"
             } else {
                 "project_cache_scope_selection"
@@ -3348,6 +3363,19 @@ fn build_runtime_effective_configuration(
             "property_test_budget_enablement",
         ),
     ];
+
+    if let Some(limit) = facts.verifier_resource_limit {
+        effective_settings.push(runtime_effective_setting(
+            "solver_resource.resource_limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            &["mumei.cli.verify.verifier_resource_limit"],
+            "resolved",
+            "explicit_cli",
+            "applicable",
+            "resolved",
+            "verifier_per_query_rlimit",
+        ));
+    }
 
     let wall_clock_raw = runtime_env(capture, "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS");
     let (wall_clock_value, wall_clock_resolution) = runtime_u64_value(wall_clock_raw);
@@ -3607,9 +3635,9 @@ fn build_runtime_effective_configuration(
             {
                 "execution_lane_instance_id": "verify-project-cache",
                 "capability_id": "verify_contract",
-                "execution_state": if facts.bounded_verification { "feature_not_executed" } else { "resolved" },
+                "execution_state": if bounded_verification { "feature_not_executed" } else { "resolved" },
                 "applicability_state": "applicable",
-                "detail": if facts.bounded_verification { "verifier_resource_limit" } else { "project_cache_lane_executed" },
+                "detail": if bounded_verification { "verifier_resource_limit" } else { "project_cache_lane_executed" },
             },
             {
                 "execution_lane_instance_id": "verify-proof-store",
@@ -4416,7 +4444,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             &manifest_config,
             RuntimeBuildFacts {
                 solver_timeout,
-                bounded_verification: verifier_resource_limit.is_some(),
+                verifier_resource_limit,
                 effective_timeout_ms,
                 cache_scope,
                 proof_store_flag,

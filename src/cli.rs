@@ -43,6 +43,7 @@ impl RuntimeInputCapture {
     pub(crate) fn with_verify_matches(mut self, matches: &clap::ArgMatches) -> Self {
         const VERIFY_VALUE_KEYS: &[&str] = &[
             "solver_timeout",
+            "verifier_resource_limit",
             "cache_scope",
             "proof_store",
             "escalate_lean",

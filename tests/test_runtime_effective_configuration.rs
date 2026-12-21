@@ -456,6 +456,64 @@ fn trusted_atom_and_assumed_clause_report_different_evidence() {
 }
 
 #[test]
+fn runtime_policy_can_pin_an_explicit_verifier_resource_limit() {
+    let dir = fixture_dir("verifier_resource_limit");
+    let source = dir.join("sample.mm");
+    let cert = dir.join("proof.json");
+    let policy = dir.join("policy.json");
+    std::fs::write(&source, SOURCE).unwrap();
+
+    let surface_id = "mumei.cli.verify.verifier_resource_limit";
+    for limit in [None, Some("100000")] {
+        let args = limit.map_or_else(Vec::new, |value| vec!["--verifier-resource-limit", value]);
+        let output = run_verify_cert_emit(&dir, &source, &cert, &args, &[]);
+        assert!(output.status.success(), "{output:?}");
+        let payload = parse_cert_json(&cert);
+        let runtime = &payload["runtime_effective_configuration"];
+        if limit.is_some() {
+            assert_eq!(find_surface(runtime, surface_id)["value"]["value"], 100000);
+            assert_eq!(
+                find_surface(runtime, surface_id)["provenance_kind"],
+                "explicit_cli"
+            );
+        } else {
+            assert!(!runtime["surface_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|input| input["canonical_id"] == surface_id));
+        }
+        for (expected, accepted) in [(100000, limit.is_some()), (200000, false)] {
+            std::fs::write(
+                &policy,
+                json!({
+                    "schema": "mumei.runtime-consumer-policy/v1",
+                    "requirements": [{
+                        "kind": "surface_value",
+                        "canonical_id": surface_id,
+                        "value": expected,
+                        "provenance_any_of": ["explicit_cli"]
+                    }]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let output = run_verify_cert_check(&cert, &source, Some(&policy));
+            assert_eq!(output.status.success(), accepted, "{output:?}");
+            let payload = parse_stdout_json(&output);
+            assert_eq!(
+                payload["runtime_effective_configuration_validation"]["status"],
+                "valid"
+            );
+            assert_eq!(
+                payload["runtime_policy_verification"]["status"],
+                if accepted { "accepted" } else { "rejected" }
+            );
+        }
+    }
+}
+
+#[test]
 fn legacy_certificate_without_runtime_preserves_legacy_verify_but_fails_closed_under_policy() {
     let dir = fixture_dir("legacy_cert");
     let source_path = dir.join("sample.mm");
