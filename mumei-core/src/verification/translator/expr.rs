@@ -2163,7 +2163,10 @@ fn merge_int_types(
     } else if rmin <= lmin && lmax <= rmax {
         right
     } else {
-        None
+        ["i16", "i32", "i64"].into_iter().find(|ty| {
+            fixed_width_int(ty)
+                .is_some_and(|(_, min, max)| min <= lmin.min(rmin) && lmax.max(rmax) <= max)
+        })
     }
 }
 

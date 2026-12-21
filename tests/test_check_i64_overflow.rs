@@ -516,6 +516,42 @@ fn conditional_literals_adopt_a_fitting_branch_width() {
 }
 
 #[test]
+fn conditional_with_mixed_signedness_uses_a_range_covering_both_branches() {
+    for (condition, addend, overflows) in [
+        ("c", 1, false),
+        ("c", i32::MAX - 65535, false),
+        ("c", i32::MAX - 65534, true),
+        ("!c", i32::MIN + 128, false),
+        ("!c", i32::MIN + 127, true),
+    ] {
+        for branch in ["if c { n } else { small }", "if !c { small } else { n }"] {
+            for body in [
+                format!("({branch}) + ({addend})"),
+                format!("({addend}) + ({branch})"),
+            ] {
+                let source = format!(
+                    "atom check(c: bool, n: u16, small: i8) -> i64\nrequires: {condition} && n == 65535 && small == -128;\nensures: true;\nbody: {body};\n"
+                );
+                let output = verify(
+                    "conditional_mixed_ranges",
+                    &source,
+                    &["--check-i64-overflow"],
+                );
+                assert_eq!(
+                    output.status.code(),
+                    Some(i32::from(overflows)),
+                    "{body}: {}",
+                    text(&output)
+                );
+                if overflows {
+                    assert!(text(&output).contains("Integer arithmetic may overflow i32"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn nested_lambda_return_uses_the_enclosing_lambda_parameter() {
     for b in [i64::MAX - 1, i64::MAX] {
         for body in ["1 + f(b)", "f(b) + 1"] {
