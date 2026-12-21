@@ -789,6 +789,16 @@ fn lower_clause_with_skip<'a>(
     Ok(ClauseLoweringOutcome::Lowered(clause_bool))
 }
 
+fn resource_exhaustion_without_rejection(
+    error: Option<&MumeiError>,
+    span: &Span,
+) -> Option<MumeiError> {
+    if error.is_some_and(|error| error.verdict() == Some(VerdictKind::Rejected)) {
+        return None;
+    }
+    super::resource_limit::exhaustion_error(span)
+}
+
 pub(crate) fn verify_inner(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -801,7 +811,9 @@ pub(crate) fn verify_inner(
 )> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
-    let result = if let Some(error) = super::resource_limit::exhaustion_error(&hir_atom.atom.span) {
+    let result = if let Some(error) =
+        resource_exhaustion_without_rejection(result.as_ref().err(), &hir_atom.atom.span)
+    {
         let atom = &hir_atom.atom;
         save_visualizer_report(
             output_dir,
@@ -3573,7 +3585,12 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        if first_ensures_error.is_none() {
+                        if first_ensures_error.is_none()
+                            || (super::resource_limit::report().is_some()
+                                && first_ensures_error.as_ref().is_some_and(|first| {
+                                    first.verdict() == Some(VerdictKind::Inconclusive)
+                                }))
+                        {
                             first_ensures_error = Some(err);
                         }
                         continue;
@@ -4806,6 +4823,32 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::collections::HashMap;
+
+    #[test]
+    fn resource_exhaustion_does_not_override_a_confirmed_rejection() {
+        let limit = std::num::NonZeroU32::new(1);
+        super::super::with_verifier_resource_limit(limit, || {
+            let span = Span::default();
+            let rejected = MumeiError::verification_at("confirmed violation", span.clone())
+                .with_verdict(VerdictKind::Rejected)
+                .with_counterexample(Some(json!({"x": 1})));
+
+            let ctx = Context::new(&super::super::resource_limit::config());
+            let solver = Solver::new(&ctx);
+            let x = Int::new_const(&ctx, "auxiliary_witness");
+            solver.assert(&x.gt(&Int::from_i64(&ctx, 0)));
+            assert_eq!(
+                super::super::resource_limit::check(&solver),
+                SatResult::Unknown
+            );
+
+            assert_eq!(
+                resource_exhaustion_without_rejection(None, &span).and_then(|err| err.verdict()),
+                Some(VerdictKind::Inconclusive)
+            );
+            assert!(resource_exhaustion_without_rejection(Some(&rejected), &span).is_none());
+        });
+    }
 
     #[test]
     fn check_convergence_requires_three_zero_loss_successes() {
