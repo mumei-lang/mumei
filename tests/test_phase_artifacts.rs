@@ -468,13 +468,7 @@ fn bounded_certificate_does_not_claim_exhausted_spec_is_satisfiable() {
     );
 }
 
-#[test]
-fn bounded_trait_law_writes_an_inconclusive_report() {
-    let root = tempfile::tempdir().unwrap();
-    let input = root.path().join("law.mm");
-    std::fs::write(
-        &input,
-        r#"
+const CUBIC_LAW: &str = r#"
 trait Cubic {
     fn f(a: Self, b: Self, c: Self) -> bool;
     law fermat: f(x, y, z) == true;
@@ -483,9 +477,13 @@ trait Cubic {
 impl Cubic for i64 {
     fn f(a: i64, b: i64, c: i64) -> bool { a <= 0 || b <= 0 || c <= 0 || a * a * a + b * b * b != c * c * c }
 }
-"#,
-    )
-    .unwrap();
+"#;
+
+#[test]
+fn bounded_trait_law_writes_an_inconclusive_report() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("law.mm");
+    std::fs::write(&input, CUBIC_LAW).unwrap();
     let reports = root.path().join("reports");
     let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
         .current_dir(root.path())
@@ -511,6 +509,35 @@ impl Cubic for i64 {
         report["verifier_resource"],
         serde_json::json!({"limit": 1, "exhausted": true, "unknown_retry_fired": false})
     );
+}
+
+#[test]
+fn bounded_trait_law_exhaustion_preserves_prior_counterexample() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("rejected_then_exhausted.mm");
+    std::fs::write(&input, format!("{FAILED}{CUBIC_LAW}")).unwrap();
+    let reports = root.path().join("reports");
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(root.path())
+        .arg("verify")
+        .arg(&input)
+        .args(["--json", "--verifier-resource-limit", "500", "--report-dir"])
+        .arg(&reports)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["exit_code"], 1);
+    assert_eq!(
+        json["verifier_resource"]["checks"]["impl Cubic for i64"]["exhausted"],
+        true
+    );
+    for report in [json, read_json(&reports.join("report.json"))] {
+        assert_eq!(report["status"], "failed");
+        assert_eq!(report["atom"], "bad");
+        assert_eq!(report["failure_type"], "postcondition_violated");
+        assert!(report["counterexample"]["x"].is_string(), "{report:#}");
+    }
 }
 
 #[test]

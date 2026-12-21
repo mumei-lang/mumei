@@ -4060,6 +4060,24 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     );
                 }
                 let label = format!("impl {} for {}", impl_def.trait_name, impl_def.target_type);
+                let report_path = atom_report_dir.join("report.json");
+                let prior_rejection = if verifier_resource_limit.is_some()
+                    && failed > solver_inconclusive
+                {
+                    std::fs::read_to_string(&report_path)
+                        .ok()
+                        .filter(|content| {
+                            serde_json::from_str::<serde_json::Value>(content).is_ok_and(|report| {
+                                report["status"] == "failed"
+                                    && !report["atom"]
+                                        .as_str()
+                                        .and_then(|name| cert_results.get(name))
+                                        .is_some_and(|(result, _)| is_solver_inconclusive(result))
+                            })
+                        })
+                } else {
+                    None
+                };
                 let started_at = std::time::SystemTime::now();
                 let (result, resource) =
                     verification::with_verifier_resource_limit(verifier_resource_limit, || {
@@ -4109,6 +4127,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                                 )
                                 .into(),
                             );
+                        }
+                        if z3_result == Some("resource_limit") {
+                            if let Some(prior_rejection) = prior_rejection {
+                                let _ = std::fs::write(&report_path, prior_rejection);
+                            }
                         }
                         if !quiet_output {
                             let resolved = resolve_source_for_span(&source, &impl_def.span);
