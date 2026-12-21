@@ -43,6 +43,7 @@ impl RuntimeInputCapture {
     pub(crate) fn with_verify_matches(mut self, matches: &clap::ArgMatches) -> Self {
         const VERIFY_VALUE_KEYS: &[&str] = &[
             "solver_timeout",
+            "verifier_resource_limit",
             "cache_scope",
             "proof_store",
             "escalate_lean",
@@ -181,6 +182,9 @@ pub(crate) enum Command {
         /// Override Z3 solver timeout in milliseconds
         #[arg(long, help_heading = "Solver and proof")]
         solver_timeout: Option<u64>,
+        /// Limit Z3 resource units per normal verification query, including spec checks and retries
+        #[arg(long, help_heading = "Solver and proof")]
+        verifier_resource_limit: Option<std::num::NonZeroU32>,
         /// Verification cache scope: module (input directory) or global (current workspace)
         #[arg(
             long,

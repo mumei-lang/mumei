@@ -1120,6 +1120,7 @@ mod tests {
             ("warn_fragment", "Profile and strictness"),
             ("warn_untyped_arrays", "Profile and strictness"),
             ("solver_timeout", "Solver and proof"),
+            ("verifier_resource_limit", "Solver and proof"),
             ("cache_scope", "Solver and proof"),
             ("proof_store", "Solver and proof"),
             ("escalate_lean", "Solver and proof"),

@@ -355,11 +355,19 @@ pub fn generate_certificate_with_reconstruction_losses(
                     minimal_constraint_set: report.minimal_constraint_set,
                 }
             });
-            let spec_validation_result = Some(
-                verification::check_spec_satisfiability(atom, module_env).unwrap_or_else(|err| {
-                    verification::SpecValidationResult::from_contradiction(atom, &err)
-                }),
+            let (spec_validation, resource) = verification::with_verifier_resource_limit(
+                verification::resource_limit::report().map(|report| report.limit),
+                || verification::check_spec_satisfiability(atom, module_env),
             );
+            if let Some(report) = resource {
+                verification::resource_limit::merge_observations(report);
+            }
+            let spec_validation_result =
+                (!resource.is_some_and(|report| report.exhausted)).then(|| {
+                    spec_validation.unwrap_or_else(|err| {
+                        verification::SpecValidationResult::from_contradiction(atom, &err)
+                    })
+                });
             let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             let certificate_z3_result = if cover_solver_unknown {
                 status::Z3_UNKNOWN.to_string()

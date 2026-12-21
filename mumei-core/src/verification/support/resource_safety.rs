@@ -6,7 +6,7 @@ use super::super::*;
 use crate::parser::*;
 use std::collections::{HashMap, HashSet};
 use z3::ast::Int;
-use z3::{Config, Context, SatResult, Solver};
+use z3::{Context, SatResult, Solver};
 
 // =============================================================================
 // リソース階層検証 (Resource Hierarchy Verification)
@@ -94,7 +94,7 @@ pub(crate) fn verify_resource_hierarchy(atom: &Atom, module_env: &ModuleEnv) -> 
     }
 
     // Z3 で半順序関係を検証
-    let mut cfg = Config::new();
+    let mut cfg = crate::verification::resource_limit::config();
     cfg.set_timeout_msec(5000);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);

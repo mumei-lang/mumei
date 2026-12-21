@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 77 |
-| `cli_option` | 292 |
+| `cli_option` | 293 |
 | `cli_positional` | 87 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
@@ -144,6 +144,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.verify.warn_fragment` | `--warn-fragment` | `additional_assurance.fragment_warning`, `completeness_bound.decidable_fragment` | applies whenever the owning capability executes |
 | `mumei.cli.verify.warn_untyped_arrays` | `--warn-untyped-arrays` | `additional_assurance.strict_array_types`, `artifact_output.diagnostic_emission` | applies whenever the owning capability executes |
 | `mumei.cli.verify.solver_timeout` | `--solver-timeout` | `solver_resource.timeout` | applies whenever the owning capability executes |
+| `mumei.cli.verify.verifier_resource_limit` | `--verifier-resource-limit` | `solver_resource.resource_limit` | applies whenever the owning capability executes |
 | `mumei.cli.verify.cache_scope` | `--cache-scope` | `cache_reuse.verification_cache_scope` | applies whenever the owning capability executes |
 | `mumei.cli.verify.proof_store` | `--proof-store` | `cache_reuse.proof_store`, `trust_admission.proof_store_reuse` | applies whenever the owning capability executes |
 | `mumei.cli.verify.escalate_lean` | `--escalate-lean` | `trust_admission.external_proof_bridge`, `execution_behavior.external_tool_invocation`, `artifact_output.evidence_emission`, `solver_resource.external_tool_timeout` | composite bridge effect: invokes an external proof pipeline, emits escalation evidence, and crosses an external-proof trust boundary; intentionally not one category |

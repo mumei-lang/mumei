@@ -276,8 +276,8 @@ pub(crate) fn check(solver: &Solver) -> SatResult {
 #[track_caller]
 pub(crate) fn check_with_cache_status(solver: &Solver) -> (SatResult, bool) {
     let query = capture(solver);
-    if !super::query_cache::enabled() {
-        let result = solver.check();
+    if super::resource_limit::report().is_some() || !super::query_cache::enabled() {
+        let result = super::resource_limit::check(solver);
         query.record(result);
         return (result, false);
     }
@@ -296,7 +296,7 @@ pub(crate) fn check_with_cache_status(solver: &Solver) -> (SatResult, bool) {
 #[track_caller]
 pub(crate) fn check_uncached(solver: &Solver) -> SatResult {
     let query = capture(solver);
-    let result = solver.check();
+    let result = super::resource_limit::check(solver);
     query.record(result);
     result
 }
@@ -321,7 +321,8 @@ fn capture_query(solver: &Solver, assumptions: &[Bool], check_assumptions: bool)
 #[track_caller]
 pub(crate) fn check_assumptions(solver: &Solver, assumptions: &[Bool]) -> SatResult {
     let query = capture_query(solver, assumptions, true);
-    let result = solver.check_assumptions(assumptions);
+    let result =
+        super::resource_limit::check_with_stats(solver, || solver.check_assumptions(assumptions));
     query.record(result);
     result
 }
@@ -481,7 +482,7 @@ fn write_atom_trace(atom: &AtomTrace) -> Result<(), (PathBuf, std::io::Error)> {
             value
         })
         .collect::<Vec<_>>();
-    let document = serde_json::json!({
+    let mut document = serde_json::json!({
         "version": 1,
         "atom": atom.atom,
         "source_file": atom.source_file,
@@ -503,6 +504,9 @@ fn write_atom_trace(atom: &AtomTrace) -> Result<(), (PathBuf, std::io::Error)> {
             "obligations": atom.ensures_costs.as_deref().unwrap_or_default(),
         },
     });
+    if let Some(report) = super::resource_limit::report() {
+        document["verifier_resource"] = serde_json::json!(report);
+    }
     let path = atom.directory.join("phases.json");
     fs::write(
         &path,

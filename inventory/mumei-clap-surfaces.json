@@ -4653,6 +4653,22 @@
         },
         {
           "action": "Set",
+          "default_values": [],
+          "help": "Limit Z3 resource units per normal verification query, including spec checks and retries",
+          "help_heading": "Solver and proof",
+          "id": "verifier_resource_limit",
+          "kind": "option",
+          "long": "verifier-resource-limit",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "VERIFIER_RESOURCE_LIMIT"
+        },
+        {
+          "action": "Set",
           "default_values": [
             "module"
           ],

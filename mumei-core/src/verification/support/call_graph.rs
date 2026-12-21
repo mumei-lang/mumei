@@ -7,7 +7,7 @@ use crate::hir::HirAtom;
 use crate::parser::*;
 use std::collections::{HashMap, HashSet};
 use z3::ast::{Bool, Dynamic, Float, Int, Real, String as Z3String};
-use z3::{Config, Context, SatResult, Solver};
+use z3::{Context, SatResult, Solver};
 
 // =============================================================================
 // Atom レベル Invariant の帰納的検証 (Inductive Invariant Verification)
@@ -38,7 +38,7 @@ pub(crate) fn verify_atom_invariant(
     ieee754_f64: bool,
     bitvec_i64: bool,
 ) -> MumeiResult<()> {
-    let mut cfg = Config::new();
+    let mut cfg = crate::verification::resource_limit::config();
     cfg.set_timeout_msec(5000);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);

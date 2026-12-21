@@ -10,7 +10,7 @@ use super::translator::{
 };
 use super::types::Env;
 use super::SpecContradiction;
-use super::{Atom, Bool, Config, Context, HashMap, SatResult, Solver};
+use super::{Atom, Bool, Context, HashMap, SatResult, Solver};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -243,20 +243,20 @@ pub(crate) fn check_with_deadline<'ctx>(
     timeout_ms: u64,
 ) -> SatResult {
     let assertions = solver.get_assertions();
-    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    let result = check_with_deadline_once(solver, ctx, timeout_ms, None);
     if result != SatResult::Unknown {
         return result;
     }
 
     let retry_budget_ms =
         crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
-    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+    let (retry_solver, limit) = crate::verification::unknown_fallback::smt_tactic_solver(
         ctx,
         &assertions,
         tracked,
         retry_budget_ms,
     );
-    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms, Some(limit));
     accept_retry_result(result, retry_result)
 }
 
@@ -267,7 +267,12 @@ fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
     }
 }
 
-fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
+fn check_with_deadline_once(
+    solver: &Solver<'_>,
+    ctx: &Context,
+    timeout_ms: u64,
+    retry_limit: Option<u32>,
+) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -295,7 +300,10 @@ fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64)
                 }
             }
         });
-        let result = solver.check();
+        let result = match retry_limit {
+            Some(limit) => super::resource_limit::check_retry(solver, limit),
+            None => super::resource_limit::check(solver),
+        };
         *done.lock().expect("solver watchdog mutex poisoned") = true;
         wake.notify_one();
         result
@@ -512,7 +520,7 @@ pub fn check_spec_satisfiability_with_timeout(
     let logic_fragment_tags = super::detect_logic_fragment_tags(atom, module_env);
     let nlsat_first = super::fragment::is_nlsat_first_candidate(&logic_fragment_tags);
 
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = super::Context::new(&cfg);
     let solver = new_spec_solver(&ctx, nlsat_first);
@@ -1377,7 +1385,7 @@ fn check_standalone_refinements(
     let mut checked = 0usize;
     for refined in module_env.types.values() {
         checked += 1;
-        let mut cfg = Config::new();
+        let mut cfg = super::resource_limit::config();
         cfg.set_timeout_msec(timeout_ms);
         let ctx = super::Context::new(&cfg);
         let solver = Solver::new(&ctx);
@@ -2059,7 +2067,7 @@ atom unbounded_product(a: i64, b: i64) -> i64
     fn interrupted_solver_context_remains_usable() {
         use z3::ast::Ast;
 
-        let cfg = Config::new();
+        let cfg = z3::Config::new();
         let ctx = Context::new(&cfg);
         let solver = Solver::new(&ctx);
         let a = Int::new_const(&ctx, "interrupt_a");
