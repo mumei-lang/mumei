@@ -14,7 +14,7 @@ fn write_fixture(name: &str, source: &str) -> std::path::PathBuf {
 
 fn rust_ffi_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
-    // Share Cargo intermediates while each fixture still links its own static library.
+    // Cargo 1.91+ shares intermediates here; each fixture still links its own static library.
     command.env(
         "CARGO_BUILD_BUILD_DIR",
         Path::new(env!("CARGO_TARGET_TMPDIR")).join("mumei-run-ffi-build"),

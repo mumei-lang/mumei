@@ -90,22 +90,39 @@ jobs:
         # coverage gates). The two skipped cases call the mumei-lean bridge
         # (scripts/bridge.py), which this job doesn't check out.
         run: |
-          mapfile -t slow_tests <<< "${MACHINE_TV_SLOW_TESTS%$'\n'}"
           skip_slow_tests=()
-          for test in "${slow_tests[@]}"; do
+          while IFS= read -r test; do
+            [[ -n "${test//[[:space:]]/}" ]] || continue
             skip_slow_tests+=(--skip "$test")
-          done
+          done <<< "$MACHINE_TV_SLOW_TESTS"
           cargo test --locked --workspace --exclude mumei-ffi-tests --test '*' --no-fail-fast --timings -- \
             --exact "${skip_slow_tests[@]}" \
             --skip escalate_lean_promotes_outside_fragment_to_candidate_bundle \
             --skip nlsat_first_fixture_outside_window_keeps_lean_escalation
+          # rust-cache recurses into target/tmp and would keep these FFI intermediates.
+          rm -rf -- target/tmp/mumei-run-ffi-build
 
       - name: Slow Machine TV integration tests
         if: matrix.suite == 'machine-tv'
+        shell: bash
         run: |
-          mapfile -t slow_tests <<< "${MACHINE_TV_SLOW_TESTS%$'\n'}"
+          slow_tests=()
+          while IFS= read -r test; do
+            [[ -n "${test//[[:space:]]/}" ]] || continue
+            slow_tests+=("$test")
+          done <<< "$MACHINE_TV_SLOW_TESTS"
+          if (( ${#slow_tests[@]} != 4 )); then
+            echo "::error::Expected exactly four Machine TV test names"
+            exit 1
+          fi
+          results=$(mktemp)
+          trap 'rm -f -- "$results"' EXIT
           cargo test --locked --workspace --exclude mumei-ffi-tests --test test_native_bundle --timings -- \
-            --exact "${slow_tests[@]}"
+            --color never --exact "${slow_tests[@]}" | tee "$results"
+          if ! grep -Eq '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$results"; then
+            echo "::error::Expected exactly four passing Machine TV tests"
+            exit 1
+          fi
 
       - name: Upload Cargo timings
         if: ${{ !cancelled() }}

@@ -21,6 +21,7 @@ For the full CI gate, also run the integration tests that `--lib --bins` skips. 
 
 ```bash
 cargo test --workspace --exclude mumei-ffi-tests --test '*' --no-fail-fast -- \
+  --exact \
   --skip escalate_lean_promotes_outside_fragment_to_candidate_bundle \
   --skip nlsat_first_fixture_outside_window_keeps_lean_escalation
 ```
