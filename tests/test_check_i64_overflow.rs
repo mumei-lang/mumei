@@ -490,6 +490,27 @@ fn inferred_lambda_return_keeps_its_narrow_width() {
 }
 
 #[test]
+fn nested_lambda_return_uses_the_enclosing_lambda_parameter() {
+    for b in [i64::MAX - 1, i64::MAX] {
+        for body in ["1 + f(b)", "f(b) + 1"] {
+            let source = format!(
+                "atom check(x: u8, b: i64) -> i64\nrequires: x == 1 && b == {b};\nensures: true;\nbody: {{ let f = |x: i64| call(|z: i64| x, 0); {body} }};\n"
+            );
+            let output = verify("nested_lambda_width", &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(b == i64::MAX)),
+                "{b}: {body}: {}",
+                text(&output)
+            );
+            if b == i64::MAX {
+                assert!(text(&output).contains("Integer arithmetic may overflow i64"));
+            }
+        }
+    }
+}
+
+#[test]
 fn match_returning_an_enum_payload_keeps_its_narrow_width() {
     let matched = "match b { E::Value(n) => n }";
     for a in [254, 255] {

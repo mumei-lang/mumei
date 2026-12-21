@@ -1757,38 +1757,44 @@ fn wider_int_type(left: Option<&'static str>, right: Option<&'static str>) -> Op
     }
 }
 
+fn constant_int_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Number(n) => Some(*n),
+        Expr::Paren(inner) => constant_int_value(inner),
+        Expr::BinaryOp(l, Op::Add, r) => constant_int_value(l)?.checked_add(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Sub, r) => constant_int_value(l)?.checked_sub(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Mul, r) => constant_int_value(l)?.checked_mul(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Div, r) => constant_int_value(l)?.checked_div(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Rem, r) => constant_int_value(l)?.checked_rem(constant_int_value(r)?),
+        _ => None,
+    }
+}
+
 fn overflow_binary_int_type(
     left: &Expr,
     right: &Expr,
     lt: Option<&'static str>,
     rt: Option<&'static str>,
 ) -> Option<&'static str> {
-    fn literal(expr: &Expr) -> Option<i64> {
-        match expr {
-            Expr::Number(n) => Some(*n),
-            Expr::Paren(inner) => literal(inner),
-            Expr::BinaryOp(l, Op::Add, r) => literal(l)?.checked_add(literal(r)?),
-            Expr::BinaryOp(l, Op::Sub, r) => literal(l)?.checked_sub(literal(r)?),
-            Expr::BinaryOp(l, Op::Mul, r) => literal(l)?.checked_mul(literal(r)?),
-            Expr::BinaryOp(l, Op::Div, r) => literal(l)?.checked_div(literal(r)?),
-            Expr::BinaryOp(l, Op::Rem, r) => literal(l)?.checked_rem(literal(r)?),
-            _ => None,
-        }
-    }
     fn adjust_literal(
         expr: &Expr,
         own: Option<&'static str>,
         other: Option<&'static str>,
     ) -> Option<&'static str> {
         if own.is_none() {
-            if let (Some(n), Some((_, min, max))) = (literal(expr), other.and_then(fixed_width_int))
-            {
+            let n = constant_int_value(expr)?;
+            if let Some((_, min, max)) = other.and_then(fixed_width_int) {
                 if !(min..=max).contains(&i128::from(n)) {
                     return Some("i64");
                 }
             }
         }
         own
+    }
+    if (lt.is_none() && constant_int_value(left).is_none())
+        || (rt.is_none() && constant_int_value(right).is_none())
+    {
+        return None;
     }
     wider_int_type(adjust_literal(left, lt, rt), adjust_literal(right, rt, lt))
 }
@@ -1886,6 +1892,7 @@ fn infer_int_type(vc: &VCtx, expr: &Expr, for_overflow: bool) -> Option<&'static
         &std::collections::HashMap::new(),
         local_lambdas.as_deref().unwrap_or(&LambdaScope::new()),
         for_overflow,
+        false,
     )
 }
 
@@ -1898,6 +1905,7 @@ fn fixed_width_int_type_in_scope<'a>(
     local_struct_types: &std::collections::HashMap<String, String>,
     local_lambdas: &LambdaScope<'a>,
     for_overflow: bool,
+    in_lambda: bool,
 ) -> Option<&'static str> {
     let default = for_overflow.then_some("i64");
     let infer = |expr: &Expr| {
@@ -1908,12 +1916,16 @@ fn fixed_width_int_type_in_scope<'a>(
             local_struct_types,
             local_lambdas,
             for_overflow,
+            in_lambda,
         )
     };
     match expr {
         Expr::Variable(name) => {
             if let Some(ty) = local_types.get(name) {
-                return ty.or(default);
+                return *ty;
+            }
+            if in_lambda {
+                return None;
             }
             if let Some((_, ty)) = vc
                 .refined_operand_types
@@ -1954,8 +1966,11 @@ fn fixed_width_int_type_in_scope<'a>(
             // caught as a mixed pair rather than adapting.
             if for_overflow && !local_types.contains_key(name) {
                 if let Some(lambda) = local_lambdas.get(name) {
-                    return lambda_return_int_type(vc, lambda, args, &infer).or(default);
+                    return lambda_return_int_type(vc, lambda, args, &infer);
                 }
+            }
+            if in_lambda && local_types.contains_key(name) {
+                return None;
             }
             vc.module_env
                 .get_atom(name)
@@ -1964,18 +1979,17 @@ fn fixed_width_int_type_in_scope<'a>(
         }
         Expr::CallRef { callee, args, .. } if for_overflow => match callee.as_ref() {
             Expr::Lambda { .. } => {
-                lambda_expr_return_int_type(vc, callee, local_lambdas, args, &infer).or(default)
+                lambda_expr_return_int_type(vc, callee, local_types, local_lambdas, args, &infer)
             }
             Expr::Variable(name) if !local_types.contains_key(name) => local_lambdas
                 .get(name)
-                .and_then(|lambda| lambda_return_int_type(vc, lambda, args, &infer))
-                .or(default),
+                .and_then(|lambda| lambda_return_int_type(vc, lambda, args, &infer)),
             Expr::AtomRef { name } => vc
                 .module_env
                 .get_atom(name)
                 .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
                 .or(default),
-            _ => default,
+            _ => None,
         },
         Expr::BinaryOp(
             l,
@@ -2012,6 +2026,7 @@ fn fixed_width_int_type_in_scope<'a>(
                 local_struct_types,
                 local_lambdas,
                 for_overflow,
+                in_lambda,
             );
             let else_ty = || {
                 stmt_tail_int_type(
@@ -2021,10 +2036,11 @@ fn fixed_width_int_type_in_scope<'a>(
                     local_struct_types,
                     local_lambdas,
                     for_overflow,
+                    in_lambda,
                 )
             };
             if for_overflow {
-                wider_int_type(then_ty, else_ty())
+                merge_int_types(then_ty, else_ty())
             } else {
                 then_ty.or_else(else_ty)
             }
@@ -2036,17 +2052,18 @@ fn fixed_width_int_type_in_scope<'a>(
             local_struct_types,
             local_lambdas,
             for_overflow,
+            in_lambda,
         ),
-        Expr::Match { target, arms } if for_overflow => arms.iter().fold(None, |ty, arm| {
-            let mut scoped = local_types.clone();
-            if let Pattern::Variable(name) = &arm.pattern {
-                scoped.insert(name.clone(), infer(target).or(default));
-            } else {
-                let target_enum = datatype::infer_expr_enum_name(vc, target);
-                bind_pattern_int_types(vc, &arm.pattern, target_enum.as_deref(), &mut scoped);
-            }
-            wider_int_type(
-                ty,
+        Expr::Match { target, arms } if for_overflow => arms
+            .iter()
+            .map(|arm| {
+                let mut scoped = local_types.clone();
+                if let Pattern::Variable(name) = &arm.pattern {
+                    scoped.insert(name.clone(), infer(target));
+                } else {
+                    let target_enum = datatype::infer_expr_enum_name(vc, target);
+                    bind_pattern_int_types(vc, &arm.pattern, target_enum.as_deref(), &mut scoped);
+                }
                 stmt_tail_int_type(
                     vc,
                     &arm.body,
@@ -2054,9 +2071,12 @@ fn fixed_width_int_type_in_scope<'a>(
                     local_struct_types,
                     local_lambdas,
                     for_overflow,
-                ),
-            )
-        }),
+                    in_lambda,
+                )
+            })
+            .reduce(merge_int_types)
+            .flatten(),
+        Expr::ArrayAccess(..) | Expr::FieldAccess(..) if in_lambda => None,
         Expr::ArrayAccess(name, _) if for_overflow => {
             let ty = super::z3_types::array_element_type_name(name, vc);
             int_type_from_annotation(vc, Some(&ty)).or(default)
@@ -2093,6 +2113,21 @@ fn fixed_width_int_type_in_scope<'a>(
         }
         Expr::Number(_) => None,
         _ => default,
+    }
+}
+
+fn merge_int_types(
+    left: Option<&'static str>,
+    right: Option<&'static str>,
+) -> Option<&'static str> {
+    let (_, lmin, lmax) = fixed_width_int(left?)?;
+    let (_, rmin, rmax) = fixed_width_int(right?)?;
+    if lmin <= rmin && rmax <= lmax {
+        left
+    } else if rmin <= lmin && lmax <= rmax {
+        right
+    } else {
+        None
     }
 }
 
@@ -2144,14 +2179,19 @@ fn lambda_return_int_type<'a>(
     infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
 ) -> Option<&'static str> {
     match lambda {
-        LocalLambda::Closure { expr, captured } => {
-            lambda_expr_return_int_type(vc, expr, captured, args, infer_arg)
-        }
+        LocalLambda::Closure { expr, captured } => lambda_expr_return_int_type(
+            vc,
+            expr,
+            &std::collections::HashMap::new(),
+            captured,
+            args,
+            infer_arg,
+        ),
         LocalLambda::Ite {
             then_lam, else_lam, ..
-        } => wider_int_type(
-            lambda_return_int_type(vc, then_lam, args, infer_arg).or(Some("i64")),
-            lambda_return_int_type(vc, else_lam, args, infer_arg).or(Some("i64")),
+        } => merge_int_types(
+            lambda_return_int_type(vc, then_lam, args, infer_arg),
+            lambda_return_int_type(vc, else_lam, args, infer_arg),
         ),
         LocalLambda::Opaque => None,
     }
@@ -2160,6 +2200,7 @@ fn lambda_return_int_type<'a>(
 fn lambda_expr_return_int_type<'a>(
     vc: &VCtx<'a>,
     expr: &Expr,
+    outer_types: &std::collections::HashMap<String, Option<&'static str>>,
     captured: &LambdaScope<'a>,
     args: &[Expr],
     infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
@@ -2175,24 +2216,21 @@ fn lambda_expr_return_int_type<'a>(
     if let Some(ty) = return_type.as_deref() {
         return int_type_from_annotation(vc, Some(ty));
     }
-    let param_types = params
-        .iter()
-        .zip(args)
-        .map(|(param, arg)| {
-            let ty = param
-                .type_ref
-                .as_ref()
-                .and_then(|t| int_type_from_annotation(vc, Some(&t.name)))
-                .or_else(|| infer_arg(arg));
-            (param.name.clone(), ty)
-        })
-        .collect();
+    let mut param_types = outer_types.clone();
+    for (index, param) in params.iter().enumerate() {
+        let ty = match &param.type_ref {
+            Some(annotation) => int_type_from_annotation(vc, Some(&annotation.name)),
+            None => args.get(index).and_then(infer_arg),
+        };
+        param_types.insert(param.name.clone(), ty);
+    }
     stmt_tail_int_type(
         vc,
         body,
         &param_types,
         &std::collections::HashMap::new(),
         captured,
+        true,
         true,
     )
 }
@@ -2204,6 +2242,7 @@ fn stmt_tail_int_type<'a>(
     local_struct_types: &std::collections::HashMap<String, String>,
     local_lambdas: &LambdaScope<'a>,
     for_overflow: bool,
+    in_lambda: bool,
 ) -> Option<&'static str> {
     match stmt {
         Stmt::Expr(e, _) => fixed_width_int_type_in_scope(
@@ -2213,7 +2252,9 @@ fn stmt_tail_int_type<'a>(
             local_struct_types,
             local_lambdas,
             for_overflow,
-        ),
+            in_lambda,
+        )
+        .or_else(|| (for_overflow && constant_int_value(e).is_some()).then_some("i64")),
         Stmt::Block(stmts, _) => {
             let (tail, preceding) = stmts.split_last()?;
             let mut scoped_types = local_types.clone();
@@ -2227,6 +2268,7 @@ fn stmt_tail_int_type<'a>(
                         &scoped_struct_types,
                         local_lambdas,
                         for_overflow,
+                        in_lambda,
                     );
                     scoped_types.insert(var.clone(), ty);
                     let struct_type = match value.as_ref() {
@@ -2247,6 +2289,7 @@ fn stmt_tail_int_type<'a>(
                 &scoped_struct_types,
                 local_lambdas,
                 for_overflow,
+                in_lambda,
             )
         }
         _ => None,
@@ -2272,8 +2315,12 @@ fn i64_overflow_condition<'a>(
     Bool::and(
         ctx,
         &[
-            &in_range(left.0, left.1.unwrap_or(ty)),
-            &in_range(right.0, right.1.unwrap_or(ty)),
+            &left
+                .1
+                .map_or_else(|| Bool::from_bool(ctx, true), |ty| in_range(left.0, ty)),
+            &right
+                .1
+                .map_or_else(|| Bool::from_bool(ctx, true), |ty| in_range(right.0, ty)),
             &in_range(result, ty).not(),
         ],
     )
