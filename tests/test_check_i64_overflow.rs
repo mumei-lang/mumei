@@ -464,6 +464,30 @@ fn mixed_width_checks_array_reads_and_large_literals() {
 }
 
 #[test]
+fn signed_constant_division_and_remainder_keep_narrow_operand_width() {
+    for (constant, boundary) in [("255 - (-1 / 2)", 0), ("255 + (-1 % 2)", 1)] {
+        for a in [boundary, boundary + 1] {
+            for body in [format!("a + ({constant})"), format!("({constant}) + a")] {
+                let source = format!(
+                    "atom check(a: u8) -> u8\nrequires: a == {a};\nensures: true;\nbody: {{ {body} }};\n"
+                );
+                let output = verify("signed_constant", &source, &["--check-i64-overflow"]);
+                let rejected = a > boundary;
+                assert_eq!(
+                    output.status.code(),
+                    Some(i32::from(rejected)),
+                    "{a}: {body}: {}",
+                    text(&output)
+                );
+                if rejected {
+                    assert!(text(&output).contains("Integer arithmetic may overflow u8"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn negative_signed_operands_are_checked_against_the_wider_unsigned_result() {
     let flag = &["--check-i64-overflow"];
     for (case, body, b, rejected) in [

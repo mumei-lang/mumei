@@ -1770,8 +1770,8 @@ fn overflow_binary_int_type(
             Expr::BinaryOp(l, Op::Add, r) => literal(l)?.checked_add(literal(r)?),
             Expr::BinaryOp(l, Op::Sub, r) => literal(l)?.checked_sub(literal(r)?),
             Expr::BinaryOp(l, Op::Mul, r) => literal(l)?.checked_mul(literal(r)?),
-            Expr::BinaryOp(l, Op::Div, r) => literal(l)?.checked_div_euclid(literal(r)?),
-            Expr::BinaryOp(l, Op::Rem, r) => literal(l)?.checked_rem_euclid(literal(r)?),
+            Expr::BinaryOp(l, Op::Div, r) => literal(l)?.checked_div(literal(r)?),
+            Expr::BinaryOp(l, Op::Rem, r) => literal(l)?.checked_rem(literal(r)?),
             _ => None,
         }
     }
