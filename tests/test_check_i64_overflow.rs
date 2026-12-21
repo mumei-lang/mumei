@@ -490,6 +490,28 @@ fn inferred_lambda_return_keeps_its_narrow_width() {
 }
 
 #[test]
+fn match_returning_an_enum_payload_keeps_its_narrow_width() {
+    let matched = "match b { E::Value(n) => n }";
+    for a in [254, 255] {
+        for body in [format!("a + ({matched})"), format!("({matched}) + a")] {
+            let source = format!(
+                "enum E {{ Value(u8) }}\natom check(a: u8, b: E) -> u8\nrequires: a == {a} && (match b {{ E::Value(n) => n == 1 }});\nensures: true;\nbody: {{ {body} }};\n"
+            );
+            let output = verify("enum_payload_width", &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(a == 255)),
+                "{a}: {body}: {}",
+                text(&output)
+            );
+            if a == 255 {
+                assert!(text(&output).contains("Integer arithmetic may overflow u8"));
+            }
+        }
+    }
+}
+
+#[test]
 fn signed_constant_division_and_remainder_keep_narrow_operand_width() {
     for (constant, boundary) in [("255 - (-1 / 2)", 0), ("255 + (-1 % 2)", 1)] {
         for a in [boundary, boundary + 1] {

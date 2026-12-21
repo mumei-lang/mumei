@@ -2039,11 +2039,11 @@ fn fixed_width_int_type_in_scope<'a>(
         ),
         Expr::Match { target, arms } if for_overflow => arms.iter().fold(None, |ty, arm| {
             let mut scoped = local_types.clone();
-            let mut names = std::collections::HashSet::new();
-            crate::hir::collect_pattern_bindings(&arm.pattern.clone().into(), &mut names);
-            scoped.extend(names.into_iter().map(|name| (name, default)));
             if let Pattern::Variable(name) = &arm.pattern {
                 scoped.insert(name.clone(), infer(target).or(default));
+            } else {
+                let target_enum = datatype::infer_expr_enum_name(vc, target);
+                bind_pattern_int_types(vc, &arm.pattern, target_enum.as_deref(), &mut scoped);
             }
             wider_int_type(
                 ty,
@@ -2098,6 +2098,43 @@ fn fixed_width_int_type_in_scope<'a>(
 
 fn int_type_from_annotation(vc: &VCtx, ty: Option<&str>) -> Option<&'static str> {
     fixed_width_int(&vc.module_env.resolve_base_type(ty?)).map(|(ty, _, _)| ty)
+}
+
+fn bind_pattern_int_types(
+    vc: &VCtx,
+    pattern: &Pattern,
+    declared_type: Option<&str>,
+    scope: &mut std::collections::HashMap<String, Option<&'static str>>,
+) {
+    match pattern {
+        Pattern::Variable(name) => {
+            scope.insert(name.clone(), int_type_from_annotation(vc, declared_type));
+        }
+        Pattern::Variant {
+            variant_name,
+            fields,
+        } => {
+            let owner_hint = declared_type.map(|ty| vc.module_env.resolve_base_type(ty));
+            let variant = vc
+                .module_env
+                .resolve_variant_owner_by_hint(variant_name, owner_hint.as_deref())
+                .ok()
+                .flatten()
+                .and_then(|owner| {
+                    owner
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == datatype::variant_leaf(variant_name))
+                });
+            for (index, field) in fields.iter().enumerate() {
+                let ty = variant
+                    .and_then(|v| v.field_types.get(index))
+                    .map(|ty| ty.display_name());
+                bind_pattern_int_types(vc, field, ty.as_deref(), scope);
+            }
+        }
+        Pattern::Literal(_) | Pattern::Wildcard => {}
+    }
 }
 
 fn lambda_return_int_type<'a>(
