@@ -2134,25 +2134,29 @@ fn stmt_tail_int_type(
     }
 }
 
-/// `--check-i64-overflow`: the operands of a body `+`, `-` or `*` fit in
-/// their integer type `ty` but the unbounded result does not. The compiled
-/// code wraps (or panics in a checked build) there, so a proof in the `Int`
-/// encoding would not describe it.
+/// The operands fit their respective integer types, but the mathematical
+/// result does not fit the selected result range.
 fn i64_overflow_condition<'a>(
     vc: &VCtx<'a>,
-    left: &Int<'a>,
-    right: &Int<'a>,
+    left: (&Int<'a>, Option<&str>),
+    right: (&Int<'a>, Option<&str>),
     result: &Int<'a>,
     ty: &str,
 ) -> Bool<'a> {
     let ctx = vc.ctx;
-    let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
-    let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
-    let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
-    let in_range = |v: &Int<'a>| Bool::and(ctx, &[&v.ge(&min), &v.le(&max)]);
+    let in_range = |v: &Int<'a>, ty: &str| {
+        let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
+        let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
+        let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
+        Bool::and(ctx, &[&v.ge(&min), &v.le(&max)])
+    };
     Bool::and(
         ctx,
-        &[&in_range(left), &in_range(right), &in_range(result).not()],
+        &[
+            &in_range(left.0, left.1.unwrap_or(ty)),
+            &in_range(right.0, right.1.unwrap_or(ty)),
+            &in_range(result, ty).not(),
+        ],
     )
 }
 
@@ -7070,14 +7074,11 @@ pub(crate) fn expr_to_z3<'a>(
                             && vc.recursion.lambda_bind_depth.get() == 0
                             && vc.contracts_in_instantiation.borrow().is_empty()
                         {
-                            let ty = overflow_binary_int_type(
-                                left,
-                                right,
-                                overflow_operand_int_type(vc, left),
-                                overflow_operand_int_type(vc, right),
-                            )
-                            .unwrap_or("i64");
-                            let overflows = i64_overflow_condition(vc, &li, &ri, &result, ty);
+                            let lt = overflow_operand_int_type(vc, left);
+                            let rt = overflow_operand_int_type(vc, right);
+                            let ty = overflow_binary_int_type(left, right, lt, rt).unwrap_or("i64");
+                            let overflows =
+                                i64_overflow_condition(vc, (&li, lt), (&ri, rt), &result, ty);
                             match solver_opt {
                                 Some(solver) => check_i64_range(vc, solver, &overflows, ty)?,
                                 // Loop conditions and match guards are lowered

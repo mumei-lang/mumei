@@ -464,6 +464,54 @@ fn mixed_width_checks_array_reads_and_large_literals() {
 }
 
 #[test]
+fn negative_signed_operands_are_checked_against_the_wider_unsigned_result() {
+    let flag = &["--check-i64-overflow"];
+    for (case, body, b, rejected) in [
+        ("underflow", "a + b", 0_u32, true),
+        ("underflow_swapped", "b + a", 0, true),
+        ("min", "a + b", 1, false),
+        ("min_swapped", "b + a", 1, false),
+        ("overflow", "b - a", u32::MAX, true),
+        ("max", "b - a", u32::MAX - 1, false),
+    ] {
+        let source = format!(
+            "atom check(a: i8, b: u32) -> u32\nrequires: a == -1 && b == {b};\nensures: true;\nbody: {{ {body} }};\n"
+        );
+        let output = verify(case, &source, flag);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(rejected)),
+            "{case}: {}",
+            text(&output)
+        );
+        if rejected {
+            assert!(
+                text(&output).contains("Integer arithmetic may overflow u32"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn u64_and_negative_i32_are_rejected_before_mixed_width_arithmetic() {
+    for (case, body) in [("i32_first", "a + b"), ("u64_first", "b + a")] {
+        let source = format!(
+            "atom check(a: i32, b: u64) -> u64\nrequires: a == -1 && b == 0;\nensures: true;\nbody: {{ {body} }};\n"
+        );
+        let output = verify(case, &source, &["--check-i64-overflow"]);
+        assert_eq!(output.status.code(), Some(1), "{case}: {}", text(&output));
+        assert!(
+            text(&output)
+                .contains("Cannot mix a u64 operand with a declared non-u64 integer operand"),
+            "{case}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
 fn narrow_bindings_keep_their_type_through_lambdas_matches_and_branches() {
     let flag = &["--check-i64-overflow"];
     let cases = [
