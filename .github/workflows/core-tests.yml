@@ -54,7 +54,6 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        id: rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install system dependencies
@@ -73,19 +72,13 @@ jobs:
       - name: Set up modern Z3
         uses: ./.github/actions/setup-z3
 
-      - name: Restore Cargo cache
-        id: cargo-cache
-        uses: actions/cache/restore@v6
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          # Reuse dependencies, not the large workspace test executables and incremental output.
-          path: &cargo-cache-paths |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/debug/build
-            !target/debug/build/mumei*
-          key: cargo-core-tests-deps-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.toml', '**/Cargo.toml', 'Cargo.lock') }}
-          restore-keys: |
-            cargo-core-tests-deps-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+          # Share dependency artifacts and fingerprints without caching workspace crates.
+          shared-key: core-tests
+          save-if: ${{ matrix.suite == 'main' }}
+          cache-bin: false
 
       - name: Unit tests (lib + bins)
         if: matrix.suite == 'main'
@@ -121,13 +114,6 @@ jobs:
           name: core-tests-cargo-timings-${{ matrix.suite }}
           path: target/cargo-timings/cargo-timing-*.html
           retention-days: 7
-
-      - name: Save Cargo cache
-        if: matrix.suite == 'main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: *cargo-cache-paths
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   core-tests:
     if: ${{ always() }}
