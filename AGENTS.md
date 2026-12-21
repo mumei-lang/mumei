@@ -17,7 +17,7 @@ cargo run -- verify std/contracts.mm --json   # smoke-test the verifier
 python -m pytest tests/test_mcp_server.py -v  # needs: pip install pytest -r requirements-mcp.txt
 ```
 
-For the full CI gate, also run the integration tests that `--lib --bins` skips (the two Lean-bridge skips match `core-tests.yml`, which doesn't check out mumei-lean):
+For the full CI gate, also run the integration tests that `--lib --bins` skips. This command covers both integration lanes in `core-tests.yml`, including the slow Machine TV tests that CI runs separately. The two Lean-bridge skips match CI, which doesn't check out mumei-lean:
 
 ```bash
 cargo test --workspace --exclude mumei-ffi-tests --test '*' --no-fail-fast -- \

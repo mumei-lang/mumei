@@ -12,6 +12,16 @@ fn write_fixture(name: &str, source: &str) -> std::path::PathBuf {
     path
 }
 
+fn rust_ffi_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    // Share Cargo intermediates while each fixture still links its own static library.
+    command.env(
+        "CARGO_BUILD_BUILD_DIR",
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("mumei-run-ffi-build"),
+    );
+    command
+}
+
 #[test]
 fn run_command_verifies_links_and_executes_atom_main() {
     let bin = env!("CARGO_BIN_EXE_mumei");
@@ -90,7 +100,6 @@ body: { 0 };
 
 #[test]
 fn run_command_links_rust_ffi_runtime() {
-    let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(
         "rust_ffi",
@@ -108,7 +117,7 @@ body: { json_from_bool(0) };
 "#,
     );
 
-    let output = Command::new(bin)
+    let output = rust_ffi_command()
         .arg("run")
         .arg(&fixture)
         .current_dir(manifest_dir)
@@ -128,7 +137,6 @@ body: { json_from_bool(0) };
 
 #[test]
 fn run_command_links_imported_std_rust_ffi_runtime() {
-    let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(
         "std_rust_ffi",
@@ -142,7 +150,7 @@ body: { json.from_bool(1) + json::from_bool(1) };
 "#,
     );
 
-    let output = Command::new(bin)
+    let output = rust_ffi_command()
         .arg("run")
         .arg(&fixture)
         .current_dir(manifest_dir)
@@ -162,7 +170,6 @@ body: { json.from_bool(1) + json::from_bool(1) };
 
 #[test]
 fn build_binary_links_imported_std_rust_ffi_runtime() {
-    let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(
         "build_std_rust_ffi",
@@ -177,7 +184,7 @@ body: { json::from_bool(1) };
     );
     let out_path = fixture.parent().unwrap().join("std_json_app");
 
-    let output = Command::new(bin)
+    let output = rust_ffi_command()
         .arg("build")
         .arg(&fixture)
         .arg("--emit")

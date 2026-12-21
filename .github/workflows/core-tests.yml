@@ -31,15 +31,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  core-tests:
+  test-suites:
+    name: core-tests-${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [main, machine-tv]
+    env:
+      LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
+      LIBCLANG_PATH: /usr/lib/llvm-17/lib
+      # Keep long solver runs off the main integration lane without dropping coverage.
+      MACHINE_TV_SLOW_TESTS: |
+        accept_object_inconclusive_constant_division_emits_no_descriptor
+        go02_d01_machine_tv_is_inconclusive_within_function_budget
+        recheck_object_acceptance_inconclusive_fresh_acceptance_establishes_no_result
+        recheck_source_proves_nested_division_postcondition_with_widened_resource_limit
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Install Rust toolchain
+        id: rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install system dependencies
@@ -58,31 +73,68 @@ jobs:
       - name: Set up modern Z3
         uses: ./.github/actions/setup-z3
 
-      - name: Cache cargo
-        uses: actions/cache@v6
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v6
         with:
-          path: |
+          # Reuse dependencies, not the large workspace test executables and incremental output.
+          path: &cargo-cache-paths |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: cargo-core-tests-${{ hashFiles('Cargo.toml', '**/Cargo.toml', 'Cargo.lock') }}
+            target/debug/build
+            !target/debug/build/mumei*
+          key: cargo-core-tests-deps-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.toml', '**/Cargo.toml', 'Cargo.lock') }}
           restore-keys: |
-            cargo-core-tests-
+            cargo-core-tests-deps-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
 
       - name: Unit tests (lib + bins)
-        env:
-          LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-          LIBCLANG_PATH: /usr/lib/llvm-17/lib
-        run: cargo test --locked --workspace --lib --bins
+        if: matrix.suite == 'main'
+        run: cargo test --locked --workspace --lib --bins --timings
 
       - name: Integration tests
-        env:
-          LLVM_SYS_170_PREFIX: /usr/lib/llvm-17
-          LIBCLANG_PATH: /usr/lib/llvm-17/lib
+        if: matrix.suite == 'main'
         # mumei-ffi-tests is covered by ffi-contract-tests.yml (generation +
         # coverage gates). The two skipped cases call the mumei-lean bridge
         # (scripts/bridge.py), which this job doesn't check out.
         run: |
-          cargo test --locked --workspace --exclude mumei-ffi-tests --test '*' --no-fail-fast -- \
+          mapfile -t slow_tests <<< "${MACHINE_TV_SLOW_TESTS%$'\n'}"
+          skip_slow_tests=()
+          for test in "${slow_tests[@]}"; do
+            skip_slow_tests+=(--skip "$test")
+          done
+          cargo test --locked --workspace --exclude mumei-ffi-tests --test '*' --no-fail-fast --timings -- \
+            --exact "${skip_slow_tests[@]}" \
             --skip escalate_lean_promotes_outside_fragment_to_candidate_bundle \
             --skip nlsat_first_fixture_outside_window_keeps_lean_escalation
+
+      - name: Slow Machine TV integration tests
+        if: matrix.suite == 'machine-tv'
+        run: |
+          mapfile -t slow_tests <<< "${MACHINE_TV_SLOW_TESTS%$'\n'}"
+          cargo test --locked --workspace --exclude mumei-ffi-tests --test test_native_bundle --timings -- \
+            --exact "${slow_tests[@]}"
+
+      - name: Upload Cargo timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-tests-cargo-timings-${{ matrix.suite }}
+          path: target/cargo-timings/cargo-timing-*.html
+          retention-days: 7
+
+      - name: Save Cargo cache
+        if: matrix.suite == 'main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *cargo-cache-paths
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  core-tests:
+    if: ${{ always() }}
+    needs: test-suites
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both test lanes to succeed
+        env:
+          TEST_SUITES_RESULT: ${{ needs.test-suites.result }}
+        run: test "$TEST_SUITES_RESULT" = success
