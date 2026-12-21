@@ -1776,27 +1776,17 @@ fn overflow_binary_int_type(
     lt: Option<&'static str>,
     rt: Option<&'static str>,
 ) -> Option<&'static str> {
-    fn adjust_literal(
-        expr: &Expr,
-        own: Option<&'static str>,
-        other: Option<&'static str>,
-    ) -> Option<&'static str> {
-        if own.is_none() {
-            let n = constant_int_value(expr)?;
-            if let Some((_, min, max)) = other.and_then(fixed_width_int) {
-                if !(min..=max).contains(&i128::from(n)) {
-                    return Some("i64");
-                }
-            }
-        }
-        own
+    let adaptive_width = |expr: &Expr, ty| {
+        let n = i128::from(constant_int_value(expr)?);
+        let (ty, min, max) = fixed_width_int(ty)?;
+        Some(if (min..=max).contains(&n) { ty } else { "i64" })
+    };
+    match (lt, rt) {
+        (Some(_), Some(_)) => merge_int_types(lt, rt),
+        (Some(ty), None) => merge_int_types(lt, adaptive_width(right, ty)),
+        (None, Some(ty)) => merge_int_types(adaptive_width(left, ty), rt),
+        (None, None) => None,
     }
-    if (lt.is_none() && constant_int_value(left).is_none())
-        || (rt.is_none() && constant_int_value(right).is_none())
-    {
-        return None;
-    }
-    wider_int_type(adjust_literal(left, lt, rt), adjust_literal(right, rt, lt))
 }
 
 /// The declared fixed-width integer type of a name bound inside an atom's
@@ -1996,6 +1986,9 @@ fn fixed_width_int_type_in_scope<'a>(
                 .or(default),
             _ => None,
         },
+        Expr::BinaryOp(_, op, _) if for_overflow && !matches!(op, Op::Add | Op::Sub | Op::Mul) => {
+            None
+        }
         Expr::BinaryOp(
             l,
             op @ (Op::Add
@@ -2011,7 +2004,7 @@ fn fixed_width_int_type_in_scope<'a>(
             r,
         ) => {
             let lt = infer(l);
-            if for_overflow && !matches!(op, Op::Shl | Op::Shr) {
+            if for_overflow {
                 overflow_binary_int_type(l, r, lt, infer(r))
             } else if matches!(op, Op::Add | Op::Sub | Op::Mul) {
                 wider_int_type(lt, infer(r))
@@ -2343,34 +2336,41 @@ fn stmt_tail_int_type<'a>(
     }
 }
 
-/// The operands fit their respective integer types, but the mathematical
-/// result does not fit the selected result range.
+fn outside_int_range<'a>(vc: &VCtx<'a>, value: &Int<'a>, lo: i128, hi: i128) -> Bool<'a> {
+    let ctx = vc.ctx;
+    let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
+    let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
+    Bool::or(ctx, &[&value.lt(&min), &value.gt(&max)])
+}
+
 fn i64_overflow_condition<'a>(
     vc: &VCtx<'a>,
-    left: (&Int<'a>, Option<&str>),
-    right: (&Int<'a>, Option<&str>),
+    env: &Env<'a>,
     result: &Int<'a>,
     ty: &str,
 ) -> Bool<'a> {
-    let ctx = vc.ctx;
-    let in_range = |v: &Int<'a>, ty: &str| {
-        let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
-        let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
-        let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
-        Bool::and(ctx, &[&v.ge(&min), &v.le(&max)])
-    };
-    Bool::and(
-        ctx,
-        &[
-            &left
-                .1
-                .map_or_else(|| Bool::from_bool(ctx, true), |ty| in_range(left.0, ty)),
-            &right
-                .1
-                .map_or_else(|| Bool::from_bool(ctx, true), |ty| in_range(right.0, ty)),
-            &in_range(result, ty).not(),
-        ],
-    )
+    let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
+    let locals = vc.local_int_types.borrow();
+    let mut facts = vec![outside_int_range(vc, result, lo, hi)];
+    for param in vc.current_atom.into_iter().flat_map(|atom| &atom.params) {
+        if locals.contains_key(&param.name) {
+            continue;
+        }
+        let Some((_, lo, hi)) =
+            int_type_from_annotation(vc, param.type_name.as_deref()).and_then(fixed_width_int)
+        else {
+            continue;
+        };
+        let Some(value) = env.get(&param.name).and_then(Dynamic::as_int) else {
+            continue;
+        };
+        // Atom-entry Int parameters are seeded under their source names.
+        // A merged or rebound value may have the same name but not that symbol.
+        if value == Int::new_const(vc.ctx, param.name.as_str()) {
+            facts.push(outside_int_range(vc, &value, lo, hi).not());
+        }
+    }
+    Bool::and(vc.ctx, &facts.iter().collect::<Vec<_>>())
 }
 
 fn i64_overflow_error(outcome: SatResult, ty: &str) -> MumeiResult<()> {
@@ -7290,8 +7290,7 @@ pub(crate) fn expr_to_z3<'a>(
                             let lt = overflow_operand_int_type(vc, left);
                             let rt = overflow_operand_int_type(vc, right);
                             let ty = overflow_binary_int_type(left, right, lt, rt).unwrap_or("i64");
-                            let overflows =
-                                i64_overflow_condition(vc, (&li, lt), (&ri, rt), &result, ty);
+                            let overflows = i64_overflow_condition(vc, env, &result, ty);
                             match solver_opt {
                                 Some(solver) => check_i64_range(vc, solver, &overflows, ty)?,
                                 // Loop conditions and match guards are lowered

@@ -552,6 +552,81 @@ fn conditional_with_mixed_signedness_uses_a_range_covering_both_branches() {
 }
 
 #[test]
+fn conditional_division_does_not_hide_overflow_of_the_sum() {
+    for (offset, overflows) in [(i64::MAX - 128, false), (i64::MAX - 127, true)] {
+        let term = "(if c { a / b } else { 0 })";
+        for body in [format!("{term} + {offset}"), format!("{offset} + {term}")] {
+            let source = format!(
+                "atom check(c: bool, a: i8, b: i8) -> i64\nrequires: c && a == -128 && b == -1;\nensures: true;\nbody: {body};\n"
+            );
+            let output = verify("conditional_division", &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(overflows)),
+                "{body}: {}",
+                text(&output)
+            );
+            if overflows {
+                assert!(text(&output).contains("Integer arithmetic may overflow i64"));
+            }
+        }
+    }
+}
+
+#[test]
+fn conditional_and_unsigned_operand_join_without_regard_to_order() {
+    for offset in [
+        2147418112_u32,
+        2147418113,
+        u32::MAX - 65535,
+        u32::MAX - 65534,
+    ] {
+        let term = "(if c { a } else { b })";
+        for body in [format!("{term} + n"), format!("n + {term}")] {
+            let sum = u64::from(offset) + 65535;
+            let source = format!(
+                "atom check(c: bool, a: u16, b: i8, n: u32) -> i64\nrequires: c && a == 65535 && n == {offset};\nensures: result == {sum};\nbody: {body};\n"
+            );
+            let output = verify(
+                "conditional_unsigned_join",
+                &source,
+                &["--check-i64-overflow"],
+            );
+            assert!(
+                output.status.success(),
+                "{offset}: {body}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn atom_parameter_bounds_do_not_apply_to_rebound_names() {
+    for (tag, body) in [
+        ("shadowed", "let x = n; x + 1"),
+        ("reassigned", "x = n; x + 1"),
+        ("lambda_param", "let f = |x: i64| x + 1; f(n)"),
+    ] {
+        for n in [i64::MAX - 1, i64::MAX] {
+            let source = format!(
+                "atom check(x: u8, n: i64) -> i64\nrequires: x == 1 && n == {n};\nensures: true;\nbody: {{ {body} }};\n"
+            );
+            let output = verify(tag, &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(n == i64::MAX)),
+                "{tag}: {n}: {}",
+                text(&output)
+            );
+            if n == i64::MAX {
+                assert!(text(&output).contains("Integer arithmetic may overflow i64"));
+            }
+        }
+    }
+}
+
+#[test]
 fn nested_lambda_return_uses_the_enclosing_lambda_parameter() {
     for b in [i64::MAX - 1, i64::MAX] {
         for body in ["1 + f(b)", "f(b) + 1"] {
@@ -644,33 +719,21 @@ fn signed_constant_division_and_remainder_keep_narrow_operand_width() {
 }
 
 #[test]
-fn negative_signed_operands_are_checked_against_the_wider_unsigned_result() {
+fn negative_signed_operands_and_unsigned_operands_join_to_a_signed_range() {
     let flag = &["--check-i64-overflow"];
-    for (case, body, b, rejected) in [
-        ("underflow", "a + b", 0_u32, true),
-        ("underflow_swapped", "b + a", 0, true),
-        ("min", "a + b", 1, false),
-        ("min_swapped", "b + a", 1, false),
-        ("overflow", "b - a", u32::MAX, true),
-        ("max", "b - a", u32::MAX - 1, false),
+    for (case, body, b, sum) in [
+        ("below_u32", "a + b", 0_u32, -1),
+        ("below_u32_swapped", "b + a", 0, -1),
+        ("min", "a + b", 1, 0),
+        ("min_swapped", "b + a", 1, 0),
+        ("above_u32", "b - a", u32::MAX, i64::from(u32::MAX) + 1),
+        ("max", "b - a", u32::MAX - 1, i64::from(u32::MAX)),
     ] {
         let source = format!(
-            "atom check(a: i8, b: u32) -> u32\nrequires: a == -1 && b == {b};\nensures: true;\nbody: {{ {body} }};\n"
+            "atom check(a: i8, b: u32) -> i64\nrequires: a == -1 && b == {b};\nensures: result == {sum};\nbody: {{ {body} }};\n"
         );
         let output = verify(case, &source, flag);
-        assert_eq!(
-            output.status.code(),
-            Some(i32::from(rejected)),
-            "{case}: {}",
-            text(&output)
-        );
-        if rejected {
-            assert!(
-                text(&output).contains("Integer arithmetic may overflow u32"),
-                "{case}: {}",
-                text(&output)
-            );
-        }
+        assert!(output.status.success(), "{case}: {}", text(&output));
     }
 }
 
