@@ -464,6 +464,32 @@ fn mixed_width_checks_array_reads_and_large_literals() {
 }
 
 #[test]
+fn inferred_lambda_return_keeps_its_narrow_width() {
+    for a in [254, 255] {
+        for body in [
+            "a + g(b)",
+            "g(b) + a",
+            "a + call(g, b)",
+            "call(|n: u8| n, b) + a",
+        ] {
+            let source = format!(
+                "atom check(a: u8, b: u8) -> u8\nrequires: a == {a} && b == 1;\nensures: true;\nbody: {{ let g = |n: u8| n; {body} }};\n"
+            );
+            let output = verify("inferred_lambda_width", &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(a == 255)),
+                "{a}: {body}: {}",
+                text(&output)
+            );
+            if a == 255 {
+                assert!(text(&output).contains("Integer arithmetic may overflow u8"));
+            }
+        }
+    }
+}
+
+#[test]
 fn signed_constant_division_and_remainder_keep_narrow_operand_width() {
     for (constant, boundary) in [("255 - (-1 / 2)", 0), ("255 + (-1 % 2)", 1)] {
         for a in [boundary, boundary + 1] {

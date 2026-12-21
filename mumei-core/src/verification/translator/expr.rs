@@ -1878,25 +1878,37 @@ pub(crate) fn overflow_operand_int_type(vc: &VCtx, expr: &Expr) -> Option<&'stat
 }
 
 fn infer_int_type(vc: &VCtx, expr: &Expr, for_overflow: bool) -> Option<&'static str> {
+    let local_lambdas = for_overflow.then(|| vc.local_lambdas.borrow());
     fixed_width_int_type_in_scope(
         vc,
         expr,
         &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
+        local_lambdas.as_deref().unwrap_or(&LambdaScope::new()),
         for_overflow,
     )
 }
 
-fn fixed_width_int_type_in_scope(
-    vc: &VCtx,
+type LambdaScope<'a> = std::collections::HashMap<String, std::rc::Rc<LocalLambda<'a>>>;
+
+fn fixed_width_int_type_in_scope<'a>(
+    vc: &VCtx<'a>,
     expr: &Expr,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    local_lambdas: &LambdaScope<'a>,
     for_overflow: bool,
 ) -> Option<&'static str> {
     let default = for_overflow.then_some("i64");
-    let infer = |expr| {
-        fixed_width_int_type_in_scope(vc, expr, local_types, local_struct_types, for_overflow)
+    let infer = |expr: &Expr| {
+        fixed_width_int_type_in_scope(
+            vc,
+            expr,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+        )
     };
     match expr {
         Expr::Variable(name) => {
@@ -1936,13 +1948,13 @@ fn fixed_width_int_type_in_scope(
             }
             contract_name_int_type(vc, atom, name).or(default)
         }
-        Expr::Call(name, _) => {
+        Expr::Call(name, args) => {
             // A call's declared return type fixes its signedness: `f()`
             // returning `i64` in a `u64` operand context must still be
             // caught as a mixed pair rather than adapting.
-            if for_overflow {
-                if let Some(lambda) = vc.local_lambdas.borrow().get(name) {
-                    return lambda_return_int_type(vc, lambda);
+            if for_overflow && !local_types.contains_key(name) {
+                if let Some(lambda) = local_lambdas.get(name) {
+                    return lambda_return_int_type(vc, lambda, args, &infer).or(default);
                 }
             }
             vc.module_env
@@ -1950,15 +1962,13 @@ fn fixed_width_int_type_in_scope(
                 .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
                 .or(default)
         }
-        Expr::CallRef { callee, .. } if for_overflow => match callee.as_ref() {
-            Expr::Lambda { return_type, .. } => {
-                int_type_from_annotation(vc, return_type.as_deref()).or(default)
+        Expr::CallRef { callee, args, .. } if for_overflow => match callee.as_ref() {
+            Expr::Lambda { .. } => {
+                lambda_expr_return_int_type(vc, callee, local_lambdas, args, &infer).or(default)
             }
-            Expr::Variable(name) => vc
-                .local_lambdas
-                .borrow()
+            Expr::Variable(name) if !local_types.contains_key(name) => local_lambdas
                 .get(name)
-                .and_then(|lambda| lambda_return_int_type(vc, lambda))
+                .and_then(|lambda| lambda_return_int_type(vc, lambda, args, &infer))
                 .or(default),
             Expr::AtomRef { name } => vc
                 .module_env
@@ -2000,6 +2010,7 @@ fn fixed_width_int_type_in_scope(
                 then_branch,
                 local_types,
                 local_struct_types,
+                local_lambdas,
                 for_overflow,
             );
             let else_ty = || {
@@ -2008,6 +2019,7 @@ fn fixed_width_int_type_in_scope(
                     else_branch,
                     local_types,
                     local_struct_types,
+                    local_lambdas,
                     for_overflow,
                 )
             };
@@ -2017,9 +2029,14 @@ fn fixed_width_int_type_in_scope(
                 then_ty.or_else(else_ty)
             }
         }
-        Expr::Block(stmt) => {
-            stmt_tail_int_type(vc, stmt, local_types, local_struct_types, for_overflow)
-        }
+        Expr::Block(stmt) => stmt_tail_int_type(
+            vc,
+            stmt,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+        ),
         Expr::Match { target, arms } if for_overflow => arms.iter().fold(None, |ty, arm| {
             let mut scoped = local_types.clone();
             let mut names = std::collections::HashSet::new();
@@ -2030,7 +2047,14 @@ fn fixed_width_int_type_in_scope(
             }
             wider_int_type(
                 ty,
-                stmt_tail_int_type(vc, &arm.body, &scoped, local_struct_types, for_overflow),
+                stmt_tail_int_type(
+                    vc,
+                    &arm.body,
+                    &scoped,
+                    local_struct_types,
+                    local_lambdas,
+                    for_overflow,
+                ),
             )
         }),
         Expr::ArrayAccess(name, _) if for_overflow => {
@@ -2076,33 +2100,83 @@ fn int_type_from_annotation(vc: &VCtx, ty: Option<&str>) -> Option<&'static str>
     fixed_width_int(&vc.module_env.resolve_base_type(ty?)).map(|(ty, _, _)| ty)
 }
 
-fn lambda_return_int_type(vc: &VCtx, lambda: &LocalLambda) -> Option<&'static str> {
+fn lambda_return_int_type<'a>(
+    vc: &VCtx<'a>,
+    lambda: &LocalLambda<'a>,
+    args: &[Expr],
+    infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
+) -> Option<&'static str> {
     match lambda {
-        LocalLambda::Closure {
-            expr: Expr::Lambda { return_type, .. },
-            ..
-        } => int_type_from_annotation(vc, return_type.as_deref()).or(Some("i64")),
+        LocalLambda::Closure { expr, captured } => {
+            lambda_expr_return_int_type(vc, expr, captured, args, infer_arg)
+        }
         LocalLambda::Ite {
             then_lam, else_lam, ..
         } => wider_int_type(
-            lambda_return_int_type(vc, then_lam),
-            lambda_return_int_type(vc, else_lam),
+            lambda_return_int_type(vc, then_lam, args, infer_arg).or(Some("i64")),
+            lambda_return_int_type(vc, else_lam, args, infer_arg).or(Some("i64")),
         ),
-        _ => Some("i64"),
+        LocalLambda::Opaque => None,
     }
 }
 
-fn stmt_tail_int_type(
-    vc: &VCtx,
+fn lambda_expr_return_int_type<'a>(
+    vc: &VCtx<'a>,
+    expr: &Expr,
+    captured: &LambdaScope<'a>,
+    args: &[Expr],
+    infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
+) -> Option<&'static str> {
+    let Expr::Lambda {
+        params,
+        return_type,
+        body,
+    } = expr
+    else {
+        return None;
+    };
+    if let Some(ty) = return_type.as_deref() {
+        return int_type_from_annotation(vc, Some(ty));
+    }
+    let param_types = params
+        .iter()
+        .zip(args)
+        .map(|(param, arg)| {
+            let ty = param
+                .type_ref
+                .as_ref()
+                .and_then(|t| int_type_from_annotation(vc, Some(&t.name)))
+                .or_else(|| infer_arg(arg));
+            (param.name.clone(), ty)
+        })
+        .collect();
+    stmt_tail_int_type(
+        vc,
+        body,
+        &param_types,
+        &std::collections::HashMap::new(),
+        captured,
+        true,
+    )
+}
+
+fn stmt_tail_int_type<'a>(
+    vc: &VCtx<'a>,
     stmt: &Stmt,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    local_lambdas: &LambdaScope<'a>,
     for_overflow: bool,
 ) -> Option<&'static str> {
     match stmt {
-        Stmt::Expr(e, _) => {
-            fixed_width_int_type_in_scope(vc, e, local_types, local_struct_types, for_overflow)
-        }
+        Stmt::Expr(e, _) => fixed_width_int_type_in_scope(
+            vc,
+            e,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+        ),
         Stmt::Block(stmts, _) => {
             let (tail, preceding) = stmts.split_last()?;
             let mut scoped_types = local_types.clone();
@@ -2114,6 +2188,7 @@ fn stmt_tail_int_type(
                         value,
                         &scoped_types,
                         &scoped_struct_types,
+                        local_lambdas,
                         for_overflow,
                     );
                     scoped_types.insert(var.clone(), ty);
@@ -2128,7 +2203,14 @@ fn stmt_tail_int_type(
                     }
                 }
             }
-            stmt_tail_int_type(vc, tail, &scoped_types, &scoped_struct_types, for_overflow)
+            stmt_tail_int_type(
+                vc,
+                tail,
+                &scoped_types,
+                &scoped_struct_types,
+                local_lambdas,
+                for_overflow,
+            )
         }
         _ => None,
     }
