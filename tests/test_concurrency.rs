@@ -690,6 +690,36 @@ body: {{
 }
 
 #[test]
+fn task_exit_overflow_flag_checks_the_wider_result_operand() {
+    for (order, value) in [("narrow_first", "copy + b"), ("wide_first", "b + copy")] {
+        for (b, rejected) in [(i64::MAX - 1, false), (i64::MAX, true)] {
+            let source = format!(
+                r#"
+atom check(a: u8, b: i64) -> i64
+requires: a == 1 && b == {b};
+ensures: result == a + b;
+body: {{
+    task_group:any {{
+        task {{
+            let copy = a;
+            task_exit({value}, true, true, true)
+        }}
+    }}
+}};
+"#,
+            );
+            let case = format!("task_exit_mixed_width_{order}_{b}");
+            let output = verify_fixture_with_flags(&case, &source, &["--check-i64-overflow"]);
+            if rejected {
+                assert_rejected(&output, "Integer arithmetic may overflow i64", &case);
+            } else {
+                assert!(output.status.success(), "{case}: {output:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn task_exit_rejects_unmodelled_placement_and_mutation() {
     let cases = [
         (

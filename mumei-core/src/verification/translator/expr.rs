@@ -1747,6 +1747,16 @@ pub(crate) fn fixed_width_int(type_name: &str) -> Option<(&'static str, i128, i1
     })
 }
 
+fn wider_int_type(left: Option<&'static str>, right: Option<&'static str>) -> Option<&'static str> {
+    match (
+        left.and_then(fixed_width_int),
+        right.and_then(fixed_width_int),
+    ) {
+        (Some((_, lmin, lmax)), Some((_, rmin, rmax))) if rmax - rmin > lmax - lmin => right,
+        _ => left.or(right),
+    }
+}
+
 /// The declared fixed-width integer type of a name bound inside an atom's
 /// contract vocabulary: `result` is the return value, every other name is
 /// a parameter. `None` for anything else.
@@ -1821,7 +1831,8 @@ fn expr_struct_type(vc: &VCtx, expr: &Expr) -> Option<String> {
 
 /// The declared fixed-width integer type of a body expression, taken from
 /// the parameter or local it reads. `None` when nothing declares one
-/// (literals, calls, lengths), which the overflow check treats as `i64`.
+/// (such as literals and lengths). The overflow check defaults to `i64`
+/// when neither operand declares a type.
 pub(crate) fn fixed_width_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
     fixed_width_int_type_in_scope(
         vc,
@@ -1884,7 +1895,7 @@ fn fixed_width_int_type_in_scope(
         }
         Expr::BinaryOp(
             l,
-            Op::Add
+            op @ (Op::Add
             | Op::Sub
             | Op::Mul
             | Op::Div
@@ -1893,10 +1904,17 @@ fn fixed_width_int_type_in_scope(
             | Op::BitOr
             | Op::BitXor
             | Op::Shl
-            | Op::Shr,
+            | Op::Shr),
             r,
-        ) => fixed_width_int_type_in_scope(vc, l, local_types, local_struct_types)
-            .or_else(|| fixed_width_int_type_in_scope(vc, r, local_types, local_struct_types)),
+        ) => {
+            let left = fixed_width_int_type_in_scope(vc, l, local_types, local_struct_types);
+            let right = || fixed_width_int_type_in_scope(vc, r, local_types, local_struct_types);
+            if matches!(op, Op::Add | Op::Sub | Op::Mul) {
+                wider_int_type(left, right())
+            } else {
+                left.or_else(right)
+            }
+        }
         Expr::IfThenElse {
             then_branch,
             else_branch,
@@ -6912,9 +6930,7 @@ pub(crate) fn expr_to_z3<'a>(
                             && vc.recursion.lambda_bind_depth.get() == 0
                             && vc.contracts_in_instantiation.borrow().is_empty()
                         {
-                            let ty = fixed_width_int_type(vc, left)
-                                .or_else(|| fixed_width_int_type(vc, right))
-                                .unwrap_or("i64");
+                            let ty = wider_int_type(lt, rt).unwrap_or("i64");
                             let overflows = i64_overflow_condition(vc, &li, &ri, &result, ty);
                             match solver_opt {
                                 Some(solver) => check_i64_range(vc, solver, &overflows, ty)?,

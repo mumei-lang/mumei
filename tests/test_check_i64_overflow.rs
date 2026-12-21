@@ -283,6 +283,107 @@ fn signed_arithmetic_is_checked_next_to_an_unsigned_parameter() {
 }
 
 #[test]
+fn mixed_width_arithmetic_checks_the_wider_range() {
+    for (tag, params, requires, expr, diagnostic) in [
+        (
+            "max",
+            "a: u8, b: i64",
+            "a == 1 && b == 9223372036854775807",
+            "copy + b",
+            Some("i64"),
+        ),
+        (
+            "max_swapped",
+            "a: u8, b: i64",
+            "a == 1 && b == 9223372036854775807",
+            "b + copy",
+            Some("i64"),
+        ),
+        (
+            "max_safe",
+            "a: u8, b: i64",
+            "a == 1 && b == 9223372036854775806",
+            "copy + b",
+            None,
+        ),
+        (
+            "max_safe_swapped",
+            "a: u8, b: i64",
+            "a == 1 && b == 9223372036854775806",
+            "b + copy",
+            None,
+        ),
+        (
+            "min",
+            "a: u8, b: i64",
+            "a == 1 && b == -9223372036854775807 - 1",
+            "b - copy",
+            Some("i64"),
+        ),
+        (
+            "min_safe",
+            "a: u8, b: i64",
+            "a == 1 && b == -9223372036854775807",
+            "b - copy",
+            None,
+        ),
+        (
+            "mul",
+            "a: u8, b: i64",
+            "a == 2 && b == 4611686018427387904",
+            "copy * b",
+            Some("i64"),
+        ),
+        (
+            "nested_max",
+            "a: u8, b: i64",
+            "a == 0 && b == 9223372036854775807",
+            "(copy + b) + 1",
+            Some("i64"),
+        ),
+        (
+            "nested_safe",
+            "a: u8, b: i64",
+            "a == 255 && b == 0",
+            "(copy + b) + 1",
+            None,
+        ),
+        (
+            "u16_max",
+            "a: u8, b: u16",
+            "a == 1 && b == 65535",
+            "copy + b",
+            Some("u16"),
+        ),
+        (
+            "u16_safe",
+            "a: u8, b: u16",
+            "a == 255 && b == 0",
+            "copy + b",
+            None,
+        ),
+    ] {
+        let source = format!(
+            "atom check({params}) -> i64\nrequires: {requires};\nensures: true;\nbody: {{ let copy = a; {expr} }};\n"
+        );
+        let output = verify(tag, &source, &["--check-i64-overflow"]);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(diagnostic.is_some())),
+            "{tag}: {}",
+            text(&output)
+        );
+        if let Some(ty) = diagnostic {
+            assert!(
+                text(&output).contains(&format!("Integer arithmetic may overflow {ty}")),
+                "{tag}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
 fn narrow_bindings_keep_their_type_through_lambdas_matches_and_branches() {
     let flag = &["--check-i64-overflow"];
     let cases = [
