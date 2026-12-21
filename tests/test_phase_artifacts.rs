@@ -541,6 +541,57 @@ fn bounded_trait_law_exhaustion_preserves_prior_counterexample() {
 }
 
 #[test]
+fn bounded_trait_law_exhaustion_does_not_restore_a_stale_counterexample() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("changed.mm");
+    let reports = root.path().join("reports");
+    let verify = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .current_dir(root.path())
+            .arg("verify")
+            .arg(&input)
+            .args(["--json", "--verifier-resource-limit", "500", "--report-dir"])
+            .arg(&reports)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    std::fs::write(&input, FAILED).unwrap();
+    assert!(verify()["counterexample"]["x"].is_string());
+    let report_path = reports.join("report.json");
+    assert!(read_json(&report_path)["counterexample"]["x"].is_string());
+
+    let missing_method = r#"
+trait Required {
+    fn missing(a: Self) -> Self;
+}
+impl Required for i64 {}
+"#;
+    std::fs::write(&input, format!("{missing_method}{CUBIC_LAW}")).unwrap();
+    let json = verify();
+    assert_eq!(json["status"], "failed");
+    assert_eq!(json["exit_code"], 1);
+    assert_eq!(
+        json["verifier_resource"]["checks"]["impl Cubic for i64"]["exhausted"],
+        true
+    );
+    assert!(
+        json["structured_feedback"]
+            .to_string()
+            .contains("missing method 'missing'"),
+        "{json:#}"
+    );
+    assert!(json.get("counterexample").is_none(), "{json:#}");
+    let report = read_json(&report_path);
+    assert_eq!(report["atom"], "impl Cubic for i64");
+    assert_eq!(report["status"], "inconclusive");
+    assert_eq!(report["failure_type"], "resource_limit");
+    assert!(report.get("counterexample").is_none(), "{report:#}");
+}
+
+#[test]
 fn verifier_resource_limit_rejects_invalid_values_and_is_not_an_evidence_flag_alias() {
     for args in [
         &["--verifier-resource-limit", "0"][..],

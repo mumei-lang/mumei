@@ -956,6 +956,7 @@ impl AtomRuntimeObservation {
 
 struct VerifyContext<'a> {
     verifier_resource_limit: Option<NonZeroU32>,
+    prior_rejection_report: &'a mut Option<serde_json::Value>,
     module_env: &'a mut verification::ModuleEnv,
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
     error_cover_results: &'a mut std::collections::HashMap<String, Vec<serde_json::Value>>,
@@ -1248,6 +1249,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Ok(()) => true,
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     };
+    *ctx.prior_rejection_report = None;
     let unproven_imports = verification::unproven_import_dependencies(atom, ctx.module_env);
     ctx.runtime_observations.insert(
         name.to_string(),
@@ -1565,14 +1567,16 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 };
         }
     }
-    let (result, resource) =
-        verification::with_verifier_resource_limit(ctx.verifier_resource_limit, || {
-            verification::verify_with_verification_config(
-                &hir_atom,
-                ctx.output_dir,
-                ctx.module_env,
-                atom_verification_config,
-            )
+    let ((result, resource), captured_report) =
+        verification::with_visualizer_report_capture(ctx.verifier_resource_limit.is_some(), || {
+            verification::with_verifier_resource_limit(ctx.verifier_resource_limit, || {
+                verification::verify_with_verification_config(
+                    &hir_atom,
+                    ctx.output_dir,
+                    ctx.module_env,
+                    atom_verification_config,
+                )
+            })
         });
     if let Some(observation) = ctx.runtime_observations.get_mut(name) {
         observation.verifier_resource = resource;
@@ -1850,11 +1854,16 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             } else {
                 ctx.failure_diagnostics.push(diagnostic);
             }
+            let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            let report = report_cleared
-                .then(|| read_atom_report(ctx.output_dir, name))
-                .flatten();
+            let report = if ctx.verifier_resource_limit.is_some() {
+                captured_report.filter(|report| report["atom"].as_str() == Some(name))
+            } else {
+                report_cleared
+                    .then(|| read_atom_report(ctx.output_dir, name))
+                    .flatten()
+            };
             if let Some(results) = report
                 .as_ref()
                 .and_then(|report| report.get("cover_results"))
@@ -1903,6 +1912,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
                 if let Some(details) = report["skipped_clause_details"].as_array() {
                     ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+                if ctx.verifier_resource_limit.is_some()
+                    && definite_rejection
+                    && report["status"] == "failed"
+                {
+                    *ctx.prior_rejection_report = Some(report);
                 }
             }
             if ctx.emit_structured_feedback || ctx.json_output {
@@ -4047,6 +4062,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         resolver::load_verification_cache(cache_base_dir)
     };
     let mut law_resource_observations = std::collections::BTreeMap::new();
+    let mut prior_rejection_report: Option<serde_json::Value> = None;
     let mut error_cover_results: std::collections::HashMap<String, Vec<serde_json::Value>> =
         std::collections::HashMap::new();
 
@@ -4060,35 +4076,25 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     );
                 }
                 let label = format!("impl {} for {}", impl_def.trait_name, impl_def.target_type);
-                let report_path = atom_report_dir.join("report.json");
-                let prior_rejection = if verifier_resource_limit.is_some()
-                    && failed > solver_inconclusive
-                {
-                    std::fs::read_to_string(&report_path)
-                        .ok()
-                        .filter(|content| {
-                            serde_json::from_str::<serde_json::Value>(content).is_ok_and(|report| {
-                                report["status"] == "failed"
-                                    && !report["atom"]
-                                        .as_str()
-                                        .and_then(|name| cert_results.get(name))
-                                        .is_some_and(|(result, _)| is_solver_inconclusive(result))
-                            })
-                        })
-                } else {
-                    None
-                };
                 let started_at = std::time::SystemTime::now();
-                let (result, resource) =
-                    verification::with_verifier_resource_limit(verifier_resource_limit, || {
-                        verification::verify_impl_with_options(
-                            impl_def,
-                            &module_env,
-                            atom_report_dir,
-                            verification_config.ieee754_f64,
-                            verification_config.bitvec_i64,
-                        )
-                    });
+                let ((result, resource), captured_report) =
+                    verification::with_visualizer_report_capture(
+                        verifier_resource_limit.is_some(),
+                        || {
+                            verification::with_verifier_resource_limit(
+                                verifier_resource_limit,
+                                || {
+                                    verification::verify_impl_with_options(
+                                        impl_def,
+                                        &module_env,
+                                        atom_report_dir,
+                                        verification_config.ieee754_f64,
+                                        verification_config.bitvec_i64,
+                                    )
+                                },
+                            )
+                        },
+                    );
                 if let Some(resource) = resource {
                     law_resource_observations.insert(label.clone(), resource);
                 }
@@ -4107,7 +4113,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
-                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
+                        let report = if verifier_resource_limit.is_some() {
+                            captured_report
+                                .filter(|report| report["atom"].as_str() == Some(label.as_str()))
+                        } else {
+                            read_fresh_impl_report(atom_report_dir, &label, started_at)
+                        };
                         if let Some(sarif) = sarif {
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
@@ -4129,8 +4140,19 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             );
                         }
                         if z3_result == Some("resource_limit") {
-                            if let Some(prior_rejection) = prior_rejection {
-                                let _ = std::fs::write(&report_path, prior_rejection);
+                            if let Some(prior) = &prior_rejection_report {
+                                let _ = std::fs::write(
+                                    atom_report_dir.join("report.json"),
+                                    prior.to_string(),
+                                );
+                            }
+                        } else if verifier_resource_limit.is_some()
+                            && !z3_result.is_some_and(is_solver_inconclusive)
+                        {
+                            if let Some(report) =
+                                report.filter(|report| report["status"] == "failed")
+                            {
+                                prior_rejection_report = Some(report);
                             }
                         }
                         if !quiet_output {
@@ -4145,6 +4167,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             Item::Atom(atom) => {
                 let mut ctx = VerifyContext {
                     verifier_resource_limit,
+                    prior_rejection_report: &mut prior_rejection_report,
                     module_env: &mut module_env,
                     verification_cache: &mut verification_cache,
                     error_cover_results: &mut error_cover_results,
@@ -4189,6 +4212,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     qualified_method.name = qualified_name.clone();
                     let mut ctx = VerifyContext {
                         verifier_resource_limit,
+                        prior_rejection_report: &mut prior_rejection_report,
                         module_env: &mut module_env,
                         verification_cache: &mut verification_cache,
                         error_cover_results: &mut error_cover_results,

@@ -25,6 +25,27 @@ pub struct SolverRuntimeRecord {
 thread_local! {
     static SOLVER_RUNTIME_RECORDS: std::cell::RefCell<std::collections::HashMap<String, SolverRuntimeRecord>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    static VISUALIZER_REPORT_CAPTURE: std::cell::RefCell<Option<Option<serde_json::Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the last visualizer report written by this operation, without rereading it from disk.
+pub fn with_visualizer_report_capture<T>(
+    enabled: bool,
+    run: impl FnOnce() -> T,
+) -> (T, Option<serde_json::Value>) {
+    if !enabled {
+        return (run(), None);
+    }
+    struct Restore(Option<Option<serde_json::Value>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VISUALIZER_REPORT_CAPTURE.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(VISUALIZER_REPORT_CAPTURE.replace(Some(None)));
+    let result = run();
+    (result, VISUALIZER_REPORT_CAPTURE.replace(None).flatten())
 }
 
 fn record_solver_runtime(atom_name: &str, record: SolverRuntimeRecord) {
@@ -4814,8 +4835,22 @@ pub(crate) fn save_visualizer_report(
         }
     }
     StructuredFeedback::attach_to_report(&mut report);
+    write_visualizer_report(output_dir, &report, false);
+}
+
+pub(crate) fn write_visualizer_report(output_dir: &Path, report: &serde_json::Value, pretty: bool) {
+    let content = if pretty {
+        serde_json::to_string_pretty(report).unwrap_or_else(|_| report.to_string())
+    } else {
+        report.to_string()
+    };
     let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(output_dir.join("report.json"), report.to_string());
+    let _ = fs::write(output_dir.join("report.json"), content);
+    VISUALIZER_REPORT_CAPTURE.with_borrow_mut(|capture| {
+        if let Some(slot) = capture {
+            *slot = Some(report.clone());
+        }
+    });
 }
 
 #[cfg(test)]

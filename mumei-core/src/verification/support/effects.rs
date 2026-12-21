@@ -10,7 +10,6 @@ use crate::parser::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 use z3::ast::{Bool, String as Z3String};
 use z3::{Config, Context, SatResult, Solver};
@@ -626,11 +625,7 @@ pub(crate) fn save_effect_violation_report(
             atom_name, declared_effects, source_operation, required_effect)
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
     report
 }
 
@@ -675,11 +670,7 @@ pub(crate) fn save_effect_propagation_report(
             caller_name, callee_name, callee_effects, caller_name, caller_effects)
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
 }
 
 /// Save an effect polymorphism violation report to report.json for self-healing integration.
@@ -754,11 +745,7 @@ pub(crate) fn save_effect_polymorphism_report(
         )
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
 }
 
 pub(crate) fn verify_effect_consistency(atom: &Atom, module_env: &ModuleEnv) -> MumeiResult<()> {
