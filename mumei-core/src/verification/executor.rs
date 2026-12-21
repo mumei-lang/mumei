@@ -25,6 +25,27 @@ pub struct SolverRuntimeRecord {
 thread_local! {
     static SOLVER_RUNTIME_RECORDS: std::cell::RefCell<std::collections::HashMap<String, SolverRuntimeRecord>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    static VISUALIZER_REPORT_CAPTURE: std::cell::RefCell<Option<Option<serde_json::Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the last visualizer report written by this operation, without rereading it from disk.
+pub fn with_visualizer_report_capture<T>(
+    enabled: bool,
+    run: impl FnOnce() -> T,
+) -> (T, Option<serde_json::Value>) {
+    if !enabled {
+        return (run(), None);
+    }
+    struct Restore(Option<Option<serde_json::Value>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VISUALIZER_REPORT_CAPTURE.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(VISUALIZER_REPORT_CAPTURE.replace(Some(None)));
+    let result = run();
+    (result, VISUALIZER_REPORT_CAPTURE.replace(None).flatten())
 }
 
 fn record_solver_runtime(atom_name: &str, record: SolverRuntimeRecord) {
@@ -583,7 +604,7 @@ fn drain_pending_termination<'a>(
     for (obligation, callee_name) in &pending {
         solver.push();
         solver.assert(&obligation.not());
-        let check = solver.check();
+        let check = super::resource_limit::check(solver);
         let err = match check {
             SatResult::Sat => Some(termination_violation_error(
                 vc,
@@ -789,6 +810,16 @@ fn lower_clause_with_skip<'a>(
     Ok(ClauseLoweringOutcome::Lowered(clause_bool))
 }
 
+fn resource_exhaustion_without_rejection(
+    error: Option<&MumeiError>,
+    span: &Span,
+) -> Option<MumeiError> {
+    if error.is_some_and(|error| error.verdict() == Some(VerdictKind::Rejected)) {
+        return None;
+    }
+    super::resource_limit::exhaustion_error(span)
+}
+
 pub(crate) fn verify_inner(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -801,6 +832,31 @@ pub(crate) fn verify_inner(
 )> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
+    let result = if let Some(error) =
+        resource_exhaustion_without_rejection(result.as_ref().err(), &hir_atom.atom.span)
+    {
+        let atom = &hir_atom.atom;
+        save_visualizer_report(
+            output_dir,
+            "inconclusive",
+            &atom.name,
+            "N/A",
+            "N/A",
+            &error.to_string(),
+            None,
+            "resource_limit",
+            None,
+            Some(&atom.span),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        Err(error)
+    } else {
+        result
+    };
     if let Err(err) = &result {
         if err.is_encoding_error() {
             let atom = &hir_atom.atom;
@@ -961,14 +1017,18 @@ fn verify_inner_impl(
 
     // Phase 0a: 仕様健全性チェック（proof attempt 前の requires/ensures/refinement SAT）
     let phase_start = std::time::Instant::now();
-    if let Err(err) = check_spec_satisfiability_with_timeout(
+    let spec_result = check_spec_satisfiability_with_timeout(
         atom,
         module_env,
         property_based_config,
         ieee754_f64,
         bitvec_i64_global,
         timeout_ms,
-    ) {
+    );
+    if let Some(error) = super::resource_limit::exhaustion_error(&atom.span) {
+        return Err(error);
+    }
+    if let Err(err) = spec_result {
         if matches!(
             err.kind.as_str(),
             FAILURE_ENCODING_ERROR | "spec_not_boolean" | "spec_lowering_failed"
@@ -1458,7 +1518,7 @@ fn verify_inner_impl(
 
                                 if budget_ok {
                                     // Create a scoped Z3 context + solver for this probe.
-                                    let mut z3_cfg = Config::new();
+                                    let mut z3_cfg = super::resource_limit::config();
                                     z3_cfg.set_timeout_msec(timeout_ms);
                                     let z3_ctx = Context::new(&z3_cfg);
                                     let z3_solver = Solver::new(&z3_ctx);
@@ -1805,7 +1865,7 @@ fn verify_inner_impl(
             )
         });
 
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(effective_timeout);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -3546,7 +3606,12 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        if first_ensures_error.is_none() {
+                        if first_ensures_error.is_none()
+                            || (super::resource_limit::report().is_some()
+                                && first_ensures_error.as_ref().is_some_and(|first| {
+                                    first.verdict() == Some(VerdictKind::Inconclusive)
+                                }))
+                        {
                             first_ensures_error = Some(err);
                         }
                         continue;
@@ -4732,6 +4797,9 @@ pub(crate) fn save_visualizer_report(
     if let Some(cancel_reason) = orchestration_cancel_reason_from_env() {
         report["cancel_reason"] = json!(cancel_reason);
     }
+    if let Some(resource) = super::resource_limit::report() {
+        report["verifier_resource"] = json!(resource);
+    }
     // Use contextual suggestion when counterexample/unsat_core available, fallback to static
     let structured_unsat_core = semantic_feedback.and_then(|sf| sf.get("structured_unsat_core"));
     report["suggestion"] = json!(build_contextual_suggestion(
@@ -4767,8 +4835,22 @@ pub(crate) fn save_visualizer_report(
         }
     }
     StructuredFeedback::attach_to_report(&mut report);
+    write_visualizer_report(output_dir, &report, false);
+}
+
+pub(crate) fn write_visualizer_report(output_dir: &Path, report: &serde_json::Value, pretty: bool) {
+    let content = if pretty {
+        serde_json::to_string_pretty(report).unwrap_or_else(|_| report.to_string())
+    } else {
+        report.to_string()
+    };
     let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(output_dir.join("report.json"), report.to_string());
+    let _ = fs::write(output_dir.join("report.json"), content);
+    VISUALIZER_REPORT_CAPTURE.with_borrow_mut(|capture| {
+        if let Some(slot) = capture {
+            *slot = Some(report.clone());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -4776,6 +4858,32 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::collections::HashMap;
+
+    #[test]
+    fn resource_exhaustion_does_not_override_a_confirmed_rejection() {
+        let limit = std::num::NonZeroU32::new(1);
+        super::super::with_verifier_resource_limit(limit, || {
+            let span = Span::default();
+            let rejected = MumeiError::verification_at("confirmed violation", span.clone())
+                .with_verdict(VerdictKind::Rejected)
+                .with_counterexample(Some(json!({"x": 1})));
+
+            let ctx = Context::new(&super::super::resource_limit::config());
+            let solver = Solver::new(&ctx);
+            let x = Int::new_const(&ctx, "auxiliary_witness");
+            solver.assert(&x.gt(&Int::from_i64(&ctx, 0)));
+            assert_eq!(
+                super::super::resource_limit::check(&solver),
+                SatResult::Unknown
+            );
+
+            assert_eq!(
+                resource_exhaustion_without_rejection(None, &span).and_then(|err| err.verdict()),
+                Some(VerdictKind::Inconclusive)
+            );
+            assert!(resource_exhaustion_without_rejection(Some(&rejected), &span).is_none());
+        });
+    }
 
     #[test]
     fn check_convergence_requires_three_zero_loss_successes() {

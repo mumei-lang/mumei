@@ -1095,6 +1095,25 @@
         "not_applicable_capabilities": []
       }
     },
+    "mumei.cli.verify.verifier_resource_limit": {
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
     "mumei.cli.verify.warn_fragment": {
       "capabilities": [
         "verify_contract"

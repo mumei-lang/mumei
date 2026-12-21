@@ -15,13 +15,13 @@
 //! calling a non-deterministic source from a pure atom is already rejected by
 //! effect containment.
 
+use super::super::executor::write_visualizer_report;
 use super::super::module_env::ModuleEnv;
 use super::super::nlae_reporter::FAILURE_EFFECT_NOT_ALLOWED;
 use super::super::types::{MumeiError, MumeiResult};
 use crate::parser::{Atom, Expr, Stmt};
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
 use std::path::Path;
 
 /// Built-in non-deterministic effects and the parameter names accepted as the
@@ -632,9 +632,5 @@ fn save_replayability_report(output_dir: &Path, violation: &ReplayViolation) {
         "reason": reason,
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
 }

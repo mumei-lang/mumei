@@ -14,6 +14,7 @@ use mumei_core::{
 };
 use serde_json::json;
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::Once;
@@ -367,6 +368,7 @@ pub(crate) fn cmd_verify_command(
         profile,
         task_id,
         solver_timeout,
+        verifier_resource_limit,
         cache_scope,
         proof_cert,
         escalate_lean,
@@ -590,6 +592,7 @@ pub(crate) fn cmd_verify_command(
                     disable_execution_log,
                     task_id: task_id.as_deref(),
                     solver_timeout,
+                    verifier_resource_limit,
                     cache_scope: &cache_scope,
                     generate_proof_cert: proof_cert,
                     escalate_lean,
@@ -675,6 +678,7 @@ pub(crate) fn cmd_verify_command(
                 disable_execution_log,
                 task_id: task_id.as_deref(),
                 solver_timeout,
+                verifier_resource_limit,
                 cache_scope: &cache_scope,
                 generate_proof_cert: proof_cert,
                 escalate_lean,
@@ -825,6 +829,7 @@ pub(crate) struct VerifyOptions<'a> {
     pub(crate) disable_execution_log: bool,
     pub(crate) task_id: Option<&'a str>,
     pub(crate) solver_timeout: Option<u64>,
+    pub(crate) verifier_resource_limit: Option<NonZeroU32>,
     pub(crate) cache_scope: &'a str,
     pub(crate) generate_proof_cert: bool,
     pub(crate) escalate_lean: bool,
@@ -915,6 +920,7 @@ impl LaneRuntimeObservation {
 
 struct AtomRuntimeObservation {
     solver_timeout: Option<verification::SolverRuntimeRecord>,
+    verifier_resource: Option<verification::VerifierResourceReport>,
     execution_state: &'static str,
     fresh_solver_invocation: bool,
     reuse_kind: &'static str,
@@ -930,6 +936,7 @@ impl AtomRuntimeObservation {
     fn new(query_cache_enabled: bool) -> Self {
         Self {
             solver_timeout: None,
+            verifier_resource: None,
             execution_state: "not_evaluated",
             fresh_solver_invocation: false,
             reuse_kind: "unknown",
@@ -948,6 +955,8 @@ impl AtomRuntimeObservation {
 }
 
 struct VerifyContext<'a> {
+    verifier_resource_limit: Option<NonZeroU32>,
+    prior_rejection_report: &'a mut Option<serde_json::Value>,
     module_env: &'a mut verification::ModuleEnv,
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
     error_cover_results: &'a mut std::collections::HashMap<String, Vec<serde_json::Value>>,
@@ -1240,10 +1249,13 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Ok(()) => true,
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     };
+    *ctx.prior_rejection_report = None;
     let unproven_imports = verification::unproven_import_dependencies(atom, ctx.module_env);
     ctx.runtime_observations.insert(
         name.to_string(),
-        AtomRuntimeObservation::new(verification::query_cache::enabled()),
+        AtomRuntimeObservation::new(
+            ctx.verifier_resource_limit.is_none() && verification::query_cache::enabled(),
+        ),
     );
     // An atom that uses `&`/`|`/`^`/`<<`/`>>`, or opts in with
     // `semantics: bitvec;`, is verified with the `BV(64)` encoding even without
@@ -1376,7 +1388,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| unproven_imports.is_empty() && entry.reusable_for(&proof_hash))
+        .filter(|entry| {
+            ctx.verifier_resource_limit.is_none()
+                && unproven_imports.is_empty()
+                && entry.reusable_for(&proof_hash)
+        })
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
         if !unproven_imports.is_empty()
@@ -1515,12 +1531,16 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     }
 
     if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+        observation.project_cache = if ctx.verifier_resource_limit.is_some() {
+            LaneRuntimeObservation::disabled("verifier_resource_limit")
+        } else {
+            LaneRuntimeObservation::miss("project_cache_lookup_miss")
+        };
         if atom.trust_level == parser::TrustLevel::Trusted {
             observation.execution_state = "not_applicable";
             observation.fresh_solver_invocation = false;
             observation.reuse_kind = "none";
             observation.solver_detail = "trusted_atom_body_unverified";
-            observation.project_cache = LaneRuntimeObservation::miss("project_cache_lookup_miss");
             observation.proof_store =
                 LaneRuntimeObservation::disabled("trusted_atom_no_proof_store");
             observation.property_execution_state =
@@ -1534,7 +1554,6 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             observation.fresh_solver_invocation = true;
             observation.reuse_kind = "none";
             observation.solver_detail = "solver_invocation_observed";
-            observation.project_cache = LaneRuntimeObservation::miss("project_cache_lookup_miss");
             observation.proof_store = if ctx.proof_store.is_some() {
                 LaneRuntimeObservation::miss("proof_store_lookup_miss")
             } else {
@@ -1548,12 +1567,21 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 };
         }
     }
-    match verification::verify_with_verification_config(
-        &hir_atom,
-        ctx.output_dir,
-        ctx.module_env,
-        atom_verification_config,
-    ) {
+    let ((result, resource), captured_report) =
+        verification::with_visualizer_report_capture(ctx.verifier_resource_limit.is_some(), || {
+            verification::with_verifier_resource_limit(ctx.verifier_resource_limit, || {
+                verification::verify_with_verification_config(
+                    &hir_atom,
+                    ctx.output_dir,
+                    ctx.module_env,
+                    atom_verification_config,
+                )
+            })
+        });
+    if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+        observation.verifier_resource = resource;
+    }
+    match result {
         Ok((inferred, cover_results, assurance_metadata)) => {
             if let Some(record) = verification::take_solver_runtime(name) {
                 if let Some(observation) = ctx.runtime_observations.get_mut(name) {
@@ -1826,11 +1854,16 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             } else {
                 ctx.failure_diagnostics.push(diagnostic);
             }
+            let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            let report = report_cleared
-                .then(|| read_atom_report(ctx.output_dir, name))
-                .flatten();
+            let report = if ctx.verifier_resource_limit.is_some() {
+                captured_report.filter(|report| report["atom"].as_str() == Some(name))
+            } else {
+                report_cleared
+                    .then(|| read_atom_report(ctx.output_dir, name))
+                    .flatten()
+            };
             if let Some(results) = report
                 .as_ref()
                 .and_then(|report| report.get("cover_results"))
@@ -1879,6 +1912,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
                 if let Some(details) = report["skipped_clause_details"].as_array() {
                     ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+                if ctx.verifier_resource_limit.is_some()
+                    && definite_rejection
+                    && report["status"] == "failed"
+                {
+                    *ctx.prior_rejection_report = Some(report);
                 }
             }
             if ctx.emit_structured_feedback || ctx.json_output {
@@ -2292,6 +2331,7 @@ fn create_private_staging_dir() -> Option<PathBuf> {
 
 struct RuntimeBuildFacts<'a> {
     solver_timeout: Option<u64>,
+    verifier_resource_limit: Option<NonZeroU32>,
     effective_timeout_ms: u64,
     cache_scope: &'a str,
     proof_store_flag: bool,
@@ -2558,6 +2598,8 @@ fn build_runtime_effective_configuration(
 ) -> serde_json::Value {
     use mumei_core::runtime_config as rc;
     let orchestration_active = runtime_orchestration_active(capture);
+    let bounded_verification = facts.verifier_resource_limit.is_some();
+    let query_cache_active = !bounded_verification && verification::query_cache::enabled();
     let mut surface_inputs = Vec::new();
 
     let (mut cli_timeout_provenance, cli_timeout_resolution) =
@@ -2581,6 +2623,20 @@ fn build_runtime_effective_configuration(
         "applicable",
         "clap_value_source",
     ));
+    if let Some(limit) = facts.verifier_resource_limit {
+        let (provenance, resolution) = runtime_cli_provenance(capture, "verifier_resource_limit");
+        surface_inputs.push(runtime_surface_input(
+            "mumei.cli.verify.verifier_resource_limit",
+            "cli_option",
+            "--verifier-resource-limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            provenance,
+            "argv_pre_profile",
+            resolution,
+            "applicable",
+            "clap_value_source",
+        ));
+    }
     surface_inputs.push(runtime_manifest_input(
         manifest_config,
         "proof",
@@ -3064,8 +3120,16 @@ fn build_runtime_effective_configuration(
             cache_scope_resolution,
             cache_scope_provenance,
             "applicable",
-            "resolved",
-            "project_cache_scope_selection",
+            if bounded_verification {
+                "feature_not_executed"
+            } else {
+                "resolved"
+            },
+            if bounded_verification {
+                "verifier_resource_limit"
+            } else {
+                "project_cache_scope_selection"
+            },
         ),
         runtime_effective_setting(
             "cache_reuse.proof_store",
@@ -3093,7 +3157,7 @@ fn build_runtime_effective_configuration(
         ),
         runtime_effective_setting(
             "cache_reuse.query_cache",
-            rc::tagged_bool(verification::query_cache::enabled()),
+            rc::tagged_bool(query_cache_active),
             &["mumei.env.MUMEI_QUERY_CACHE"],
             if runtime_env(capture, "MUMEI_QUERY_CACHE").is_some() {
                 "resolved"
@@ -3106,7 +3170,7 @@ fn build_runtime_effective_configuration(
                 "default"
             },
             "applicable",
-            if verification::query_cache::enabled() {
+            if query_cache_active {
                 "resolved"
             } else {
                 "feature_not_executed"
@@ -3315,6 +3379,19 @@ fn build_runtime_effective_configuration(
         ),
     ];
 
+    if let Some(limit) = facts.verifier_resource_limit {
+        effective_settings.push(runtime_effective_setting(
+            "solver_resource.resource_limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            &["mumei.cli.verify.verifier_resource_limit"],
+            "resolved",
+            "explicit_cli",
+            "applicable",
+            "resolved",
+            "verifier_per_query_rlimit",
+        ));
+    }
+
     let wall_clock_raw = runtime_env(capture, "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS");
     let (wall_clock_value, wall_clock_resolution) = runtime_u64_value(wall_clock_raw);
     effective_settings.push(runtime_effective_setting(
@@ -3419,7 +3496,7 @@ fn build_runtime_effective_configuration(
         let observation = if let Some(observation) = facts.observations.get(&cert_atom.name) {
             observation
         } else {
-            default_observation = AtomRuntimeObservation::new(verification::query_cache::enabled());
+            default_observation = AtomRuntimeObservation::new(query_cache_active);
             &default_observation
         };
         let evidence = cert_atom.evidence_generation.as_ref();
@@ -3573,9 +3650,9 @@ fn build_runtime_effective_configuration(
             {
                 "execution_lane_instance_id": "verify-project-cache",
                 "capability_id": "verify_contract",
-                "execution_state": "resolved",
+                "execution_state": if bounded_verification { "feature_not_executed" } else { "resolved" },
                 "applicability_state": "applicable",
-                "detail": "project_cache_lane_executed",
+                "detail": if bounded_verification { "verifier_resource_limit" } else { "project_cache_lane_executed" },
             },
             {
                 "execution_lane_instance_id": "verify-proof-store",
@@ -3587,7 +3664,7 @@ fn build_runtime_effective_configuration(
             {
                 "execution_lane_instance_id": "verify-query-cache",
                 "capability_id": "verify_contract",
-                "execution_state": if verification::query_cache::enabled()
+                "execution_state": if query_cache_active
                     && atoms.iter().any(|atom| {
                         atom["solver_execution"]["fresh_solver_invocation"]
                             .as_bool()
@@ -3599,7 +3676,7 @@ fn build_runtime_effective_configuration(
                     "feature_not_executed"
                 },
                 "applicability_state": "applicable",
-                "detail": if verification::query_cache::enabled()
+                "detail": if query_cache_active
                     && atoms.iter().any(|atom| {
                         atom["solver_execution"]["fresh_solver_invocation"]
                             .as_bool()
@@ -3652,6 +3729,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         disable_execution_log,
         task_id,
         solver_timeout,
+        verifier_resource_limit,
         cache_scope,
         generate_proof_cert,
         escalate_lean,
@@ -3732,7 +3810,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             manifest::ProofConfig::default(),
         )
     };
-    let proof_store = if proof_store_flag || proof_cfg.store {
+    let proof_store = if verifier_resource_limit.is_none() && (proof_store_flag || proof_cfg.store)
+    {
         match resolver::ProofStore::open(None) {
             Ok(store) => Some(store),
             Err(error) => {
@@ -3976,8 +4055,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     // Feature 2: Migrate old cache and load enhanced verification cache
-    resolver::migrate_old_cache(cache_base_dir);
-    let mut verification_cache = resolver::load_verification_cache(cache_base_dir);
+    let mut verification_cache = if verifier_resource_limit.is_some() {
+        Default::default()
+    } else {
+        resolver::migrate_old_cache(cache_base_dir);
+        resolver::load_verification_cache(cache_base_dir)
+    };
+    let mut law_resource_observations = std::collections::BTreeMap::new();
+    let mut prior_rejection_report: Option<serde_json::Value> = None;
     let mut error_cover_results: std::collections::HashMap<String, Vec<serde_json::Value>> =
         std::collections::HashMap::new();
 
@@ -3992,13 +4077,28 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 }
                 let label = format!("impl {} for {}", impl_def.trait_name, impl_def.target_type);
                 let started_at = std::time::SystemTime::now();
-                match verification::verify_impl_with_options(
-                    impl_def,
-                    &module_env,
-                    atom_report_dir,
-                    verification_config.ieee754_f64,
-                    verification_config.bitvec_i64,
-                ) {
+                let ((result, resource), captured_report) =
+                    verification::with_visualizer_report_capture(
+                        verifier_resource_limit.is_some(),
+                        || {
+                            verification::with_verifier_resource_limit(
+                                verifier_resource_limit,
+                                || {
+                                    verification::verify_impl_with_options(
+                                        impl_def,
+                                        &module_env,
+                                        atom_report_dir,
+                                        verification_config.ieee754_f64,
+                                        verification_config.bitvec_i64,
+                                    )
+                                },
+                            )
+                        },
+                    );
+                if let Some(resource) = resource {
+                    law_resource_observations.insert(label.clone(), resource);
+                }
+                match result {
                     Ok(_) => {
                         if !quiet_output {
                             println!("    ✅ Laws verified");
@@ -4013,7 +4113,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
-                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
+                        let report = if verifier_resource_limit.is_some() {
+                            captured_report
+                                .filter(|report| report["atom"].as_str() == Some(label.as_str()))
+                        } else {
+                            read_fresh_impl_report(atom_report_dir, &label, started_at)
+                        };
                         if let Some(sarif) = sarif {
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
@@ -4034,6 +4139,22 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                                 .into(),
                             );
                         }
+                        if z3_result == Some("resource_limit") {
+                            if let Some(prior) = &prior_rejection_report {
+                                let _ = std::fs::write(
+                                    atom_report_dir.join("report.json"),
+                                    prior.to_string(),
+                                );
+                            }
+                        } else if verifier_resource_limit.is_some()
+                            && !z3_result.is_some_and(is_solver_inconclusive)
+                        {
+                            if let Some(report) =
+                                report.filter(|report| report["status"] == "failed")
+                            {
+                                prior_rejection_report = Some(report);
+                            }
+                        }
                         if !quiet_output {
                             let resolved = resolve_source_for_span(&source, &impl_def.span);
                             let e = e.with_source(&resolved, &impl_def.span);
@@ -4045,6 +4166,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
             Item::Atom(atom) => {
                 let mut ctx = VerifyContext {
+                    verifier_resource_limit,
+                    prior_rejection_report: &mut prior_rejection_report,
                     module_env: &mut module_env,
                     verification_cache: &mut verification_cache,
                     error_cover_results: &mut error_cover_results,
@@ -4088,6 +4211,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     let mut qualified_method = method.clone();
                     qualified_method.name = qualified_name.clone();
                     let mut ctx = VerifyContext {
+                        verifier_resource_limit,
+                        prior_rejection_report: &mut prior_rejection_report,
                         module_env: &mut module_env,
                         verification_cache: &mut verification_cache,
                         error_cover_results: &mut error_cover_results,
@@ -4135,7 +4260,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // already includes callee signatures (requires/ensures) in the hash.
     // If a callee's contract changes, all callers will have different proof hashes
     // and be re-verified automatically.
-    resolver::save_verification_cache(cache_base_dir, &verification_cache);
+    if verifier_resource_limit.is_none() {
+        resolver::save_verification_cache(cache_base_dir, &verification_cache);
+    }
 
     if emit_decidable_metrics {
         let metrics_path = cert_output
@@ -4238,6 +4365,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let mut certificate_spec_resource = None;
     // Plan 11B: Generate proof certificate if requested
     if generate_proof_cert
         || escalate_lean
@@ -4291,25 +4419,28 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             acceptance_permits.insert(atom.name.clone(), permit);
         }
         let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
-        let mut cert = mint_authority
-            .mint_certificate(
-                input,
-                &atom_refs,
-                &acceptance_permits,
-                &module_env,
-                None,
-                None,
-                Some(proof_cert::HarnessCertificateMetadata {
-                    harness_contract: harness_contract.clone(),
-                    intent_fidelity: intent_fidelity.clone(),
-                    artifact_paths: artifact_paths.clone(),
-                    budget_policy_fingerprint: budget_policy_fingerprint.clone(),
-                }),
-                Some(&reconstruction_losses),
-            )
-            .unwrap_or_else(|err| {
-                panic!("internal error: certificate minting rejected by authority: {err}")
+        let (certificate, resource) =
+            verification::with_verifier_resource_limit(verifier_resource_limit, || {
+                mint_authority.mint_certificate(
+                    input,
+                    &atom_refs,
+                    &acceptance_permits,
+                    &module_env,
+                    None,
+                    None,
+                    Some(proof_cert::HarnessCertificateMetadata {
+                        harness_contract: harness_contract.clone(),
+                        intent_fidelity: intent_fidelity.clone(),
+                        artifact_paths: artifact_paths.clone(),
+                        budget_policy_fingerprint: budget_policy_fingerprint.clone(),
+                    }),
+                    Some(&reconstruction_losses),
+                )
             });
+        certificate_spec_resource = resource;
+        let mut cert = certificate.unwrap_or_else(|err| {
+            panic!("internal error: certificate minting rejected by authority: {err}")
+        });
         // `--bitvec-i64` is a whole-run opt-in: every obligation was encoded
         // as BV(64) even when the atom itself does not require bitvector
         // semantics, so the certificate must say so. Generation-time encoding
@@ -4360,6 +4491,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             &manifest_config,
             RuntimeBuildFacts {
                 solver_timeout,
+                verifier_resource_limit,
                 effective_timeout_ms,
                 cache_scope,
                 proof_store_flag,
@@ -4756,7 +4888,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         );
     }
     if json_output {
-        let query_cache_metrics = verification::query_cache::enabled().then(|| {
+        let query_cache_metrics = (verifier_resource_limit.is_none()
+            && verification::query_cache::enabled())
+        .then(|| {
             let stats = verification::query_cache::stats();
             serde_json::json!({
                 "hits": stats.hits,
@@ -4764,6 +4898,29 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "stores": stats.stores,
                 "bypassed": stats.bypassed,
             })
+        });
+        let resource_summary = verifier_resource_limit.map(|limit| {
+            let checks: std::collections::BTreeMap<_, _> = runtime_observations
+                .iter()
+                .filter_map(|(atom, observation)| {
+                    observation.verifier_resource.map(|report| (atom, report))
+                })
+                .chain(
+                    law_resource_observations
+                        .iter()
+                        .map(|(name, report)| (name, *report)),
+                )
+                .collect();
+            let mut summary = json!({
+                "limit": limit,
+                "unknown_retry_fired": checks.values().any(|report| report.unknown_retry_fired),
+                "exhausted": checks.values().any(|report| report.exhausted),
+                "checks": checks,
+            });
+            if let Some(resource) = certificate_spec_resource {
+                summary["certificate_spec_validation"] = json!(resource);
+            }
+            summary
         });
         let report_path = atom_report_dir.join("report.json");
         // report.json only reflects the last atom. Keep the legacy JSON shape
@@ -4803,8 +4960,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             && report
                 .as_ref()
                 .and_then(|report| report["atom"].as_str())
-                .and_then(|atom| cert_results.get(atom))
-                .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result));
+                .is_some_and(|name| {
+                    cert_results
+                        .get(name)
+                        .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result))
+                        || law_resource_observations
+                            .get(name)
+                            .is_some_and(|report| report.exhausted)
+                });
         if report_content.is_none() || last_report_is_inconclusive {
             let mut payload = serde_json::json!({
                 "status": run_status,
@@ -4835,6 +4998,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
             if let Some(metrics) = &query_cache_metrics {
                 payload["query_cache"] = metrics.clone();
+            }
+            if let Some(resource) = &resource_summary {
+                payload["verifier_resource"] = resource.clone();
             }
             if let Some(failure_type) =
                 common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
@@ -4930,6 +5096,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             .unwrap_or_default());
                         if let Some(metrics) = &query_cache_metrics {
                             payload["query_cache"] = metrics.clone();
+                        }
+                        if let Some(resource) = &resource_summary {
+                            payload["verifier_resource"] = resource.clone();
                         }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);

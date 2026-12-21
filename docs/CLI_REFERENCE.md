@@ -57,7 +57,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
 | `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
-| `mumei verify` | 40 | Z3 formal verification only (no codegen) |
+| `mumei verify` | 41 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
@@ -1278,6 +1278,7 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--solver-timeout <SOLVER_TIMEOUT>` | — | — | Override Z3 solver timeout in milliseconds |
+| `--verifier-resource-limit <VERIFIER_RESOURCE_LIMIT>` | — | — | Limit Z3 resource units per normal verification query, including spec checks and retries |
 | `--cache-scope <CACHE_SCOPE>` | module | module, global | Verification cache scope: module (input directory) or global (current workspace) |
 | `--proof-store` | false | — | Reuse Z3-verified proofs from the opt-in local proof store |
 | `--escalate-lean` | false | — | Escalate Z3 unknown obligations to Lean 4 via mumei-lean bridge |

@@ -13530,6 +13530,52 @@
       }
     },
     {
+      "surface_id": "cli:verify:option:verifier_resource_limit",
+      "canonical_id": "mumei.cli.verify.verifier_resource_limit",
+      "surface_kind": "cli_option",
+      "spelling": "--verifier-resource-limit",
+      "surface_spellings": [
+        "--verifier-resource-limit"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "verify_contract"
+      ],
+      "effect_facets": [
+        "solver_resource.resource_limit"
+      ],
+      "evidence_identity_roles": [
+        "solver_resource_bound"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "verify_contract"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "verify verifier_resource_limit"
+      },
+      "command_path": "verify",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:verify:option:cache_scope",
       "canonical_id": "mumei.cli.verify.cache_scope",
       "surface_kind": "cli_option",

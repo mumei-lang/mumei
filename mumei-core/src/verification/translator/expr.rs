@@ -137,7 +137,7 @@ fn match_arm_array_result<'a>(
     let Some(array) = body_value.as_array() else {
         return Ok(None);
     };
-    let tail = array_value_tail_expr(body);
+    let tail = stmt_value_tail_expr(body);
     let len = tail
         .map(|tail| {
             super::z3_types::array_len_for_expr(vc, env, Some(tail), body_value, solver_opt)
@@ -269,10 +269,10 @@ fn field_access_chain_text(expr: &Expr) -> Option<String> {
     }
 }
 
-fn array_value_tail_expr(stmt: &Stmt) -> Option<&Expr> {
+fn stmt_value_tail_expr(stmt: &Stmt) -> Option<&Expr> {
     match stmt {
         Stmt::Expr(expr, _) => Some(expr),
-        Stmt::Block(stmts, _) => stmts.last().and_then(array_value_tail_expr),
+        Stmt::Block(stmts, _) => stmts.last().and_then(stmt_value_tail_expr),
         _ => None,
     }
 }
@@ -288,7 +288,7 @@ fn collect_array_value_sources(expr: &Expr, sources: &mut std::collections::Hash
             }
         }
         Expr::Block(stmt) => {
-            if let Some(tail) = array_value_tail_expr(stmt) {
+            if let Some(tail) = stmt_value_tail_expr(stmt) {
                 collect_array_value_sources(tail, sources);
             }
         }
@@ -298,14 +298,14 @@ fn collect_array_value_sources(expr: &Expr, sources: &mut std::collections::Hash
             ..
         } => {
             for branch in [then_branch, else_branch] {
-                if let Some(tail) = array_value_tail_expr(branch) {
+                if let Some(tail) = stmt_value_tail_expr(branch) {
                     collect_array_value_sources(tail, sources);
                 }
             }
         }
         Expr::Match { arms, .. } => {
             for arm in arms {
-                if let Some(tail) = array_value_tail_expr(&arm.body) {
+                if let Some(tail) = stmt_value_tail_expr(&arm.body) {
                     collect_array_value_sources(tail, sources);
                 }
             }
@@ -1387,7 +1387,7 @@ fn termination_obligation_at_call<'a>(
             solver.assert(cond);
         }
         solver.assert(&obligation.not());
-        let check = solver.check();
+        let check = crate::verification::resource_limit::check(solver);
         let err = match check {
             SatResult::Sat => Some(termination_violation_error(
                 vc,
@@ -2048,7 +2048,22 @@ fn fixed_width_int_type_in_scope<'a>(
                 )
             };
             if for_overflow {
-                merge_int_types(then_ty, else_ty())
+                let else_ty = else_ty();
+                let literal_fits = |branch: &Stmt, ty: Option<&'static str>| {
+                    stmt_value_tail_expr(branch)
+                        .and_then(constant_int_value)
+                        .zip(ty.and_then(fixed_width_int))
+                        .is_some_and(|(value, (_, min, max))| {
+                            (min..=max).contains(&i128::from(value))
+                        })
+                };
+                if literal_fits(then_branch, else_ty) {
+                    else_ty
+                } else if literal_fits(else_branch, then_ty) {
+                    then_ty
+                } else {
+                    merge_int_types(then_ty, else_ty)
+                }
             } else {
                 then_ty.or_else(else_ty)
             }

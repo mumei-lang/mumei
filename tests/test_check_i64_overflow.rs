@@ -490,6 +490,32 @@ fn inferred_lambda_return_keeps_its_narrow_width() {
 }
 
 #[test]
+fn conditional_literals_adopt_a_fitting_branch_width() {
+    for (n, literal, overflows) in [(254, 0, false), (255, 0, true), (255, 256, false)] {
+        for branch in [
+            format!("if c {{ n }} else {{ {literal} }}"),
+            format!("if !c {{ {literal} }} else {{ n }}"),
+        ] {
+            for body in [format!("({branch}) + 1"), format!("1 + ({branch})")] {
+                let source = format!(
+                    "atom check(c: bool, n: u8) -> i64\nrequires: c && n == {n};\nensures: true;\nbody: {body};\n"
+                );
+                let output = verify("conditional_literal", &source, &["--check-i64-overflow"]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(i32::from(overflows)),
+                    "{n}: {body}: {}",
+                    text(&output)
+                );
+                if overflows {
+                    assert!(text(&output).contains("Integer arithmetic may overflow u8"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn nested_lambda_return_uses_the_enclosing_lambda_parameter() {
     for b in [i64::MAX - 1, i64::MAX] {
         for body in ["1 + f(b)", "f(b) + 1"] {
