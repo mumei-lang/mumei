@@ -4290,6 +4290,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let mut certificate_spec_resource = None;
     // Plan 11B: Generate proof certificate if requested
     if generate_proof_cert
         || escalate_lean
@@ -4343,7 +4344,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             acceptance_permits.insert(atom.name.clone(), permit);
         }
         let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
-        let (certificate, _) =
+        let (certificate, resource) =
             verification::with_verifier_resource_limit(verifier_resource_limit, || {
                 mint_authority.mint_certificate(
                     input,
@@ -4361,6 +4362,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     Some(&reconstruction_losses),
                 )
             });
+        certificate_spec_resource = resource;
         let mut cert = certificate.unwrap_or_else(|err| {
             panic!("internal error: certificate minting rejected by authority: {err}")
         });
@@ -4834,12 +4836,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         .map(|(name, report)| (name, *report)),
                 )
                 .collect();
-            json!({
+            let mut summary = json!({
                 "limit": limit,
                 "unknown_retry_fired": checks.values().any(|report| report.unknown_retry_fired),
                 "exhausted": checks.values().any(|report| report.exhausted),
                 "checks": checks,
-            })
+            });
+            if let Some(resource) = certificate_spec_resource {
+                summary["certificate_spec_validation"] = json!(resource);
+            }
+            summary
         });
         let report_path = atom_report_dir.join("report.json");
         // report.json only reflects the last atom. Keep the legacy JSON shape
@@ -4879,8 +4885,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             && report
                 .as_ref()
                 .and_then(|report| report["atom"].as_str())
-                .and_then(|atom| cert_results.get(atom))
-                .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result));
+                .is_some_and(|name| {
+                    cert_results
+                        .get(name)
+                        .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result))
+                        || law_resource_observations
+                            .get(name)
+                            .is_some_and(|report| report.exhausted)
+                });
         if report_content.is_none() || last_report_is_inconclusive {
             let mut payload = serde_json::json!({
                 "status": run_status,

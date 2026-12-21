@@ -243,20 +243,20 @@ pub(crate) fn check_with_deadline<'ctx>(
     timeout_ms: u64,
 ) -> SatResult {
     let assertions = solver.get_assertions();
-    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    let result = check_with_deadline_once(solver, ctx, timeout_ms, None);
     if result != SatResult::Unknown {
         return result;
     }
 
     let retry_budget_ms =
         crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
-    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+    let (retry_solver, limit) = crate::verification::unknown_fallback::smt_tactic_solver(
         ctx,
         &assertions,
         tracked,
         retry_budget_ms,
     );
-    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms, Some(limit));
     accept_retry_result(result, retry_result)
 }
 
@@ -267,7 +267,12 @@ fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
     }
 }
 
-fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
+fn check_with_deadline_once(
+    solver: &Solver<'_>,
+    ctx: &Context,
+    timeout_ms: u64,
+    retry_limit: Option<u32>,
+) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -295,7 +300,10 @@ fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64)
                 }
             }
         });
-        let result = super::resource_limit::check(solver);
+        let result = match retry_limit {
+            Some(limit) => super::resource_limit::check_retry(solver, limit),
+            None => super::resource_limit::check(solver),
+        };
         *done.lock().expect("solver watchdog mutex poisoned") = true;
         wake.notify_one();
         result

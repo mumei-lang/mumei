@@ -259,7 +259,27 @@ pub fn verify_impl_with_options(
     bitvec_i64: bool,
 ) -> MumeiResult<()> {
     let result = verify_impl_inner(impl_def, module_env, output_dir, ieee754_f64, bitvec_i64);
-    crate::verification::resource_limit::exhaustion_error(&impl_def.span).map_or(result, Err)
+    let Some(error) = crate::verification::resource_limit::exhaustion_error(&impl_def.span) else {
+        return result;
+    };
+    save_visualizer_report(
+        output_dir,
+        "inconclusive",
+        &format!("impl {} for {}", impl_def.trait_name, impl_def.target_type),
+        "N/A",
+        "N/A",
+        &error.to_string(),
+        None,
+        "resource_limit",
+        None,
+        Some(&impl_def.span),
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    Err(error)
 }
 
 fn verify_impl_inner(

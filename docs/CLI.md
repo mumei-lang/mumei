@@ -422,10 +422,15 @@ cross-spec reports are not part of the normal Z3 solver budget.
 
 The opt-in `verifier_resource` object has `limit`,
 `unknown_retry_fired`, and `exhausted`. It appears per atom in
-`report.json` and `phases.json`. In `--json` output the booleans summarize
-the run and `checks` maps atom or trait implementation names to their
-individual observations. Checks not executed (for example, an imported
-contract trusted under the existing import policy) have no entry.
+`report.json` and `phases.json`, and in `report.json` when a trait law
+exhausts the limit. In each file's `--json` result the booleans summarize
+the verdict checks and `checks` maps atom or trait implementation names
+to their individual observations. Checks not executed (for example, an
+imported contract trusted under the existing import policy) have no entry.
+If the run generates a proof certificate, its separate checks for
+specification metadata are reported under `certificate_spec_validation`.
+Exhausted metadata checks leave the certificate's corresponding
+`spec_validation_result` unset; they do not change the verdict.
 
 ### Preserving phase artifacts
 

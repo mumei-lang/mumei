@@ -350,6 +350,7 @@ fn bounded_verify_reports_retry_and_ignores_warm_caches() {
     assert!(baseline.get("verifier_resource").is_none());
     let (code, warm, _) = run(None, "warm");
     assert_eq!(code, Some(0), "{warm:#}");
+    assert!(warm.get("verifier_resource").is_none());
 
     for (limit, expected_code, expected_outcome, retry) in [
         ("100000", 0, "success", false),
@@ -357,6 +358,7 @@ fn bounded_verify_reports_retry_and_ignores_warm_caches() {
     ] {
         let (code, json, dir) = run(Some(limit), limit);
         assert_eq!(code, Some(expected_code), "{json:#}");
+        assert_eq!(json["exit_code"], expected_code);
         assert_eq!(json["status"], expected_outcome, "{json:#}");
         let resource = &json["verifier_resource"];
         assert_eq!(resource["limit"], limit.parse::<u32>().unwrap());
@@ -459,15 +461,71 @@ fn bounded_certificate_does_not_claim_exhausted_spec_is_satisfiable() {
     let cert = read_json(&certificate);
     assert_eq!(cert["atoms"][0]["z3_check_result"], "resource_limit");
     assert!(cert["atoms"][0]["spec_validation_result"].is_null());
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["verifier_resource"]["certificate_spec_validation"],
+        serde_json::json!({"limit": 1, "exhausted": true, "unknown_retry_fired": true})
+    );
+}
+
+#[test]
+fn bounded_trait_law_writes_an_inconclusive_report() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("law.mm");
+    std::fs::write(
+        &input,
+        r#"
+trait Cubic {
+    fn f(a: Self, b: Self, c: Self) -> bool;
+    law fermat: f(x, y, z) == true;
+}
+
+impl Cubic for i64 {
+    fn f(a: i64, b: i64, c: i64) -> bool { a <= 0 || b <= 0 || c <= 0 || a * a * a + b * b * b != c * c * c }
+}
+"#,
+    )
+    .unwrap();
+    let reports = root.path().join("reports");
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(root.path())
+        .arg("verify")
+        .arg(&input)
+        .args(["--json", "--verifier-resource-limit", "1", "--report-dir"])
+        .arg(&reports)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "inconclusive");
+    assert_eq!(json["exit_code"], 3);
+    assert_eq!(json["outcome_class"], "resource_limit");
+    let report = read_json(&reports.join("report.json"));
+    assert_eq!(report["status"], "inconclusive");
+    assert_eq!(report["failure_type"], "resource_limit");
+    assert_eq!(
+        json["verifier_resource"]["checks"]["impl Cubic for i64"],
+        report["verifier_resource"]
+    );
+    assert_eq!(
+        report["verifier_resource"],
+        serde_json::json!({"limit": 1, "exhausted": true, "unknown_retry_fired": false})
+    );
 }
 
 #[test]
 fn verifier_resource_limit_rejects_invalid_values_and_is_not_an_evidence_flag_alias() {
     for args in [
-        ["--verifier-resource-limit", "0"],
-        ["--verifier-resource-limit", "4294967296"],
-        ["--verifier-resource-limit", "not-a-number"],
-        ["--solver-resource-limit", "1000"],
+        &["--verifier-resource-limit", "0"][..],
+        &["--verifier-resource-limit", "4294967296"],
+        &["--verifier-resource-limit", "not-a-number"],
+        &["--solver-resource-limit", "1000"],
+        &[
+            "--solver-resource-limit",
+            "1000",
+            "--verifier-resource-limit",
+            "1000",
+        ],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
             .args(["verify", "unused.mm"])

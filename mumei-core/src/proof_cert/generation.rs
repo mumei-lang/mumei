@@ -359,6 +359,9 @@ pub fn generate_certificate_with_reconstruction_losses(
                 verification::resource_limit::report().map(|report| report.limit),
                 || verification::check_spec_satisfiability(atom, module_env),
             );
+            if let Some(report) = resource {
+                verification::resource_limit::merge_observations(report);
+            }
             let spec_validation_result =
                 (!resource.is_some_and(|report| report.exhausted)).then(|| {
                     spec_validation.unwrap_or_else(|err| {
