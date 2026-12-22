@@ -1423,15 +1423,13 @@ fn termination_obligation_at_call<'a>(
 }
 
 /// `ante => ens` antecedent for a congruent recursive call's ensures
-/// assumption: the callee's `CallerRequires` (or `true`), conjoined with the
-/// path conditions for SCC-internal calls (the induction hypothesis only
-/// holds where the decrease was proved).
+/// assumption: the callee's `CallerRequires` (or `true`) and parameter domains.
+/// The call-site path also restricts where the induction hypothesis holds.
 fn congruent_ensures_antecedent<'a>(
     vc: &VCtx<'a>,
     callee: &Atom,
     caller_requires: &str,
     call_env: &mut Env<'a>,
-    scc_internal: bool,
 ) -> MumeiResult<Bool<'a>> {
     let ctx = vc.ctx;
     let req = if caller_requires.trim() == "true" {
@@ -1445,21 +1443,10 @@ fn congruent_ensures_antecedent<'a>(
         .unwrap_or_else(|| Bool::from_bool(ctx, true))
     };
     let domain_facts = param_domain_facts(vc, callee, call_env)?;
-    let has_domain_facts = domain_facts.simplify().as_bool() != Some(true);
-    if scc_internal {
-        let mut conds: Vec<Bool<'a>> = vc.path_cond_stack.borrow().clone();
-        conds.push(req);
-        if has_domain_facts {
-            conds.push(domain_facts);
-        }
-        let refs: Vec<&Bool<'a>> = conds.iter().collect();
-        Ok(Bool::and(ctx, &refs))
+    if domain_facts.simplify().as_bool() == Some(true) {
+        Ok(req)
     } else {
-        if has_domain_facts {
-            Ok(Bool::and(ctx, &[&req, &domain_facts]))
-        } else {
-            Ok(req)
-        }
+        Ok(Bool::and(ctx, &[&req, &domain_facts]))
     }
 }
 
@@ -6109,7 +6096,6 @@ pub(crate) fn expr_to_z3<'a>(
                             env,
                         )?;
                         let cong = vc.callee_congruent(&callee);
-                        let scc_internal = cong && scc_internal_call(vc, &callee);
 
                         // 仮引数名と実引数値の対応を構築
                         let mut call_env = env.clone();
@@ -6873,7 +6859,6 @@ pub(crate) fn expr_to_z3<'a>(
                                                     &callee,
                                                     &caller_requires,
                                                     &mut call_env,
-                                                    scc_internal,
                                                 )?;
                                                 solver.assert(&vc.call_fact_for_current_path(
                                                     &ante.implies(&pred_bool),
@@ -6933,9 +6918,8 @@ pub(crate) fn expr_to_z3<'a>(
                                     unfold_key.as_ref().map(|_| UnfoldSinkGuard::new(vc));
                                 // Congruent recursive call: assume the callee's
                                 // ensures as the induction hypothesis
-                                // `CallerRequires => CallerEnsures`. SCC-internal
-                                // calls additionally conjoin the path conditions
-                                // under which the decrease was proved.
+                                // `CallerRequires => CallerEnsures`, restricted
+                                // to the call path where any decrease was proved.
                                 let ens_z3 = super::z3_types::with_array_shared_markers_restored(
                                     &mut call_env,
                                     |env| {
@@ -6950,7 +6934,6 @@ pub(crate) fn expr_to_z3<'a>(
                                         &callee,
                                         &caller_requires,
                                         &mut pre_havoc_env,
-                                        scc_internal,
                                     )?;
                                     solver.assert(
                                         &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),
@@ -8047,15 +8030,8 @@ pub(crate) fn expr_to_z3<'a>(
             let c = expr_to_z3(vc, cond, env, solver_opt)?
                 .as_bool()
                 .ok_or(MumeiError::type_error("If condition must be boolean"))?;
-            // Track the path condition for sub-statements that need it
-            // (currently only the loop-invariant base case inside the
-            // branch), without touching the solver's persistent assertion
-            // stack. This lets, e.g., `if n <= 1 { n } else { let i = 1;
-            // while i < n invariant: i >= 1 && i <= n … }` verify because
-            // the inner invariant base case can rely on `n > 1` from the
-            // surrounding else-guard, while still keeping `let left =
-            // merge_sort(mid)` ensures-asserts (`left == mid`) live for the
-            // outer postcondition check.
+            // Use branch conditions for local obligations and keep imported
+            // call facts available after the merge, but only on their branch.
             // Binding types are scoped like the value env: each branch runs
             // on a fresh snapshot. Afterwards entries keep a type only when
             // both branches agree; entries rebindable on either side survive
@@ -8442,7 +8418,9 @@ pub(crate) fn expr_to_z3<'a>(
                 let arm_refs: Vec<&Bool> = arm_conditions.iter().collect();
                 let coverage = Bool::or(ctx, &arm_refs);
                 vc.assert_literal_contains_lemmas(check_solver);
+                let enclosing_path = vc.path_cond_conj();
                 check_solver.push();
+                check_solver.assert(&enclosing_path);
                 check_solver.assert(&coverage.not());
                 let exhaustive =
                     super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Unsat;
@@ -8452,6 +8430,7 @@ pub(crate) fn expr_to_z3<'a>(
                     // 反例（Counter-example）の取得と表示
                     // solver はまだ Sat 状態なので、再度チェックして model を取得
                     check_solver.push();
+                    check_solver.assert(&enclosing_path);
                     check_solver.assert(&coverage.not());
                     if super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Sat
                     {
@@ -8638,10 +8617,7 @@ pub(crate) fn expr_to_z3<'a>(
                         stack.push(arm_cond.clone());
                     }
                     let pending = vc.i64_overflow_obligations.borrow().len();
-                    let previous_fact_mode =
-                        vc.path_condition_call_facts.replace(solver_opt.is_some());
                     let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, solver_opt);
-                    vc.path_condition_call_facts.set(previous_fact_mode);
                     {
                         let mut stack = vc.path_cond_stack.borrow_mut();
                         for _ in 0..=accumulated_negations.len() {
@@ -9140,7 +9116,6 @@ pub(crate) fn expr_to_z3<'a>(
                         env,
                     )?;
                     let cong = vc.callee_congruent(&callee_atom);
-                    let scc_internal = cong && scc_internal_call(vc, &callee_atom);
 
                     // 呼び出し先のパラメータ名に引数をマッピング
                     let mut call_env = env.clone();
@@ -9524,7 +9499,6 @@ pub(crate) fn expr_to_z3<'a>(
                                                 &callee_atom,
                                                 &caller_requires,
                                                 &mut call_env,
-                                                scc_internal,
                                             )?;
                                             solver.assert(&vc.call_fact_for_current_path(
                                                 &ante.implies(&pred_bool),
@@ -9587,7 +9561,6 @@ pub(crate) fn expr_to_z3<'a>(
                                     &callee_atom,
                                     &caller_requires,
                                     &mut pre_havoc_env,
-                                    scc_internal,
                                 )?;
                                 solver.assert(
                                     &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),

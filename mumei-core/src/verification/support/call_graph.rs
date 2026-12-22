@@ -59,7 +59,6 @@ pub(crate) fn verify_atom_invariant(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),

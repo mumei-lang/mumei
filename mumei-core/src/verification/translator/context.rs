@@ -231,11 +231,6 @@ pub(crate) struct VCtx<'a> {
     /// implied by being in the `else` of `if n <= 1`) participate in the
     /// satisfiability query without leaking into sibling branches.
     pub(crate) path_cond_stack: std::cell::RefCell<Vec<Bool<'a>>>,
-    /// While translating a match guard with the ambient solver, facts imported
-    /// from calls (callee ensures, refined returns, invariants) must hold only
-    /// on the guard-evaluation path instead of leaking into inputs where the
-    /// guard short-circuits or the arm is never reached.
-    pub(crate) path_condition_call_facts: std::cell::Cell<bool>,
     /// While building the coverage query's duplicate guard translation, the arm
     /// pass performs the authoritative validation. This pass must not record
     /// obligations or mutate linear state merely because the guard was lowered
@@ -534,13 +529,12 @@ impl<'a> VCtx<'a> {
         }
     }
 
-    /// A fact imported from a call, conditioned on the call's evaluation path
-    /// while match-guard lowering is using the ambient solver.
+    /// A fact imported from a call holds only on the path that evaluates it.
     pub(crate) fn call_fact_for_current_path(&self, fact: &Bool<'a>) -> Bool<'a> {
-        if self.path_condition_call_facts.get() {
-            self.path_cond_conj().implies(fact)
-        } else {
+        if self.path_cond_stack.borrow().is_empty() {
             fact.clone()
+        } else {
+            self.path_cond_conj().implies(fact)
         }
     }
 
