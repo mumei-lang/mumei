@@ -185,7 +185,8 @@ use std::path::Path;
 /// Version 83 checks indirect call preconditions under their enclosing path conditions.
 /// Version 84 checks call preconditions in match guards and confines imported call facts to the guard-evaluation path.
 /// Version 85 adds exact substring-regex equivalence lemmas for literal string containment.
-pub const VERIFIER_POLICY_VERSION: u32 = 85;
+/// Version 86 proves effect parameter constraints at perform sites instead of assuming them.
+pub const VERIFIER_POLICY_VERSION: u32 = 86;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3681,7 +3682,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "d74f5ab96fe1ee2434e0e5abd5ff7032581cb4ba17b85ea1e19dc67963ddb446"
+            "166c4e307ef1701529cd1c95378832044f59eeba883d464aa0eab38657df121b"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3712,7 +3713,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_85() {
+    fn effect_free_proof_hash_matches_policy_version_86() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3721,7 +3722,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "3ae753b8b36136ce30c2a0bdea1b1a8502b969c9a8b88eb2128f6b42d3a0bf7f"
+            "2dc64e2432a7a8c0267970ca73a475099f29ee027cceb477ca366d476cca12b8"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

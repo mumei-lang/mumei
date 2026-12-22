@@ -1,0 +1,445 @@
+use std::process::{Command, Output};
+
+fn verify(source: &str, bitvec_i64: bool) -> Output {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = root.path().join("effect_constraint.mm");
+    std::fs::write(&fixture, source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command.arg("verify").arg("--disable-spurious-detection");
+    if bitvec_i64 {
+        command.arg("--bitvec-i64");
+    }
+    command.arg(&fixture).output().unwrap()
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn assert_verify(source: &str) {
+    for bitvec_i64 in [false, true] {
+        let output = verify(source, bitvec_i64);
+        assert!(
+            output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+    }
+}
+
+fn assert_reject(source: &str, diagnostic: &str) {
+    for bitvec_i64 in [false, true] {
+        let output = verify(source, bitvec_i64);
+        assert!(
+            !output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains(diagnostic),
+            "bitvec_i64={bitvec_i64}, expected '{diagnostic}': {}",
+            text(&output)
+        );
+    }
+}
+
+const PATH_EFFECT: &str = "effect SafeFileRead(path: Str) where starts_with(path, \"/tmp/\");\n";
+const COMPOUND_PATH_EFFECT: &str = "effect SafeFileRead(path: Str) where starts_with(path, \"/tmp/\") && not_contains(path, \"..\");\n";
+
+#[test]
+fn unconstrained_symbolic_perform_is_rejected() {
+    let source = format!(
+        "{PATH_EFFECT}
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(path);
+    0
+  }}
+"
+    );
+    assert_reject(&source, "Effect constraint not satisfied at perform site");
+}
+
+#[test]
+fn direct_requires_protected_perform_verifies() {
+    let source = format!(
+        "{PATH_EFFECT}
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: starts_with(path, \"/tmp/\");
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(path);
+    0
+  }}
+"
+    );
+    assert_verify(&source);
+}
+
+#[test]
+fn branch_and_short_circuit_protection_verifies() {
+    let source = format!(
+        "{COMPOUND_PATH_EFFECT}
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    if starts_with(path, \"/tmp/\") && not_contains(path, \"..\") {{
+      perform SafeFileRead.read(path);
+      0
+    }} else {{
+      0
+    }}
+  }}
+"
+    );
+    assert_verify(&source);
+}
+
+#[test]
+fn missing_branch_protection_is_rejected() {
+    let source = format!(
+        "{PATH_EFFECT}
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    if starts_with(path, \"/tmp/\") {{
+      0
+    }} else {{
+      perform SafeFileRead.read(path);
+      0
+    }}
+  }}
+"
+    );
+    assert_reject(&source, "Effect constraint not satisfied at perform site");
+}
+
+#[test]
+fn proven_effect_fact_does_not_escape_its_branch() {
+    let source = format!(
+        "{PATH_EFFECT}
+atom caller(path: Str) -> bool
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: starts_with(path, \"/tmp/\");
+  body: {{
+    if starts_with(path, \"/tmp/\") {{
+      perform SafeFileRead.read(path);
+      true
+    }} else {{
+      true
+    }}
+  }}
+"
+    );
+    assert_reject(&source, "Postcondition");
+}
+
+#[test]
+fn compound_concat_constraint_positive_and_negative_boundary() {
+    let positive = format!(
+        "{COMPOUND_PATH_EFFECT}
+atom caller(user: Str) -> i64
+  effects: [SafeFileRead(\"/tmp/\" + user + \"/log.txt\")];
+  requires: not_contains(user, \"/\") && not_contains(user, \"..\");
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(\"/tmp/\" + user + \"/log.txt\");
+    0
+  }}
+"
+    );
+    assert_verify(&positive);
+
+    let negative = format!(
+        "{COMPOUND_PATH_EFFECT}
+atom caller(user: Str) -> i64
+  effects: [SafeFileRead(\"/tmp/\" + user + \".log\")];
+  requires: not_contains(user, \"/\") && not_contains(user, \"..\");
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(\"/tmp/\" + user + \".log\");
+    0
+  }}
+"
+    );
+    assert_reject(&negative, "not_contains(path, \"..\")");
+}
+
+#[test]
+fn literal_perform_arguments_are_enforced() {
+    let positive = format!(
+        "{COMPOUND_PATH_EFFECT}
+atom caller() -> i64
+  effects: [SafeFileRead(\"/tmp/ok.log\")];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(\"/tmp/ok.log\");
+    0
+  }}
+"
+    );
+    assert_verify(&positive);
+
+    let negative = format!(
+        "{COMPOUND_PATH_EFFECT}
+atom caller() -> i64
+  effects: [SafeFileRead(\"/tmp/ok.log\")];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(\"/etc/passwd\");
+    0
+  }}
+"
+    );
+    assert_reject(&negative, "starts_with(path, \"/tmp/\")");
+}
+
+#[test]
+fn arithmetic_multi_parameter_constraints_are_enforced() {
+    let positive = "effect Level(role: i64, resource: i64) where role >= resource && resource >= 1;
+
+atom caller(role: i64) -> i64
+  effects: [Level(role, 1)];
+  requires: role >= 1;
+  ensures: result == 0;
+  body: {
+    perform Level.access(role, 1);
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect Level(role: i64, resource: i64) where role >= resource && resource >= 1;
+
+atom caller(role: i64) -> i64
+  effects: [Level(role, 1)];
+  requires: role >= 0;
+  ensures: result == 0;
+  body: {
+    perform Level.access(role, 1);
+    0
+  }
+";
+    assert_reject(negative, "role >= resource");
+}
+
+#[test]
+fn constraint_ordering_does_not_change_the_verdict() {
+    let source = "effect Bounded(x: i64) where x >= 1 && x <= 10;
+
+atom caller(x: i64) -> i64
+  effects: [Bounded(x)];
+  requires: x <= 10 && x >= 1;
+  ensures: result == 0;
+  body: {
+    perform Bounded.use(x);
+    0
+  }
+";
+    assert_verify(source);
+}
+
+#[test]
+fn perform_argument_type_mismatch_fails_closed() {
+    let source = format!(
+        "{PATH_EFFECT}
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(1);
+    0
+  }}
+"
+    );
+    assert_reject(&source, "expects type 'Str'");
+}
+
+#[test]
+fn regex_constraints_have_positive_and_negative_controls() {
+    let positive = "effect RegexFile(path: Str) where matches(path, \"^/tmp/[a-z]+/.*\");
+
+atom caller(path: Str) -> i64
+  effects: [RegexFile(path)];
+  requires: matches(path, \"^/tmp/[a-z]+/.*\");
+  ensures: result == 0;
+  body: {
+    perform RegexFile.read(path);
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect RegexFile(path: Str) where matches(path, \"^/tmp/[a-z]+/.*\");
+
+atom caller(path: Str) -> i64
+  effects: [RegexFile(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform RegexFile.read(path);
+    0
+  }
+";
+    assert_reject(negative, "matches(path, \"^/tmp/[a-z]+/.*\")");
+}
+
+#[test]
+fn capability_constraints_are_enforced_independently() {
+    let positive = "effect FileRead(path: Str) where starts_with(path, \"/tmp/\");
+type CleanFileCap = capability FileRead(path: Str) where not_contains(path, \"..\");
+
+atom caller(cap: CleanFileCap) -> i64
+  effects: [FileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform cap.read(\"/tmp/ok\");
+    0
+  }
+";
+    assert_verify(positive);
+
+    let capability_negative = positive.replace("\"/tmp/ok\"", "\"/tmp/../passwd\"");
+    assert_reject(&capability_negative, "not_contains(path, \"..\")");
+
+    let backing_negative = positive.replace("\"/tmp/ok\"", "\"/etc/ok\"");
+    assert_reject(&backing_negative, "starts_with(path, \"/tmp/\")");
+}
+
+#[test]
+fn unary_not_boolean_constraints_are_supported() {
+    let positive = "effect CleanPath(path: Str) where !contains(path, \"..\");
+
+atom caller(path: Str) -> i64
+  effects: [CleanPath(path)];
+  requires: !contains(path, \"..\");
+  ensures: result == 0;
+  body: {
+    perform CleanPath.read(path);
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = positive.replace("requires: !contains(path, \"..\");", "requires: true;");
+    assert_reject(&negative, "contains(path, \"..\")");
+}
+
+#[test]
+fn int_alias_arithmetic_constraints_are_supported() {
+    let positive = "effect BoundedWrite(offset: Int, len: Int) where offset >= 0 && len >= 0 && offset + len <= 1024;
+
+atom caller(offset: Int, len: Int) -> i64
+  effects: [BoundedWrite(offset, len)];
+  requires: offset >= 0 && len >= 0 && offset + len <= 1024;
+  ensures: result == 0;
+  body: {
+    perform BoundedWrite.write(offset, len);
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = positive.replace(
+        "requires: offset >= 0 && len >= 0 && offset + len <= 1024;",
+        "requires: offset >= 0 && len >= 0;",
+    );
+    assert_reject(&negative, "offset + len <= 1024");
+}
+
+#[test]
+fn constraint_builtin_argument_type_mismatch_fails_closed() {
+    let source = "effect BadPath(path: Str) where starts_with(path, 1);
+
+atom caller(path: Str) -> i64
+  effects: [BadPath(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform BadPath.read(path);
+    0
+  }
+";
+    assert_reject(source, "requires string arguments");
+}
+
+#[test]
+fn string_length_constraints_are_enforced() {
+    let positive = "effect ShortPath(path: Str) where len(path) < 32;
+
+atom caller(path: Str) -> i64
+  effects: [ShortPath(path)];
+  requires: len(path) < 32;
+  ensures: result == 0;
+  body: {
+    perform ShortPath.read(path);
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = positive.replace("requires: len(path) < 32;", "requires: true;");
+    assert_reject(&negative, "len(path) < 32");
+}
+
+#[test]
+fn unsupported_constraint_constructs_fail_closed() {
+    let source = "effect Odd(path: Str) where path == unknown(path);
+
+atom caller(path: Str) -> i64
+  effects: [Odd(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform Odd.read(path);
+    0
+  }
+";
+    assert_reject(source, "cannot be enforced symbolically");
+}
+
+#[test]
+fn match_guard_perform_constraints_use_the_solverful_arm_window() {
+    let positive = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result >= 0;
+  body: match url {
+    u if starts_with(u, \"https://\") && { perform SecureHttpGet.get(u); true } => 0,
+    _ => 1
+  };
+";
+    assert_verify(positive);
+
+    let negative = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result >= 0;
+  body: match url {
+    u if { perform SecureHttpGet.get(u); true } => 0,
+    _ => 1
+  };
+";
+    assert_reject(negative, "Effect constraint not satisfied at perform site");
+}

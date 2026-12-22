@@ -4888,6 +4888,419 @@ mod refined_predicate_rebinding_tests {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EffectConstraintType {
+    Integer,
+    Float,
+    Str,
+    Bool,
+    Array,
+    Other(String),
+}
+
+impl EffectConstraintType {
+    fn numeric(&self) -> bool {
+        matches!(self, Self::Integer | Self::Float)
+    }
+}
+
+fn effect_constraint_type_is_integer(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "i64" | "i32" | "u64" | "u32" | "usize" | "isize" | "Int" | "int" | "Nat" | "Pos"
+    )
+}
+
+fn effect_constraint_declared_type(vc: &VCtx<'_>, type_name: &str) -> EffectConstraintType {
+    let base = vc.module_env.resolve_base_type(type_name);
+    if effect_constraint_type_is_integer(&base) {
+        return EffectConstraintType::Integer;
+    }
+    match base.as_str() {
+        "f64" | "f32" | "Float" | "float" => EffectConstraintType::Float,
+        "bool" | "Bool" => EffectConstraintType::Bool,
+        "Str" | "String" => EffectConstraintType::Str,
+        _ => match lower(&base) {
+            LoweredType::Array(_) => EffectConstraintType::Array,
+            LoweredType::Other(name) => EffectConstraintType::Other(name),
+            _ => EffectConstraintType::Other(base),
+        },
+    }
+}
+
+fn effect_constraint_types_compatible(
+    left: &EffectConstraintType,
+    right: &EffectConstraintType,
+) -> bool {
+    left == right
+        || (left.numeric() && right.numeric())
+        || matches!(
+            (left, right),
+            (EffectConstraintType::Array, EffectConstraintType::Array)
+        )
+}
+
+fn validate_effect_constraint_expr(
+    expr: &Expr,
+    formal_types: &std::collections::HashMap<&str, EffectConstraintType>,
+) -> Result<EffectConstraintType, String> {
+    match expr {
+        Expr::Number(_) => Ok(EffectConstraintType::Integer),
+        Expr::Float(_) => Ok(EffectConstraintType::Float),
+        Expr::StringLit(_) => Ok(EffectConstraintType::Str),
+        Expr::Variable(name) => {
+            if name == "true" || name == "false" {
+                return Ok(EffectConstraintType::Bool);
+            }
+            formal_types.get(name.as_str()).cloned().ok_or_else(|| {
+                format!(
+                    "unknown effect parameter '{name}'; constraints may only reference declared effect parameters"
+                )
+            })
+        }
+        Expr::Paren(inner) => validate_effect_constraint_expr(inner, formal_types),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } if matches!(
+            (&**then_branch, &**else_branch),
+            (
+                Stmt::Expr(Expr::Variable(t), _),
+                Stmt::Expr(Expr::Variable(e), _)
+            ) if t == "false" && e == "true"
+        ) =>
+        {
+            // The parser desugars unary `!` into exactly this shape.
+            let cond_ty = validate_effect_constraint_expr(cond, formal_types)?;
+            if cond_ty != EffectConstraintType::Bool {
+                return Err("unary `!` requires a bool operand".to_string());
+            }
+            Ok(EffectConstraintType::Bool)
+        }
+        Expr::BinaryOp(left, op, right) => {
+            if !matches!(
+                op,
+                Op::Add
+                    | Op::Sub
+                    | Op::Mul
+                    | Op::Eq
+                    | Op::Neq
+                    | Op::Gt
+                    | Op::Lt
+                    | Op::Ge
+                    | Op::Le
+                    | Op::And
+                    | Op::Or
+                    | Op::Implies
+            ) {
+                return Err(format!(
+                    "operator {op:?} is outside the supported pure effect-constraint fragment"
+                ));
+            }
+            let left_ty = validate_effect_constraint_expr(left, formal_types)?;
+            let right_ty = validate_effect_constraint_expr(right, formal_types)?;
+            match op {
+                Op::And | Op::Or | Op::Implies => {
+                    if left_ty != EffectConstraintType::Bool
+                        || right_ty != EffectConstraintType::Bool
+                    {
+                        return Err(format!(
+                            "operator {op:?} requires bool operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Eq | Op::Neq => {
+                    if !effect_constraint_types_compatible(&left_ty, &right_ty) {
+                        return Err(format!(
+                            "operator {op:?} cannot compare {left_ty:?} with {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Gt | Op::Lt | Op::Ge | Op::Le => {
+                    if !left_ty.numeric() || !right_ty.numeric() {
+                        return Err(format!(
+                            "operator {op:?} requires numeric operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Add => {
+                    if left_ty == EffectConstraintType::Str && right_ty == EffectConstraintType::Str
+                    {
+                        return Ok(EffectConstraintType::Str);
+                    }
+                    if left_ty.numeric() && right_ty.numeric() {
+                        return Ok(
+                            if left_ty == EffectConstraintType::Float
+                                || right_ty == EffectConstraintType::Float
+                            {
+                                EffectConstraintType::Float
+                            } else {
+                                EffectConstraintType::Integer
+                            },
+                        );
+                    }
+                    Err(format!(
+                        "operator Add requires numeric or string operands of the same shape, got {left_ty:?} and {right_ty:?}"
+                    ))
+                }
+                Op::Sub | Op::Mul => {
+                    if !left_ty.numeric() || !right_ty.numeric() {
+                        return Err(format!(
+                            "operator {op:?} requires numeric operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(
+                        if left_ty == EffectConstraintType::Float
+                            || right_ty == EffectConstraintType::Float
+                        {
+                            EffectConstraintType::Float
+                        } else {
+                            EffectConstraintType::Integer
+                        },
+                    )
+                }
+                _ => unreachable!("operators outside the fragment return before lowering"),
+            }
+        }
+        Expr::Call(name, args)
+            if matches!(
+                name.as_str(),
+                "starts_with"
+                    | "ends_with"
+                    | "contains"
+                    | "not_contains"
+                    | "matches"
+                    | "match_regex"
+                    | "re_match"
+            ) =>
+        {
+            if args.len() != 2 {
+                return Err(format!("call '{name}' requires exactly two arguments"));
+            }
+            for arg in args {
+                let arg_ty = validate_effect_constraint_expr(arg, formal_types)?;
+                if arg_ty != EffectConstraintType::Str {
+                    return Err(format!(
+                        "call '{name}' requires string arguments, got {arg_ty:?}"
+                    ));
+                }
+            }
+            Ok(EffectConstraintType::Bool)
+        }
+        Expr::Call(name, args) if name == "len" => {
+            if args.len() != 1 {
+                return Err("call 'len' requires exactly one argument".to_string());
+            }
+            let arg_ty = validate_effect_constraint_expr(&args[0], formal_types)?;
+            if arg_ty != EffectConstraintType::Str {
+                // Array lengths are tied to source-level array names by the
+                // general translator. Effect formals are substituted after
+                // parsing, so there is no reliable source name from which to
+                // recover the actual argument's tracked length.
+                return Err(format!(
+                    "call 'len' requires a string argument in effect constraints, got {arg_ty:?}"
+                ));
+            }
+            Ok(EffectConstraintType::Integer)
+        }
+        Expr::Call(name, _) => Err(format!(
+            "call '{name}' is outside the pure built-in fragment allowed in effect constraints"
+        )),
+        _ => Err(
+            "effect constraints must be pure arithmetic, boolean, or supported string expressions"
+                .to_string(),
+        ),
+    }
+}
+
+fn effect_param_value_matches_type<'a>(
+    vc: &VCtx<'a>,
+    value: &Dynamic<'a>,
+    type_name: &str,
+) -> bool {
+    let base = vc.module_env.resolve_base_type(type_name);
+    if effect_constraint_type_is_integer(&base) {
+        // Integer literals stay `Int` even in `--bitvec-i64`, while declared
+        // integer parameters may be `BV` there. Both encodings represent the
+        // same source-level integer type and are bridged by arithmetic.
+        return value.as_int().is_some() || value.as_bv().is_some();
+    }
+    let expected =
+        datatype::param_z3_value_for_vc(vc, "__effect_param_type_probe", Some(type_name));
+    value.get_sort() == expected.get_sort()
+}
+
+fn validate_effect_perform_arguments<'a>(
+    vc: &VCtx<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    if formal_params.len() != arg_z3_values.len() {
+        return Err(MumeiError::verification(format!(
+            "Effect '{effect}.{operation}' expects {} argument(s), but perform supplies {}",
+            formal_params.len(),
+            arg_z3_values.len()
+        ))
+        .with_verdict(crate::verification::VerdictKind::Rejected));
+    }
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        if !effect_param_value_matches_type(vc, value, &param.type_name) {
+            return Err(MumeiError::type_error(format!(
+                "Effect '{effect}.{operation}' parameter '{}' expects type '{}' but the perform argument has a different Z3 sort",
+                param.name, param.type_name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn lower_effect_constraint_part<'a>(
+    vc: &VCtx<'a>,
+    constraint_part: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+    solver_opt: Option<&Solver<'a>>,
+) -> MumeiResult<Bool<'a>> {
+    let formal_types: std::collections::HashMap<&str, EffectConstraintType> = formal_params
+        .iter()
+        .map(|param| {
+            (
+                param.name.as_str(),
+                effect_constraint_declared_type(vc, &param.type_name),
+            )
+        })
+        .collect();
+    let constraint_ast = parse_expression(constraint_part);
+    let constraint_type =
+        validate_effect_constraint_expr(&constraint_ast, &formal_types).map_err(|reason| {
+            MumeiError::verification(format!(
+                "Effect constraint '{constraint_part}' cannot be enforced symbolically: {reason}"
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        })?;
+    if constraint_type != EffectConstraintType::Bool {
+        return Err(MumeiError::type_error(format!(
+            "Effect constraint '{constraint_part}' must evaluate to bool, got {constraint_type:?}"
+        )));
+    }
+
+    let mut constraint_env = Env::new();
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        constraint_env.insert(param.name.clone(), value.clone());
+    }
+    let lowered =
+        expr_to_z3(vc, &constraint_ast, &mut constraint_env, solver_opt).map_err(|err| {
+            MumeiError::verification(format!(
+                "Effect constraint '{constraint_part}' could not be lowered: {err}"
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        })?;
+    lowered.as_bool().ok_or_else(|| {
+        MumeiError::type_error(format!(
+            "Effect constraint '{constraint_part}' must evaluate to bool"
+        ))
+    })
+}
+
+fn enforce_effect_constraint_at_perform<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    constraint: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
+    validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+
+    let mut constraint_parts =
+        crate::verification::nlae_reporter::split_compound_constraint(constraint);
+    if constraint_parts.is_empty() {
+        constraint_parts.push(constraint.to_string());
+    }
+    for (part_index, constraint_part) in constraint_parts.iter().enumerate() {
+        let constraint_bool = lower_effect_constraint_part(
+            vc,
+            constraint_part,
+            formal_params,
+            arg_z3_values,
+            Some(solver),
+        )?;
+        if let Some(count) = vc.constraint_count {
+            let current = count.get();
+            if current >= vc.constraint_budget {
+                return Err(MumeiError::verification(format!(
+                    "Constraint budget exceeded for effect '{effect}' string constraint: {current} constraints (limit: {})",
+                    vc.constraint_budget
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive));
+            }
+            count.set(current + 1);
+        }
+
+        solver.push();
+        for cond in vc.path_cond_stack.borrow().iter() {
+            solver.assert(cond);
+        }
+        solver.assert(&constraint_bool.not());
+        let message = format!(
+            "Effect constraint not satisfied at perform site: '{constraint_part}' for effect '{effect}.{operation}'"
+        );
+        let constraint_check = super::context::check_body_obligation(vc, solver, &message);
+        let counterexample = if matches!(&constraint_check, Ok(SatResult::Sat)) {
+            solver.get_model().map(|model| {
+                let mut object = serde_json::Map::new();
+                for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+                    if let Some(evaluated) = model.eval(value, true) {
+                        object.insert(
+                            param.name.clone(),
+                            serde_json::Value::String(evaluated.to_string()),
+                        );
+                    }
+                }
+                serde_json::Value::Object(object)
+            })
+        } else {
+            None
+        };
+        solver.pop(1);
+        if constraint_check? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_help(
+                    "Prove the effect parameter constraint before perform using requires or branch conditions.",
+                )
+                .with_counterexample(counterexample)
+                .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+
+        let track_label = format!(
+            "track_effect_constraint_{}_{}_{}_{}",
+            effect,
+            operation,
+            part_index,
+            vc.tracked_literals.borrow().len()
+        );
+        let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
+        let execution_window = vc.path_cond_conj();
+        vc.assert_and_track(
+            solver,
+            &execution_window.implies(&constraint_bool),
+            &track_bool,
+        );
+        profile_solver_assertion(vc, &track_label, None);
+    }
+    Ok(())
+}
+
 pub(crate) fn expr_to_z3<'a>(
     vc: &VCtx<'a>,
     expr: &Expr,
@@ -8329,168 +8742,79 @@ pub(crate) fn expr_to_z3<'a>(
                 &arg_z3_values,
             )?;
 
-            // Z3 String Sort: verify symbolic parameter constraints
-            // Look up the EffectDef to get constraint and param definitions
+            // Effect parameter constraints are proof obligations at this
+            // perform's execution window. Only a proven constraint becomes a
+            // path-aware fact for subsequent verification.
             let effect_def = vc
                 .module_env
                 .effect_defs
                 .get(effect.as_str())
                 .or_else(|| vc.module_env.effects.get(effect.as_str()))
                 .cloned();
-            // capability 型パラメータの静的型から constraint を引く。
-            // `perform cap.op(x)` はパーサで裏側のエフェクトに解決されているので、
-            // 同じエフェクトを指す capability 宣言の制約をエフェクト制約と並べて検証する。
-            let capability_constraints: Vec<String> = vc
+            // `perform cap.op(x)` is parsed as the backing effect, so collect
+            // the declarations of capability-typed parameters that resolve to
+            // the same effect. Their formal parameters, not the backing
+            // effect's, are used for substitution.
+            let capability_defs: Vec<crate::parser::CapabilityDef> = vc
                 .current_atom
                 .map(|current| {
                     current
                         .params
                         .iter()
-                        .filter_map(|param| {
-                            param
-                                .type_ref
+                        .filter_map(|param| param.type_ref.as_ref())
+                        .filter(|ty| {
+                            ty.capability
                                 .as_ref()
-                                .and_then(|ty| ty.capability.as_ref())
+                                .is_some_and(|capability| capability.effect == *effect)
                         })
-                        .filter(|capability| capability.effect == *effect)
-                        .filter_map(|capability| capability.constraint.clone())
+                        .filter_map(|ty| vc.module_env.get_capability(ty.name.as_str()).cloned())
                         .collect()
                 })
                 .unwrap_or_default();
 
             if let Some(def) = effect_def {
-                let constraints: Vec<&str> = def
-                    .constraint
-                    .as_deref()
-                    .into_iter()
-                    .chain(capability_constraints.iter().map(String::as_str))
-                    .collect();
-                for constraint in constraints {
-                    // For each argument, check if it's a symbolic (non-constant) value
-                    // that needs Z3 String constraint verification.
-                    // NOTE: Currently def.constraint is a single string (e.g., "starts_with(path, \"/tmp/\")")
-                    // that is applied to ALL non-constant args. This is correct for single-parameter
-                    // effects (the only kind currently supported by the parser), but would incorrectly
-                    // apply a path-specific constraint to unrelated parameters if multi-parameter
-                    // effects like FileOp(path: Str, mode: Str) are added. When that happens,
-                    // extract the parameter name from the constraint string, find its index in
-                    // def.params, and only apply the constraint when `i` matches that index.
-                    for (i, arg) in perform_args.iter().enumerate() {
-                        // Number/Float literals are constants already checked
-                        // by verify_effect_params (Phase 1g). Skip Z3 String here.
-                        // Variables and other expressions need symbolic verification.
-                        let is_constant = matches!(arg, Expr::Number(_) | Expr::Float(_));
-                        if is_constant {
-                            // Constant args are already checked by check_constant_constraint
-                            // in verify_effect_params (Phase 1g). Skip Z3 String here.
-                            continue;
+                let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> =
+                    Vec::new();
+                if let Some(constraint) = def.constraint.as_deref() {
+                    constraint_sources.push((constraint.to_string(), def.params.clone()));
+                }
+                for capability in &capability_defs {
+                    if let Some(constraint) = capability.constraint.as_deref() {
+                        constraint_sources
+                            .push((constraint.to_string(), capability.params.clone()));
+                    }
+                }
+
+                let mut seen_constraints = std::collections::HashSet::new();
+                constraint_sources.retain(|(constraint, formal_params)| {
+                    let signature = (
+                        constraint.clone(),
+                        formal_params
+                            .iter()
+                            .map(|param| (param.name.clone(), param.type_name.clone()))
+                            .collect::<Vec<_>>(),
+                    );
+                    seen_constraints.insert(signature)
+                });
+
+                if !constraint_sources.is_empty() {
+                    if let Some(solver) = solver_opt {
+                        for (constraint, formal_params) in &constraint_sources {
+                            enforce_effect_constraint_at_perform(
+                                vc,
+                                solver,
+                                effect,
+                                operation,
+                                constraint,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
                         }
-                        // Symbolic argument: verify constraint using Z3 String Sort
-                        if let Some(solver) = solver_opt {
-                            let param_name =
-                                def.params.get(i).map(|p| p.name.as_str()).unwrap_or("arg");
-                            // Use a unique counter to distinguish different perform call sites.
-                            // Without this, Z3 reuses the same constant for the same name,
-                            // incorrectly merging constraints from distinct call sites.
-                            static EFFECT_STR_COUNTER: std::sync::atomic::AtomicUsize =
-                                std::sync::atomic::AtomicUsize::new(0);
-                            let unique_id = EFFECT_STR_COUNTER
-                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            let z3_str_name = format!(
-                                "__effect_str_{}_{}_{}_{}",
-                                effect, operation, param_name, unique_id
-                            );
-
-                            // Plan 10: Use arg_z3_values[i] directly when it has Z3 String Sort.
-                            // This enables dynamically constructed strings (e.g., "/tmp/" + var + "/file.txt")
-                            // to be directly checked against constraints like starts_with(path, "/tmp/").
-                            let param_z3_str = if i < arg_z3_values.len() {
-                                if let Some(existing_str) = arg_z3_values[i].as_string() {
-                                    // The argument was already evaluated to a Z3 String by expr_to_z3.
-                                    // Use it directly — this preserves concat/variable relationships.
-                                    existing_str
-                                } else {
-                                    // Non-string Z3 value: create a fresh Z3 String variable
-                                    // and try to connect it to any known string variable in env.
-                                    let fresh = Z3String::new_const(ctx, z3_str_name.as_str());
-                                    if let Expr::Variable(var_name) = arg {
-                                        let str_env_key = format!("__str_{}", var_name);
-                                        let found_str = env
-                                            .get(&str_env_key)
-                                            .and_then(|v| v.as_string())
-                                            .or_else(|| {
-                                                env.get(var_name).and_then(|v| v.as_string())
-                                            });
-                                        if let Some(existing_s) = found_str {
-                                            solver.assert(&fresh._eq(&existing_s));
-                                        }
-                                    }
-                                    fresh
-                                }
-                            } else {
-                                // Fallback: create a fresh Z3 String variable
-                                let fresh = Z3String::new_const(ctx, z3_str_name.as_str());
-                                if let Expr::Variable(var_name) = arg {
-                                    let str_env_key = format!("__str_{}", var_name);
-                                    let found_str = env
-                                        .get(&str_env_key)
-                                        .and_then(|v| v.as_string())
-                                        .or_else(|| env.get(var_name).and_then(|v| v.as_string()));
-                                    if let Some(existing_s) = found_str {
-                                        solver.assert(&fresh._eq(&existing_s));
-                                    }
-                                }
-                                fresh
-                            };
-
-                            // Parse the constraint and assert it. Native containment is
-                            // the primary atom; exact-regex equivalences are additional
-                            // tautological lemmas for concat propagation.
-                            if let Some((constraint_bool, literal_lemmas)) =
-                                parse_constraint_to_z3_string_with_lemmas(
-                                    ctx,
-                                    constraint,
-                                    &param_z3_str,
-                                )
-                            {
-                                for lemma in literal_lemmas {
-                                    vc.record_literal_contains_lemma(Some(solver), lemma);
-                                }
-                                // Set has_string_constraints flag for sort-aware timeout
-                                if let Some(flag) = vc.has_string_constraints {
-                                    flag.set(true);
-                                }
-                                // Check constraint budget
-                                if let Some(count) = vc.constraint_count {
-                                    let current = count.get();
-                                    if current >= vc.constraint_budget {
-                                        return Err(MumeiError::verification(format!(
-                                            "Constraint budget exceeded for effect '{}' \
-                                             string constraint: {} constraints (limit: {})",
-                                            effect, current, vc.constraint_budget
-                                        ))
-                                        .with_verdict(
-                                            crate::verification::VerdictKind::Inconclusive,
-                                        ));
-                                    }
-                                    count.set(current + 1);
-                                }
-                                let track_label = format!(
-                                    "track_effect_str_{}_{}_{}_{}",
-                                    effect, operation, param_name, unique_id
-                                );
-                                let track_bool = Bool::new_const(ctx, track_label.as_str());
-                                vc.assert_and_track(
-                                    solver,
-                                    &vc.call_fact_for_current_path(&constraint_bool),
-                                    &track_bool,
-                                );
-                                profile_solver_assertion(vc, &track_label, None);
-                            }
-
-                            // Store the Z3 String variable in env for downstream use
-                            env.insert(z3_str_name, param_z3_str.into());
-                        }
+                    } else if !vc.in_match_guard_coverage.get() {
+                        return Err(MumeiError::verification(format!(
+                            "Effect constraint for perform '{effect}.{operation}' requires solver-backed verification"
+                        ))
+                        .with_verdict(crate::verification::VerdictKind::Inconclusive));
                     }
                 }
             }
