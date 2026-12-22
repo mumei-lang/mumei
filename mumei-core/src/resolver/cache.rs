@@ -191,7 +191,8 @@ use std::path::Path;
 /// Version 89 confines imported call facts to the paths that evaluate the calls.
 /// Version 90 decodes `\r` and `\0` in string literals, rejects unknown escapes in checked parsing,
 /// handles exact NUL-free `Str` domain guards, and keeps positive NUL expressions fail-closed.
-pub const VERIFIER_POLICY_VERSION: u32 = 90;
+/// Version 91 imports solver-backed call facts when checking match guard coverage.
+pub const VERIFIER_POLICY_VERSION: u32 = 91;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3728,7 +3729,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "60a8b4449b58b51a8f9483f249899a3c0183d4dce71e2d285650bb0b0a36e66c"
+            "cd7cbfbf33dc283c1203cc76009302521815d14c88a91025080e0f280b34efd2"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3780,7 +3781,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_90() {
+    fn effect_free_proof_hash_matches_policy_version_91() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3789,7 +3790,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "40c2175d6d47be370cc978f7e249a5aedd9945e0c08091514007229417b58a24"
+            "dd1667993d256acecf6c703398bc6dfd409102bbbbddeb57b24992477788b418"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
