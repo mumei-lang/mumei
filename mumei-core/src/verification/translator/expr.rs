@@ -5915,17 +5915,17 @@ pub(crate) fn expr_to_z3<'a>(
                     let str_val = expr_to_z3(vc, &args[0], env, solver_opt)?;
 
                     // Mumei `Str` values are NUL-terminated UTF-8 at the FFI/LLVM
-                    // boundary, so interior NUL is outside the string domain. A
-                    // NUL pattern is therefore an exact impossible pattern for
-                    // containment predicates: `not_contains` is trivially true and
-                    // the positive predicates are trivially false. Handle it before
-                    // lowering the literal because Z3 string literals cannot embed
-                    // NUL; other uses of the same literal still fail closed.
-                    if let Expr::StringLit(literal) = &args[1] {
-                        if literal.contains('\0') && str_val.as_string().is_some() {
-                            mark_string_constraints(vc);
-                            let result = Bool::from_bool(ctx, name == "not_contains");
-                            return Ok(result.into());
+                    // boundary, so interior NUL is outside the string domain and
+                    // the negative guard `not_contains` is exact true. Positive
+                    // NUL patterns still fail closed when the literal is lowered:
+                    // accepting them as ordinary falsehoods would silently bless a
+                    // contract shape the verifier cannot represent generally.
+                    if name == "not_contains" {
+                        if let Expr::StringLit(literal) = &args[1] {
+                            if literal.contains('\0') && str_val.as_string().is_some() {
+                                mark_string_constraints(vc);
+                                return Ok(Bool::from_bool(ctx, true).into());
+                            }
                         }
                     }
 

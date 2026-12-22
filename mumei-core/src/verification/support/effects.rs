@@ -330,9 +330,10 @@ pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
 
     if trimmed.starts_with("not_contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
-            // Interior NUL is outside the NUL-terminated `Str` domain, so the
-            // negative predicate is exact even though Z3 cannot embed a NUL
-            // literal. Positive NUL patterns above are exact falsehoods.
+            // Interior NUL is outside the NUL-terminated `Str` domain, so this
+            // negative guard is exact even though Z3 cannot embed a NUL
+            // literal. Positive NUL patterns are exact falsehoods, which makes
+            // the effect constraint unsatisfiable and therefore rejects the atom.
             if arg.contains('\0') {
                 return Some((Bool::from_bool(ctx, true), Vec::new()));
             }

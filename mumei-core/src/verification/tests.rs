@@ -2253,11 +2253,17 @@ fn test_z3_constraints_decode_cr_and_handle_nul_domain_exactly() {
     solver.assert(&no_nul.not());
     assert_eq!(solver.check(), z3::SatResult::Unsat);
 
-    let contains_nul = parse_constraint_to_z3_string(&ctx, "contains(nul_path, \"\\0\")", &path)
-        .expect("contains NUL is exact false for the NUL-free Str domain");
-    let solver = z3::Solver::new(&ctx);
-    solver.assert(&contains_nul);
-    assert_eq!(solver.check(), z3::SatResult::Unsat);
+    for constraint in [
+        "contains(nul_path, \"\\0\")",
+        "starts_with(nul_path, \"\\0\")",
+        "ends_with(nul_path, \"\\0\")",
+    ] {
+        let positive_nul = parse_constraint_to_z3_string(&ctx, constraint, &path)
+            .expect("positive NUL pattern is exact false in the NUL-free effect domain");
+        let solver = z3::Solver::new(&ctx);
+        solver.assert(&positive_nul);
+        assert_eq!(solver.check(), z3::SatResult::Unsat);
+    }
 
     assert!(
         parse_constraint_to_z3_string(&ctx, "contains(nul_path, \"a\\qb\")", &path).is_none(),

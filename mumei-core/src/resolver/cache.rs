@@ -188,7 +188,7 @@ use std::path::Path;
 /// Version 86 proves effect parameter constraints at perform sites instead of assuming them.
 /// Version 87 fails closed on unreadable or malformed manifest dependency entries.
 /// Version 88 decodes `\r` and `\0` in string literals, rejects unknown escapes in checked parsing,
-/// and treats NUL containment patterns exactly for the NUL-terminated `Str` domain.
+/// handles exact NUL-free `Str` domain guards, and keeps positive NUL expressions fail-closed.
 pub const VERIFIER_POLICY_VERSION: u32 = 88;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

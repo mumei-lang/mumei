@@ -359,21 +359,32 @@ atom json_get_constant_nul() -> i64
 }
 
 #[test]
-fn escaped_nul_containment_is_exact_without_panic() {
+fn escaped_nul_negative_guard_is_exact_and_positive_patterns_fail_closed() {
     assert_verify(
-        r#"atom escaped_nul_contains_false() -> bool
-    requires: true;
-    ensures: result == false;
-    body: contains("abc", "a\0b");
-"#,
-    );
-    assert_verify(
-        r#"atom escaped_nul_predicates_exact() -> bool
+        r#"atom escaped_nul_negative_guard() -> bool
     requires: true;
     ensures: result == true;
-    body: not_contains("abc", "\0") && starts_with("abc", "\0") == false && ends_with("abc", "\0") == false;
+    body: not_contains("abc", "\0");
 "#,
     );
+
+    for (name, call) in [
+        ("contains", r#"contains("abc", "a\0b")"#),
+        ("starts_with", r#"starts_with("abc", "\0")"#),
+        ("ends_with", r#"ends_with("abc", "\0")"#),
+    ] {
+        assert_reject(
+            &format!(
+                r#"atom escaped_nul_positive_{name}() -> bool
+    requires: true;
+    ensures: result == false;
+    body: {call};
+"#
+            ),
+            "NUL cannot be represented",
+        );
+    }
+
     assert_reject(
         r#"atom escaped_nul_value() -> bool
     requires: true;
@@ -397,9 +408,9 @@ fn unknown_escape_is_rejected_before_verification() {
 }
 
 #[test]
-fn std_http_and_json_escape_contracts_verify() {
+fn std_http_http_server_and_json_escape_contracts_verify() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for module in ["http", "json"] {
+    for module in ["http", "http_server", "json"] {
         let work = tempfile::tempdir().unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
             .arg("verify")
