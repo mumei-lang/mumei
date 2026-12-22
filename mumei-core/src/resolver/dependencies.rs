@@ -12,6 +12,51 @@ use super::imports::{
     ResolverContext,
 };
 
+#[derive(Debug, thiserror::Error)]
+pub enum ManifestDependencyError {
+    #[error("{0}")]
+    Entry(String),
+    #[error(transparent)]
+    Resolution(Box<MumeiError>),
+}
+
+impl From<MumeiError> for ManifestDependencyError {
+    fn from(error: MumeiError) -> Self {
+        Self::Resolution(Box::new(error))
+    }
+}
+
+fn load_dependency_entry(
+    package_dir: &Path,
+    dep_name: &str,
+) -> Result<Option<(PathBuf, Vec<parser::Item>)>, ManifestDependencyError> {
+    for entry_path in [
+        package_dir.join("src/main.mm"),
+        package_dir.join("main.mm"),
+        package_dir.join(format!("{dep_name}.mm")),
+    ] {
+        let read_error = |error| {
+            ManifestDependencyError::Entry(format!(
+                "Failed to read dependency '{dep_name}' at '{}': {error}",
+                entry_path.display(),
+            ))
+        };
+        if !entry_path.try_exists().map_err(read_error)? {
+            continue;
+        }
+        let source = fs::read_to_string(&entry_path).map_err(read_error)?;
+        let items = parser::parse_module_checked(&source).map_err(|failures| {
+            ManifestDependencyError::Entry(format!(
+                "Dependency '{dep_name}' module '{}' has syntax errors: {}",
+                entry_path.display(),
+                failures.join("; ")
+            ))
+        })?;
+        return Ok(Some((entry_path, items)));
+    }
+    Ok(None)
+}
+
 struct DeferredCertificateCheck {
     dependency_name: String,
     package_alias: Option<String>,
@@ -122,6 +167,10 @@ pub fn resolve_manifest_dependencies_with_full_options_and_persistence(
         persist_cache,
         None,
     )
+    .map_err(|error| match error {
+        ManifestDependencyError::Entry(message) => MumeiError::verification(message),
+        ManifestDependencyError::Resolution(error) => *error,
+    })
 }
 
 /// Same as [`resolve_manifest_dependencies_with_full_options_and_persistence`]
@@ -139,29 +188,14 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
     allow_lean_verified: bool,
     persist_cache: bool,
     source_file: Option<&str>,
-) -> MumeiResult<()> {
+) -> Result<(), ManifestDependencyError> {
     let mut deferred_certificates = Vec::new();
 
     for (dep_name, dep) in &manifest.dependencies {
         // パス依存
         if let Some(dep_path) = dep.as_path() {
             let abs_path = project_dir.join(dep_path);
-            let entry_candidates = [
-                abs_path.join("src/main.mm"),
-                abs_path.join("main.mm"),
-                abs_path.join(format!("{}.mm", dep_name)),
-            ];
-            let entry = entry_candidates.iter().find(|p| p.exists());
-            if let Some(entry_path) = entry {
-                let source = fs::read_to_string(entry_path).map_err(|e| {
-                    MumeiError::verification(format!(
-                        "Failed to read dependency '{}' at '{}': {}",
-                        dep_name,
-                        entry_path.display(),
-                        e
-                    ))
-                })?;
-                let items = parser::parse_module(&source);
+            if let Some((entry_path, items)) = load_dependency_entry(&abs_path, dep_name)? {
                 let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                 let cache_path = dep_base_dir.join(".mumei_cache");
                 let mut cache = load_cache(&cache_path);
@@ -196,7 +230,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     dependency_name: dep_name.clone(),
                     package_alias,
                     module_dir: abs_path,
-                    entry_path: entry_path.to_path_buf(),
+                    entry_path: entry_path.clone(),
                     items,
                     spec: dep.clone(),
                     load_message: Some(format!(
@@ -259,7 +293,8 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     return Err(MumeiError::verification(format!(
                         "git clone failed for dependency '{}' ({})",
                         dep_name, url
-                    )));
+                    ))
+                    .into());
                 }
 
                 // 特定の rev にチェックアウト
@@ -277,21 +312,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
             }
 
             // クローンしたディレクトリからエントリファイルを解決
-            let entry_candidates = [
-                clone_dir.join("src/main.mm"),
-                clone_dir.join("main.mm"),
-                clone_dir.join(format!("{}.mm", dep_name)),
-            ];
-            if let Some(entry_path) = entry_candidates.iter().find(|p| p.exists()) {
-                let source = fs::read_to_string(entry_path).map_err(|e| {
-                    MumeiError::verification(format!(
-                        "Failed to read dependency '{}' at '{}': {}",
-                        dep_name,
-                        entry_path.display(),
-                        e
-                    ))
-                })?;
-                let items = parser::parse_module(&source);
+            if let Some((entry_path, items)) = load_dependency_entry(&clone_dir, dep_name)? {
                 let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                 let cache_path = dep_base_dir.join(".mumei_cache");
                 let mut cache = load_cache(&cache_path);
@@ -326,7 +347,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     dependency_name: dep_name.clone(),
                     package_alias,
                     module_dir: clone_dir,
-                    entry_path: entry_path.to_path_buf(),
+                    entry_path,
                     items,
                     spec: dep.clone(),
                     load_message: None,
@@ -358,21 +379,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 })?,
             };
             if let Some(pkg_dir) = resolved {
-                let entry_candidates: Vec<PathBuf> = vec![
-                    pkg_dir.join("src/main.mm"),
-                    pkg_dir.join("main.mm"),
-                    pkg_dir.join(format!("{}.mm", dep_name)),
-                ];
-                if let Some(entry_path) = entry_candidates.iter().find(|p| p.exists()) {
-                    let source = fs::read_to_string(entry_path).map_err(|e| {
-                        MumeiError::verification(format!(
-                            "Failed to read dependency '{}' at '{}': {}",
-                            dep_name,
-                            entry_path.display(),
-                            e
-                        ))
-                    })?;
-                    let items = parser::parse_module(&source);
+                if let Some((entry_path, items)) = load_dependency_entry(&pkg_dir, dep_name)? {
                     let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                     let cache_path = dep_base_dir.join(".mumei_cache");
                     let mut cache = load_cache(&cache_path);
@@ -407,7 +414,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                         dependency_name: dep_name.clone(),
                         package_alias,
                         module_dir: pkg_dir.clone(),
-                        entry_path: entry_path.to_path_buf(),
+                        entry_path,
                         items,
                         spec: dep.clone(),
                         load_message: Some(format!(
