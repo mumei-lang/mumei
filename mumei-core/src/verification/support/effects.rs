@@ -103,6 +103,38 @@ impl SecurityPolicy {
     }
 }
 
+/// Extract and decode the final quoted string literal in a source-form
+/// constraint. Constraint clauses are stored as re-escaped source text, so a
+/// plain slice between quotes would treat `\r`/`\0` as two characters.
+fn extract_string_arg(c: &str) -> Option<String> {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    let mut last_literal = None;
+    for (idx, ch) in c.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '"' => {
+                    in_string = false;
+                    last_literal = Some((start, idx + ch.len_utf8()));
+                }
+                _ => {}
+            }
+        } else if ch == '"' {
+            in_string = true;
+            escaped = false;
+            start = idx;
+        }
+    }
+    let (start, end) = last_literal?;
+    crate::parser::lexer::decode_string_literal_source(&c[start..end]).ok()
+}
+
 /// Evaluate a string constraint expression against a concrete value.
 /// Supports: starts_with(param, "prefix"), ends_with(param, "suffix"), contains(param, "substr")
 #[allow(dead_code)]
@@ -127,9 +159,11 @@ pub(crate) fn evaluate_string_constraint(
     // starts_with(param, "prefix")
     if let Some(inner) = trimmed.strip_prefix("starts_with(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let prefix = rest.trim().trim_matches('"');
-                return value.starts_with(prefix);
+            if inner.split_once(',').is_some() {
+                let Some(prefix) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                return value.starts_with(&prefix);
             }
         }
     }
@@ -137,9 +171,11 @@ pub(crate) fn evaluate_string_constraint(
     // ends_with(param, "suffix")
     if let Some(inner) = trimmed.strip_prefix("ends_with(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let suffix = rest.trim().trim_matches('"');
-                return value.ends_with(suffix);
+            if inner.split_once(',').is_some() {
+                let Some(suffix) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                return value.ends_with(&suffix);
             }
         }
     }
@@ -147,9 +183,11 @@ pub(crate) fn evaluate_string_constraint(
     // not_contains(param, "substr")
     if let Some(inner) = trimmed.strip_prefix("not_contains(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let substr = rest.trim().trim_matches('"');
-                return !value.contains(substr);
+            if inner.split_once(',').is_some() {
+                let Some(substr) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                return !value.contains(&substr);
             }
         }
     }
@@ -157,24 +195,21 @@ pub(crate) fn evaluate_string_constraint(
     // contains(param, "substr")
     if let Some(inner) = trimmed.strip_prefix("contains(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let substr = rest.trim().trim_matches('"');
-                return value.contains(substr);
+            if inner.split_once(',').is_some() {
+                let Some(substr) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                return value.contains(&substr);
             }
         }
     }
 
     // matches(param, "regex") — use Rust regex crate for evaluation
     if let Some(inner) = trimmed.strip_prefix("matches(") {
-        if let Some(inner) = inner.strip_suffix(')') {
-            // Extract the regex pattern (last quoted string)
-            if let Some(last_quote_end) = inner.rfind('"') {
-                let before = &inner[..last_quote_end];
-                if let Some(last_quote_start) = before.rfind('"') {
-                    let pattern = &inner[last_quote_start + 1..last_quote_end];
-                    if let Ok(re) = regex::Regex::new(pattern) {
-                        return re.is_match(value);
-                    }
+        if inner.strip_suffix(')').is_some() {
+            if let Some(pattern) = extract_string_arg(trimmed) {
+                if let Ok(re) = regex::Regex::new(&pattern) {
+                    return re.is_match(value);
                 }
             }
         }
@@ -253,21 +288,13 @@ pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
         }
     }
 
-    // Extract the string literal argument from the constraint
-    let extract_string_arg = |c: &str| -> Option<std::string::String> {
-        if let Some(last_quote_end) = c.rfind('"') {
-            let before = &c[..last_quote_end];
-            if let Some(last_quote_start) = before.rfind('"') {
-                return Some(c[last_quote_start + 1..last_quote_end].to_string());
-            }
-        }
-        None
-    };
-
     // starts_with(param, "prefix") → Z3: prefix.prefix(param)
     // Z3 semantics: prefix.prefix(s) means "prefix is a prefix of s"
     if trimmed.starts_with("starts_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
             let prefix_z3 = Z3String::from_str(ctx, &arg).ok()?;
             return Some((prefix_z3.prefix(param_z3), Vec::new()));
         }
@@ -277,6 +304,9 @@ pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
     // Z3 semantics: suffix.suffix(s) means "suffix is a suffix of s"
     if trimmed.starts_with("ends_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
             let suffix_z3 = Z3String::from_str(ctx, &arg).ok()?;
             return Some((suffix_z3.suffix(param_z3), Vec::new()));
         }
@@ -286,6 +316,9 @@ pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
     // and emit its exact substring-regex equivalence as a solver lemma.
     if trimmed.starts_with("contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
             let needle = Z3String::from_str(ctx, &arg).ok()?;
             let native = param_z3.contains(&needle);
             let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
@@ -297,6 +330,12 @@ pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
 
     if trimmed.starts_with("not_contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            // Interior NUL is outside the NUL-terminated `Str` domain, so the
+            // negative predicate is exact even though Z3 cannot embed a NUL
+            // literal. Positive NUL patterns above are exact falsehoods.
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, true), Vec::new()));
+            }
             let needle = Z3String::from_str(ctx, &arg).ok()?;
             let native = param_z3.contains(&needle);
             let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
@@ -821,18 +860,6 @@ pub(crate) fn check_constant_constraint(value: &str, constraint: &str) -> bool {
     }
 
     // パーサーは "starts_with(path, \"/tmp/\")" のように2引数形式で制約を出力する。
-    // 文字列引数（最後のクォートされた値）を抽出して検証する。
-    let extract_string_arg = |c: &str| -> Option<String> {
-        // 最後の "..." を抽出する
-        if let Some(last_quote_end) = c.rfind('"') {
-            let before = &c[..last_quote_end];
-            if let Some(last_quote_start) = before.rfind('"') {
-                return Some(c[last_quote_start + 1..last_quote_end].to_string());
-            }
-        }
-        None
-    };
-
     // starts_with 制約（1引数 or 2引数形式）
     if constraint.starts_with("starts_with(") {
         if let Some(arg) = extract_string_arg(constraint) {

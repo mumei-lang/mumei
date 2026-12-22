@@ -13,7 +13,7 @@ pub struct Lexer<'a> {
     pos: usize,
     line: usize,
     col: usize,
-    numeric_errors: Vec<String>,
+    lex_errors: Vec<String>,
 }
 
 impl<'a> Lexer<'a> {
@@ -24,7 +24,7 @@ impl<'a> Lexer<'a> {
             pos: 0,
             line: 1,
             col: 1,
-            numeric_errors: Vec::new(),
+            lex_errors: Vec::new(),
         }
     }
 
@@ -47,13 +47,14 @@ impl<'a> Lexer<'a> {
         tokens
     }
 
-    /// Reject failed numeric conversion, not ordinary IEEE float rounding.
+    /// Reject failed numeric conversion and unknown string escapes, while
+    /// allowing ordinary IEEE float rounding.
     pub fn tokenize_checked(&mut self) -> Result<Vec<SpannedToken>, Vec<String>> {
         let tokens = self.tokenize();
-        if self.numeric_errors.is_empty() {
+        if self.lex_errors.is_empty() {
             Ok(tokens)
         } else {
-            Err(self.numeric_errors.clone())
+            Err(self.lex_errors.clone())
         }
     }
 
@@ -251,17 +252,40 @@ impl<'a> Lexer<'a> {
         let mut s = String::new();
         while self.pos < self.chars.len() && self.chars[self.pos] != '"' {
             let c = self.advance();
-            if c == '\\' && self.pos < self.chars.len() {
-                let escaped = self.advance();
-                match escaped {
-                    'n' => s.push('\n'),
-                    't' => s.push('\t'),
-                    '\\' => s.push('\\'),
-                    '"' => s.push('"'),
-                    _ => {
-                        s.push('\\');
-                        s.push(escaped);
+            if c == '\\' {
+                // `advance` has already moved past the backslash, so the
+                // backslash itself is at the previous column on this line.
+                let escape_line = self.line;
+                let escape_col = self.col.saturating_sub(1);
+                if self.pos < self.chars.len() {
+                    let escaped = self.advance();
+                    match escaped {
+                        'n' => s.push('\n'),
+                        't' => s.push('\t'),
+                        'r' => s.push('\r'),
+                        '0' => s.push('\0'),
+                        '\\' => s.push('\\'),
+                        '"' => s.push('"'),
+                        _ => {
+                            // Tolerant lexing preserves unknown escapes for legacy
+                            // callers, but checked parsing rejects them: accepting
+                            // `\q` as backslash+q would silently change user data.
+                            self.record_lex_error(
+                                escape_line,
+                                escape_col,
+                                format!("unknown escape sequence `\\{escaped}`"),
+                            );
+                            s.push('\\');
+                            s.push(escaped);
+                        }
                     }
+                } else {
+                    self.record_lex_error(
+                        escape_line,
+                        escape_col,
+                        "unterminated escape sequence at end of string literal".to_owned(),
+                    );
+                    s.push('\\');
                 }
             } else {
                 s.push(c);
@@ -332,10 +356,17 @@ impl<'a> Lexer<'a> {
     }
 
     fn record_numeric_error(&mut self, line: usize, col: usize) {
-        if self.numeric_errors.len() < 100 {
-            self.numeric_errors.push(format!(
-                "invalid or out-of-range numeric literal at line {line}, column {col}"
-            ));
+        self.record_lex_error(
+            line,
+            col,
+            "invalid or out-of-range numeric literal".to_owned(),
+        );
+    }
+
+    fn record_lex_error(&mut self, line: usize, col: usize, message: String) {
+        if self.lex_errors.len() < 100 {
+            self.lex_errors
+                .push(format!("{message} at line {line}, column {col}"));
         }
     }
 
@@ -416,6 +447,24 @@ impl<'a> Lexer<'a> {
             "cancel" => Token::Cancel,
             _ => Token::Ident(ident),
         }
+    }
+}
+
+/// Decode one complete quoted string literal using the same escape rules as
+/// checked lexing. Callers that keep contract/effect text in source form use
+/// this instead of stripping quotes by hand, which would leave `\\r` and
+/// `\\0` as two characters.
+pub(crate) fn decode_string_literal_source(source: &str) -> Result<String, Vec<String>> {
+    let mut lexer = Lexer::new(source);
+    let tokens = lexer.tokenize_checked()?;
+    match tokens.as_slice() {
+        [SpannedToken {
+            token: Token::StringLit(value),
+            ..
+        }, SpannedToken {
+            token: Token::Eof, ..
+        }] => Ok(value.clone()),
+        _ => Err(vec!["expected exactly one quoted string literal".to_owned()]),
     }
 }
 
@@ -651,6 +700,73 @@ mod tests {
                 "underline did not match `{lexeme}` in:\n{rendered}"
             );
         }
+    }
+
+    #[test]
+    fn string_escapes_decode_cr_nul_and_existing_escapes_exactly() {
+        for (source, expected) in [
+            (r#""a\rb""#, "a\rb"),
+            (r#""a\0b""#, "a\0b"),
+            (r#""a\nb""#, "a\nb"),
+            (r#""a\tb""#, "a\tb"),
+            (r#""a\\b""#, "a\\b"),
+            (r#""a\"b""#, "a\"b"),
+        ] {
+            let tokens = Lexer::new(source).tokenize_checked().unwrap();
+            assert_eq!(tokens[0].token, Token::StringLit(expected.to_string()));
+        }
+
+        let cr = Lexer::new(r#""\r""#).tokenize_checked().unwrap();
+        let Token::StringLit(cr) = &cr[0].token else {
+            panic!("expected string literal")
+        };
+        assert_eq!(cr.chars().count(), 1);
+        assert_eq!(cr.as_bytes(), b"\r");
+
+        let nul = Lexer::new(r#""\0""#).tokenize_checked().unwrap();
+        let Token::StringLit(nul) = &nul[0].token else {
+            panic!("expected string literal")
+        };
+        assert_eq!(nul.chars().count(), 1);
+        assert_eq!(nul.as_bytes(), b"\0");
+    }
+
+    #[test]
+    fn checked_lexing_rejects_unknown_string_escapes_with_clear_error() {
+        for (source, expected) in [
+            (r#""a\qb""#, "unknown escape sequence `\\q`"),
+            (r#""a\xd""#, "unknown escape sequence `\\x`"),
+            (r#""a\u1234""#, "unknown escape sequence `\\u`"),
+            ("\"abc\\", "unterminated escape sequence"),
+        ] {
+            let errors = Lexer::new(source)
+                .tokenize_checked()
+                .expect_err("unknown or dangling escapes must be rejected");
+            assert!(
+                errors.iter().any(|error| error.contains(expected)),
+                "expected `{expected}` in {errors:?}"
+            );
+        }
+
+        // Tolerant lexing still recovers for legacy callers, preserving the
+        // unknown escape as backslash+character instead of dropping it.
+        let recovered = Lexer::new(r#""a\qb""#).tokenize();
+        assert_eq!(recovered[0].token, Token::StringLit("a\\qb".to_string()));
+    }
+
+    #[test]
+    fn decoded_control_escapes_round_trip_through_token_display() {
+        let decoded = "a\rb\0c\nd\te\"f\\日本";
+        let rendered = Token::StringLit(decoded.to_string()).to_string();
+        assert!(rendered.contains(r"\r"));
+        assert!(rendered.contains(r"\0"));
+        assert!(!rendered.contains('\r'));
+        assert!(!rendered.contains('\0'));
+        assert_eq!(
+            decode_string_literal_source(&rendered).unwrap(),
+            decoded,
+            "rendered literal {rendered:?} must re-lex to the original value"
+        );
     }
 
     #[test]

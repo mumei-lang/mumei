@@ -1167,7 +1167,10 @@ impl std::fmt::Display for Effect {
                 .iter()
                 .map(|p| {
                     if p.is_constant {
-                        format!("\"{}\"", p.value)
+                        format!(
+                            "\"{}\"",
+                            crate::parser::token::escape_string_content(&p.value)
+                        )
                     } else {
                         p.value.clone()
                     }

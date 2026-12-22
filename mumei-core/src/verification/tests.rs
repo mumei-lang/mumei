@@ -2204,6 +2204,68 @@ fn test_z3_literal_contains_is_exact_and_handles_empty_needle() {
 }
 
 #[test]
+fn test_constant_constraints_decode_cr_and_nul_escapes_exactly() {
+    assert!(!check_constant_constraint(
+        "x\ry",
+        "not_contains(path, \"\\r\")"
+    ));
+    assert!(check_constant_constraint(
+        "x\\ry",
+        "not_contains(path, \"\\r\")"
+    ));
+    assert!(!check_constant_constraint(
+        "x\0y",
+        "not_contains(key, \"\\0\")"
+    ));
+    assert!(check_constant_constraint(
+        "x\\0y",
+        "not_contains(key, \"\\0\")"
+    ));
+    assert!(!check_constant_constraint(
+        "a\\qb",
+        "contains(path, \"a\\qb\")"
+    ));
+}
+
+#[test]
+fn test_z3_constraints_decode_cr_and_handle_nul_domain_exactly() {
+    let cfg = z3::Config::new();
+    let ctx = z3::Context::new(&cfg);
+
+    let value = Z3String::new_const(&ctx, "cr_value");
+    let no_cr = parse_constraint_to_z3_string(&ctx, "not_contains(cr_value, \"\\r\")", &value)
+        .expect("CR constraint should decode and parse");
+
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&value._eq(&Z3String::from_str(&ctx, "x\ry").unwrap()));
+    solver.assert(&no_cr);
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&value._eq(&Z3String::from_str(&ctx, "x\\ry").unwrap()));
+    solver.assert(&no_cr);
+    assert_eq!(solver.check(), z3::SatResult::Sat);
+
+    let path = Z3String::new_const(&ctx, "nul_path");
+    let no_nul = parse_constraint_to_z3_string(&ctx, "not_contains(nul_path, \"\\0\")", &path)
+        .expect("not_contains NUL is exact for the NUL-free Str domain");
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&no_nul.not());
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+
+    let contains_nul = parse_constraint_to_z3_string(&ctx, "contains(nul_path, \"\\0\")", &path)
+        .expect("contains NUL is exact false for the NUL-free Str domain");
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&contains_nul);
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+
+    assert!(
+        parse_constraint_to_z3_string(&ctx, "contains(nul_path, \"a\\qb\")", &path).is_none(),
+        "unknown escapes must fail closed rather than becoming literal text"
+    );
+}
+
+#[test]
 fn test_z3_literal_contains_unicode_newline_and_nul_handling() {
     let cfg = z3::Config::new();
     let ctx = z3::Context::new(&cfg);
@@ -2236,10 +2298,11 @@ fn test_z3_literal_contains_unicode_newline_and_nul_handling() {
 
     let nul_constraint = format!("not_contains(path, \"{}\")", '\0');
     let path = Z3String::new_const(&ctx, "path");
-    assert!(
-        parse_constraint_to_z3_string(&ctx, &nul_constraint, &path).is_none(),
-        "actual NUL must return None instead of panicking in Regexp::literal"
-    );
+    let no_nul = parse_constraint_to_z3_string(&ctx, &nul_constraint, &path)
+        .expect("actual NUL must not reach Regexp::literal");
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&no_nul.not());
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
 }
 
 #[test]

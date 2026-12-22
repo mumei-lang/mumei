@@ -246,6 +246,177 @@ atom header_get(handle: i64, name: Str) -> Str
 }
 
 #[test]
+fn carriage_return_escape_is_exact_and_distinct_from_backslash_r() {
+    assert_verify(
+        r#"atom cr_exact() -> bool
+    requires: true;
+    ensures: result == true;
+    body: contains("a\rb", "\r");
+"#,
+    );
+    assert_verify(
+        r#"atom cr_backslash_mismatch() -> bool
+    requires: true;
+    ensures: result == false;
+    body: contains("a\\rb", "\r");
+"#,
+    );
+    assert_verify(
+        r#"atom cr_boundary_only() -> bool
+    requires: true;
+    ensures: result == true;
+    body: contains("\r", "\r") && starts_with("\rabc", "\r");
+"#,
+    );
+    assert_reject(
+        r#"atom cr_wrong_positive() -> bool
+    requires: true;
+    ensures: result == true;
+    body: contains("a\\rb", "\r");
+"#,
+        "Postcondition",
+    );
+}
+
+#[test]
+fn ffi_carriage_return_precondition_uses_decoded_cr_exactly() {
+    let extern_block = r#"extern "Rust" {
+    fn ffi_header_get(handle: i64, name: Str) -> Str
+        requires: handle > 0 && not_contains(name, "\n") && not_contains(name, "\r");
+        ensures: true;
+}
+"#;
+    assert_verify(&format!(
+        r#"{extern_block}
+atom header_get_literal_backslash() -> Str
+    requires: true;
+    ensures: true;
+    body: ffi_header_get(1, "a\\rb");
+"#
+    ));
+    assert_verify(&format!(
+        r#"{extern_block}
+atom header_get_empty_boundary() -> Str
+    requires: true;
+    ensures: true;
+    body: ffi_header_get(1, "");
+"#
+    ));
+    assert_reject(
+        &format!(
+            r#"{extern_block}
+atom header_get_literal_cr() -> Str
+    requires: true;
+    ensures: true;
+    body: ffi_header_get(1, "a\rb");
+"#
+        ),
+        "precondition (requires) not satisfied",
+    );
+    assert_reject(
+        &format!(
+            r#"{extern_block}
+atom header_get_boundary_cr() -> Str
+    requires: true;
+    ensures: true;
+    body: ffi_header_get(1, "\r");
+"#
+        ),
+        "precondition (requires) not satisfied",
+    );
+}
+
+#[test]
+fn ffi_nul_precondition_uses_nul_free_str_domain() {
+    // `Str` is NUL-terminated at the FFI/LLVM boundary, so interior NUL is
+    // outside the domain. `not_contains(key, "\0")` is therefore exact true,
+    // while an actual NUL literal remains unrepresentable and fails closed.
+    let extern_block = r#"extern "Rust" {
+    fn ffi_json_get(handle: i64, key: Str) -> i64
+        requires: handle > 0 && not_contains(key, "\0");
+        ensures: true;
+}
+"#;
+    assert_verify(&format!(
+        r#"{extern_block}
+atom json_get_constant_safe() -> i64
+    requires: true;
+    ensures: true;
+    body: ffi_json_get(1, "abc");
+"#
+    ));
+    assert_reject(
+        &format!(
+            r#"{extern_block}
+atom json_get_constant_nul() -> i64
+    requires: true;
+    ensures: true;
+    body: ffi_json_get(1, "a\0b");
+"#
+        ),
+        "NUL cannot be represented",
+    );
+}
+
+#[test]
+fn escaped_nul_containment_is_exact_without_panic() {
+    assert_verify(
+        r#"atom escaped_nul_contains_false() -> bool
+    requires: true;
+    ensures: result == false;
+    body: contains("abc", "a\0b");
+"#,
+    );
+    assert_verify(
+        r#"atom escaped_nul_predicates_exact() -> bool
+    requires: true;
+    ensures: result == true;
+    body: not_contains("abc", "\0") && starts_with("abc", "\0") == false && ends_with("abc", "\0") == false;
+"#,
+    );
+    assert_reject(
+        r#"atom escaped_nul_value() -> bool
+    requires: true;
+    ensures: result == true;
+    body: "abc" == "a\0b";
+"#,
+        "NUL cannot be represented",
+    );
+}
+
+#[test]
+fn unknown_escape_is_rejected_before_verification() {
+    assert_reject(
+        r#"atom unknown_escape() -> bool
+    requires: true;
+    ensures: result == true;
+    body: "a\qb" == "a\qb";
+"#,
+        "unknown escape sequence `\\q`",
+    );
+}
+
+#[test]
+fn std_http_and_json_escape_contracts_verify() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for module in ["http", "json"] {
+        let work = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .arg("verify")
+            .arg(manifest.join(format!("std/{module}.mm")))
+            .current_dir(work.path())
+            .env("MUMEI_STD_PATH", manifest.join("std"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "std/{module}.mm must verify after escape decoding:\n{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
 fn literal_contains_lemmas_survive_intervening_scoped_obligations() {
     assert_verify(
         "extern \"Rust\" {
