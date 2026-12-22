@@ -136,6 +136,7 @@ jobs:
     if: ${{ always() }}
     needs: test-suites
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Require both test lanes to succeed
         env:
