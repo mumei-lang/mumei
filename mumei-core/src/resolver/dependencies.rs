@@ -197,8 +197,11 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
     source_file: Option<&str>,
 ) -> Result<(), ManifestDependencyError> {
     let mut deferred_certificates = Vec::new();
+    let mut resolution_errors = Vec::new();
+    let mut dependencies: Vec<_> = manifest.dependencies.iter().collect();
+    dependencies.sort_by_key(|(left, _)| *left);
 
-    for (dep_name, dep) in &manifest.dependencies {
+    for (dep_name, dep) in dependencies {
         // パス依存
         if let Some(dep_path) = dep.as_path() {
             let abs_path = project_dir.join(dep_path);
@@ -209,14 +212,17 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 let mut ctx = ResolverContext::new();
                 ctx.allow_lean_verified = allow_lean_verified;
                 ctx.strict_imports = strict_imports;
-                resolve_imports_recursive(
+                if let Err(error) = resolve_imports_recursive(
                     &items,
                     dep_base_dir,
                     &mut ctx,
                     &mut cache,
                     module_env,
                     entry_path.to_str(),
-                )?;
+                ) {
+                    resolution_errors.push(ManifestDependencyError::from(error));
+                    continue;
+                }
                 // Manifest dependencies load into the root file's module
                 // environment just like `import` statements do, so record the
                 // entry edge in the root's import closure — otherwise the
@@ -285,23 +291,31 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 cmd_args.push(url.to_string());
                 cmd_args.push(clone_dir.to_string_lossy().to_string());
 
-                let status = std::process::Command::new("git")
+                let status = match std::process::Command::new("git")
                     .args(&cmd_args)
                     .stdout(Stdio::null())
                     .status()
-                    .map_err(|e| {
-                        MumeiError::verification(format!(
-                            "git clone failed for '{}': {}",
-                            dep_name, e
-                        ))
-                    })?;
+                {
+                    Ok(status) => status,
+                    Err(error) => {
+                        resolution_errors.push(ManifestDependencyError::from(
+                            MumeiError::verification(format!(
+                                "git clone failed for '{}': {}",
+                                dep_name, error
+                            )),
+                        ));
+                        continue;
+                    }
+                };
 
                 if !status.success() {
-                    return Err(MumeiError::verification(format!(
-                        "git clone failed for dependency '{}' ({})",
-                        dep_name, url
-                    ))
-                    .into());
+                    resolution_errors.push(ManifestDependencyError::from(
+                        MumeiError::verification(format!(
+                            "git clone failed for dependency '{}' ({})",
+                            dep_name, url
+                        )),
+                    ));
+                    continue;
                 }
 
                 // 特定の rev にチェックアウト
@@ -326,14 +340,17 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 let mut ctx = ResolverContext::new();
                 ctx.allow_lean_verified = allow_lean_verified;
                 ctx.strict_imports = strict_imports;
-                resolve_imports_recursive(
+                if let Err(error) = resolve_imports_recursive(
                     &items,
                     dep_base_dir,
                     &mut ctx,
                     &mut cache,
                     module_env,
                     entry_path.to_str(),
-                )?;
+                ) {
+                    resolution_errors.push(ManifestDependencyError::from(error));
+                    continue;
+                }
                 // Manifest dependencies load into the root file's module
                 // environment just like `import` statements do, so record the
                 // entry edge in the root's import closure — otherwise the
@@ -375,15 +392,23 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 Some(dir) => Some(dir),
                 // P24: fall back to the configured remote registry. Opt-in —
                 // without `[registry] url` / `MUMEI_REGISTRY_URL` this is a no-op.
-                None => crate::registry::remote::resolve(
+                None => match crate::registry::remote::resolve(
                     &manifest.registry,
                     dep_name,
                     version,
                     strict_imports,
-                )
-                .map_err(|e| {
-                    MumeiError::verification(format!("Dependency '{}': {}", dep_name, e))
-                })?,
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        resolution_errors.push(ManifestDependencyError::from(
+                            MumeiError::verification(format!(
+                                "Dependency '{}': {}",
+                                dep_name, error
+                            )),
+                        ));
+                        continue;
+                    }
+                },
             };
             if let Some(pkg_dir) = resolved {
                 if let Some((entry_path, items)) = load_dependency_entry(&pkg_dir, dep_name)? {
@@ -393,14 +418,17 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     let mut ctx = ResolverContext::new();
                     ctx.allow_lean_verified = allow_lean_verified;
                     ctx.strict_imports = strict_imports;
-                    resolve_imports_recursive(
+                    if let Err(error) = resolve_imports_recursive(
                         &items,
                         dep_base_dir,
                         &mut ctx,
                         &mut cache,
                         module_env,
                         entry_path.to_str(),
-                    )?;
+                    ) {
+                        resolution_errors.push(ManifestDependencyError::from(error));
+                        continue;
+                    }
                     // Manifest dependencies load into the root file's module
                     // environment just like `import` statements do, so record
                     // the entry edge in the root's import closure — otherwise
@@ -445,6 +473,13 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 }
             }
         }
+    }
+
+    // Resolution failures are warnings in normal mode, so finish scanning the
+    // remaining dependency entries before reporting the first one. Otherwise a
+    // broken import in one package could hide a malformed entry in another.
+    if let Some(error) = resolution_errors.into_iter().next() {
+        return Err(error);
     }
 
     // A dependency can declare its own manifest dependencies: a package

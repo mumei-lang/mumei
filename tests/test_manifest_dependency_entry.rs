@@ -175,6 +175,29 @@ fn regular_file_src_does_not_block_fallback_entry_candidates() {
 }
 
 #[test]
+fn resolution_error_does_not_hide_malformed_later_dependency() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    fs::write(
+        root.join("mumei.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\
+         [dependencies]\n\
+         a_broken = { path = \"broken\" }\n\
+         z_malformed = { path = \"malformed\" }\n",
+    )
+    .unwrap();
+    fs::write(root.join("main.mm"), ROOT).unwrap();
+    fs::create_dir(root.join("broken")).unwrap();
+    fs::write(root.join("broken/main.mm"), "import \"missing\";\n").unwrap();
+    fs::create_dir(root.join("malformed")).unwrap();
+    fs::write(root.join("malformed/main.mm"), "@\n").unwrap();
+
+    let text = verify(root, &[], 4);
+    assert!(text.contains("Dependency 'z_malformed' module"), "{text}");
+    assert!(text.contains("has syntax errors"), "{text}");
+}
+
+#[test]
 fn missing_dependency_entry_keeps_existing_warning() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();
