@@ -421,3 +421,110 @@ atom caller(x: i64) -> i64
 ";
     assert_reject(invalid, "Potential division by zero");
 }
+
+#[test]
+fn solverful_static_call_facts_make_single_guarded_arm_exhaustive() {
+    let source = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result == 1;
+    body: match x {
+        a if positive(a) >= 0 => 1
+    };
+";
+    assert_verify(source);
+}
+
+#[test]
+fn solverful_coverage_still_rejects_a_guarded_arm_with_a_gap() {
+    let source = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result == 1;
+    body: match x {
+        a if positive(a) > 0 => 1
+    };
+";
+    assert_reject(source, "Match is not exhaustive");
+}
+
+#[test]
+fn solverful_coverage_uses_the_enclosing_branch_path() {
+    let source = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: true;
+    ensures: result >= 0;
+    body: if x >= 0 {
+        match x {
+            a if positive(a) >= 0 => 1
+        }
+    } else {
+        0
+    };
+";
+    assert_verify(source);
+}
+
+#[test]
+fn solverless_clause_coverage_imports_call_facts() {
+    let positive = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: x >= 0;
+    ensures: match x {
+        a if positive(a) >= 0 => result == x
+    };
+    body: x;
+";
+    assert_verify(positive);
+
+    let negative = positive.replace("positive(a) >= 0", "positive(a) > 0");
+    assert_reject(&negative, "Match is not exhaustive");
+}
+
+#[test]
+fn solverful_callback_facts_make_single_guarded_arm_exhaustive() {
+    let source = "atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64
+    requires: x >= 0;
+    ensures: result == 1;
+    contract(f): requires: arg0 >= 0, ensures: result >= 0;
+    body: match x {
+        a if call(f, a) >= 0 => 1
+    };
+";
+    assert_verify(source);
+}
+
+#[test]
+fn solverful_coverage_imports_refined_return_domains() {
+    let source = "type NonNeg = i64 where v >= 0;
+
+atom identity(x: i64) -> NonNeg
+    requires: x >= 0;
+    ensures: true;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result == 1;
+    body: match x {
+        a if identity(a) >= 0 => 1
+    };
+";
+    assert_verify(source);
+}
