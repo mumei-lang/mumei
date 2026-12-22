@@ -497,7 +497,7 @@ fn check_while_invariant<'a>(
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
         solver.push();
         solver.assert(&Bool::and(ctx, &[&path_cond, &inv.not()]));
-        let base = crate::verification::phase_artifacts::check(solver);
+        let base = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if base != SatResult::Unsat {
             return Ok(false);
@@ -530,7 +530,7 @@ fn check_while_invariant<'a>(
                 .as_bool()
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                 solver.assert(&inv_after.not());
-                Ok(crate::verification::phase_artifacts::check(solver))
+                Ok(super::context::check_with_literal_lemmas(vc, solver))
             })();
             solver.pop(1);
             result
@@ -1667,7 +1667,7 @@ fn struct_field_assign<'a>(
             solver.push();
             solver.assert(&vc.path_cond_conj());
             solver.assert(&predicate.not());
-            let verdict = crate::verification::phase_artifacts::check(solver);
+            let verdict = super::context::check_with_literal_lemmas(vc, solver);
             solver.pop(1);
             if verdict != SatResult::Unsat {
                 return Err(MumeiError::verification(format!(
@@ -1831,7 +1831,7 @@ fn enum_field_assign<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&is_v.not());
-        let verdict = crate::verification::phase_artifacts::check(solver);
+        let verdict = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if verdict != SatResult::Unsat {
             return Err(MumeiError::verification(format!(
@@ -2004,7 +2004,7 @@ fn enum_field_assign<'a>(
                     solver.push();
                     solver.assert(&vc.path_cond_conj());
                     solver.assert(&predicate.not());
-                    let verdict = crate::verification::phase_artifacts::check(solver);
+                    let verdict = super::context::check_with_literal_lemmas(vc, solver);
                     solver.pop(1);
                     if verdict != SatResult::Unsat {
                         return Err(MumeiError::verification(format!(
@@ -2433,7 +2433,7 @@ fn verify_task_exit<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&condition.not());
-        let verdict = crate::verification::phase_artifacts::check(solver);
+        let verdict = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match verdict {
             SatResult::Unsat => Ok(()),
@@ -3343,7 +3343,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         .ok_or(MumeiError::type_error("resource invariant must be boolean"))?;
                         solver.push();
                         solver.assert(&inv_after.not());
-                        let result = crate::verification::phase_artifacts::check(solver);
+                        let result = super::context::check_with_literal_lemmas(vc, solver);
                         solver.pop(1);
                         match result {
                             z3::SatResult::Sat => {

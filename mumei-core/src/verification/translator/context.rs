@@ -21,13 +21,21 @@ pub(crate) struct CallResultArray<'a> {
     pub(crate) struct_element_type: Option<String>,
 }
 
+/// Run a solver query after supplying every retained literal-containment
+/// lemma missing from the solver's current scope. Contract predicates are
+/// often lowered without a solver, so direct obligation checks must go
+/// through this helper rather than calling the raw solver check.
+pub(crate) fn check_with_literal_lemmas<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> SatResult {
+    vc.assert_literal_contains_lemmas(solver);
+    crate::verification::phase_artifacts::check(solver)
+}
+
 pub(crate) fn check_body_obligation<'a>(
     vc: &VCtx<'a>,
     solver: &Solver<'a>,
     label: &str,
 ) -> Result<SatResult, MumeiError> {
-    vc.assert_literal_contains_lemmas(solver);
-    let result = crate::verification::phase_artifacts::check(solver);
+    let result = check_with_literal_lemmas(vc, solver);
     let unknown_reason =
         (result == SatResult::Unknown).then(|| solver.get_reason_unknown().unwrap_or_default());
     let result = if result == SatResult::Unknown {

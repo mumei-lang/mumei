@@ -308,6 +308,58 @@ atom use_path(user_id: Str) -> Str
 }
 
 #[test]
+fn literal_contains_lemmas_reach_refined_parameter_solver() {
+    assert_verify(
+        "type SafePath = Str where not_contains(v, \"..\");
+
+extern \"Rust\" {
+    fn sanitize(input: Str) -> Str
+        requires: true;
+        ensures: not_contains(result, \"..\") && not_contains(result, \"/\");
+    fn takes_safe(path: SafePath) -> bool
+        requires: true;
+        ensures: result == true;
+}
+
+atom wrapper(user: Str) -> bool
+    requires: true;
+    ensures: result == true;
+    body: {
+        let clean = sanitize(user);
+        takes_safe(\"/tmp/\" + clean + \"/log.txt\")
+    };
+",
+    );
+}
+
+#[test]
+fn literal_contains_lemmas_reach_struct_field_refinement_solver() {
+    assert_verify(
+        "type SafePath = Str where not_contains(v, \"..\");
+
+struct Out {
+    path: SafePath
+}
+
+extern \"Rust\" {
+    fn sanitize(input: Str) -> Str
+        requires: true;
+        ensures: not_contains(result, \"..\") && not_contains(result, \"/\");
+}
+
+atom wrapper(user: Str) -> bool
+    requires: true;
+    ensures: result == true;
+    body: {
+        let clean = sanitize(user);
+        let out = Out { path: \"/tmp/\" + clean + \"/log.txt\" };
+        true
+    };
+",
+    );
+}
+
+#[test]
 fn actual_nul_literal_fails_closed_without_panic() {
     assert_reject(
         "atom actual_nul() -> bool

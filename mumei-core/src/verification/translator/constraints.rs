@@ -276,7 +276,7 @@ pub(crate) fn check_contract_subsumption<'a>(
             solver.assert(contract_requires_bool);
         }
         solver.assert(&concrete_requires_bool.not());
-        let sat_result = crate::verification::phase_artifacts::check(solver);
+        let sat_result = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
 
         if sat_result == SatResult::Sat {
@@ -362,7 +362,7 @@ pub(crate) fn check_contract_subsumption<'a>(
     }
     solver.assert(&concrete_bool);
     solver.assert(&contract_bool.not());
-    let sat_result = crate::verification::phase_artifacts::check(solver);
+    let sat_result = super::context::check_with_literal_lemmas(vc, solver);
     solver.pop(1);
 
     if sat_result == SatResult::Sat {
