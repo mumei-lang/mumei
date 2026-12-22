@@ -184,9 +184,22 @@ fn flatten_and<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
 }
 
 /// Escape a decoded string literal for embedding in a `"..."` literal in either
-/// host language.
+/// host language. NUL uses the host-compatible hex form: Python and Rust parse
+/// `\01` as one octal escape rather than NUL followed by `1`.
 fn escape_str(s: &str) -> String {
-    crate::parser::token::escape_string_content(s)
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0' => out.push_str("\\x00"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn is_bool_var(e: &Expr, value: bool) -> bool {
@@ -701,4 +714,16 @@ pub fn quantifier_to_host(
     target: HostTarget,
 ) -> Option<String> {
     contract_text_to_host(&quantifier_source_text(q), vars, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_str;
+
+    #[test]
+    fn host_string_escaping_keeps_nul_digit_boundaries_exact() {
+        assert_eq!(escape_str("a\r\0"), "a\\r\\x00");
+        assert_eq!(escape_str("\01"), "\\x001");
+        assert_eq!(escape_str("\\\"\n\t"), "\\\\\\\"\\n\\t");
+    }
 }
