@@ -49,6 +49,23 @@ fn collect_array_shared_markers<'a>(env: &Env<'a>) -> Env<'a> {
         .collect()
 }
 
+// Termination and post-loop lowering retranslate a condition whose proof
+// obligations were already checked by the inductive step. Reuse the existing
+// retranslation-probe mode so those duplicate lowerings do not re-record
+// obligations or mutate effect/linear state, while still importing solver-backed
+// facts about calls in the condition.
+fn repeated_loop_condition_to_z3<'a>(
+    vc: &VCtx<'a>,
+    cond: &Expr,
+    env: &mut Env<'a>,
+    solver: &Solver<'a>,
+) -> MumeiResult<Dynamic<'a>> {
+    let coverage_mode = vc.in_match_guard_coverage.replace(true);
+    let result = expr_to_z3(vc, cond, env, Some(solver));
+    vc.in_match_guard_coverage.set(coverage_mode);
+    result
+}
+
 /// Insert `__z3_arr_<var>` for every caller variable the call may store
 /// through — the same may-write set `havoc_array_args` /
 /// `apply_local_lambda` havoc at call evaluation, so loop-carried havoc
@@ -512,13 +529,13 @@ fn check_while_invariant<'a>(
             })?
             .as_bool()
             .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
-            let c_h = expr_to_z3(vc, cond, &mut step_env, None)?
-                .as_bool()
-                .ok_or(MumeiError::type_error("While condition must be boolean"))?;
             solver.push();
             let result = (|| -> MumeiResult<SatResult> {
                 solver.assert(&path_cond);
                 solver.assert(&inv_h);
+                let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                    .as_bool()
+                    .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                 solver.assert(&c_h);
                 stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
                 if vc.body_obligation_failures.borrow().len() > recorder_len_at_trial_start {
@@ -3097,37 +3114,40 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     let marks = obligation_marks(vc);
-                    let c_h = expr_to_z3(vc, cond, &mut step_env, None)?
-                        .as_bool()
-                        .ok_or(MumeiError::type_error("While condition must be boolean"))?;
-                    rebind_deferred_obligations(vc, marks, &inv_h);
                     solver.push();
-                    solver.assert(&path_cond);
-                    solver.assert(&inv_h);
-                    solver.assert(&c_h);
-                    // The inductive-step re-translation is a hypothetical
-                    // sub-verification context: obligation failures inside
-                    // it belong to the loop check itself, not to the main
-                    // translation pass, so they must not duplicate into the
-                    // recorder.
-                    let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
-                    stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
-                    vc.body_obligation_failures
-                        .borrow_mut()
-                        .truncate(recorder_len_before_step);
-                    loop_shared_markers.extend(collect_array_shared_markers(&step_env));
-                    let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
-                        expr_to_z3(vc, &effective_invariant, env, None)
-                    })?
-                    .as_bool()
-                    .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
-                    solver.assert(&inv_after.not());
-                    let check = super::context::check_body_obligation(
-                        vc,
-                        solver,
-                        "Invariant not preserved",
-                    );
+                    let result = (|| -> MumeiResult<Result<SatResult, MumeiError>> {
+                        solver.assert(&path_cond);
+                        solver.assert(&inv_h);
+                        let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                            .as_bool()
+                            .ok_or(MumeiError::type_error("While condition must be boolean"))?;
+                        rebind_deferred_obligations(vc, marks, &inv_h);
+                        solver.assert(&c_h);
+                        // The inductive-step re-translation is a hypothetical
+                        // sub-verification context: obligation failures inside
+                        // it belong to the loop check itself, not to the main
+                        // translation pass, so they must not duplicate into the
+                        // recorder.
+                        let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
+                        stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                        vc.body_obligation_failures
+                            .borrow_mut()
+                            .truncate(recorder_len_before_step);
+                        loop_shared_markers.extend(collect_array_shared_markers(&step_env));
+                        let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
+                            expr_to_z3(vc, &effective_invariant, env, None)
+                        })?
+                        .as_bool()
+                        .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
+                        solver.assert(&inv_after.not());
+                        Ok(super::context::check_body_obligation(
+                            vc,
+                            solver,
+                            "Invariant not preserved",
+                        ))
+                    })();
                     solver.pop(1);
+                    let check = result?;
                     match check {
                         Ok(SatResult::Sat) => {
                             vc.body_obligation_failures.borrow_mut().push(
@@ -3163,7 +3183,7 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     let marks = obligation_marks(vc);
-                    let c_h = expr_to_z3(vc, cond, &mut term_env, None)?
+                    let c_h = repeated_loop_condition_to_z3(vc, cond, &mut term_env, solver)?
                         .as_bool()
                         .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
@@ -3268,7 +3288,7 @@ pub(crate) fn stmt_to_z3<'a>(
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                 rebind_deferred_obligations(vc, marks, &inv_post);
                 let marks = obligation_marks(vc);
-                let c_not_post = expr_to_z3(vc, cond, &mut post_env, None)?
+                let c_not_post = repeated_loop_condition_to_z3(vc, cond, &mut post_env, solver)?
                     .as_bool()
                     .ok_or(MumeiError::type_error("While condition must be boolean"))?
                     .not();

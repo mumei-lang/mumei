@@ -665,8 +665,25 @@ atom caller(path: Str) -> i64
 }
 
 #[test]
-fn while_condition_performs_fail_closed_in_solverless_loop_translation() {
-    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+fn while_condition_performs_are_checked_with_solver_backing() {
+    let positive = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: starts_with(url, \"https://\");
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
 
 atom caller(url: Str) -> i64
   effects: [SecureHttpGet(url)];
@@ -674,14 +691,76 @@ atom caller(url: Str) -> i64
   ensures: result == 0;
   body: {
     let i = 0;
-    while starts_with(url, \"https://\") && perform SecureHttpGet.get(url) == \"\" && i < 1
+    while { perform SecureHttpGet.get(url); true } && i < 1
       invariant: i >= 0
       decreases: 1 - i
       { i = i + 1; };
     0
   }
 ";
-    assert_reject(source, "requires solver-backed verification");
+    assert_reject(negative, "Effect constraint not satisfied");
+}
+
+#[test]
+fn while_condition_effect_constraints_use_the_enclosing_branch_path() {
+    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str, secure: bool) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result == 0;
+  body: if secure && starts_with(url, \"https://\") {
+    let i = 0;
+    while { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  } else {
+    0
+  }
+";
+    assert_verify(source);
+
+    let negative = source.replace("if secure && starts_with(url, \"https://\")", "if secure");
+    assert_reject(&negative, "Effect constraint not satisfied");
+}
+
+#[test]
+fn while_condition_effect_constraints_use_the_loop_invariant() {
+    let positive = "effect NonNegative(level: i64) where level >= 0;
+
+atom caller() -> i64
+  effects: [NonNegative(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform NonNegative.use(i); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect Positive(level: i64) where level > 0;
+
+atom caller() -> i64
+  effects: [Positive(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform Positive.use(i); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_reject(negative, "Effect constraint not satisfied");
 }
 
 #[test]
