@@ -813,6 +813,11 @@ pub(crate) fn check_constant_constraint(
     constraint: &str,
     formal_names: &[&str],
 ) -> bool {
+    let bindings: Vec<_> = formal_names.iter().map(|name| (*name, value)).collect();
+    check_constant_constraint_with_bindings(&bindings, constraint)
+}
+
+fn check_constant_constraint_with_bindings(bindings: &[(&str, &str)], constraint: &str) -> bool {
     let Ok(ast) = parse_expression_checked(constraint) else {
         return false;
     };
@@ -820,7 +825,7 @@ pub(crate) fn check_constant_constraint(
     flatten_effect_constraint_conjunction(&ast, &mut parts);
     parts
         .into_iter()
-        .all(|part| evaluate_constant_constraint(part, formal_names, value) == Some(true))
+        .all(|part| evaluate_constant_constraint(part, bindings) == Some(true))
 }
 
 pub(crate) fn flatten_effect_constraint_conjunction<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
@@ -834,12 +839,12 @@ pub(crate) fn flatten_effect_constraint_conjunction<'a>(expr: &'a Expr, parts: &
     }
 }
 
-fn evaluate_constant_constraint(expr: &Expr, formal_names: &[&str], value: &str) -> Option<bool> {
+fn evaluate_constant_constraint(expr: &Expr, bindings: &[(&str, &str)]) -> Option<bool> {
     match expr {
-        Expr::Paren(inner) => evaluate_constant_constraint(inner, formal_names, value),
+        Expr::Paren(inner) => evaluate_constant_constraint(inner, bindings),
         Expr::BinaryOp(left, op @ (Op::And | Op::Or), right) => {
-            let left = evaluate_constant_constraint(left, formal_names, value)?;
-            let right = evaluate_constant_constraint(right, formal_names, value)?;
+            let left = evaluate_constant_constraint(left, bindings)?;
+            let right = evaluate_constant_constraint(right, bindings)?;
             Some(if *op == Op::And {
                 left && right
             } else {
@@ -850,9 +855,9 @@ fn evaluate_constant_constraint(expr: &Expr, formal_names: &[&str], value: &str)
             let [Expr::Variable(param), Expr::StringLit(arg)] = args.as_slice() else {
                 return None;
             };
-            if !formal_names.contains(&param.as_str()) {
-                return None;
-            }
+            let value = bindings
+                .iter()
+                .find_map(|(formal, value)| (*formal == param).then_some(*value))?;
             match name.as_str() {
                 "starts_with" => Some(value.starts_with(arg)),
                 "contains" => Some(value.contains(arg)),
@@ -877,21 +882,43 @@ pub(crate) fn verify_effect_params(atom: &Atom, module_env: &ModuleEnv) -> Mumei
             .get(&effect.name)
             .or_else(|| module_env.effects.get(&effect.name));
         if let Some(def) = effect_def {
-            let formal_names: Vec<_> = def.params.iter().map(|param| param.name.as_str()).collect();
+            if let Some(ref constraint) = def.constraint {
+                let constant_bindings: Vec<_> = def
+                    .params
+                    .iter()
+                    .zip(effect.params.iter())
+                    .filter_map(|(formal, actual)| {
+                        actual
+                            .is_constant
+                            .then_some((formal.name.as_str(), actual.value.as_str()))
+                    })
+                    .collect();
+                if def.params.len() == effect.params.len()
+                    && constant_bindings.len() == def.params.len()
+                {
+                    let valid = if let [formal] = def.params.as_slice() {
+                        check_constant_constraint(
+                            &effect.params[0].value,
+                            constraint,
+                            &[formal.name.as_str()],
+                        )
+                    } else {
+                        check_constant_constraint_with_bindings(&constant_bindings, constraint)
+                    };
+                    if !valid {
+                        return Err(MumeiError::verification_at(
+                            format!(
+                                "Effect '{}' constant parameter assignment violates constraint: {}",
+                                effect.name, constraint
+                            ),
+                            effect.span.clone(),
+                        ));
+                    }
+                }
+            }
             for param in &effect.params {
                 if param.is_constant {
-                    // Constant Folding: 定数パスは Rust 側で直接チェック (fast path)
-                    if let Some(ref constraint) = def.constraint {
-                        if !check_constant_constraint(&param.value, constraint, &formal_names) {
-                            return Err(MumeiError::verification_at(
-                                format!(
-                                    "Effect '{}' parameter '{}' violates constraint: {}",
-                                    effect.name, param.value, constraint
-                                ),
-                                effect.span.clone(),
-                            ));
-                        }
-                    }
+                    // Constants are checked once above with positional bindings.
                 } else {
                     // Plan 5: Variable path — verify with Z3 String Sort.
                     // Create a fresh Z3 context and solver to check the constraint

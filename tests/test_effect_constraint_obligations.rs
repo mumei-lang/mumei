@@ -250,6 +250,30 @@ fn phase_1g_keeps_operators_and_escaped_quotes_inside_literals() {
 }
 
 #[test]
+fn phase_1g_uses_positional_constants_for_multi_parameter_effects() {
+    let source = |path: &str, suffix: &str| {
+        format!(
+            r#"effect MultiFile(path: Str, suffix: Str) where starts_with(path, "/safe") && ends_with(suffix, ".txt");
+
+atom caller() -> i64
+  effects: [MultiFile({path}, {suffix})];
+  requires: true;
+  ensures: result == 0;
+  body: 0;
+"#
+        )
+    };
+
+    assert_verify(&source(r#""/safe/a""#, r#""x.txt""#));
+    for (path, suffix) in [
+        (r#""/elsewhere/a""#, r#""x.txt""#),
+        (r#""/safe/a""#, r#""x.bin""#),
+    ] {
+        assert_reject(&source(path, suffix), "violates constraint");
+    }
+}
+
+#[test]
 fn phase_1g_respects_boolean_precedence_and_parentheses() {
     let first = r#"starts_with(path, "z")"#;
     let second = r#"starts_with(path, "a")"#;
