@@ -716,7 +716,44 @@ atom caller(path: Str) -> i64
 }
 
 #[test]
-fn while_condition_performs_fail_closed_in_solverless_loop_translation() {
+fn while_condition_performs_are_checked_with_solver_backing() {
+    let positive = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: starts_with(url, \"https://\");
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_reject(negative, "Effect constraint not satisfied");
+}
+
+#[test]
+fn while_condition_effect_constraints_use_short_circuiting_condition_prefix() {
     let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
 
 atom caller(url: Str) -> i64
@@ -732,7 +769,69 @@ atom caller(url: Str) -> i64
     0
   }
 ";
-    assert_reject(source, "requires solver-backed verification");
+    assert_verify(source);
+}
+
+#[test]
+fn while_condition_effect_constraints_use_the_enclosing_branch_path() {
+    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str, secure: bool) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result == 0;
+  body: if secure && starts_with(url, \"https://\") {
+    let i = 0;
+    while { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  } else {
+    0
+  }
+";
+    assert_verify(source);
+
+    let negative = source.replace("if secure && starts_with(url, \"https://\")", "if secure");
+    assert_reject(&negative, "Effect constraint not satisfied");
+}
+
+#[test]
+fn while_condition_effect_constraints_use_the_loop_invariant() {
+    let positive = "effect NonNegative(level: i64) where level >= 0;
+
+atom caller() -> i64
+  effects: [NonNegative(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform NonNegative.use(i); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_verify(positive);
+
+    let negative = "effect NonNegative(level: i64) where level >= 0;
+
+atom caller() -> i64
+  effects: [NonNegative(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while { perform NonNegative.use(i); true } && i < 1
+      invariant: i >= -1
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_reject(negative, "Effect constraint not satisfied");
 }
 
 #[test]
@@ -919,26 +1018,29 @@ atom caller() -> i64
 }
 
 #[test]
-fn unconstrained_fixed_width_perform_in_solverless_while_condition_fails_closed() {
-    let source = "effect Small(level: u8);
+fn unconstrained_fixed_width_perform_in_while_condition_uses_solver_backing() {
+    let source = |requires: &str| {
+        format!(
+            "effect Small(level: u8);
 
 atom caller(x: i64) -> i64
   effects: [Small(x)];
-  requires: true;
+  requires: {requires};
   ensures: result == 0;
-  body: {
+  body: {{
     let i = 0;
-    while { perform Small.use(x); true } && i < 1
+    while {{ perform Small.use(x); true }} && i < 1
       invariant: i >= 0
       decreases: 1 - i
-      { i = i + 1; };
+      {{ i = i + 1; }};
     0
-  }
-";
-    assert_reject(
-        source,
-        "Effect parameter domain for perform 'Small.use' requires solver-backed verification",
-    );
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("x >= 0 && x <= 255"));
+    assert_reject(&source("true"), "outside the 'u8' domain");
 }
 
 #[test]
