@@ -624,6 +624,125 @@ atom caller(x: i64) -> i64
 }
 
 #[test]
+fn unconstrained_fixed_width_perform_arguments_enforce_declared_ranges() {
+    let source = |type_name: &str, value: &str| {
+        format!(
+            "effect Small(level: {type_name});
+
+atom caller() -> i64
+  effects: [Small({value})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Small.use({value});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("u8", "255"));
+    assert_verify(&source("i8", "127"));
+    assert_verify(&source("i8", "-128"));
+    assert_reject(&source("u8", "256"), "outside the 'u8' domain");
+    assert_reject(&source("u8", "-1"), "outside the 'u8' domain");
+    assert_reject(&source("i8", "128"), "outside the 'i8' domain");
+    assert_reject(&source("i8", "-129"), "outside the 'i8' domain");
+}
+
+#[test]
+fn unconstrained_fixed_width_domains_use_the_active_path_condition() {
+    let source = |upper_guard: &str| {
+        format!(
+            "effect Small(level: u8);
+
+atom caller(x: i64) -> i64
+  effects: [Small(x)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    if x >= 0{upper_guard} {{
+      perform Small.use(x);
+      0
+    }} else {{
+      0
+    }}
+  }}
+"
+        )
+    };
+
+    assert_verify(&source(" && x <= 255"));
+    assert_reject(&source(""), "outside the 'u8' domain");
+}
+
+#[test]
+fn unconstrained_effects_without_fixed_width_parameters_do_not_need_domain_proofs() {
+    let source = "effect Console(message: Str);
+
+atom caller(message: Str) -> i64
+  effects: [Console(message)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform Console.write(message);
+    0
+  }
+";
+    assert_verify(source);
+}
+
+#[test]
+fn unconstrained_effect_perform_signatures_are_checked() {
+    let source = |perform_args: &str| {
+        format!(
+            "effect Small(level: u8);
+
+atom caller() -> i64
+  effects: [Small(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Small.use({perform_args});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("0"));
+    assert_reject(&source(""), "expects 1 argument(s), but perform supplies 0");
+    assert_reject(
+        &source("0, 1"),
+        "expects 1 argument(s), but perform supplies 2",
+    );
+    assert_reject(&source("\"text\""), "parameter 'level' expects type 'u8'");
+}
+
+#[test]
+fn unconstrained_fixed_width_perform_in_solverless_while_condition_fails_closed() {
+    let source = "effect Small(level: u8);
+
+atom caller(x: i64) -> i64
+  effects: [Small(x)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while perform Small.use(x) == 0 && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_reject(
+        source,
+        "Effect parameter domain for perform 'Small.use' requires solver-backed verification",
+    );
+}
+
+#[test]
 fn duplicate_effect_formal_parameters_fail_closed() {
     let source = |second_type: &str, args: &str| {
         format!(
