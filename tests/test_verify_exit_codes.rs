@@ -1412,12 +1412,17 @@ fn unparsable_source_is_an_input_error() {
 #[test]
 fn effect_constraint_dsl_names_are_not_imported_atom_dependencies() {
     for (name, capability_decl, param, perform) in [
-        ("effect", "", "path: Str", "perform Safe.read(path);"),
+        (
+            "effect",
+            "",
+            "path: Str",
+            "perform Safe.read(\"/tmp/data.txt\");",
+        ),
         (
             "capability",
             "type Cap = capability Safe(path: Str) where starts_with(path, \"/tmp/\");",
             "cap: Cap, path: Str",
-            "perform cap.read(path);",
+            "perform cap.read(\"/tmp/data.txt\");",
         ),
     ] {
         let dir = temp_dir(&format!("effect_constraint_namespace_{name}"));
