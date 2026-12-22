@@ -430,22 +430,22 @@ pub(crate) fn assert_result_equality<'a>(
     value: &Dynamic<'a>,
 ) {
     if let (Some(res), Some(val)) = (result_z3.as_int(), value.as_int()) {
-        solver.assert(&res._eq(&val));
+        solver.assert(&vc.call_fact_for_current_path(&res._eq(&val)));
     } else if let Some(res) = result_z3.as_real() {
         if let Some(val) = value
             .as_real()
             .or_else(|| value.as_int().map(|i| i.to_real()))
         {
-            solver.assert(&res._eq(&val));
+            solver.assert(&vc.call_fact_for_current_path(&res._eq(&val)));
         }
     } else if let Some(res) = result_z3.as_float() {
         let rne = round_nearest_even(vc.ctx);
         if let Some(val) = coerce_to_float(vc.ctx, value, &rne) {
-            solver.assert(&res._eq(&val));
+            solver.assert(&vc.call_fact_for_current_path(&res._eq(&val)));
         }
     } else if let (Some(res), Some(val)) = (result_z3.as_bool(), value.as_bool()) {
-        solver.assert(&res._eq(&val));
+        solver.assert(&vc.call_fact_for_current_path(&res._eq(&val)));
     } else if let (Some(res), Some(val)) = (result_z3.as_string(), value.as_string()) {
-        solver.assert(&res._eq(&val));
+        solver.assert(&vc.call_fact_for_current_path(&res._eq(&val)));
     }
 }

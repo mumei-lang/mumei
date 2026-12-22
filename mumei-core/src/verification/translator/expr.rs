@@ -1211,7 +1211,7 @@ fn unfold_constant_calls<'a>(
                 continue;
             };
             let nested_calls = sink_guard.take_frontier();
-            solver.assert(&antecedent.implies(&ens_bool));
+            solver.assert(&vc.call_fact_for_current_path(&antecedent.implies(&ens_bool)));
             asserted_instances += 1;
             next_frontier.extend(nested_calls);
         }
@@ -1346,6 +1346,9 @@ fn termination_obligation_at_call<'a>(
     env: &Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     if !scc_internal_call(vc, callee) {
         return Ok(());
     }
@@ -2184,8 +2187,11 @@ fn representation_scalar_int_leaf_domain<'a>(
 }
 
 fn assert_or_defer_domain_fact<'a>(vc: &VCtx<'a>, solver_opt: Option<&Solver<'a>>, fact: Bool<'a>) {
+    if vc.in_match_guard_coverage.get() {
+        return;
+    }
     match solver_opt {
-        Some(solver) => solver.assert(&fact),
+        Some(solver) => solver.assert(&vc.call_fact_for_current_path(&fact)),
         None => vc
             .call_result_domain_facts
             .borrow_mut()
@@ -2569,10 +2575,13 @@ fn bv_binary_op<'a>(
             // Contract clauses and invariants are lowered without a solver;
             // remember the amount so the range is still discharged once the
             // atom's solver carries the preconditions.
-            None => vc
-                .bv_shift_obligations
-                .borrow_mut()
-                .push((vc.path_cond_conj(), rb.clone())),
+            None => {
+                if !vc.in_match_guard_coverage.get() {
+                    vc.bv_shift_obligations
+                        .borrow_mut()
+                        .push((vc.path_cond_conj(), rb.clone()));
+                }
+            }
         }
     }
 
@@ -2699,12 +2708,14 @@ fn bv_binary_op<'a>(
                 // division-safety checks like the shift-range obligations
                 // above so `divisor != 0` and the MIN/-1 pair are still
                 // discharged under the atom's preconditions.
-                vc.bv_div_obligations.borrow_mut().push((
-                    vc.path_cond_conj(),
-                    lb.clone(),
-                    rb.clone(),
-                    unsigned,
-                ));
+                if !vc.in_match_guard_coverage.get() {
+                    vc.bv_div_obligations.borrow_mut().push((
+                        vc.path_cond_conj(),
+                        lb.clone(),
+                        rb.clone(),
+                        unsigned,
+                    ));
+                }
             }
             if unsigned {
                 // `bvudiv`/`bvurem` like the emitted `udiv`/`urem`: the
@@ -2847,6 +2858,9 @@ fn collect_expr_local_lets(expr: &Expr, local: &mut std::collections::HashSet<St
 }
 
 fn record_cover_obligation<'a>(vc: &VCtx<'a>, obligation: Bool<'a>) {
+    if vc.in_match_guard_coverage.get() {
+        return;
+    }
     let Some(obligations) = vc.cover_obligations.as_ref() else {
         return;
     };
@@ -3037,6 +3051,9 @@ fn check_call_argument_domains<'a>(
     values: &[Dynamic<'a>],
     call_env: &mut Env<'a>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     for (param, value) in params.iter().zip(values) {
         let Some(type_name) = param.type_name.as_deref() else {
             continue;
@@ -4906,12 +4923,14 @@ pub(crate) fn expr_to_z3<'a>(
         Expr::Variable(name) => {
             // Wire check_alive() into variable access: if the variable has been
             // consumed, report a use-after-consume error.
-            if let Some(lctx_cell) = vc.linearity_ctx {
-                if let Err(e) = lctx_cell.borrow_mut().check_alive(name) {
-                    return Err(MumeiError::verification(format!(
-                        "Linearity violation: {}",
-                        e
-                    )));
+            if !vc.in_match_guard_coverage.get() {
+                if let Some(lctx_cell) = vc.linearity_ctx {
+                    if let Err(e) = lctx_cell.borrow_mut().check_alive(name) {
+                        return Err(MumeiError::verification(format!(
+                            "Linearity violation: {}",
+                            e
+                        )));
+                    }
                 }
             }
             // The parser represents `true` / `false` boolean literals as
@@ -5637,32 +5656,34 @@ pub(crate) fn expr_to_z3<'a>(
                         // For each callee parameter, if it is `ref`/`ref mut`, call borrow().
                         // If the callee has `consumed_params`, call consume() for the
                         // corresponding argument variable.
-                        if let Some(lctx_cell) = vc.linearity_ctx {
-                            // Handle ref/ref mut parameters → borrow
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.is_ref || param.is_ref_mut {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(i) {
-                                        let _ = lctx_cell.borrow_mut().borrow(arg_name, name);
+                        if !vc.in_match_guard_coverage.get() {
+                            if let Some(lctx_cell) = vc.linearity_ctx {
+                                // Handle ref/ref mut parameters → borrow
+                                for (i, param) in callee.params.iter().enumerate() {
+                                    if param.is_ref || param.is_ref_mut {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(i) {
+                                            let _ = lctx_cell.borrow_mut().borrow(arg_name, name);
+                                        }
                                     }
                                 }
-                            }
-                            // Handle consumed params (either spelling) → consume
-                            for consumed_name in &callee.consumed_names() {
-                                if let Some(idx) =
-                                    callee.params.iter().position(|p| p.name == *consumed_name)
-                                {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(idx) {
-                                        if let Err(e) = lctx_cell.borrow_mut().consume(arg_name) {
-                                            return Err(MumeiError::verification(format!(
-                                                "Linearity violation at call to '{}': {}",
-                                                name, e
-                                            )));
+                                // Handle consumed params (either spelling) → consume
+                                for consumed_name in &callee.consumed_names() {
+                                    if let Some(idx) =
+                                        callee.params.iter().position(|p| p.name == *consumed_name)
+                                    {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(idx) {
+                                            if let Err(e) = lctx_cell.borrow_mut().consume(arg_name)
+                                            {
+                                                return Err(MumeiError::verification(format!(
+                                                    "Linearity violation at call to '{}': {}",
+                                                    name, e
+                                                )));
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-
                         // Termination obligation for SCC-internal calls,
                         // checked before the callee requires check and before
                         // any ensures assumption is asserted.
@@ -6155,7 +6176,7 @@ pub(crate) fn expr_to_z3<'a>(
                             if let (Some(solver), Some(nn)) =
                                 (solver_opt, nonneg_constraint(ctx, &len_sym))
                             {
-                                solver.assert(&nn);
+                                solver.assert(&vc.call_fact_for_current_path(&nn));
                             }
                             if rec_signature.is_none() {
                                 env.insert(array_root_len_key(&result_name), len_sym.clone());
@@ -6345,9 +6366,13 @@ pub(crate) fn expr_to_z3<'a>(
                                                     &mut call_env,
                                                     scc_internal,
                                                 )?;
-                                                solver.assert(&ante.implies(&pred_bool));
+                                                solver.assert(&vc.call_fact_for_current_path(
+                                                    &ante.implies(&pred_bool),
+                                                ));
                                             } else {
-                                                solver.assert(&pred_bool);
+                                                solver.assert(
+                                                    &vc.call_fact_for_current_path(&pred_bool),
+                                                );
                                             }
                                         }
                                     }
@@ -6418,7 +6443,9 @@ pub(crate) fn expr_to_z3<'a>(
                                         &mut pre_havoc_env,
                                         scc_internal,
                                     )?;
-                                    solver.assert(&ante.implies(&ens_bool));
+                                    solver.assert(
+                                        &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),
+                                    );
                                     if let (Some(unfold_key), Some(unfold_guard)) =
                                         (unfold_key.as_ref(), unfold_guard.as_ref())
                                     {
@@ -6441,7 +6468,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 )?;
                                 if let Some(ens_bool) = ens_z3.as_bool() {
                                     if let Some(solver) = solver_opt {
-                                        solver.assert(&ens_bool);
+                                        solver.assert(&vc.call_fact_for_current_path(&ens_bool));
                                     }
                                 }
 
@@ -6512,11 +6539,13 @@ pub(crate) fn expr_to_z3<'a>(
                         // Release borrows after call returns.
                         // Once the callee has finished, ref/ref mut borrows are released
                         // so the owner can be consumed or re-borrowed.
-                        if let Some(lctx_cell) = vc.linearity_ctx {
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.is_ref || param.is_ref_mut {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(i) {
-                                        lctx_cell.borrow_mut().release_borrow(arg_name, name);
+                        if !vc.in_match_guard_coverage.get() {
+                            if let Some(lctx_cell) = vc.linearity_ctx {
+                                for (i, param) in callee.params.iter().enumerate() {
+                                    if param.is_ref || param.is_ref_mut {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(i) {
+                                            lctx_cell.borrow_mut().release_borrow(arg_name, name);
+                                        }
                                     }
                                 }
                             }
@@ -7254,9 +7283,12 @@ pub(crate) fn expr_to_z3<'a>(
                                 SatResult::Unsat => {}
                             }
                         } else {
-                            vc.div_zero_obligations
-                                .borrow_mut()
-                                .push((vc.path_cond_conj(), rr._eq(&Real::from_real(ctx, 0, 1))));
+                            if !vc.in_match_guard_coverage.get() {
+                                vc.div_zero_obligations.borrow_mut().push((
+                                    vc.path_cond_conj(),
+                                    rr._eq(&Real::from_real(ctx, 0, 1)),
+                                ));
+                            }
                         }
                         Ok(lr.div(&rr).into())
                     }
@@ -7456,9 +7488,11 @@ pub(crate) fn expr_to_z3<'a>(
                             solver.pop(1);
                             check?;
                         } else {
-                            vc.div_zero_obligations
-                                .borrow_mut()
-                                .push((vc.path_cond_conj(), ri._eq(&Int::from_i64(ctx, 0))));
+                            if !vc.in_match_guard_coverage.get() {
+                                vc.div_zero_obligations
+                                    .borrow_mut()
+                                    .push((vc.path_cond_conj(), ri._eq(&Int::from_i64(ctx, 0))));
+                            }
                         }
                         if matches!(op, Op::Rem) {
                             Ok(truncated_rem(ctx, &li, &ri).into())
@@ -7856,7 +7890,7 @@ pub(crate) fn expr_to_z3<'a>(
                             decl_hint.as_deref(),
                             &mut check_bound,
                         );
-                        // The arm pass below checks the guard's arithmetic.
+                        // The arm pass below is authoritative for the guard's contracts and arithmetic.
                         let check_i64 = vc.check_i64_overflow.replace(false);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
@@ -7865,7 +7899,9 @@ pub(crate) fn expr_to_z3<'a>(
                             }
                             stack.push(cond.clone());
                         }
+                        let coverage_mode = vc.in_match_guard_coverage.replace(true);
                         let guard_z3 = expr_to_z3(vc, guard, &mut check_env, None);
+                        vc.in_match_guard_coverage.set(coverage_mode);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
                             for _ in 0..=coverage_negations.len() {
@@ -8090,7 +8126,10 @@ pub(crate) fn expr_to_z3<'a>(
                         stack.push(arm_cond.clone());
                     }
                     let pending = vc.i64_overflow_obligations.borrow().len();
-                    let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, None);
+                    let previous_fact_mode =
+                        vc.path_condition_call_facts.replace(solver_opt.is_some());
+                    let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, solver_opt);
+                    vc.path_condition_call_facts.set(previous_fact_mode);
                     {
                         let mut stack = vc.path_cond_stack.borrow_mut();
                         for _ in 0..=accumulated_negations.len() {
@@ -8905,7 +8944,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 if let (Some(solver), Some(nn)) =
                                     (solver_opt, nonneg_constraint(ctx, &len_sym))
                                 {
-                                    solver.assert(&nn);
+                                    solver.assert(&vc.call_fact_for_current_path(&nn));
                                 }
                                 len_sym
                             })
@@ -9050,9 +9089,12 @@ pub(crate) fn expr_to_z3<'a>(
                                                 &mut call_env,
                                                 scc_internal,
                                             )?;
-                                            solver.assert(&ante.implies(&pred_bool));
+                                            solver.assert(&vc.call_fact_for_current_path(
+                                                &ante.implies(&pred_bool),
+                                            ));
                                         } else {
-                                            solver.assert(&pred_bool);
+                                            solver
+                                                .assert(&vc.call_fact_for_current_path(&pred_bool));
                                         }
                                     }
                                 }
@@ -9110,7 +9152,9 @@ pub(crate) fn expr_to_z3<'a>(
                                     &mut pre_havoc_env,
                                     scc_internal,
                                 )?;
-                                solver.assert(&ante.implies(&ens_bool));
+                                solver.assert(
+                                    &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),
+                                );
                                 if let (Some(unfold_key), Some(unfold_guard)) =
                                     (unfold_key.as_ref(), unfold_guard.as_ref())
                                 {
@@ -9127,7 +9171,7 @@ pub(crate) fn expr_to_z3<'a>(
                             )?;
                             if let Some(ens_bool) = ens_z3.as_bool() {
                                 if let Some(solver) = solver_opt {
-                                    solver.assert(&ens_bool);
+                                    solver.assert(&vc.call_fact_for_current_path(&ens_bool));
                                 }
                             }
 
@@ -9145,7 +9189,9 @@ pub(crate) fn expr_to_z3<'a>(
                                                 if let (Some(res_int), Some(rhs_int)) =
                                                     (result_z3.as_int(), rhs_val.as_int())
                                                 {
-                                                    solver.assert(&res_int._eq(&rhs_int));
+                                                    solver.assert(&vc.call_fact_for_current_path(
+                                                        &res_int._eq(&rhs_int),
+                                                    ));
                                                 }
                                             }
                                         }
@@ -9311,7 +9357,8 @@ pub(crate) fn expr_to_z3<'a>(
                                     )))?;
                                     if let Some(ens_bool) = ens_z3.as_bool() {
                                         if let Some(solver) = solver_opt {
-                                            solver.assert(&ens_bool);
+                                            solver
+                                                .assert(&vc.call_fact_for_current_path(&ens_bool));
                                             profile_solver_assertion(
                                                 vc,
                                                 &format!(
@@ -10034,6 +10081,9 @@ fn check_lambda_call_argument_domain<'a>(
     value: &Dynamic<'a>,
     call_env: &mut Env<'a>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     check_call_argument_domain(
         vc,
         solver_opt,
