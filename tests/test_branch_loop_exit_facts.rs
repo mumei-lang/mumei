@@ -223,8 +223,13 @@ body: {
     );
     assert!(
         !run.output.status.success(),
-        "expected call precondition outside the invariant to reject:
-{}",
+        "expected call precondition outside the invariant to reject:\n{}",
+        run.text
+    );
+    assert!(
+        run.text
+            .contains("Call to 'nonneg': precondition (requires) not satisfied"),
+        "expected the repeated condition call precondition diagnostic:\n{}",
         run.text
     );
 }
