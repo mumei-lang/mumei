@@ -250,6 +250,32 @@ fn phase_1g_keeps_operators_and_escaped_quotes_inside_literals() {
 }
 
 #[test]
+fn phase_1g_decodes_escaped_constant_strings_in_both_effect_list_forms() {
+    for effects_clause in ["effects: [Quoted({value})];", "effects: Quoted({value});"] {
+        for (value, expected) in [
+            (r#""z\"qzz""#, None),
+            (r#""xzz""#, Some("violates constraint")),
+        ] {
+            let source = format!(
+                r#"effect Quoted(path: Str) where starts_with(path, "z\"q");
+
+atom caller() -> i64
+  {effects_clause}
+  requires: true;
+  ensures: result == 0;
+  body: 0;
+"#,
+                effects_clause = effects_clause.replace("{value}", value)
+            );
+            match expected {
+                None => assert_verify(&source),
+                Some(reason) => assert_reject(&source, reason),
+            }
+        }
+    }
+}
+
+#[test]
 fn phase_1g_uses_positional_constants_for_multi_parameter_effects() {
     let source = |path: &str, suffix: &str| {
         format!(
