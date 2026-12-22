@@ -5192,14 +5192,15 @@ fn validate_effect_perform_argument_domains<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&domain.not());
-        let result = super::context::check_with_literal_lemmas(vc, solver);
+        let message = format!(
+            "Effect '{effect}.{operation}' parameter '{}' may be outside the '{}' domain",
+            param.name, resolved_type
+        );
+        let result = super::context::check_body_obligation(vc, solver, &message);
         solver.pop(1);
-        if result != SatResult::Unsat {
-            return Err(MumeiError::verification(format!(
-                "Effect '{effect}.{operation}' parameter '{}' may be outside the '{}' domain",
-                param.name, resolved_type
-            ))
-            .with_verdict(crate::verification::VerdictKind::Rejected));
+        if result? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_verdict(crate::verification::VerdictKind::Rejected));
         }
     }
     Ok(())
