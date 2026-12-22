@@ -85,7 +85,6 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -1905,7 +1904,6 @@ fn test_constraint_budget_exceeded() {
         constraint_budget: 5, // Very low budget
         has_string_constraints: Some(&has_string_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -1976,7 +1974,6 @@ fn test_constraint_budget_no_limit() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -2100,11 +2097,13 @@ fn test_constant_path_ok() {
     // Constant path "/tmp/data.txt" should pass starts_with(path, "/tmp/") constraint
     assert!(check_constant_constraint(
         "/tmp/data.txt",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
     assert!(check_constant_constraint(
         "/tmp/nested/file.log",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
 }
 
@@ -2113,11 +2112,13 @@ fn test_constant_path_ng() {
     // Constant path "/etc/passwd" should fail starts_with(path, "/tmp/") constraint
     assert!(!check_constant_constraint(
         "/etc/passwd",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
     assert!(!check_constant_constraint(
         "/var/log/syslog",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
 }
 
@@ -2374,17 +2375,20 @@ fn test_check_constant_constraint_compound() {
     // Compound constraint: starts_with AND not_contains
     assert!(check_constant_constraint(
         "/tmp/data.txt",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
     // Path traversal should fail
     assert!(!check_constant_constraint(
         "/tmp/../etc/passwd",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
     // Wrong prefix should fail
     assert!(!check_constant_constraint(
         "/etc/passwd",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
 }
 
@@ -2918,7 +2922,6 @@ fn test_subsumption_check_holds_with_requires() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3185,7 +3188,6 @@ fn test_subsumption_check_bool_param_and_result() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3293,7 +3295,6 @@ fn test_subsumption_check_call_ref_alias_x() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3401,7 +3402,6 @@ fn test_subsumption_check_call_ref_aliases_do_not_follow_concrete_names() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3482,7 +3482,6 @@ fn test_subsumption_check_array_length_does_not_alias_caller_symbol() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3561,7 +3560,6 @@ fn test_subsumption_check_array_length_aliases_follow_callback_position() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3643,7 +3641,6 @@ fn test_subsumption_check_fails_without_requires() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3757,7 +3754,6 @@ fn test_subsumption_check_crossed_param_names() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3879,7 +3875,6 @@ fn test_subsumption_check_trivial_contract_ensures_skipped() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -3982,7 +3977,6 @@ fn test_subsumption_check_concrete_true_ensures_fails() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -4634,7 +4628,6 @@ fn test_expr_to_z3_true_false_are_bool() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -4728,7 +4721,6 @@ fn test_expr_to_z3_pow_constant_folds_full_precision() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -4815,7 +4807,6 @@ fn test_tuple_result_indexing_uses_typed_components() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
@@ -4994,7 +4985,6 @@ fn test_chained_comparison_normalizes_before_lowering() {
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
-        path_condition_call_facts: std::cell::Cell::new(false),
         in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),

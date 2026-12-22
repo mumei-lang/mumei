@@ -496,7 +496,7 @@ fn parse_single_effect_param(part: &str) -> EffectParam {
     if (part.starts_with('"') && part.ends_with('"'))
         || (part.starts_with('\'') && part.ends_with('\''))
     {
-        let value = part[1..part.len() - 1].to_string();
+        let value = crate::parser::token::decode_string_content(&part[1..part.len() - 1]);
         EffectParam {
             value,
             refinement: None,
@@ -2421,7 +2421,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                         match &tok.token {
                             Token::StringLit(s) => {
                                 effect_text.push('"');
-                                effect_text.push_str(s);
+                                effect_text
+                                    .push_str(&crate::parser::token::escape_string_content(s));
                                 effect_text.push('"');
                             }
                             other => effect_text.push_str(&format!("{}", other)),

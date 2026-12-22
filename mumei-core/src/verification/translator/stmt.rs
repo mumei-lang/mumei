@@ -517,6 +517,7 @@ fn check_while_invariant<'a>(
                 .ok_or(MumeiError::type_error("While condition must be boolean"))?;
             solver.push();
             let result = (|| -> MumeiResult<SatResult> {
+                solver.assert(&path_cond);
                 solver.assert(&inv_h);
                 solver.assert(&c_h);
                 stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
@@ -3101,6 +3102,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     solver.push();
+                    solver.assert(&path_cond);
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     // The inductive-step re-translation is a hypothetical
@@ -3175,6 +3177,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         ))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     solver.push();
+                    solver.assert(&path_cond);
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     solver.assert(&v_before.lt(&Int::from_i64(ctx, 0)));
@@ -3203,6 +3206,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         return Err(error);
                     }
                     solver.push();
+                    solver.assert(&path_cond);
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     // Same isolation for the termination-step re-translation.
@@ -3342,6 +3346,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         .as_bool()
                         .ok_or(MumeiError::type_error("resource invariant must be boolean"))?;
                         solver.push();
+                        solver.assert(&vc.path_cond_conj());
                         solver.assert(&inv_after.not());
                         let result = super::context::check_with_literal_lemmas(vc, solver);
                         solver.pop(1);

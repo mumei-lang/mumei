@@ -209,6 +209,138 @@ atom caller() -> i64
     assert_reject(&negative, "starts_with(path, \"/tmp/\")");
 }
 
+fn constant_effect_source(constraint: &str, declared: &str, performed: &str) -> String {
+    format!(
+        r#"effect NoAmp(path: Str) where {constraint};
+
+atom caller() -> i64
+  effects: [NoAmp({declared})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform NoAmp.read({performed});
+    0
+  }}
+"#
+    )
+}
+
+#[test]
+fn phase_1g_keeps_operators_and_escaped_quotes_inside_literals() {
+    let safe = r#""zzz""#;
+    for (constraint, blocked) in [
+        (r#"not_contains(path, "a&&b")"#, r#""za&&bz""#),
+        (r#"not_contains(path, "a||b")"#, r#""za||bz""#),
+        (r#"not_contains(path, "a\"&&b")"#, r#""za\"&&bz""#),
+        (
+            r#"starts_with(path, "z") && (not_contains(path, "a&&b") && not_contains(path, "a||b"))"#,
+            r#""za||bz""#,
+        ),
+    ] {
+        assert_verify(&constant_effect_source(constraint, safe, safe));
+        assert_reject(
+            &constant_effect_source(constraint, blocked, blocked),
+            "violates constraint",
+        );
+        assert_reject(
+            &constant_effect_source(constraint, safe, blocked),
+            "Effect constraint not satisfied at perform site",
+        );
+    }
+}
+
+#[test]
+fn phase_1g_decodes_escaped_constant_strings_in_both_effect_list_forms() {
+    for effects_clause in ["effects: [Quoted({value})];", "effects: Quoted({value});"] {
+        for (value, expected) in [
+            (r#""z\"qzz""#, None),
+            (r#""xzz""#, Some("violates constraint")),
+        ] {
+            let source = format!(
+                r#"effect Quoted(path: Str) where starts_with(path, "z\"q");
+
+atom caller() -> i64
+  {effects_clause}
+  requires: true;
+  ensures: result == 0;
+  body: 0;
+"#,
+                effects_clause = effects_clause.replace("{value}", value)
+            );
+            match expected {
+                None => assert_verify(&source),
+                Some(reason) => assert_reject(&source, reason),
+            }
+        }
+    }
+}
+
+#[test]
+fn phase_1g_uses_positional_constants_for_multi_parameter_effects() {
+    let source = |path: &str, suffix: &str| {
+        format!(
+            r#"effect MultiFile(path: Str, suffix: Str) where starts_with(path, "/safe") && ends_with(suffix, ".txt");
+
+atom caller() -> i64
+  effects: [MultiFile({path}, {suffix})];
+  requires: true;
+  ensures: result == 0;
+  body: 0;
+"#
+        )
+    };
+
+    assert_verify(&source(r#""/safe/a""#, r#""x.txt""#));
+    for (path, suffix) in [
+        (r#""/elsewhere/a""#, r#""x.txt""#),
+        (r#""/safe/a""#, r#""x.bin""#),
+    ] {
+        assert_reject(&source(path, suffix), "violates constraint");
+    }
+}
+
+#[test]
+fn phase_1g_respects_boolean_precedence_and_parentheses() {
+    let first = r#"starts_with(path, "z")"#;
+    let second = r#"starts_with(path, "a")"#;
+    let third = r#"ends_with(path, "b")"#;
+    let constraint = format!("{first} || {second} && {third}");
+    for allowed in [r#""zzz""#, r#""ab""#] {
+        assert_verify(&constant_effect_source(&constraint, allowed, allowed));
+    }
+    for blocked in [r#""az""#, r#""xb""#] {
+        assert_reject(
+            &constant_effect_source(&constraint, blocked, blocked),
+            "violates constraint",
+        );
+    }
+    let grouped = format!("({first} || {second}) && {third}");
+    assert_reject(
+        &constant_effect_source(&grouped, r#""zzz""#, r#""zzz""#),
+        "violates constraint",
+    );
+}
+
+#[test]
+fn phase_1g_rejects_malformed_constraints_even_behind_a_true_disjunct() {
+    for constraint in [
+        r#"not_contains(path, "a&&b") trailing garbage"#,
+        r#"not_contains(path, "a&&b") &&"#,
+        r#"not_contains(path, "a&&b") ||"#,
+        r#"not_contains(path, "a&&b") || not_contains(path, 1)"#,
+        r#"not_contains(path, "a&&b") || not_contains(other, "a||b")"#,
+        r#"not_contains(path, "a&&b") || not_contains("a||b")"#,
+        r#"not_contains(path, "a&&b") || not_contains(path, "a||b", "extra")"#,
+        r#"not_contains(path, "a&&b") || unsupported(path, "a||b")"#,
+        r#"not_contains(path, "a&&b") || matches(path, "[")"#,
+    ] {
+        assert_reject(
+            &constant_effect_source(constraint, r#""zzz""#, r#""zzz""#),
+            "violates constraint",
+        );
+    }
+}
+
 #[test]
 fn arithmetic_multi_parameter_constraints_are_enforced() {
     let positive = "effect Level(role: i64, resource: i64) where role >= resource && resource >= 1;
