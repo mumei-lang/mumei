@@ -25,6 +25,7 @@ pub(crate) struct CallResultArray<'a> {
 /// lemma missing from the solver's current scope. Contract predicates are
 /// often lowered without a solver, so direct obligation checks must go
 /// through this helper rather than calling the raw solver check.
+#[track_caller]
 pub(crate) fn check_with_literal_lemmas<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> SatResult {
     vc.assert_literal_contains_lemmas(solver);
     crate::verification::phase_artifacts::check(solver)
