@@ -5158,6 +5158,35 @@ fn validate_effect_perform_arguments<'a>(
     Ok(())
 }
 
+fn validate_effect_perform_argument_domains<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        let resolved_type = vc.module_env.resolve_base_type(&param.type_name);
+        let Some(domain) = datatype::scalar_int_leaf_domain(vc, &resolved_type, value) else {
+            continue;
+        };
+        solver.push();
+        solver.assert(&vc.path_cond_conj());
+        solver.assert(&domain.not());
+        let result = super::context::check_with_literal_lemmas(vc, solver);
+        solver.pop(1);
+        if result != SatResult::Unsat {
+            return Err(MumeiError::verification(format!(
+                "Effect '{effect}.{operation}' parameter '{}' may be outside the '{}' domain",
+                param.name, resolved_type
+            ))
+            .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+    }
+    Ok(())
+}
+
 fn flatten_effect_constraint_conjunction(expr: &Expr, parts: &mut Vec<Expr>) {
     match expr {
         Expr::BinaryOp(left, Op::And, right) => {
@@ -5238,6 +5267,14 @@ fn enforce_effect_constraint_at_perform<'a>(
         return Ok(());
     }
     validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+    validate_effect_perform_argument_domains(
+        vc,
+        solver,
+        effect,
+        operation,
+        formal_params,
+        arg_z3_values,
+    )?;
 
     let constraint_ast =
         crate::parser::parse_expression_checked(constraint).map_err(|failures| {

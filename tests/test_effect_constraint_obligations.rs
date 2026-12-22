@@ -569,3 +569,53 @@ atom caller(x: i8, y: u16) -> i64
 ";
     assert_verify(positive);
 }
+
+#[test]
+fn fixed_width_perform_arguments_enforce_declared_ranges() {
+    let source = |type_name: &str, value: &str| {
+        format!(
+            "effect Small(level: {type_name}) where true;
+
+atom caller() -> i64
+  effects: [Small({value})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Small.use({value});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("u8", "255"));
+    assert_verify(&source("i8", "127"));
+    assert_verify(&source("i8", "-128"));
+    assert_reject(&source("u8", "256"), "outside the 'u8' domain");
+    assert_reject(&source("u8", "-1"), "outside the 'u8' domain");
+    assert_reject(&source("i8", "128"), "outside the 'i8' domain");
+    assert_reject(&source("i8", "-129"), "outside the 'i8' domain");
+}
+
+#[test]
+fn small_decimal_effect_constraints_round_trip_through_float_formatting() {
+    let source = |literal: &str| {
+        format!(
+            "effect Level(x: f64) where x >= 0.00001;
+
+atom caller() -> i64
+  effects: [Level({literal})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Level.use({literal});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("0.00001"));
+    assert_verify(&source("1e-5"));
+    assert_reject(&source("0.000001"), "Effect constraint not satisfied");
+}
