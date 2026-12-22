@@ -217,11 +217,14 @@ fn resolve_prelude_inner(
         }
     };
 
-    // prelude を読み込み・パース
-    let source = match fs::read_to_string(&prelude_path) {
-        Ok(s) => s,
-        Err(_) => return Ok(()), // 読み込み失敗もスキップ
-    };
+    // prelude が存在するのに読み込めない場合は、定義を落として検証を継続しない
+    let source = fs::read_to_string(&prelude_path).map_err(|error| {
+        MumeiError::verification(format!(
+            "Failed to read prelude module '{}': {}",
+            prelude_path.display(),
+            error
+        ))
+    })?;
 
     let prelude_items = parser::parse_module_checked(&source).map_err(|failures| {
         MumeiError::verification(format!(
