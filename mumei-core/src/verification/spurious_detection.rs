@@ -116,6 +116,17 @@ fn eval_env_from_model(model: &HashMap<String, CexValue>) -> EvalEnv {
         .collect()
 }
 
+fn restore_eval_binding(env: &mut EvalEnv, name: &str, prior: Option<EvalValue>) {
+    match prior {
+        Some(old) => {
+            env.insert(name.to_string(), old);
+        }
+        None => {
+            env.remove(name);
+        }
+    }
+}
+
 pub fn validate_counterexample(
     atom: &Atom,
     body_stmt: &Stmt,
@@ -565,6 +576,12 @@ fn eval_expr(
         Expr::ArrayLit(_) => Err("array literal has no scalar value".to_string()),
         Expr::BinaryOp(left, op, right) => {
             let left_value = eval_expr(left, env, module_env, depth)?;
+            match (op, &left_value) {
+                (Op::And, EvalValue::Bool(false)) => return Ok(EvalValue::Bool(false)),
+                (Op::Or, EvalValue::Bool(true)) => return Ok(EvalValue::Bool(true)),
+                (Op::Implies, EvalValue::Bool(false)) => return Ok(EvalValue::Bool(true)),
+                _ => {}
+            }
             let right_value = eval_expr(right, env, module_env, depth)?;
             eval_binary(left_value, op, right_value)
         }
@@ -654,34 +671,38 @@ fn eval_expr(
                 if !matched {
                     continue;
                 }
+                // Pattern bindings are scoped to the guard and arm body. Bind
+                // before evaluating the guard, then restore the prior binding
+                // (or absence) on every exit so the name cannot leak into the
+                // post-match replay env.
+                let binding = bound.map(|name| {
+                    let prior = env.insert(name.clone(), target_value.clone());
+                    (name, prior)
+                });
                 if let Some(guard) = &arm.guard {
                     match eval_expr(guard, env, module_env, depth + 1) {
                         Ok(EvalValue::Bool(true)) => {}
-                        Ok(EvalValue::Bool(false)) => continue,
+                        Ok(EvalValue::Bool(false)) => {
+                            if let Some((name, prior)) = binding {
+                                restore_eval_binding(env, &name, prior);
+                            }
+                            continue;
+                        }
                         _ => {
+                            if let Some((name, prior)) = binding {
+                                restore_eval_binding(env, &name, prior);
+                            }
                             return Err(
                                 "match guard is not evaluable in counterexample replay".to_string()
-                            )
+                            );
                         }
                     }
                 }
-                if let Some(name) = bound {
-                    // Pattern bindings are arm-local: restore the prior
-                    // binding (or absence) so the name doesn't leak into the
-                    // post-match replay env.
-                    let prior = env.insert(name.clone(), target_value.clone());
-                    let result = eval_stmt(&arm.body, env, module_env, depth + 1);
-                    match prior {
-                        Some(old) => {
-                            env.insert(name, old);
-                        }
-                        None => {
-                            env.remove(&name);
-                        }
-                    }
-                    return result;
+                let result = eval_stmt(&arm.body, env, module_env, depth + 1);
+                if let Some((name, prior)) = binding {
+                    restore_eval_binding(env, &name, prior);
                 }
-                return eval_stmt(&arm.body, env, module_env, depth + 1);
+                return result;
             }
             Err("non-exhaustive match in counterexample replay".to_string())
         }
