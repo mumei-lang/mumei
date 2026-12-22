@@ -175,11 +175,73 @@ fn contains_and_not_contains_cover_primary_concat_proof_shape() {
 #[test]
 fn contains_symbolic_pattern_keeps_native_fallback() {
     assert_verify(
-        "atom symbolic_pattern(value: Str, needle: Str) -> bool
-    requires: contains(value, needle);
+        "atom symbolic_pattern_positive(value: Str, needle: Str) -> bool
+    requires: value == \"xxabcxx\" && needle == \"abc\";
     ensures: result == true;
     body: contains(value, needle);
 ",
+    );
+    assert_verify(
+        "atom symbolic_pattern_negative(value: Str, needle: Str) -> bool
+    requires: value == \"axb\" && needle == \"a.b\";
+    ensures: result == false;
+    body: contains(value, needle);
+",
+    );
+}
+
+#[test]
+fn duplicated_literal_boolean_constraints_stay_native_fast() {
+    assert_verify(
+        "atom duplicate_bool(name: Str) -> bool
+    requires: not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+    ensures: result == true;
+    body: not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+",
+    );
+}
+
+#[test]
+fn literal_contains_discharges_conjunctive_ffi_preconditions() {
+    assert_verify(
+        "extern \"Rust\" {
+    fn ffi_header_get(handle: i64, name: Str) -> Str
+        requires: handle > 0 && not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+        ensures: true;
+}
+
+atom header_get(handle: i64, name: Str) -> Str
+    requires: handle > 0 && not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+    ensures: true;
+    body: ffi_header_get(handle, name);
+",
+    );
+    assert_verify(
+        "extern \"Rust\" {
+    fn ffi_header_get(handle: i64, name: Str) -> Str
+        requires: handle > 0 && not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+        ensures: true;
+}
+
+atom header_get(handle: i64, name: Str) -> Str
+    requires: not_contains(name, \"\\r\") && not_contains(name, \"\\n\") && handle > 0;
+    ensures: true;
+    body: ffi_header_get(handle, name);
+",
+    );
+    assert_reject(
+        "extern \"Rust\" {
+    fn ffi_header_get(handle: i64, name: Str) -> Str
+        requires: handle > 0 && not_contains(name, \"\\n\") && not_contains(name, \"\\r\");
+        ensures: true;
+}
+
+atom header_get(handle: i64, name: Str) -> Str
+    requires: handle > 0 && not_contains(name, \"\\n\");
+    ensures: true;
+    body: ffi_header_get(handle, name);
+",
+        "precondition (requires) not satisfied",
     );
 }
 

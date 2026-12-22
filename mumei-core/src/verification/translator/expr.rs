@@ -5427,19 +5427,20 @@ pub(crate) fn expr_to_z3<'a>(
                             "starts_with" => pat_z3.prefix(&str_z3),
                             "ends_with" => pat_z3.suffix(&str_z3),
                             "contains" | "not_contains" => {
-                                let contains_result = if let Expr::StringLit(literal) = &args[1] {
+                                let contains_result = str_z3.contains(&pat_z3);
+                                if let Expr::StringLit(literal) = &args[1] {
                                     if let Some(re) =
                                         crate::verification::support::reglan::literal_search(
                                             ctx, literal,
                                         )
                                     {
-                                        str_z3.regex_matches(&re)
-                                    } else {
-                                        str_z3.contains(&pat_z3)
+                                        let regex_result = str_z3.regex_matches(&re);
+                                        vc.record_literal_contains_lemma(
+                                            solver_opt,
+                                            contains_result._eq(&regex_result),
+                                        );
                                     }
-                                } else {
-                                    str_z3.contains(&pat_z3)
-                                };
+                                }
                                 if name == "not_contains" {
                                     contains_result.not()
                                 } else {
@@ -8439,10 +8440,19 @@ pub(crate) fn expr_to_z3<'a>(
                                 fresh
                             };
 
-                            // Parse the constraint and assert it
-                            if let Some(constraint_bool) =
-                                parse_constraint_to_z3_string(ctx, constraint, &param_z3_str)
+                            // Parse the constraint and assert it. Native containment is
+                            // the primary atom; exact-regex equivalences are additional
+                            // tautological lemmas for concat propagation.
+                            if let Some((constraint_bool, literal_lemmas)) =
+                                parse_constraint_to_z3_string_with_lemmas(
+                                    ctx,
+                                    constraint,
+                                    &param_z3_str,
+                                )
                             {
+                                for lemma in literal_lemmas {
+                                    vc.record_literal_contains_lemma(Some(solver), lemma);
+                                }
                                 // Set has_string_constraints flag for sort-aware timeout
                                 if let Some(flag) = vc.has_string_constraints {
                                     flag.set(true);

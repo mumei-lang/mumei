@@ -206,8 +206,8 @@ pub(crate) fn evaluate_string_constraint(
 /// Supports:
 /// - `starts_with(param, "prefix")` → Z3: `str.prefixof("prefix", param_z3)`
 /// - `ends_with(param, "suffix")`   → Z3: `str.suffixof("suffix", param_z3)`
-/// - `contains(param, "substr")`    → exact substring regex membership
-/// - `not_contains(param, "substr")`→ negated exact substring regex membership
+/// - `contains(param, "substr")`    → native substring containment (regex lemmas available below)
+/// - `not_contains(param, "substr")`→ negated native containment (regex lemmas available below)
 ///
 /// Returns `None` if the constraint cannot be parsed.
 pub(crate) fn parse_constraint_to_z3_string<'ctx>(
@@ -215,6 +215,20 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     constraint: &str,
     param_z3: &Z3String<'ctx>,
 ) -> Option<Bool<'ctx>> {
+    parse_constraint_to_z3_string_with_lemmas(ctx, constraint, param_z3)
+        .map(|(constraint_bool, _)| constraint_bool)
+}
+
+/// Parse an effect string constraint into its native primary constraint plus
+/// tautological exact-regex lemmas for literal containment. Keeping native
+/// `str.contains` as the primary atom preserves Z3's fast propositional and
+/// duplicated-constraint behavior, while the lemma exposes the same fact in
+/// regex/concat form for substring propagation proofs.
+pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
+    ctx: &'ctx Context,
+    constraint: &str,
+    param_z3: &Z3String<'ctx>,
+) -> Option<(Bool<'ctx>, Vec<Bool<'ctx>>)> {
     let trimmed = constraint.trim();
 
     // Compound constraint: "constraint1 && constraint2"
@@ -226,13 +240,16 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.contains("&&") {
         let parts: Vec<&str> = trimmed.split("&&").collect();
         let mut bools: Vec<Bool<'ctx>> = Vec::new();
+        let mut lemmas: Vec<Bool<'ctx>> = Vec::new();
         for part in &parts {
-            let b = parse_constraint_to_z3_string(ctx, part.trim(), param_z3)?;
+            let (b, mut part_lemmas) =
+                parse_constraint_to_z3_string_with_lemmas(ctx, part.trim(), param_z3)?;
             bools.push(b);
+            lemmas.append(&mut part_lemmas);
         }
         if !bools.is_empty() {
             let refs: Vec<&Bool> = bools.iter().collect();
-            return Some(Bool::and(ctx, &refs));
+            return Some((Bool::and(ctx, &refs), lemmas));
         }
     }
 
@@ -252,7 +269,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.starts_with("starts_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
             let prefix_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(prefix_z3.prefix(param_z3));
+            return Some((prefix_z3.prefix(param_z3), Vec::new()));
         }
     }
 
@@ -261,24 +278,31 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.starts_with("ends_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
             let suffix_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(suffix_z3.suffix(param_z3));
+            return Some((suffix_z3.suffix(param_z3), Vec::new()));
         }
     }
 
-    // contains/not_contains with an exact literal use substring regex
-    // membership. Z3 proves concat propagation in this encoding much more
-    // reliably than with the native `str.contains` operator.
+    // contains/not_contains keep native `str.contains` as the primary atom
+    // and emit its exact substring-regex equivalence as a solver lemma.
     if trimmed.starts_with("contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            let needle = Z3String::from_str(ctx, &arg).ok()?;
+            let native = param_z3.contains(&needle);
             let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
-            return Some(param_z3.regex_matches(&re));
+            let regex = param_z3.regex_matches(&re);
+            let lemma = native._eq(&regex);
+            return Some((native, vec![lemma]));
         }
     }
 
     if trimmed.starts_with("not_contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            let needle = Z3String::from_str(ctx, &arg).ok()?;
+            let native = param_z3.contains(&needle);
             let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
-            return Some(param_z3.regex_matches(&re).not());
+            let regex = param_z3.regex_matches(&re);
+            let lemma = native._eq(&regex);
+            return Some((native.not(), vec![lemma]));
         }
     }
 
@@ -294,7 +318,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.starts_with("matches(") {
         if let Some(pattern) = extract_string_arg(trimmed) {
             if let Some(re) = super::reglan::compile_search(ctx, &pattern) {
-                return Some(param_z3.regex_matches(&re));
+                return Some((param_z3.regex_matches(&re), Vec::new()));
             }
             // Try to approximate the regex pattern with Z3 String constraints
             let stripped = pattern.as_str();
@@ -318,7 +342,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let prefix = &stripped[1..stripped.len() - 2];
                 if is_literal(prefix) {
                     let prefix_z3 = Z3String::from_str(ctx, prefix).ok()?;
-                    return Some(prefix_z3.prefix(param_z3));
+                    return Some((prefix_z3.prefix(param_z3), Vec::new()));
                 }
             }
             // .*suffix$ → ends_with(param, suffix)
@@ -326,7 +350,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let suffix = &stripped[2..stripped.len() - 1];
                 if is_literal(suffix) {
                     let suffix_z3 = Z3String::from_str(ctx, suffix).ok()?;
-                    return Some(suffix_z3.suffix(param_z3));
+                    return Some((suffix_z3.suffix(param_z3), Vec::new()));
                 }
             }
             // .*substr.* → contains(param, substr)
@@ -334,7 +358,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let substr = &stripped[2..stripped.len() - 2];
                 if is_literal(substr) {
                     let substr_z3 = Z3String::from_str(ctx, substr).ok()?;
-                    return Some(param_z3.contains(&substr_z3));
+                    return Some((param_z3.contains(&substr_z3), Vec::new()));
                 }
             }
             // Plan 23: Exact match — ^literal$ (no metacharacters) → eq(param, "literal")
@@ -342,7 +366,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let literal = &stripped[1..stripped.len() - 1];
                 if is_literal(literal) {
                     let literal_z3 = Z3String::from_str(ctx, literal).ok()?;
-                    return Some(param_z3._eq(&literal_z3));
+                    return Some((param_z3._eq(&literal_z3), Vec::new()));
                 }
             }
             // Plan 23: Prefix + suffix — ^prefix.*suffix$ → starts_with && ends_with
@@ -356,7 +380,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                         let suffix_z3 = Z3String::from_str(ctx, suffix).ok()?;
                         let prefix_check = prefix_z3.prefix(param_z3);
                         let suffix_check = suffix_z3.suffix(param_z3);
-                        return Some(Bool::and(ctx, &[&prefix_check, &suffix_check]));
+                        return Some((Bool::and(ctx, &[&prefix_check, &suffix_check]), Vec::new()));
                     }
                 }
             }

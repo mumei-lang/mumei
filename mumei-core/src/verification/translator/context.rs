@@ -21,11 +21,12 @@ pub(crate) struct CallResultArray<'a> {
     pub(crate) struct_element_type: Option<String>,
 }
 
-pub(crate) fn check_body_obligation(
-    vc: &VCtx<'_>,
-    solver: &Solver<'_>,
+pub(crate) fn check_body_obligation<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
     label: &str,
 ) -> Result<SatResult, MumeiError> {
+    vc.drain_literal_contains_lemmas(solver);
     let result = crate::verification::phase_artifacts::check(solver);
     let unknown_reason =
         (result == SatResult::Unknown).then(|| solver.get_reason_unknown().unwrap_or_default());
@@ -300,6 +301,12 @@ pub(crate) struct VCtx<'a> {
     /// `(path condition, domain)`. Unlike overflow obligations these are
     /// facts, so discharging asserts their path-conditioned implications.
     pub(crate) call_result_domain_facts: std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>)>>,
+    /// Exact literal-containment equivalences lowered while no solver was
+    /// available. Native `str.contains` remains the primary expression;
+    /// these tautological regex lemmas expose the same fact in the
+    /// regex/concat form Z3 needs for substring propagation. They are valid
+    /// for every string, so draining them unconditionally is sound.
+    pub(crate) pending_string_lemmas: std::cell::RefCell<Vec<Bool<'a>>>,
     /// Fixed-width integer type (`"u64"`, `"i32"`, ...) of `let`/assign
     /// bound locals, so `--check-i64-overflow` checks arithmetic on them
     /// against their own range rather than `i64`.
@@ -399,8 +406,36 @@ impl<'a> VCtx<'a> {
         formula: &Bool<'a>,
         label: &Bool<'a>,
     ) {
+        self.drain_literal_contains_lemmas(solver);
         solver.assert_and_track(formula, label);
         self.tracked_literals.borrow_mut().push(label.clone());
+    }
+
+    /// Record the equivalence between native literal containment and exact
+    /// regex membership. Contract clauses are often lowered before a solver
+    /// is available, so the lemma is deferred in that case and drained by
+    /// the first tracked assertion or obligation check.
+    pub(crate) fn record_literal_contains_lemma(
+        &self,
+        solver_opt: Option<&Solver<'a>>,
+        lemma: Bool<'a>,
+    ) {
+        if let Some(solver) = solver_opt {
+            self.drain_literal_contains_lemmas(solver);
+            solver.assert(&lemma);
+            return;
+        }
+        let mut pending = self.pending_string_lemmas.borrow_mut();
+        if !pending.contains(&lemma) {
+            pending.push(lemma);
+        }
+    }
+
+    pub(crate) fn drain_literal_contains_lemmas(&self, solver: &Solver<'a>) {
+        let lemmas: Vec<Bool<'a>> = self.pending_string_lemmas.borrow_mut().drain(..).collect();
+        for lemma in &lemmas {
+            solver.assert(lemma);
+        }
     }
 
     pub(crate) fn begin_spec_domain_clause(&self) {

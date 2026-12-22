@@ -184,7 +184,7 @@ use std::path::Path;
 /// Version 82 checks mixed-width arithmetic overflow against the wider operand type and, when overflow checking is enabled, proves fixed-width result domains.
 /// Version 83 checks indirect call preconditions under their enclosing path conditions.
 /// Version 84 checks call preconditions in match guards and confines imported call facts to the guard-evaluation path.
-/// Version 85 canonicalizes literal string containment checks as exact substring regex membership.
+/// Version 85 adds exact substring-regex equivalence lemmas for literal string containment.
 pub const VERIFIER_POLICY_VERSION: u32 = 85;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
