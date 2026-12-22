@@ -193,6 +193,7 @@ use std::path::Path;
 /// handles exact NUL-free `Str` domain guards, and keeps positive NUL expressions fail-closed.
 /// Version 91 imports solver-backed call facts when checking match guard coverage.
 /// Version 92 rejects value uses of custom effect perform results.
+/// Version 93 replays match guards with arm-local pattern bindings and short-circuiting.
 /// Version 94 validates unconstrained effect perform signatures and fixed-width domains.
 pub const VERIFIER_POLICY_VERSION: u32 = 94;
 
