@@ -798,7 +798,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "cc173f85f8bdf1ff009531a7e72dbb0e03bfe45b931c5e3ed5ca3ee52484c0e2"
+            "cf9b8ba570271b69c3f04371becb2fe6206d585ec46628794eb00e8d6c7890a5"
         );
     }
 
