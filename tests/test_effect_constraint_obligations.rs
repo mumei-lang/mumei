@@ -652,6 +652,87 @@ atom caller() -> i64
 }
 
 #[test]
+fn imported_effect_modules_use_checked_parsing() {
+    for bitvec_i64 in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("bad.mm"),
+            "effect Level(x: i64, x: i64);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("main.mm"),
+            "import \"bad\" as bad;
+
+atom caller() -> i64
+  effects: [Level(-1, 2)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform Level.use(-1, 2);
+    0
+  }
+",
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+        command.arg("verify").arg("--disable-spurious-detection");
+        if bitvec_i64 {
+            command.arg("--bitvec-i64");
+        }
+        let output = command.arg(root.path().join("main.mm")).output().unwrap();
+        assert!(
+            !output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains("duplicate formal parameter name 'x'"),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn imported_unique_effect_formal_parameters_still_verify() {
+    for bitvec_i64 in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("good.mm"),
+            "effect Level(x: i64, y: i64) where y > 0;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("main.mm"),
+            "import \"good\" as good;
+
+atom caller() -> i64
+  effects: [Level(-1, 2)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform Level.use(-1, 2);
+    0
+  }
+",
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+        command.arg("verify").arg("--disable-spurious-detection");
+        if bitvec_i64 {
+            command.arg("--bitvec-i64");
+        }
+        let output = command.arg(root.path().join("main.mm")).output().unwrap();
+        assert!(
+            output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
 fn duplicate_capability_formal_parameters_fail_closed() {
     let source = "effect FileRead(path: Str) where starts_with(path, \"/tmp/\");
 type CleanFileCap = capability FileRead(path: Str, path: Str) where not_contains(path, \"..\");

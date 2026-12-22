@@ -223,7 +223,13 @@ fn resolve_prelude_inner(
         Err(_) => return Ok(()), // 読み込み失敗もスキップ
     };
 
-    let prelude_items = parser::parse_module(&source);
+    let prelude_items = parser::parse_module_checked(&source).map_err(|failures| {
+        MumeiError::verification(format!(
+            "Prelude module '{}' has syntax errors: {}",
+            prelude_path.display(),
+            failures.join("; ")
+        ))
+    })?;
 
     // prelude 内の import を再帰的に解決（prelude 自身が他モジュールに依存する場合）
     let prelude_base_dir = prelude_path.parent().unwrap_or(Path::new("."));
@@ -820,7 +826,16 @@ pub(crate) fn resolve_imports_recursive(
                 }
             }
 
-            let imported_items = parser::parse_module(&source);
+            let imported_items = parser::parse_module_checked(&source).map_err(|failures| {
+                MumeiError::verification_at(
+                    format!(
+                        "Imported module '{}' has syntax errors: {}",
+                        resolved_path.display(),
+                        failures.join("; ")
+                    ),
+                    import_decl.span.clone(),
+                )
+            })?;
             let import_base_dir = resolved_path.parent().unwrap_or(Path::new("."));
             // 再帰的にインポートを解決（インポートされたモジュール内の import も処理）
             resolve_imports_recursive(
