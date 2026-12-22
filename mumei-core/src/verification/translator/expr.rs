@@ -8727,54 +8727,60 @@ pub(crate) fn expr_to_z3<'a>(
             operation,
             args: perform_args,
         } => {
-            // Effect system: record effect usage and verify against allowed set
-            // Record that this effect was used
-            let used_name = format!("__effect_used_{}", effect);
-            let used_bool = Bool::from_bool(ctx, true);
-            env.insert(used_name.clone(), used_bool.into());
+            // The coverage pass lowers each guard a second time only to build
+            // its coverage condition. The arm pass remains authoritative for
+            // effect admission and obligations, so coverage must not record
+            // duplicate effect state or emit duplicate diagnostics.
+            let coverage_mode = vc.in_match_guard_coverage.get();
+            if !coverage_mode {
+                // Effect system: record effect usage and verify against allowed set.
+                let used_name = format!("__effect_used_{}", effect);
+                let used_bool = Bool::from_bool(ctx, true);
+                env.insert(used_name.clone(), used_bool.into());
 
-            // Wire EffectCtx: track the performed effect
-            if let Some(ectx_cell) = vc.effect_ctx {
-                let mut ectx = ectx_cell.borrow_mut();
-                // Record usage; violations are warnings here (Z3 check below is authoritative)
-                let _ = ectx.perform_effect(effect);
-            }
+                // Wire EffectCtx: track the performed effect.
+                if let Some(ectx_cell) = vc.effect_ctx {
+                    let mut ectx = ectx_cell.borrow_mut();
+                    // Record usage; violations are warnings here (Z3 check below is authoritative)
+                    let _ = ectx.perform_effect(effect);
+                }
 
-            // Check SecurityPolicy parameter constraints if available.
-            // Currently only checks constant arguments (Number-based path IDs);
-            // symbolic arguments are validated via Z3 constraints in verify_effect_params.
-            if let Some(ref policy) = vc.module_env.security_policy {
-                if !policy.is_effect_allowed(effect) {
+                // Check SecurityPolicy parameter constraints if available.
+                // Currently only checks constant arguments (Number-based path IDs);
+                // symbolic arguments are validated via Z3 constraints in verify_effect_params.
+                if let Some(ref policy) = vc.module_env.security_policy {
+                    if !policy.is_effect_allowed(effect) {
+                        return Err(MumeiError::verification(format!(
+                            "Security policy violation: effect '{}' is not permitted by the \
+                             current security policy",
+                            effect
+                        )));
+                    }
+                }
+
+                // Check against allowed effects via Z3 environment
+                let allowed_name = format!("__effect_allowed_{}", effect);
+                if env.get(&allowed_name).is_none() {
+                    // Effect not in allowed set — immediate violation
                     return Err(MumeiError::verification(format!(
-                        "Security policy violation: effect '{}' is not permitted by the \
-                         current security policy",
-                        effect
+                        "Effect violation: 'perform {}.{}' requires [{}] effect, \
+                             but it is not declared in the current atom's effects set.",
+                        effect, operation, effect
+                    ))
+                    .with_help(format!(
+                        "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
+                             Fix option 2: Remove the call to 'perform {}.{}'.",
+                        effect, effect, effect, operation
                     )));
                 }
-            }
 
-            // Check against allowed effects via Z3 environment
-            let allowed_name = format!("__effect_allowed_{}", effect);
-            if env.get(&allowed_name).is_none() {
-                // Effect not in allowed set — immediate violation
-                return Err(MumeiError::verification(format!(
-                    "Effect violation: 'perform {}.{}' requires [{}] effect, \
-                         but it is not declared in the current atom's effects set.",
-                    effect, operation, effect
-                ))
-                .with_help(format!(
-                    "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
-                         Fix option 2: Remove the call to 'perform {}.{}'.",
-                    effect, effect, effect, operation
-                )));
-            }
-
-            // If solver is available, assert the Z3 containment constraint
-            if let Some(solver) = solver_opt {
-                let used_z3 = Bool::from_bool(ctx, true);
-                let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
-                                                             // Assert: used → allowed (trivially true when allowed)
-                solver.assert(&used_z3.implies(&allowed_z3));
+                // If solver is available, assert the Z3 containment constraint
+                if let Some(solver) = solver_opt {
+                    let used_z3 = Bool::from_bool(ctx, true);
+                    let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
+                                                                 // Assert: used → allowed (trivially true when allowed)
+                    solver.assert(&used_z3.implies(&allowed_z3));
+                }
             }
 
             // Process arguments and collect Z3 values
@@ -10960,6 +10966,111 @@ mod rec_fn_args_tests {
     #[test]
     fn array_length_is_a_recursive_uf_argument_in_bitvec_mode() {
         assert_length_is_part_of_the_domain(true);
+    }
+}
+
+#[cfg(test)]
+mod perform_coverage_suppression_tests {
+    use super::*;
+    use crate::verification::ModuleEnv;
+    use std::collections::{HashMap, HashSet};
+    use z3::{Config, Context, Solver};
+
+    #[test]
+    fn only_arm_translation_records_effect_state_and_assertions() {
+        let ctx = Context::new(&Config::new());
+        let solver = Solver::new(&ctx);
+        let module_env = ModuleEnv::new();
+        let effect_ctx_cell = std::cell::RefCell::new(EffectCtx::new(HashSet::from([
+            "Console".to_string(),
+            "CoverageOnly".to_string(),
+        ])));
+        let vc = VCtx {
+            ctx: &ctx,
+            module_env: &module_env,
+            current_atom: None,
+            linearity_ctx: None,
+            inferred_invariants: None,
+            cover_obligations: None,
+            spec_domain_obligations: Default::default(),
+            tracked_literals: Default::default(),
+            effect_ctx: Some(&effect_ctx_cell),
+            constraint_count: None,
+            constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
+            has_string_constraints: None,
+            path_cond_stack: std::cell::RefCell::new(Vec::new()),
+            in_match_guard_coverage: std::cell::Cell::new(false),
+            body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+            suppress_obligation_assume: std::cell::Cell::new(false),
+            held_resources: std::cell::RefCell::new(HashMap::new()),
+            acquire_counter: std::cell::RefCell::new(0),
+            loop_counter: std::cell::RefCell::new(0),
+            profiler: None,
+            ieee754_f64: false,
+            bitvec_i64: false,
+            bitvec_i64_global: false,
+            check_i64_overflow: std::cell::Cell::new(false),
+            bv_shift_obligations: std::cell::RefCell::new(Vec::new()),
+            bv_div_obligations: std::cell::RefCell::new(Vec::new()),
+            div_zero_obligations: std::cell::RefCell::new(Vec::new()),
+            i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+            call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+            literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
+            local_int_types: Default::default(),
+            refined_operand_types: Default::default(),
+            clause_context: std::cell::RefCell::new(Vec::new()),
+            enum_sorts: std::cell::RefCell::new(HashMap::new()),
+            local_enum_types: std::cell::RefCell::new(HashMap::new()),
+            local_struct_types: std::cell::RefCell::new(HashMap::new()),
+            local_array_elem_types: std::cell::RefCell::new(HashMap::new()),
+            local_lambdas: std::cell::RefCell::new(HashMap::new()),
+            call_result_lens: std::cell::RefCell::new(HashMap::new()),
+            call_result_fields: Default::default(),
+            contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
+            instantiation_params: std::cell::RefCell::new(Vec::new()),
+            recursion: Default::default(),
+            fold_functions: Default::default(),
+            quantifier_binders: Default::default(),
+            call_result_symbols: Default::default(),
+        };
+        let perform = |effect: &str| Expr::Perform {
+            effect: effect.to_string(),
+            operation: "write".to_string(),
+            args: Vec::new(),
+        };
+        let mut env = HashMap::new();
+        env.insert(
+            "__effect_allowed_Console".to_string(),
+            Bool::from_bool(&ctx, true).into(),
+        );
+
+        let arm_result = expr_to_z3(&vc, &perform("Console"), &mut env, Some(&solver));
+        assert!(arm_result.is_ok(), "arm translation failed: {arm_result:?}");
+        assert!(env.contains_key("__effect_used_Console"));
+        assert!(effect_ctx_cell.borrow().uses_effect("Console"));
+        assert_eq!(solver.get_assertions().len(), 1);
+
+        vc.in_match_guard_coverage.set(true);
+        let mut coverage_env = HashMap::new();
+        let coverage_result = expr_to_z3(
+            &vc,
+            &perform("CoverageOnly"),
+            &mut coverage_env,
+            Some(&solver),
+        );
+
+        assert!(
+            coverage_result.is_ok(),
+            "coverage translation failed: {coverage_result:?}"
+        );
+        assert!(!coverage_env.contains_key("__effect_used_CoverageOnly"));
+        assert!(!effect_ctx_cell.borrow().uses_effect("CoverageOnly"));
+        assert_eq!(
+            solver.get_assertions().len(),
+            1,
+            "coverage pass must not add effect assertions: {:?}",
+            solver.get_assertions()
+        );
     }
 }
 
