@@ -144,6 +144,78 @@ fn a_callback_transfer_in_a_match_guard_needs_no_ambient_solver() {
 }
 
 #[test]
+fn atom_ref_preconditions_use_the_enclosing_branch_condition() {
+    for (case, body, expected) in [
+        (
+            "then_branch",
+            "if x >= 0 { call(atom_ref(positive), x) } else { 0 }",
+            true,
+        ),
+        (
+            "else_branch",
+            "if x < 0 { 0 } else { call(atom_ref(positive), x) }",
+            true,
+        ),
+        (
+            "insufficient_guard",
+            "if x != 0 { call(atom_ref(positive), x) } else { 0 }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "atom positive(x: i64) -> i64\nrequires: x >= 0;\nensures: result >= 0;\nbody: x;\natom use_atomref_branch(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output)
+                    .contains("call(atom_ref(positive)): precondition 'x >= 0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn callback_contract_preconditions_use_the_enclosing_branch_condition() {
+    for (case, body, expected) in [
+        ("then_branch", "if x >= 0 { call(f, x) } else { 0 }", true),
+        ("else_branch", "if x < 0 { 0 } else { call(f, x) }", true),
+        (
+            "insufficient_guard",
+            "if x != 0 { call(f, x) } else { 0 }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\nrequires: true;\nensures: result >= 0;\ncontract(f): requires: arg0 >= 0, ensures: result >= 0;\nbody: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output)
+                    .contains("call_with_contract(f): precondition 'arg0 >= 0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
 fn the_callback_guarantee_only_applies_on_its_declared_domain() {
     let source = FIXTURE
         .replace("    requires: n >= 0;\n", "")

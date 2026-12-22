@@ -182,7 +182,8 @@ use std::path::Path;
 /// Version 80 checks explicit task cancellation and normal-exit obligations.
 /// Version 81 checks coherence when concrete function references cross annotated callback parameters.
 /// Version 82 checks mixed-width arithmetic overflow against the wider operand type and, when overflow checking is enabled, proves fixed-width result domains.
-pub const VERIFIER_POLICY_VERSION: u32 = 82;
+/// Version 83 checks indirect call preconditions under their enclosing path conditions.
+pub const VERIFIER_POLICY_VERSION: u32 = 83;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3678,7 +3679,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "d75693e6666e1f176a3b60b67494422781dccc77d1d8fc79271aa58e275d5b8e"
+            "ae1b6382be8c5ff44279ce927222b82b96e80e76cf240c0f7a2dfa3055a2a681"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3709,7 +3710,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_82() {
+    fn effect_free_proof_hash_matches_policy_version_83() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3718,7 +3719,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "03d662e06f71e5d9a5210631a3590f71398b95d7ed0b9686151c799706e327f4"
+            "dbc72648b9744a8c66136cff9fde5fcb75f7a292741118bb92783cbaf1ec1325"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
