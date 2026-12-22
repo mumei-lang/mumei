@@ -796,16 +796,16 @@ atom caller() -> i64
 ";
     assert_verify(positive);
 
-    let negative = "effect Positive(level: i64) where level > 0;
+    let negative = "effect NonNegative(level: i64) where level >= 0;
 
 atom caller() -> i64
-  effects: [Positive(0)];
+  effects: [NonNegative(0)];
   requires: true;
   ensures: result == 0;
   body: {
     let i = 0;
-    while { perform Positive.use(i); true } && i < 1
-      invariant: i >= 0
+    while { perform NonNegative.use(i); true } && i < 1
+      invariant: i >= -1
       decreases: 1 - i
       { i = i + 1; };
     0
@@ -998,26 +998,29 @@ atom caller() -> i64
 }
 
 #[test]
-fn unconstrained_fixed_width_perform_in_solverless_while_condition_fails_closed() {
-    let source = "effect Small(level: u8);
+fn unconstrained_fixed_width_perform_in_while_condition_uses_solver_backing() {
+    let source = |requires: &str| {
+        format!(
+            "effect Small(level: u8);
 
 atom caller(x: i64) -> i64
   effects: [Small(x)];
-  requires: true;
+  requires: {requires};
   ensures: result == 0;
-  body: {
+  body: {{
     let i = 0;
-    while { perform Small.use(x); true } && i < 1
+    while {{ perform Small.use(x); true }} && i < 1
       invariant: i >= 0
       decreases: 1 - i
-      { i = i + 1; };
+      {{ i = i + 1; }};
     0
-  }
-";
-    assert_reject(
-        source,
-        "Effect parameter domain for perform 'Small.use' requires solver-backed verification",
-    );
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("x >= 0 && x <= 255"));
+    assert_reject(&source("true"), "outside the 'u8' domain");
 }
 
 #[test]
