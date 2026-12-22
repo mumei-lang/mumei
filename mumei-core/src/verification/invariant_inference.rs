@@ -363,7 +363,9 @@ pub(crate) fn expr_to_string(expr: &Expr) -> String {
     match expr {
         Expr::Number(value) => value.to_string(),
         Expr::Float(value) => value.to_string(),
-        Expr::StringLit(value) => format!("\"{}\"", value),
+        Expr::StringLit(value) => {
+            format!("\"{}\"", crate::parser::token::escape_string_content(value))
+        }
         Expr::Variable(name) => name.clone(),
         Expr::ArrayAccess(array, index) => format!("{array}[{}]", expr_to_string(index)),
         Expr::BinaryOp(left, op, right) => format!(
@@ -409,6 +411,14 @@ pub(crate) fn expr_to_string(expr: &Expr) -> String {
 mod tests {
     use super::*;
     use crate::parser::Span;
+
+    #[test]
+    fn string_candidate_printing_reescapes_control_characters() {
+        let rendered = expr_to_string(&Expr::StringLit("a\rb\0c\n\"d".to_string()));
+        assert_eq!(rendered, r#""a\rb\0c\n\"d""#);
+        assert!(!rendered.contains('\r'));
+        assert!(!rendered.contains('\0'));
+    }
 
     #[test]
     fn counter_candidates_are_ordered_before_progress_and_bounds() {
