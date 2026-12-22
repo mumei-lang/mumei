@@ -695,6 +695,50 @@ atom caller() -> i64
 }
 
 #[test]
+fn malformed_prelude_fails_closed_instead_of_dropping_effect_constraints() {
+    for bitvec_i64 in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("std")).unwrap();
+        std::fs::write(
+            root.path().join("std/prelude.mm"),
+            "effect Secret(path: Str) where starts_with(path, \"/safe/\");
+effect Broken(x: i64, x: i64);
+",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("main.mm"),
+            "atom caller(path: Str) -> i64
+  effects: [Secret(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform Secret.read(\"/etc/passwd\");
+    0
+  }
+",
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+        command.arg("verify").arg("--disable-spurious-detection");
+        if bitvec_i64 {
+            command.arg("--bitvec-i64");
+        }
+        let output = command.arg(root.path().join("main.mm")).output().unwrap();
+        assert!(
+            !output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains("Prelude resolution failed"),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
 fn imported_unique_effect_formal_parameters_still_verify() {
     for bitvec_i64 in [false, true] {
         let root = tempfile::tempdir().unwrap();
