@@ -194,7 +194,8 @@ use std::path::Path;
 /// Version 91 imports solver-backed call facts when checking match guard coverage.
 /// Version 92 rejects value uses of custom effect perform results.
 /// Version 93 replays match guards with arm-local pattern bindings and short-circuiting.
-pub const VERIFIER_POLICY_VERSION: u32 = 93;
+/// Version 94 validates unconstrained effect perform signatures and fixed-width domains.
+pub const VERIFIER_POLICY_VERSION: u32 = 94;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3731,7 +3732,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "42384c90244ed9d859a6d085954483d38b6bb02e530732c63bf79d14f371ea2d"
+            "2ce5f5f1ac6bd6c1f18b543bc84674f50add0b0ed5c00d0cde8469af5c289fda"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3783,7 +3784,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_93() {
+    fn effect_free_proof_hash_matches_policy_version_94() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3792,7 +3793,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "6d5a470b4ff5d32e73bdc998ee71a2fc5a38262c4dc0b24ad13790eb1f447787"
+            "35cc49d059941cbc08bc32721a696710c36b5e976f9b88364e963543910d892c"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

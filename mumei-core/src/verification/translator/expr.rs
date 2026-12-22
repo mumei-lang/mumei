@@ -5144,6 +5144,13 @@ fn validate_effect_perform_arguments<'a>(
     formal_params: &[crate::parser::EffectDefParam],
     arg_z3_values: &[Dynamic<'a>],
 ) -> MumeiResult<()> {
+    // Parameterless effects are markers: their operations may carry payload
+    // arguments (for example `perform FileRead.read(path)`), and those payloads
+    // are not effect instantiation formals. Once formals are declared, the
+    // perform arguments are the evidence for those formals and must match exactly.
+    if formal_params.is_empty() {
+        return Ok(());
+    }
     if formal_params.len() != arg_z3_values.len() {
         return Err(MumeiError::verification(format!(
             "Effect '{effect}.{operation}' expects {} argument(s), but perform supplies {}",
@@ -5249,12 +5256,11 @@ fn lower_effect_constraint_part<'a>(
     })
 }
 
-fn enforce_effect_constraint_at_perform<'a>(
+fn validate_effect_perform_signature_and_domains<'a>(
     vc: &VCtx<'a>,
     solver: &Solver<'a>,
     effect: &str,
     operation: &str,
-    constraint: &str,
     formal_params: &[crate::parser::EffectDefParam],
     arg_z3_values: &[Dynamic<'a>],
 ) -> MumeiResult<()> {
@@ -5270,7 +5276,50 @@ fn enforce_effect_constraint_at_perform<'a>(
         operation,
         formal_params,
         arg_z3_values,
-    )?;
+    )
+}
+
+fn validate_effect_perform_without_solver<'a>(
+    vc: &VCtx<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    validate_effect_formal_parameter_names(effect, operation, formal_params)?;
+    validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+    if formal_params
+        .iter()
+        .zip(arg_z3_values.iter())
+        .any(|(param, value)| {
+            datatype::scalar_int_leaf_domain(
+                vc,
+                &vc.module_env.resolve_base_type(&param.type_name),
+                value,
+            )
+            .is_some()
+        })
+    {
+        return Err(MumeiError::verification(format!(
+            "Effect parameter domain for perform '{effect}.{operation}' requires solver-backed verification"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive));
+    }
+    Ok(())
+}
+
+fn enforce_effect_constraint_at_perform<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    constraint: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
 
     let constraint_ast =
         crate::parser::parse_expression_checked(constraint).map_err(|failures| {
@@ -8840,7 +8889,57 @@ pub(crate) fn expr_to_z3<'a>(
                 })
                 .unwrap_or_default();
 
+            let is_nondeterministic_source = nondeterministic_root(vc.module_env, effect).is_some();
             if let Some(def) = effect_def {
+                // Replayable non-deterministic sources accept witness-threading
+                // arguments independently of the marker effect's formal arity.
+                if !is_nondeterministic_source && !vc.in_match_guard_coverage.get() {
+                    let mut validated_capabilities = std::collections::HashSet::new();
+                    let capability_params = capability_defs
+                        .iter()
+                        .filter(|capability| {
+                            validated_capabilities.insert(capability.name.as_str())
+                        })
+                        .map(|capability| capability.params.as_slice());
+                    if let Some(solver) = solver_opt {
+                        validate_effect_perform_signature_and_domains(
+                            vc,
+                            solver,
+                            effect,
+                            operation,
+                            &def.params,
+                            &arg_z3_values,
+                        )?;
+                        for formal_params in capability_params {
+                            validate_effect_perform_signature_and_domains(
+                                vc,
+                                solver,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
+                        }
+                    } else {
+                        validate_effect_perform_without_solver(
+                            vc,
+                            effect,
+                            operation,
+                            &def.params,
+                            &arg_z3_values,
+                        )?;
+                        for formal_params in capability_params {
+                            validate_effect_perform_without_solver(
+                                vc,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
+                        }
+                    }
+                }
+
                 let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> =
                     Vec::new();
                 if let Some(constraint) = def.constraint.as_deref() {
@@ -8909,7 +9008,7 @@ pub(crate) fn expr_to_z3<'a>(
             // (e.g., `let x = perform HttpGet.request(url); x + 1`) would get
             // a Z3 Sort mismatch error.
             let result_name = format!("__perform_{}_{}", effect, operation);
-            if nondeterministic_root(vc.module_env, effect).is_some() {
+            if is_nondeterministic_source {
                 let result = nondeterministic_perform_result(
                     ctx,
                     &result_name,
