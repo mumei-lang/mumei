@@ -54,6 +54,196 @@ pub(crate) fn nondeterministic_root(
         .find(|root| effect_name == *root || module_env.is_subeffect(effect_name, root))
 }
 
+/// Reject value uses of custom-effect perform results.
+///
+/// Built-in non-deterministic sources are replayable because their result is
+/// modelled as a function of the explicit witness and perform arguments. A
+/// custom effect has no such replay model: naming only `__perform_<effect>_<op>`
+/// would make two calls with different arguments the same symbolic value, which
+/// can wrongly prove equality. Until custom effects carry an explicit result
+/// model, using their result as a value is unsupported. The common effectful
+/// statement form `perform Effect.op(...);` remains valid because its result is
+/// discarded.
+fn check_perform_result_use_expr(
+    expr: &Expr,
+    result_used: bool,
+    module_env: &ModuleEnv,
+    violation: &mut Option<(String, String)>,
+) {
+    if violation.is_some() {
+        return;
+    }
+    match expr {
+        Expr::Number(_)
+        | Expr::Float(_)
+        | Expr::StringLit(_)
+        | Expr::Variable(_)
+        | Expr::AtomRef { .. } => {}
+        Expr::ArrayLit(elements) => {
+            for element in elements {
+                check_perform_result_use_expr(element, true, module_env, violation);
+            }
+        }
+        Expr::ArrayAccess(_, index) => {
+            check_perform_result_use_expr(index, true, module_env, violation);
+        }
+        Expr::BinaryOp(left, _, right) => {
+            check_perform_result_use_expr(left, true, module_env, violation);
+            check_perform_result_use_expr(right, true, module_env, violation);
+        }
+        Expr::Paren(inner) => {
+            check_perform_result_use_expr(inner, result_used, module_env, violation);
+        }
+        Expr::Block(stmt) => {
+            check_perform_result_use_stmt(stmt, result_used, module_env, violation);
+        }
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            check_perform_result_use_expr(cond, true, module_env, violation);
+            check_perform_result_use_stmt(then_branch, result_used, module_env, violation);
+            check_perform_result_use_stmt(else_branch, result_used, module_env, violation);
+        }
+        Expr::Call(_, args) => {
+            for arg in args {
+                check_perform_result_use_expr(arg, true, module_env, violation);
+            }
+        }
+        Expr::StructInit { fields, .. } => {
+            for (_, value) in fields {
+                check_perform_result_use_expr(value, true, module_env, violation);
+            }
+        }
+        Expr::FieldAccess(base, _) => {
+            check_perform_result_use_expr(base, true, module_env, violation);
+        }
+        Expr::Match { target, arms } => {
+            check_perform_result_use_expr(target, true, module_env, violation);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    check_perform_result_use_expr(guard, true, module_env, violation);
+                }
+                check_perform_result_use_stmt(&arm.body, result_used, module_env, violation);
+            }
+        }
+        Expr::Async { body } => {
+            check_perform_result_use_stmt(body, true, module_env, violation);
+        }
+        Expr::Await { expr } => {
+            check_perform_result_use_expr(expr, true, module_env, violation);
+        }
+        Expr::CallRef { callee, args } => {
+            check_perform_result_use_expr(callee, true, module_env, violation);
+            for arg in args {
+                check_perform_result_use_expr(arg, true, module_env, violation);
+            }
+        }
+        Expr::Perform {
+            effect,
+            operation,
+            args,
+        } => {
+            if result_used && nondeterministic_root(module_env, effect).is_none() {
+                *violation = Some((effect.clone(), operation.clone()));
+            }
+            for arg in args {
+                check_perform_result_use_expr(arg, true, module_env, violation);
+            }
+        }
+        Expr::Lambda { body, .. } => {
+            check_perform_result_use_stmt(body, true, module_env, violation);
+        }
+        Expr::ChanSend { channel, value } => {
+            check_perform_result_use_expr(channel, true, module_env, violation);
+            check_perform_result_use_expr(value, true, module_env, violation);
+        }
+        Expr::ChanRecv { channel } => {
+            check_perform_result_use_expr(channel, true, module_env, violation);
+        }
+    }
+}
+
+fn check_perform_result_use_stmt(
+    stmt: &Stmt,
+    result_used: bool,
+    module_env: &ModuleEnv,
+    violation: &mut Option<(String, String)>,
+) {
+    if violation.is_some() {
+        return;
+    }
+    match stmt {
+        Stmt::Let { value, .. } | Stmt::Assign { value, .. } => {
+            check_perform_result_use_expr(value, true, module_env, violation);
+        }
+        Stmt::ArrayStore { index, value, .. } => {
+            check_perform_result_use_expr(index, true, module_env, violation);
+            check_perform_result_use_expr(value, true, module_env, violation);
+        }
+        Stmt::Block(stmts, _) => {
+            for (index, child) in stmts.iter().enumerate() {
+                let child_result_used = result_used && index + 1 == stmts.len();
+                check_perform_result_use_stmt(child, child_result_used, module_env, violation);
+            }
+        }
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            check_perform_result_use_expr(cond, true, module_env, violation);
+            check_perform_result_use_expr(invariant, true, module_env, violation);
+            if let Some(decreases) = decreases {
+                check_perform_result_use_expr(decreases, true, module_env, violation);
+            }
+            check_perform_result_use_stmt(body, false, module_env, violation);
+        }
+        Stmt::Acquire { body, .. } => {
+            check_perform_result_use_stmt(body, result_used, module_env, violation);
+        }
+        Stmt::Task { body, .. } => {
+            check_perform_result_use_stmt(body, true, module_env, violation);
+        }
+        Stmt::TaskGroup { children, .. } => {
+            for child in children {
+                check_perform_result_use_stmt(child, true, module_env, violation);
+            }
+        }
+        Stmt::Cancel { .. } => {}
+        Stmt::Expr(expr, _) => {
+            check_perform_result_use_expr(expr, result_used, module_env, violation);
+        }
+    }
+}
+
+/// Fail closed when a custom (non-replayable) effect's perform result is used
+/// as a value. Discarded performs are unaffected.
+pub(crate) fn verify_perform_result_use(
+    atom: &Atom,
+    body_stmt: &Stmt,
+    module_env: &ModuleEnv,
+) -> MumeiResult<()> {
+    let mut violation = None;
+    check_perform_result_use_stmt(body_stmt, true, module_env, &mut violation);
+    let Some((effect, operation)) = violation else {
+        return Ok(());
+    };
+    Err(MumeiError::verification_at(
+        format!(
+            "Unsupported perform result use: atom '{}' uses the result of custom effect '{}.{}' as a value",
+            atom.name, effect, operation
+        ),
+        atom.span.clone(),
+    )
+    .with_help(format!(
+        "Discard the result (`perform {effect}.{operation}(...);`) or use a replayable non-deterministic effect with an explicit witness parameter."
+    )))
+}
+
 fn param_is_witness(param_name: &str, witnesses: &[&str]) -> bool {
     witnesses.iter().any(|w| {
         param_name == *w

@@ -702,7 +702,7 @@ atom caller(url: Str) -> i64
   ensures: result == 0;
   body: {
     let i = 0;
-    while starts_with(url, \"https://\") && perform SecureHttpGet.get(url) == \"\" && i < 1
+    while starts_with(url, \"https://\") && { perform SecureHttpGet.get(url); true } && i < 1
       invariant: i >= 0
       decreases: 1 - i
       { i = i + 1; };
