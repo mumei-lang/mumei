@@ -193,7 +193,8 @@ use std::path::Path;
 /// handles exact NUL-free `Str` domain guards, and keeps positive NUL expressions fail-closed.
 /// Version 91 imports solver-backed call facts when checking match guard coverage.
 /// Version 92 rejects value uses of custom effect perform results.
-pub const VERIFIER_POLICY_VERSION: u32 = 92;
+/// Version 94 validates unconstrained effect perform signatures and fixed-width domains.
+pub const VERIFIER_POLICY_VERSION: u32 = 94;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3730,7 +3731,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "3ac301eadf4571035927b82de151508cde014a72f327b548f8a2585b21e9b164"
+            "2ce5f5f1ac6bd6c1f18b543bc84674f50add0b0ed5c00d0cde8469af5c289fda"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3782,7 +3783,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_92() {
+    fn effect_free_proof_hash_matches_policy_version_94() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3791,7 +3792,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "53f6a70f3b618816837f3c95836ddcdeef6be29702839c3d8a321cc13c82da57"
+            "35cc49d059941cbc08bc32721a696710c36b5e976f9b88364e963543910d892c"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
