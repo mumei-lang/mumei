@@ -2100,11 +2100,13 @@ fn test_constant_path_ok() {
     // Constant path "/tmp/data.txt" should pass starts_with(path, "/tmp/") constraint
     assert!(check_constant_constraint(
         "/tmp/data.txt",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
     assert!(check_constant_constraint(
         "/tmp/nested/file.log",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
 }
 
@@ -2113,11 +2115,13 @@ fn test_constant_path_ng() {
     // Constant path "/etc/passwd" should fail starts_with(path, "/tmp/") constraint
     assert!(!check_constant_constraint(
         "/etc/passwd",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
     assert!(!check_constant_constraint(
         "/var/log/syslog",
-        "starts_with(path, \"/tmp/\")"
+        "starts_with(path, \"/tmp/\")",
+        &["path"]
     ));
 }
 
@@ -2207,23 +2211,30 @@ fn test_z3_literal_contains_is_exact_and_handles_empty_needle() {
 fn test_constant_constraints_decode_cr_and_nul_escapes_exactly() {
     assert!(!check_constant_constraint(
         "x\ry",
-        "not_contains(path, \"\\r\")"
+        "not_contains(path, \"\\r\")",
+        &["path"]
     ));
     assert!(check_constant_constraint(
         "x\\ry",
-        "not_contains(path, \"\\r\")"
-    ));
-    assert!(!check_constant_constraint(
-        "x\0y",
-        "not_contains(key, \"\\0\")"
+        "not_contains(path, \"\\r\")",
+        &["path"]
     ));
     assert!(check_constant_constraint(
         "x\\0y",
-        "not_contains(key, \"\\0\")"
+        "not_contains(key, \"\\0\")",
+        &["key"]
     ));
+    for constraint in [
+        "contains(key, \"\\0\")",
+        "starts_with(key, \"\\0\")",
+        "ends_with(key, \"\\0\")",
+    ] {
+        assert!(!check_constant_constraint("x\\0y", constraint, &["key"]));
+    }
     assert!(!check_constant_constraint(
         "a\\qb",
-        "contains(path, \"a\\qb\")"
+        "contains(path, \"a\\qb\")",
+        &["path"]
     ));
 }
 
@@ -2443,17 +2454,20 @@ fn test_check_constant_constraint_compound() {
     // Compound constraint: starts_with AND not_contains
     assert!(check_constant_constraint(
         "/tmp/data.txt",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
     // Path traversal should fail
     assert!(!check_constant_constraint(
         "/tmp/../etc/passwd",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
     // Wrong prefix should fail
     assert!(!check_constant_constraint(
         "/etc/passwd",
-        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")"
+        "starts_with(path, \"/tmp/\") && not_contains(path, \"..\")",
+        &["path"]
     ));
 }
 

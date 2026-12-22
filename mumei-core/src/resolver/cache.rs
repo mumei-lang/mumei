@@ -187,9 +187,10 @@ use std::path::Path;
 /// Version 85 adds exact substring-regex equivalence lemmas for literal string containment.
 /// Version 86 proves effect parameter constraints at perform sites instead of assuming them.
 /// Version 87 fails closed on unreadable or malformed manifest dependency entries.
-/// Version 88 decodes `\r` and `\0` in string literals, rejects unknown escapes in checked parsing,
+/// Version 88 checks constant effect declarations using the parsed constraint AST.
+/// Version 89 decodes `\r` and `\0` in string literals, rejects unknown escapes in checked parsing,
 /// handles exact NUL-free `Str` domain guards, and keeps positive NUL expressions fail-closed.
-pub const VERIFIER_POLICY_VERSION: u32 = 88;
+pub const VERIFIER_POLICY_VERSION: u32 = 89;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3726,7 +3727,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "a3a7664b984acb43a2044a79dfb093886d17c5b6844b7f8fe695951759b4a4f2"
+            "ce982d40538cc13aea49630a351c5b9352189cc9336b27878c437091285ed53e"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3787,7 +3788,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "1316a414b93626a2e57a72f3be488f0b1357be48731ba461837d5b709f2352cb"
+            "c18f6f7e30bcaee4b136e12e37de3caba3c9edbab0daab4f1a926db27d25fd0a"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

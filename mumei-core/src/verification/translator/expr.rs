@@ -5206,17 +5206,6 @@ fn validate_effect_perform_argument_domains<'a>(
     Ok(())
 }
 
-fn flatten_effect_constraint_conjunction(expr: &Expr, parts: &mut Vec<Expr>) {
-    match expr {
-        Expr::BinaryOp(left, Op::And, right) => {
-            flatten_effect_constraint_conjunction(left, parts);
-            flatten_effect_constraint_conjunction(right, parts);
-        }
-        Expr::Paren(inner) => flatten_effect_constraint_conjunction(inner, parts),
-        _ => parts.push(expr.clone()),
-    }
-}
-
 fn lower_effect_constraint_part<'a>(
     vc: &VCtx<'a>,
     constraint_ast: &Expr,
@@ -5306,10 +5295,7 @@ fn enforce_effect_constraint_at_perform<'a>(
         })?;
     let mut constraint_parts = Vec::new();
     flatten_effect_constraint_conjunction(&constraint_ast, &mut constraint_parts);
-    if constraint_parts.is_empty() {
-        constraint_parts.push(constraint_ast);
-    }
-    for (part_index, constraint_ast) in constraint_parts.iter().enumerate() {
+    for (part_index, constraint_ast) in constraint_parts.into_iter().enumerate() {
         let constraint_part =
             crate::verification::invariant_inference::expr_to_string(constraint_ast);
         let constraint_bool = lower_effect_constraint_part(
