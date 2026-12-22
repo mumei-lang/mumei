@@ -478,6 +478,26 @@ atom caller(x: i64) -> i64
 }
 
 #[test]
+fn solverless_clause_coverage_imports_call_facts() {
+    let positive = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: x >= 0;
+    ensures: match x {
+        a if positive(a) >= 0 => result == x
+    };
+    body: x;
+";
+    assert_verify(positive);
+
+    let negative = positive.replace("positive(a) >= 0", "positive(a) > 0");
+    assert_reject(&negative, "Match is not exhaustive");
+}
+
+#[test]
 fn solverful_callback_facts_make_single_guarded_arm_exhaustive() {
     let source = "atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64
     requires: x >= 0;
