@@ -434,6 +434,11 @@ impl EffectCtx {
     pub(crate) fn has_violations(&self) -> bool {
         !self.violations.is_empty()
     }
+
+    #[cfg(test)]
+    pub(crate) fn uses_effect(&self, effect_name: &str) -> bool {
+        self.used_effects.contains(effect_name)
+    }
 }
 
 /// Verify effect containment for an atom using Z3.
