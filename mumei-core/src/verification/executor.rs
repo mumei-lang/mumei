@@ -1217,6 +1217,7 @@ fn verify_inner_impl(
     // every perform, so the same inputs reproduce the same trace.
     let phase_start = std::time::Instant::now();
     verify_replayability(atom, &hir_atom.body_stmt, module_env, output_dir)?;
+    verify_perform_result_use(atom, &hir_atom.body_stmt, module_env)?;
     metrics.record_phase("Phase 1f-1: replayability", phase_start.elapsed());
 
     // Phase 1b: 有界モデル検査（ループ内 acquire パターン）
