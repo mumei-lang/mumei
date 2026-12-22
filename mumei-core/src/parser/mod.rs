@@ -1302,6 +1302,60 @@ atom concurrent(x: i64)
     }
 
     #[test]
+    fn test_effect_string_params_decode_escapes_and_do_not_split_escaped_quotes() {
+        let source = r#"
+atom write() -> i64
+    requires: true;
+    ensures: result >= 0;
+    effects: [FileWrite("a\rb", "x\0y", "a\"b,c")];
+    body: 0;
+"#;
+        let items = parse_module_checked(source).unwrap();
+        let atom = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Atom(atom) => Some(atom),
+                _ => None,
+            })
+            .expect("atom");
+        assert_eq!(atom.effects.len(), 1);
+        assert_eq!(atom.effects[0].params.len(), 3);
+        assert_eq!(atom.effects[0].params[0].value, "a\rb");
+        assert_eq!(atom.effects[0].params[1].value, "x\0y");
+        assert_eq!(atom.effects[0].params[2].value, "a\"b,c");
+        let rendered = atom.effects[0].to_string();
+        assert!(rendered.contains(r"\r"));
+        assert!(rendered.contains(r"\0"));
+        assert!(rendered.contains("\\\"b,c"));
+        assert!(!rendered.contains('\r'));
+        assert!(!rendered.contains('\u{0}'));
+    }
+
+    #[test]
+    fn test_contract_clauses_reescape_cr_and_nul_for_round_trip() {
+        let source = r#"
+atom header(value: Str) -> bool
+    requires: not_contains(value, "\r") && not_contains(value, "\0");
+    ensures: result == true && not_contains(value, "\r") && not_contains(value, "\0");
+    body: not_contains(value, "\r") && not_contains(value, "\0");
+"#;
+        let items = parse_module_checked(source).unwrap();
+        let atom = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Atom(atom) => Some(atom),
+                _ => None,
+            })
+            .expect("atom");
+        for text in [&atom.requires, &atom.ensures, &atom.body_expr] {
+            assert!(text.contains(r"\r"), "missing re-escaped CR in {text:?}");
+            assert!(text.contains(r"\0"), "missing re-escaped NUL in {text:?}");
+            assert!(!text.contains('\r'), "raw CR leaked into {text:?}");
+            assert!(!text.contains('\0'), "raw NUL leaked into {text:?}");
+        }
+    }
+
+    #[test]
     fn test_parse_effect_with_parent() {
         let source = "effect HttpRead parent: Network;";
         let items = parse_module(source);
