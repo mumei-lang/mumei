@@ -5132,6 +5132,24 @@ fn effect_param_value_matches_type<'a>(
     value.get_sort() == expected.get_sort()
 }
 
+fn validate_effect_formal_parameter_names(
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+) -> MumeiResult<()> {
+    let mut seen = std::collections::HashSet::new();
+    for param in formal_params {
+        if !seen.insert(param.name.as_str()) {
+            return Err(MumeiError::verification(format!(
+                "Effect '{effect}.{operation}' has duplicate formal parameter name '{}'",
+                param.name
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive));
+        }
+    }
+    Ok(())
+}
+
 fn validate_effect_perform_arguments<'a>(
     vc: &VCtx<'a>,
     effect: &str,
@@ -5266,6 +5284,7 @@ fn enforce_effect_constraint_at_perform<'a>(
     if vc.in_match_guard_coverage.get() {
         return Ok(());
     }
+    validate_effect_formal_parameter_names(effect, operation, formal_params)?;
     validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
     validate_effect_perform_argument_domains(
         vc,

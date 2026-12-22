@@ -598,6 +598,51 @@ atom caller() -> i64
 }
 
 #[test]
+fn duplicate_effect_formal_parameters_fail_closed() {
+    let source = |second_type: &str, args: &str| {
+        format!(
+            "effect Level(x: i64, x: {second_type}) where true;
+
+atom caller() -> i64
+  effects: [Level({args})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Level.use({args});
+    0
+  }}
+"
+        )
+    };
+
+    assert_reject(
+        &source("i64", "-1, 2"),
+        "duplicate formal parameter name 'x'",
+    );
+    assert_reject(
+        &source("Str", "-1, \"x\""),
+        "duplicate formal parameter name 'x'",
+    );
+}
+
+#[test]
+fn duplicate_capability_formal_parameters_fail_closed() {
+    let source = "effect FileRead(path: Str) where starts_with(path, \"/tmp/\");
+type CleanFileCap = capability FileRead(path: Str, path: Str) where not_contains(path, \"..\");
+
+atom caller(cap: CleanFileCap) -> i64
+  effects: [FileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    perform cap.read(\"/tmp/ok\");
+    0
+  }
+";
+    assert_reject(source, "duplicate formal parameter name 'path'");
+}
+
+#[test]
 fn small_decimal_effect_constraints_round_trip_through_float_formatting() {
     let source = |literal: &str| {
         format!(
