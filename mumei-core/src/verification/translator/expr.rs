@@ -5144,6 +5144,13 @@ fn validate_effect_perform_arguments<'a>(
     formal_params: &[crate::parser::EffectDefParam],
     arg_z3_values: &[Dynamic<'a>],
 ) -> MumeiResult<()> {
+    // Parameterless effects are markers: their operations may carry payload
+    // arguments (for example `perform FileRead.read(path)`), and those payloads
+    // are not effect instantiation formals. Once formals are declared, the
+    // perform arguments are the evidence for those formals and must match exactly.
+    if formal_params.is_empty() {
+        return Ok(());
+    }
     if formal_params.len() != arg_z3_values.len() {
         return Err(MumeiError::verification(format!(
             "Effect '{effect}.{operation}' expects {} argument(s), but perform supplies {}",

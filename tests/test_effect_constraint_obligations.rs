@@ -876,6 +876,22 @@ atom caller(message: Str) -> i64
 }
 
 #[test]
+fn parameterless_marker_effect_operations_may_carry_payload_arguments() {
+    let source = "effect FileRead;
+
+atom caller(path: i64) -> i64
+  effects: [FileRead];
+  requires: path > 0;
+  ensures: result == 0;
+  body: {
+    perform FileRead.read(path);
+    0
+  }
+";
+    assert_verify(source);
+}
+
+#[test]
 fn unconstrained_effect_perform_signatures_are_checked() {
     let source = |perform_args: &str| {
         format!(
