@@ -753,6 +753,26 @@ atom caller(url: Str) -> i64
 }
 
 #[test]
+fn while_condition_effect_constraints_use_short_circuiting_condition_prefix() {
+    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while starts_with(url, \"https://\") && { perform SecureHttpGet.get(url); true } && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_verify(source);
+}
+
+#[test]
 fn while_condition_effect_constraints_use_the_enclosing_branch_path() {
     let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
 
