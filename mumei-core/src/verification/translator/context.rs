@@ -286,10 +286,15 @@ pub(crate) struct VCtx<'a> {
     /// `(path condition, overflows, integer type)`. Checked after the body.
     pub(crate) i64_overflow_obligations:
         std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>, &'static str)>>,
+    /// Result domains for calls lowered without a solver, as
+    /// `(path condition, domain)`. Unlike overflow obligations these are
+    /// facts, so discharging asserts their path-conditioned implications.
+    pub(crate) call_result_domain_facts: std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>)>>,
     /// Fixed-width integer type (`"u64"`, `"i32"`, ...) of `let`/assign
     /// bound locals, so `--check-i64-overflow` checks arithmetic on them
     /// against their own range rather than `i64`.
-    pub(crate) local_int_types: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    pub(crate) local_int_types:
+        std::cell::RefCell<std::collections::HashMap<String, Option<&'static str>>>,
     pub(crate) refined_operand_types: std::cell::RefCell<Vec<(String, &'static str)>>,
     /// Clause booleans asserted so far during spec validation, in source
     /// order. Deferred obligations are conditioned on the clauses already in

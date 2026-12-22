@@ -449,7 +449,7 @@ The default `Int` encoding proves `epoch + 1 == epoch + 1` for every `epoch`, bu
 `match` guards are checked too, and a lambda body is checked at each call
 with the actual arguments. A possible overflow fails with `Integer arithmetic may overflow i64`; bound the inputs in `requires` or guard the operation.
 
-The range is that of the operands' declared type: an operation that reads a `u64`, `u32`, `u16`, `u8`, `i32`, `i16` or `i8` parameter, or a `let` computed from one, must stay within that type (`x - 1` on a `u64` fails at `x == 0` with `may overflow u64`), and everything else is checked as `i64`. A function that mixes `x: i64` and `tag: u8` checks `x + 1` as `i64` and `tag + 1` as `u8`.
+The range is that of the operands' declared type: an operation that reads a `u64`, `u32`, `u16`, `u8`, `i32`, `i16` or `i8` parameter, or a `let` computed from one, must stay within that type (`x - 1` on a `u64` fails at `x == 0` with `may overflow u64`). When the operands declare different widths or signs, the checker uses the narrowest signed/unsigned machine integer range that covers both operands, falling back to `i64` when no narrower type covers them; an integer literal adopts the other operand's type only when the literal itself fits. A function that mixes `x: i64` and `tag: u8` checks `x + 1` as `i64` and `tag + 1` as `u8`. With the flag enabled, a scalar fixed-width return type is also a result-domain obligation: a body producing a value outside `-> u16` (for example) is rejected even when the arithmetic itself was checked at a wider mixed type.
 
 ```mumei
 atom next_epoch(epoch: i64) -> i64
