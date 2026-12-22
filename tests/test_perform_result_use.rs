@@ -81,6 +81,34 @@ fn discarded_custom_effect_perform_still_verifies() {
 }
 
 #[test]
+fn discarded_custom_effect_perform_inside_nested_scope_still_verifies() {
+    let source = file_read_atom(
+        "{
+        {
+            perform FileRead.read(1)
+        };
+        0
+    }",
+    );
+    assert_verify(&source);
+}
+
+#[test]
+fn discarded_custom_effect_perform_inside_discarded_branch_still_verifies() {
+    let source = file_read_atom(
+        "{
+        if offset == 0 {
+            perform FileRead.read(1)
+        } else {
+            0
+        };
+        0
+    }",
+    );
+    assert_verify(&source);
+}
+
+#[test]
 fn custom_effect_perform_result_is_rejected_as_atom_result() {
     let source = file_read_atom("perform FileRead.read(1);");
     assert_reject(
