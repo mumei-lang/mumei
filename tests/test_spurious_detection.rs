@@ -1,4 +1,6 @@
+use serde_json::Value;
 use std::collections::HashMap;
+use std::process::Output;
 
 use mumei_core::parser::{parse_body_expr, Atom, Param, Span, TrustLevel};
 use mumei_core::verification::{
@@ -57,6 +59,53 @@ fn validate_counterexample(
 ) -> mumei_core::verification::CounterexampleValidationResult {
     let body_stmt = parse_body_expr(&atom.body_expr);
     validate_counterexample_with_body(atom, &body_stmt, model, module_env)
+}
+
+fn verify_json(source: &str, bitvec_i64: bool) -> (Output, Value) {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let fixture = root.path().join("replay_guard.mm");
+    std::fs::write(&fixture, source).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mumei"));
+    command
+        .arg("verify")
+        .arg("--json")
+        .env("HOME", &home)
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("MUMEI_PROOF_BUNDLE");
+    if bitvec_i64 {
+        command.arg("--bitvec-i64");
+    }
+    let output = command.arg(&fixture).output().unwrap();
+    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "parse verify JSON: {error}\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    (output, report)
+}
+
+fn assert_dynamic_guard_counterexample_is_rejected(source: &str) {
+    for bitvec_i64 in [false, true] {
+        let (output, report) = verify_json(source, bitvec_i64);
+        assert!(
+            !output.status.success(),
+            "bitvec_i64={bitvec_i64}: expected rejection:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            report["failure_type"],
+            "postcondition_violated",
+            "bitvec_i64={bitvec_i64}: expected a validated postcondition violation, got {}\n{}",
+            report,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
@@ -358,6 +407,194 @@ fn test_minimal_constraint_set() {
     let report = detect_unused_hypotheses(&atom, &core, &module_env);
 
     assert_eq!(report.minimal_constraint_set, core);
+}
+
+#[test]
+fn test_match_pattern_variable_is_bound_during_guard_replay() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("match_guard_pattern_binding");
+    atom.params = vec![param("x", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr = "match x { a if a >= 0 => 1, _ => 0 }".to_string();
+    let model = HashMap::from([
+        ("x".to_string(), CexValue::Int(0)),
+        ("result".to_string(), CexValue::Int(1)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_false_guard_restores_shadowed_match_binding() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("false_guard_restores_match_binding");
+    atom.params = vec![param("target", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr =
+        "{ let x = 10; let y = match target { x if x < 0 => 0, _ => 1 }; x }".to_string();
+    let model = HashMap::from([
+        ("target".to_string(), CexValue::Int(3)),
+        ("result".to_string(), CexValue::Int(10)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_successful_guard_restores_shadowed_match_binding() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("successful_guard_restores_match_binding");
+    atom.params = vec![param("target", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr =
+        "{ let x = 10; let y = match target { x if x >= 0 => x, _ => 1 }; x }".to_string();
+    let model = HashMap::from([
+        ("target".to_string(), CexValue::Int(3)),
+        ("result".to_string(), CexValue::Int(10)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_integer_literal_match_patterns_replay_in_first_match_order() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("integer_literal_match_replay");
+    atom.params = vec![param("x", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr = "match x { 1 => 1, 2 => 2, _ => 3 }".to_string();
+    let model = HashMap::from([
+        ("x".to_string(), CexValue::Int(2)),
+        ("result".to_string(), CexValue::Int(2)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_variant_match_patterns_remain_fail_closed_in_replay() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("variant_match_replay_fail_closed");
+    atom.params = vec![param("x", "i64")];
+    atom.body_expr = "match x { E::A(v) => v, _ => 0 }".to_string();
+    let model = HashMap::from([
+        ("x".to_string(), CexValue::Int(0)),
+        ("result".to_string(), CexValue::Int(0)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(!validation.is_valid);
+    assert!(
+        validation
+            .failed_constraints
+            .iter()
+            .any(|constraint| constraint.contains("body not replayable")),
+        "{:?}",
+        validation.failed_constraints
+    );
+}
+
+#[test]
+fn test_short_circuit_replay_skips_non_evaluable_rhs() {
+    let module_env = ModuleEnv::new();
+    for (body, result, violated_ensures) in [
+        ("false && mystery(x)", false, "result == true"),
+        ("true || mystery(x)", true, "result == false"),
+        ("false => mystery(x)", true, "result == false"),
+    ] {
+        let mut atom = base_atom("short_circuit_replay");
+        atom.params = vec![param("x", "i64")];
+        atom.ensures = violated_ensures.to_string();
+        atom.body_expr = body.to_string();
+        let model = HashMap::from([
+            ("x".to_string(), CexValue::Int(0)),
+            ("result".to_string(), CexValue::Bool(result)),
+        ]);
+
+        let validation = validate_counterexample(&atom, &model, &module_env);
+
+        assert!(
+            validation.is_valid,
+            "{body}: {:?}",
+            validation.failed_constraints
+        );
+        assert_eq!(validation.validation_status, "validated");
+    }
+}
+
+#[test]
+fn test_short_circuit_replay_still_evaluates_rhs_when_not_decisive() {
+    let module_env = ModuleEnv::new();
+    for body in [
+        "true && mystery(x)",
+        "false || mystery(x)",
+        "true => mystery(x)",
+    ] {
+        let mut atom = base_atom("non_decisive_short_circuit_replay");
+        atom.params = vec![param("x", "i64")];
+        atom.body_expr = body.to_string();
+        let model = HashMap::from([
+            ("x".to_string(), CexValue::Int(0)),
+            ("result".to_string(), CexValue::Bool(true)),
+        ]);
+
+        let validation = validate_counterexample(&atom, &model, &module_env);
+
+        assert!(!validation.is_valid, "{body}: unexpectedly replayed");
+        assert!(
+            validation
+                .failed_constraints
+                .iter()
+                .any(|constraint| constraint.contains("body not replayable")),
+            "{body}: {:?}",
+            validation.failed_constraints
+        );
+    }
+}
+
+#[test]
+fn test_atomref_guard_counterexample_replay_uses_pattern_binding_and_short_circuit() {
+    let source = "atom positive(x: i64) -> i64
+    requires: x >= 0;
+    ensures: result >= 0;
+    body: x;
+
+atom caller(x: i64) -> i64
+    requires: true;
+    ensures: result == 0;
+    body: match x {
+        a if a >= 0 && call(atom_ref(positive), a) >= 0 => 0,
+        _ => x
+    };
+";
+    assert_dynamic_guard_counterexample_is_rejected(source);
+}
+
+#[test]
+fn test_callback_guard_counterexample_replay_uses_pattern_binding_and_short_circuit() {
+    let source = "atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64
+    requires: true;
+    ensures: result == 0;
+    contract(f): requires: arg0 >= 0, ensures: result >= 0;
+    body: match x {
+        a if a >= 0 && call(f, a) >= 0 => 0,
+        _ => x
+    };
+";
+    assert_dynamic_guard_counterexample_is_rejected(source);
 }
 
 #[test]
