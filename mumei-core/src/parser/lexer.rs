@@ -98,6 +98,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn next_token(&mut self) -> SpannedToken {
+        let start_pos = self.pos;
         let start_line = self.line;
         let start_col = self.col;
         let c = self.advance();
@@ -234,7 +235,7 @@ impl<'a> Lexer<'a> {
             Token::Ident(s) => s.len(),
             Token::StringLit(s) => s.len() + 2,
             Token::IntLit(n) => format!("{}", n).len(),
-            Token::FloatLit(n) => format!("{}", n).len(),
+            Token::FloatLit(_) => self.pos - start_pos,
             _ => format!("{}", token).len(),
         };
 
@@ -465,9 +466,189 @@ mod tests {
     #[test]
     fn exponent_float_literals_round_trip_small_decimal_values() {
         for (source, expected) in [("1e-5", 0.00001), ("1E+5", 100000.0), ("2.5e2", 250.0)] {
+            let tok = &Lexer::new(source).tokenize_checked().unwrap()[0];
+            assert_eq!(tok.token, Token::FloatLit(expected));
+            assert_eq!(tok.len, source.len());
+        }
+    }
+
+    #[test]
+    fn float_literal_spans_match_source_lexeme_length() {
+        let cases = [
+            // Exponent forms whose Display length exceeds source lexeme length
+            ("1e-5", 0.00001),
+            ("1E5", 100000.0),
+            ("1E+5", 100000.0),
+            ("1e10", 10_000_000_000.0),
+            ("1e-10", 1e-10),
+            // Exponent forms whose Display length is shorter than source lexeme length
+            ("2.5e+3", 2500.0),
+            ("2.5e2", 250.0),
+            ("1.0e+0", 1.0),
+            ("1e0", 1.0),
+            ("0e-5", 0.0),
+            ("1.500e+002", 150.0),
+            // Trailing and leading zeros
+            ("1.0", 1.0),
+            ("0.0", 0.0),
+            ("1.500", 1.5),
+            ("00.5", 0.5),
+            ("001.2500", 1.25),
+            // Underflow to finite 0.0
+            ("1e-400", 0.0),
+        ];
+
+        for (source, expected) in cases {
+            let tokens = Lexer::new(source).tokenize_checked().unwrap();
+            assert_eq!(tokens.len(), 2, "expected literal + EOF for `{source}`");
+            let tok = &tokens[0];
+            assert_eq!(tok.token, Token::FloatLit(expected), "value for `{source}`");
+            assert_eq!(tok.line, 1, "line for `{source}`");
+            assert_eq!(tok.col, 1, "col for `{source}`");
+            assert_eq!(tok.len, source.len(), "span len for `{source}`");
+        }
+
+        // Long underflow literal
+        let underflow = format!("0.{}1", "0".repeat(400));
+        let underflow_tok = &Lexer::new(&underflow).tokenize_checked().unwrap()[0];
+        assert_eq!(underflow_tok.token, Token::FloatLit(0.0));
+        assert_eq!(underflow_tok.len, underflow.len());
+    }
+
+    #[test]
+    fn float_literal_recovery_and_non_float_boundaries_preserve_lexeme_spans() {
+        // Tolerant lexing recovery for overflow and malformed float still tracks source lexeme length
+        for source in ["1e400", "1.2.3", "1e2e3"] {
+            assert!(Lexer::new(source).tokenize_checked().is_err());
+            let tok = &Lexer::new(source).tokenize()[0];
+            assert!(
+                matches!(tok.token, Token::FloatLit(_)),
+                "expected FloatLit recovery for `{source}`"
+            );
+            assert_eq!(tok.len, source.len(), "recovery span len for `{source}`");
+        }
+
+        // Non-float boundaries: exponent marker without digits must not be absorbed into the number
+        let bare_e = Lexer::new("1e").tokenize_checked().unwrap();
+        assert_eq!(bare_e[0].token, Token::IntLit(1));
+        assert_eq!((bare_e[0].col, bare_e[0].len), (1, 1));
+        assert_eq!(bare_e[1].token, Token::Ident("e".to_string()));
+        assert_eq!((bare_e[1].col, bare_e[1].len), (2, 1));
+
+        let sign_no_digit = Lexer::new("1e+").tokenize_checked().unwrap();
+        assert_eq!(sign_no_digit[0].token, Token::IntLit(1));
+        assert_eq!(sign_no_digit[1].token, Token::Ident("e".to_string()));
+        assert_eq!(sign_no_digit[2].token, Token::Plus);
+
+        let dot_before_exp = Lexer::new("1.e5").tokenize_checked().unwrap();
+        assert_eq!(dot_before_exp[0].token, Token::IntLit(1));
+        assert_eq!(dot_before_exp[1].token, Token::Dot);
+        assert_eq!(dot_before_exp[2].token, Token::Ident("e5".to_string()));
+        assert_eq!((dot_before_exp[2].col, dot_before_exp[2].len), (3, 2));
+
+        let range_tokens = Lexer::new("1..5").tokenize_checked().unwrap();
+        assert_eq!(range_tokens[0].token, Token::IntLit(1));
+        assert_eq!(range_tokens[1].token, Token::DotDot);
+        assert_eq!(range_tokens[2].token, Token::IntLit(5));
+    }
+
+    #[test]
+    fn float_literal_spans_in_adjacent_and_multiline_token_streams() {
+        // Adjacent tokens with no whitespace between them
+        let tokens = Lexer::new("1e-5+2.5e+3;").tokenize_checked().unwrap();
+        assert_eq!(tokens[0].token, Token::FloatLit(0.00001));
+        assert_eq!((tokens[0].line, tokens[0].col, tokens[0].len), (1, 1, 4));
+        assert_eq!(tokens[1].token, Token::Plus);
+        assert_eq!((tokens[1].line, tokens[1].col, tokens[1].len), (1, 5, 1));
+        assert_eq!(tokens[2].token, Token::FloatLit(2500.0));
+        assert_eq!((tokens[2].line, tokens[2].col, tokens[2].len), (1, 6, 6));
+        assert_eq!(tokens[3].token, Token::Semicolon);
+        assert_eq!((tokens[3].line, tokens[3].col, tokens[3].len), (1, 12, 1));
+
+        // Unary minus followed by exponent literal
+        let neg = Lexer::new("-1e-5").tokenize_checked().unwrap();
+        assert_eq!(neg[0].token, Token::Minus);
+        assert_eq!((neg[0].col, neg[0].len), (1, 1));
+        assert_eq!(neg[1].token, Token::FloatLit(0.00001));
+        assert_eq!((neg[1].col, neg[1].len), (2, 4));
+
+        // Multiline with multibyte UTF-8 preceding the literal on the same line
+        let src = "// 日本語コメント\nlet s = \"あ\"; 1e-5 + 1E5";
+        let toks = Lexer::new(src).tokenize_checked().unwrap();
+        let floats: Vec<_> = toks
+            .iter()
+            .filter(|t| matches!(t.token, Token::FloatLit(_)))
+            .collect();
+        assert_eq!(floats.len(), 2);
+        for (tok, expected_lexeme) in [(floats[0], "1e-5"), (floats[1], "1E5")] {
+            let span = crate::parser::Span::new("test.mm", tok.line, tok.col, tok.len);
+            let source_span = crate::verification::span_to_source_span(src, &span);
+            let start = source_span.offset();
+            let end = start + source_span.len();
+            assert_eq!(&src[start..end], expected_lexeme);
+        }
+    }
+
+    #[test]
+    fn float_literal_diagnostic_underlines_exact_source_lexeme() {
+        let handler = miette::GraphicalReportHandler::new_themed(miette::GraphicalTheme::none());
+
+        for lexeme in ["1e-5", "1E5", "2.5e+3", "1.0"] {
+            let source = format!("{{ {lexeme}; }}");
+            let stmt = crate::parser::parse_body_expr_checked(&source).unwrap();
+            let span = match stmt {
+                crate::parser::Stmt::Block(stmts, _) => match &stmts[0] {
+                    crate::parser::Stmt::Expr(_, span) => span.clone(),
+                    other => panic!("expected Stmt::Expr for `{lexeme}`, got {other:?}"),
+                },
+                other => panic!("expected Stmt::Block for `{lexeme}`, got {other:?}"),
+            };
+
+            assert_eq!(span.line, 1);
+            assert_eq!(span.col, 3);
+            assert_eq!(span.len, lexeme.len());
+
+            let source_span = crate::verification::span_to_source_span(&source, &span);
             assert_eq!(
-                Lexer::new(source).tokenize_checked().unwrap()[0].token,
-                Token::FloatLit(expected)
+                &source[source_span.offset()..source_span.offset() + source_span.len()],
+                lexeme
+            );
+
+            let err = crate::verification::MumeiError::verification_with_source(
+                "float literal diagnostic",
+                &span,
+                &source,
+                None,
+            );
+            let mut rendered = String::new();
+            handler.render_report(&mut rendered, &err).unwrap();
+
+            let lines: Vec<&str> = rendered.lines().collect();
+            let source_idx = lines
+                .iter()
+                .position(|line| line.contains(&source))
+                .unwrap_or_else(|| panic!("expected source line `{source}` in:\n{rendered}"));
+            let source_line = lines[source_idx];
+            let underline_line = lines[source_idx + 1];
+
+            let lexeme_start = source_line
+                .find(lexeme)
+                .unwrap_or_else(|| panic!("expected `{lexeme}` on source line `{source_line}`"));
+            let lexeme_end = lexeme_start + lexeme.len();
+
+            // Every underline character (`^` / `|`) must align exactly with `lexeme`
+            // and must not bleed onto the trailing `;` or `}`.
+            let underline_positions: Vec<usize> = underline_line
+                .char_indices()
+                .filter_map(|(idx, ch)| {
+                    (idx >= source_line.find('|').unwrap() + 1 && matches!(ch, '^' | '|'))
+                        .then_some(idx)
+                })
+                .collect();
+            let expected_positions: Vec<usize> = (lexeme_start..lexeme_end).collect();
+            assert_eq!(
+                underline_positions, expected_positions,
+                "underline did not match `{lexeme}` in:\n{rendered}"
             );
         }
     }
