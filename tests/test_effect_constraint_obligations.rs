@@ -598,6 +598,32 @@ atom caller() -> i64
 }
 
 #[test]
+fn fixed_width_perform_argument_domains_use_the_active_path_condition() {
+    let source = |upper_guard: &str| {
+        format!(
+            "effect Small(level: u8) where true;
+
+atom caller(x: i64) -> i64
+  effects: [Small(x)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    if x >= 0{upper_guard} {{
+      perform Small.use(x);
+      0
+    }} else {{
+      0
+    }}
+  }}
+"
+        )
+    };
+
+    assert_verify(&source(" && x <= 255"));
+    assert_reject(&source(""), "outside the 'u8' domain");
+}
+
+#[test]
 fn duplicate_effect_formal_parameters_fail_closed() {
     let source = |second_type: &str, args: &str| {
         format!(
