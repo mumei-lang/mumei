@@ -861,7 +861,7 @@ atom caller(x: i64) -> i64
   ensures: result == 0;
   body: {
     let i = 0;
-    while perform Small.use(x) == 0 && i < 1
+    while { perform Small.use(x); true } && i < 1
       invariant: i >= 0
       decreases: 1 - i
       { i = i + 1; };

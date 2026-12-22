@@ -5257,6 +5257,9 @@ fn validate_effect_perform_signature_and_domains<'a>(
     formal_params: &[crate::parser::EffectDefParam],
     arg_z3_values: &[Dynamic<'a>],
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     validate_effect_formal_parameter_names(effect, operation, formal_params)?;
     validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
     validate_effect_perform_argument_domains(
