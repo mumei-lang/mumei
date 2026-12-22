@@ -688,6 +688,34 @@ atom caller(path: Str) -> i64
 }
 
 #[test]
+fn nul_effect_constraints_use_domain_exactly_and_positive_patterns_fail_closed() {
+    let source = |constraint: &str| {
+        format!(
+            "effect SafeFileRead(path: Str) where {constraint};
+
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(path);
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source(r#"not_contains(path, "\0")"#));
+    for constraint in [
+        r#"contains(path, "\0")"#,
+        r#"starts_with(path, "\0")"#,
+        r#"ends_with(path, "\0")"#,
+    ] {
+        assert_reject(&source(constraint), "unsatisfiable (Z3 String Sort)");
+    }
+}
+
+#[test]
 fn while_condition_performs_fail_closed_in_solverless_loop_translation() {
     let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
 
