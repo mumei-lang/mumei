@@ -396,6 +396,25 @@ fn escaped_nul_negative_guard_is_exact_and_positive_patterns_fail_closed() {
 }
 
 #[test]
+fn regex_metaclasses_use_escaped_backslashes_after_checked_string_lexing() {
+    assert_verify(
+        r#"atom regex_class_double_escape() -> bool
+    requires: true;
+    ensures: result == true;
+    body: matches("123.45", "\\d+\\.\\d+");
+"#,
+    );
+    assert_reject(
+        r#"atom regex_class_single_escape() -> bool
+    requires: true;
+    ensures: result == true;
+    body: matches("123.45", "\d+\.\d+");
+"#,
+        "unknown escape sequence `\\d`",
+    );
+}
+
+#[test]
 fn unknown_escape_is_rejected_before_verification() {
     assert_reject(
         r#"atom unknown_escape() -> bool
