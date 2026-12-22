@@ -484,14 +484,21 @@ pub fn compute_proof_hash_with_policy(
         }
         // capability パラメータの静的型も含める。capability 宣言は atom の外にあるため、
         // 宣言側の constraint 変更をハッシュに反映しないと古い証明が再利用される。
-        if let Some(capability) = p.type_ref.as_ref().and_then(|ty| ty.capability.as_ref()) {
-            hasher.update(b"|capability:");
-            hasher.update(p.name.as_bytes());
-            hasher.update(b"=");
-            hasher.update(capability.effect.as_bytes());
-            if let Some(ref constraint) = capability.constraint {
-                hasher.update(b" where ");
-                hasher.update(constraint.as_bytes());
+        if let Some(ty) = p.type_ref.as_ref() {
+            if let Some(capability) = ty.capability.as_ref() {
+                hasher.update(b"|capability:");
+                hasher.update(p.name.as_bytes());
+                hasher.update(b"=");
+                hasher.update(ty.name.as_bytes());
+                hasher.update(b":");
+                hasher.update(capability.effect.as_bytes());
+                if let Some(ref constraint) = capability.constraint {
+                    hasher.update(b" where ");
+                    hasher.update(constraint.as_bytes());
+                }
+                if let Some(capability_def) = module_env.get_capability(&ty.name) {
+                    hash_capability_def(&mut hasher, capability_def);
+                }
             }
         }
     }
@@ -818,6 +825,37 @@ fn collect_effect_def_closure(
         }
     }
     effect_def_names
+}
+
+fn hash_capability_def(hasher: &mut Sha256, capability_def: &crate::parser::ast::CapabilityDef) {
+    hasher.update(b"|capability_def:");
+    hash_field(hasher, "capability_def.name", &capability_def.name);
+    hash_field(
+        hasher,
+        "capability_def.effect_name",
+        &capability_def.effect_name,
+    );
+    hash_field(
+        hasher,
+        "capability_def.params.len",
+        &capability_def.params.len().to_string(),
+    );
+    for param in &capability_def.params {
+        hash_field(hasher, "capability_def.param.name", &param.name);
+        hash_field(hasher, "capability_def.param.type", &param.type_name);
+    }
+    hash_field(
+        hasher,
+        "capability_def.constraint.present",
+        if capability_def.constraint.is_some() {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    if let Some(constraint) = &capability_def.constraint {
+        hash_field(hasher, "capability_def.constraint", constraint);
+    }
 }
 
 fn hash_effect_def(hasher: &mut Sha256, effect_def: &crate::parser::ast::EffectDef) {
@@ -2431,6 +2469,9 @@ atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
                     module_env.atoms.insert(atom.name.clone(), atom);
                 }
                 Item::EffectDef(effect_def) => module_env.register_effect(&effect_def),
+                Item::CapabilityDef(capability_def) => {
+                    module_env.register_capability(&capability_def)
+                }
                 _ => {}
             }
         }
@@ -3692,6 +3733,27 @@ body: { p.a };\n";
             "g",
         );
         assert_ne!(baseline, changed);
+    }
+
+    #[test]
+    fn proof_hash_tracks_capability_formal_parameter_order_and_types() {
+        let source = |params: &str| {
+            format!(
+                "effect FileRead(first: Str, second: Str);\n\
+                 type FileCap = capability FileRead({params}) where starts_with(first, \"/tmp/\");\n\
+                 atom read_it(cap: FileCap) -> i64\n\
+                 effects: [FileRead(\"/tmp/a\", \"x\")];\n\
+                 requires: true;\n\
+                 ensures: result == 0;\n\
+                 body: {{ perform cap.read(\"/tmp/a\", \"x\"); 0 }}\n"
+            )
+        };
+        let baseline = proof_hash_for(&source("first: Str, second: Str"), "read_it");
+        let reordered = proof_hash_for(&source("second: Str, first: Str"), "read_it");
+        let retyped = proof_hash_for(&source("first: Str, second: i64"), "read_it");
+
+        assert_ne!(baseline, reordered);
+        assert_ne!(baseline, retyped);
     }
 
     #[test]
