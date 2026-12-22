@@ -206,8 +206,8 @@ pub(crate) fn evaluate_string_constraint(
 /// Supports:
 /// - `starts_with(param, "prefix")` → Z3: `str.prefixof("prefix", param_z3)`
 /// - `ends_with(param, "suffix")`   → Z3: `str.suffixof("suffix", param_z3)`
-/// - `contains(param, "substr")`    → Z3: `str.contains(param_z3, "substr")`
-/// - `not_contains(param, "substr")`→ Z3: `NOT str.contains(param_z3, "substr")`
+/// - `contains(param, "substr")`    → exact substring regex membership
+/// - `not_contains(param, "substr")`→ negated exact substring regex membership
 ///
 /// Returns `None` if the constraint cannot be parsed.
 pub(crate) fn parse_constraint_to_z3_string<'ctx>(
@@ -265,19 +265,20 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
         }
     }
 
-    // contains(param, "substr") → Z3: param.contains(substr)
+    // contains/not_contains with an exact literal use substring regex
+    // membership. Z3 proves concat propagation in this encoding much more
+    // reliably than with the native `str.contains` operator.
     if trimmed.starts_with("contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
-            let substr_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(param_z3.contains(&substr_z3));
+            let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
+            return Some(param_z3.regex_matches(&re));
         }
     }
 
-    // not_contains(param, "substr") → Z3: NOT param.contains(substr)
     if trimmed.starts_with("not_contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
-            let substr_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(param_z3.contains(&substr_z3).not());
+            let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
+            return Some(param_z3.regex_matches(&re).not());
         }
     }
 

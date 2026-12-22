@@ -55,6 +55,19 @@ fn compile_full<'ctx>(ctx: &'ctx Context, pattern: &str) -> Option<Regexp<'ctx>>
     Some(re)
 }
 
+/// Compile an exact string literal into substring-search form:
+/// `Σ* · literal · Σ*`. Unlike the regex parser, every character in
+/// `literal` is opaque data, never regex syntax.
+pub(crate) fn literal_search<'ctx>(ctx: &'ctx Context, literal: &str) -> Option<Regexp<'ctx>> {
+    // `z3::ast::Regexp::literal` uses a C string internally and panics on NUL.
+    if literal.contains('\0') {
+        return None;
+    }
+    let full = Regexp::full(ctx);
+    let needle = Regexp::literal(ctx, literal);
+    Some(Regexp::concat(ctx, &[&full, &needle, &full]))
+}
+
 /// Compile `pattern` into `regexp` with Rust `is_match` substring semantics:
 /// `^` at the start removes the leading `Σ*`, `$` at the end removes the
 /// trailing `Σ*`. Returns `None` for unsupported constructs (including

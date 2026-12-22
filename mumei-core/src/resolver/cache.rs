@@ -184,7 +184,8 @@ use std::path::Path;
 /// Version 82 checks mixed-width arithmetic overflow against the wider operand type and, when overflow checking is enabled, proves fixed-width result domains.
 /// Version 83 checks indirect call preconditions under their enclosing path conditions.
 /// Version 84 checks call preconditions in match guards and confines imported call facts to the guard-evaluation path.
-pub const VERIFIER_POLICY_VERSION: u32 = 84;
+/// Version 85 canonicalizes literal string containment checks as exact substring regex membership.
+pub const VERIFIER_POLICY_VERSION: u32 = 85;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3680,7 +3681,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "24d562e34bcf16eb9c649d7fdeed4daf7dc440cd5f74d07c18cafa339afdc067"
+            "d74f5ab96fe1ee2434e0e5abd5ff7032581cb4ba17b85ea1e19dc67963ddb446"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3711,7 +3712,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_84() {
+    fn effect_free_proof_hash_matches_policy_version_85() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3720,7 +3721,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "f589d34bdc693a084b31991c407a1f373bcab141aa5bc4d6431f2626a50d9d36"
+            "3ae753b8b36136ce30c2a0bdea1b1a8502b969c9a8b88eb2128f6b42d3a0bf7f"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

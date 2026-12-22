@@ -4919,7 +4919,14 @@ pub(crate) fn expr_to_z3<'a>(
             }
         }
         // Plan 9: String literal to Z3 String Sort
-        Expr::StringLit(s) => Ok(Z3String::from_str(ctx, s).unwrap().into()),
+        Expr::StringLit(s) => {
+            let value = Z3String::from_str(ctx, s).map_err(|_| {
+                MumeiError::verification(
+                    "String literals containing NUL cannot be represented in Z3 strings",
+                )
+            })?;
+            Ok(value.into())
+        }
         Expr::Variable(name) => {
             // Wire check_alive() into variable access: if the variable has been
             // consumed, report a use-after-consume error.
@@ -5419,8 +5426,26 @@ pub(crate) fn expr_to_z3<'a>(
                         let result: Bool = match name.as_str() {
                             "starts_with" => pat_z3.prefix(&str_z3),
                             "ends_with" => pat_z3.suffix(&str_z3),
-                            "contains" => str_z3.contains(&pat_z3),
-                            "not_contains" => str_z3.contains(&pat_z3).not(),
+                            "contains" | "not_contains" => {
+                                let contains_result = if let Expr::StringLit(literal) = &args[1] {
+                                    if let Some(re) =
+                                        crate::verification::support::reglan::literal_search(
+                                            ctx, literal,
+                                        )
+                                    {
+                                        str_z3.regex_matches(&re)
+                                    } else {
+                                        str_z3.contains(&pat_z3)
+                                    }
+                                } else {
+                                    str_z3.contains(&pat_z3)
+                                };
+                                if name == "not_contains" {
+                                    contains_result.not()
+                                } else {
+                                    contains_result
+                                }
+                            }
                             _ => unreachable!(),
                         };
                         Ok(result.into())
