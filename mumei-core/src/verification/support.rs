@@ -26,7 +26,8 @@ pub(crate) use effects::{
 pub use effects::{AllowedEffect, SecurityPolicy};
 
 pub(crate) use replay::{
-    declared_nondeterministic_effects, nondeterministic_root, verify_replayability, witness_params,
+    declared_nondeterministic_effects, nondeterministic_root, verify_perform_result_use,
+    verify_replayability, witness_params,
 };
 
 pub(crate) use resource_safety::{
