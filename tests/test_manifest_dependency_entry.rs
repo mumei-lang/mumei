@@ -163,6 +163,18 @@ fn unreadable_entry_is_not_missing_or_malformed() {
 }
 
 #[test]
+fn regular_file_src_does_not_block_fallback_entry_candidates() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    project(root, r#"{ path = "dep" }"#);
+    fs::create_dir(root.join("dep")).unwrap();
+    fs::write(root.join("dep/src"), "not a directory").unwrap();
+    fs::write(root.join("dep/main.mm"), VALID_DEP).unwrap();
+
+    verify(root, &[], 0);
+}
+
+#[test]
 fn missing_dependency_entry_keeps_existing_warning() {
     let workspace = tempfile::tempdir().unwrap();
     let root = workspace.path();

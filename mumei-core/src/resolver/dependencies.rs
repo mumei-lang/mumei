@@ -2,6 +2,7 @@ use crate::parser;
 use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -41,8 +42,14 @@ fn load_dependency_entry(
                 entry_path.display(),
             ))
         };
-        if !entry_path.try_exists().map_err(read_error)? {
-            continue;
+        match fs::metadata(&entry_path) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(read_error(error)),
         }
         let source = fs::read_to_string(&entry_path).map_err(read_error)?;
         let items = parser::parse_module_checked(&source).map_err(|failures| {
