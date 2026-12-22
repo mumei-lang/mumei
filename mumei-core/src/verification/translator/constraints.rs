@@ -267,6 +267,7 @@ pub(crate) fn check_contract_subsumption<'a>(
     //        ⟺ contract_requires ∧ ¬concrete_requires is UNSAT
     // A trivially true concrete requires clause needs no obligation.
     if let Some(ref concrete_requires_bool) = requires_bool_opt {
+        vc.assert_literal_contains_lemmas(solver);
         solver.push();
         for constraint in &array_len_constraints {
             solver.assert(constraint);
@@ -348,6 +349,7 @@ pub(crate) fn check_contract_subsumption<'a>(
         };
 
     // The callback guarantee only applies on the domain allowed by its type.
+    vc.assert_literal_contains_lemmas(solver);
     solver.push();
     for constraint in &array_len_constraints {
         solver.assert(constraint);

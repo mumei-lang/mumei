@@ -1921,7 +1921,7 @@ fn verify_inner_impl(
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
-        pending_string_lemmas: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3145,6 +3145,7 @@ fn verify_inner_impl(
                         output_dir,
                         &diagnostics,
                     )?;
+                    vc.assert_literal_contains_lemmas(&solver);
                     solver.push();
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();

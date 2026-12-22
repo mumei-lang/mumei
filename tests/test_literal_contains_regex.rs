@@ -246,6 +246,68 @@ atom header_get(handle: i64, name: Str) -> Str
 }
 
 #[test]
+fn literal_contains_lemmas_survive_intervening_scoped_obligations() {
+    assert_verify(
+        "extern \"Rust\" {
+    fn sanitize(input: Str) -> Str
+        requires: true;
+        ensures: not_contains(result, \"..\") && not_contains(result, \"/\");
+    fn positive(x: i64) -> bool
+        requires: x > 0;
+        ensures: result == true;
+}
+
+atom wrapper(user: Str) -> bool
+    requires: true;
+    ensures: result == true;
+    body: {
+        let clean = sanitize(user);
+        positive(1);
+        not_contains(\"/tmp/\" + clean + \"/log.txt\", \"..\")
+    };
+",
+    );
+}
+
+#[test]
+fn literal_contains_lemmas_reach_match_coverage_solver() {
+    assert_verify(
+        "atom match_concat(user_id: Str, x: i64) -> i64
+    requires: not_contains(user_id, \"..\");
+    ensures: result == 1;
+    body: {
+        let path = \"/tmp/\" + user_id + \"/log.txt\";
+        match x {
+            n if not_contains(path, \"..\") => 1
+        }
+    }
+",
+    );
+}
+
+#[test]
+fn literal_contains_lemmas_reach_callback_subsumption_solver() {
+    assert_verify(
+        "atom publish_path(user_id: Str) -> Str
+    requires: not_contains(user_id, \"..\");
+    ensures: not_contains(result, \"..\");
+    body: user_id;
+
+atom apply_path(f: atom_ref(Str) -> Str, user_id: Str) -> Str
+    requires: not_contains(user_id, \"..\");
+    ensures: true;
+    contract(f): requires: not_contains(arg0, \"..\"), ensures: not_contains(\"/tmp/\" + arg0 + \"/log.txt\", \"..\");
+    body: call(f, user_id);
+
+atom use_path(user_id: Str) -> Str
+    requires: not_contains(user_id, \"..\");
+    ensures: true;
+    body: apply_path(atom_ref(publish_path), user_id);
+",
+    );
+}
+
+#[test]
 fn actual_nul_literal_fails_closed_without_panic() {
     assert_reject(
         "atom actual_nul() -> bool

@@ -7957,6 +7957,7 @@ pub(crate) fn expr_to_z3<'a>(
                 // 網羅性: ¬(P_1 ∨ ... ∨ P_n) が Unsat か？
                 let arm_refs: Vec<&Bool> = arm_conditions.iter().collect();
                 let coverage = Bool::or(ctx, &arm_refs);
+                vc.assert_literal_contains_lemmas(check_solver);
                 check_solver.push();
                 check_solver.assert(&coverage.not());
                 let exhaustive =
