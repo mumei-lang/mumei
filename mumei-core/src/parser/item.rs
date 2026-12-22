@@ -471,8 +471,17 @@ fn parse_single_effect(input: &str) -> Effect {
 fn parse_effect_params(input: &str) -> Vec<EffectParam> {
     let mut params = Vec::new();
     let mut in_quote = false;
+    let mut escaped = false;
     let mut current_start = 0;
     for (byte_idx, ch) in input.char_indices() {
+        if in_quote && escaped {
+            escaped = false;
+            continue;
+        }
+        if in_quote && ch == '\\' {
+            escaped = true;
+            continue;
+        }
         match ch {
             '"' => in_quote = !in_quote,
             ',' if !in_quote => {
@@ -493,12 +502,19 @@ fn parse_effect_params(input: &str) -> Vec<EffectParam> {
 }
 
 fn parse_single_effect_param(part: &str) -> EffectParam {
-    if (part.starts_with('"') && part.ends_with('"'))
-        || (part.starts_with('\'') && part.ends_with('\''))
-    {
-        let value = crate::parser::token::decode_string_content(&part[1..part.len() - 1]);
+    if part.starts_with('"') && part.ends_with('"') {
+        // Checked module lexing rejects unknown escapes before this point, so
+        // the raw-slice fallback only serves tolerant legacy parse callers.
+        let value = crate::parser::lexer::decode_string_literal_source(part)
+            .unwrap_or_else(|_| part[1..part.len() - 1].to_string());
         EffectParam {
             value,
+            refinement: None,
+            is_constant: true,
+        }
+    } else if part.starts_with('\'') && part.ends_with('\'') {
+        EffectParam {
+            value: part[1..part.len() - 1].to_string(),
             refinement: None,
             is_constant: true,
         }
@@ -949,7 +965,7 @@ fn collect_balanced_parens(ctx: &mut ParseContext) -> String {
                 match &tok.token {
                     Token::StringLit(s) => {
                         text.push('"');
-                        text.push_str(s);
+                        text.push_str(&crate::parser::token::escape_string_content(s));
                         text.push('"');
                     }
                     other => text.push_str(&format!("{}", other)),
