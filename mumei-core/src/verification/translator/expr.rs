@@ -8442,7 +8442,11 @@ pub(crate) fn expr_to_z3<'a>(
                                     effect, operation, param_name, unique_id
                                 );
                                 let track_bool = Bool::new_const(ctx, track_label.as_str());
-                                vc.assert_and_track(solver, &constraint_bool, &track_bool);
+                                vc.assert_and_track(
+                                    solver,
+                                    &vc.call_fact_for_current_path(&constraint_bool),
+                                    &track_bool,
+                                );
                                 profile_solver_assertion(vc, &track_label, None);
                             }
 

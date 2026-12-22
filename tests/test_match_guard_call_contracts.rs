@@ -1,6 +1,6 @@
 use std::process::{Command, Output};
 
-fn verify(source: &str, bitvec_i64: bool) -> Output {
+fn verify_with_args(source: &str, bitvec_i64: bool, extra_args: &[&str]) -> Output {
     let root = tempfile::tempdir().unwrap();
     let fixture = root.path().join("guard_call.mm");
     std::fs::write(&fixture, source).unwrap();
@@ -9,7 +9,12 @@ fn verify(source: &str, bitvec_i64: bool) -> Output {
     if bitvec_i64 {
         command.arg("--bitvec-i64");
     }
+    command.args(extra_args);
     command.arg(&fixture).output().unwrap()
+}
+
+fn verify(source: &str, bitvec_i64: bool) -> Output {
+    verify_with_args(source, bitvec_i64, &[])
 }
 
 fn text(output: &Output) -> String {
@@ -304,17 +309,85 @@ atom caller(x: i64) -> i64
 }
 
 #[test]
-fn coverage_translation_does_not_consume_linear_guard_arguments_twice() {
-    let source = "atom consumer(consume x: i64) -> i64
+fn skipped_refined_and_struct_facts_do_not_hide_postcondition_failures() {
+    let refined = "type NonNeg = i64 where v >= 0;
+
+atom helper_nonneg(x: i64) -> NonNeg
     requires: x >= 0;
-    ensures: result >= 0;
+    ensures: result == x;
     body: x;
 
 atom caller(x: i64) -> i64
+    requires: true;
+    ensures: result == 0;
+    body: match x {
+        a if a >= 0 && helper_nonneg(a) >= 0 => 0,
+        _ => 1
+    };
+";
+    assert_reject(refined, "Postcondition");
+
+    let structured = "struct NonNegBox {
+    x: i64,
+    invariant: self.x >= 0
+}
+
+atom helper_box(x: i64) -> NonNegBox
+    requires: x >= 0;
+    ensures: result.x == x;
+    body: NonNegBox { x: x };
+
+atom caller(x: i64) -> i64
+    requires: true;
+    ensures: result == 0;
+    body: match x {
+        a if a >= 0 && helper_box(a).x >= 0 => 0,
+        _ => 1
+    };
+";
+    assert_reject(structured, "Postcondition");
+}
+
+#[test]
+fn skipped_effect_constraints_do_not_hide_postcondition_failures() {
+    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+    effects: [SecureHttpGet(url)];
+    requires: true;
+    ensures: result == 0;
+    body: match url {
+        u if starts_with(u, \"https://\") && { perform SecureHttpGet.get(u); true } => 0,
+        _ => 1
+    };
+";
+    for bitvec_i64 in [false, true] {
+        let output = verify_with_args(source, bitvec_i64, &["--disable-spurious-detection"]);
+        assert!(
+            !output.status.success(),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains("Postcondition"),
+            "bitvec_i64={bitvec_i64}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn coverage_translation_does_not_consume_linear_guard_arguments_twice() {
+    let source = "atom consumer(consume y: i64) -> i64
+    requires: y >= 0;
+    ensures: result >= 0;
+    body: y;
+
+atom caller(consume x: i64) -> i64
     requires: x >= 0;
     ensures: result >= 0;
     body: match x {
-        a if consumer(a) >= 0 => 1,
+        _ if consumer(x) >= 0 => 1,
         _ => 0
     };
 ";
