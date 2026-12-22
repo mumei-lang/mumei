@@ -8731,6 +8731,9 @@ pub(crate) fn expr_to_z3<'a>(
                         if let Some(req_bool) = req_z3.as_bool() {
                             if let Some(solver) = solver_opt {
                                 solver.push();
+                                for cond in vc.path_cond_stack.borrow().iter() {
+                                    solver.assert(cond);
+                                }
                                 solver.assert(&req_bool.not());
                                 let precondition_check =
                                     super::context::check_body_obligation(
@@ -9260,6 +9263,9 @@ pub(crate) fn expr_to_z3<'a>(
                                     if let Some(req_bool) = req_z3.as_bool() {
                                         if let Some(solver) = solver_opt {
                                             solver.push();
+                                            for cond in vc.path_cond_stack.borrow().iter() {
+                                                solver.assert(cond);
+                                            }
                                             solver.assert(&req_bool.not());
                                             let sat_result =
                                                 crate::verification::phase_artifacts::check(solver);
