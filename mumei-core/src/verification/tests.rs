@@ -100,6 +100,7 @@ fn test_subsumption_vc<'a>(ctx: &'a Context, module_env: &'a ModuleEnv) -> VCtx<
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1919,6 +1920,7 @@ fn test_constraint_budget_exceeded() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1989,6 +1991,7 @@ fn test_constraint_budget_no_limit() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2144,6 +2147,99 @@ fn test_z3_string_parse_constraint_starts_with() {
     // Invalid constraint should return None
     let result5 = parse_constraint_to_z3_string(&ctx, "unknown_fn(path, \"x\")", &param);
     assert!(result5.is_none(), "unknown constraint should return None");
+}
+
+#[test]
+fn test_z3_literal_not_contains_concat_proof() {
+    let cfg = z3::Config::new();
+    let ctx = z3::Context::new(&cfg);
+
+    let boundary_result = |suffix: &str| {
+        let solver = z3::Solver::new(&ctx);
+        let user = Z3String::new_const(&ctx, "user_id");
+        let (user_has_no_parent_ref, user_lemmas) =
+            parse_constraint_to_z3_string_with_lemmas(&ctx, "not_contains(user_id, \"..\")", &user)
+                .expect("not_contains should parse");
+        solver.assert(&user_has_no_parent_ref);
+        for lemma in &user_lemmas {
+            solver.assert(lemma);
+        }
+
+        let prefix = Z3String::from_str(&ctx, "/tmp/").unwrap();
+        let suffix = Z3String::from_str(&ctx, suffix).unwrap();
+        let path = Z3String::concat(&ctx, &[&prefix, &user, &suffix]);
+        let (path_has_no_parent_ref, path_lemmas) =
+            parse_constraint_to_z3_string_with_lemmas(&ctx, "not_contains(path, \"..\")", &path)
+                .expect("not_contains should parse");
+        solver.assert(&path_has_no_parent_ref.not());
+        for lemma in &path_lemmas {
+            solver.assert(lemma);
+        }
+        solver.check()
+    };
+
+    assert_eq!(boundary_result("/log.txt"), z3::SatResult::Unsat);
+    assert_eq!(boundary_result(".log"), z3::SatResult::Sat);
+}
+
+#[test]
+fn test_z3_literal_contains_is_exact_and_handles_empty_needle() {
+    let cfg = z3::Config::new();
+    let ctx = z3::Context::new(&cfg);
+    let solver = z3::Solver::new(&ctx);
+    let value = Z3String::new_const(&ctx, "value");
+    solver.assert(&value._eq(&Z3String::from_str(&ctx, "axb").unwrap()));
+
+    let dotted = parse_constraint_to_z3_string(&ctx, "contains(value, \"a.b\")", &value)
+        .expect("contains should parse");
+    solver.assert(&dotted);
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+
+    let solver = z3::Solver::new(&ctx);
+    let any = Z3String::new_const(&ctx, "any");
+    let no_empty = parse_constraint_to_z3_string(&ctx, "not_contains(any, \"\")", &any)
+        .expect("not_contains should parse");
+    solver.assert(&no_empty);
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+}
+
+#[test]
+fn test_z3_literal_contains_unicode_newline_and_nul_handling() {
+    let cfg = z3::Config::new();
+    let ctx = z3::Context::new(&cfg);
+
+    let solver = z3::Solver::new(&ctx);
+    let value = Z3String::new_const(&ctx, "unicode_value");
+    solver.assert(&value._eq(&Z3String::from_str(&ctx, "xx日本語yy").unwrap()));
+    let exact_unicode =
+        parse_constraint_to_z3_string(&ctx, "contains(unicode_value, \"日本語\")", &value)
+            .expect("unicode contains should parse");
+    solver.assert(&exact_unicode);
+    assert_eq!(solver.check(), z3::SatResult::Sat);
+
+    let solver = z3::Solver::new(&ctx);
+    solver.assert(&value._eq(&Z3String::from_str(&ctx, "xx日本語yy").unwrap()));
+    let wrong_unicode =
+        parse_constraint_to_z3_string(&ctx, "contains(unicode_value, \"日木語\")", &value)
+            .expect("unicode contains should parse");
+    solver.assert(&wrong_unicode);
+    assert_eq!(solver.check(), z3::SatResult::Unsat);
+
+    let solver = z3::Solver::new(&ctx);
+    let newline_value = Z3String::new_const(&ctx, "newline_value");
+    solver.assert(&newline_value._eq(&Z3String::from_str(&ctx, "a\nb").unwrap()));
+    let exact_newline =
+        parse_constraint_to_z3_string(&ctx, "contains(newline_value, \"a\nb\")", &newline_value)
+            .expect("newline contains should parse");
+    solver.assert(&exact_newline);
+    assert_eq!(solver.check(), z3::SatResult::Sat);
+
+    let nul_constraint = format!("not_contains(path, \"{}\")", '\0');
+    let path = Z3String::new_const(&ctx, "path");
+    assert!(
+        parse_constraint_to_z3_string(&ctx, &nul_constraint, &path).is_none(),
+        "actual NUL must return None instead of panicking in Regexp::literal"
+    );
 }
 
 #[test]
@@ -2837,6 +2933,7 @@ fn test_subsumption_check_holds_with_requires() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3103,6 +3200,7 @@ fn test_subsumption_check_bool_param_and_result() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3210,6 +3308,7 @@ fn test_subsumption_check_call_ref_alias_x() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3317,6 +3416,7 @@ fn test_subsumption_check_call_ref_aliases_do_not_follow_concrete_names() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3397,6 +3497,7 @@ fn test_subsumption_check_array_length_does_not_alias_caller_symbol() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3475,6 +3576,7 @@ fn test_subsumption_check_array_length_aliases_follow_callback_position() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3556,6 +3658,7 @@ fn test_subsumption_check_fails_without_requires() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3669,6 +3772,7 @@ fn test_subsumption_check_crossed_param_names() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3790,6 +3894,7 @@ fn test_subsumption_check_trivial_contract_ensures_skipped() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3892,6 +3997,7 @@ fn test_subsumption_check_concrete_true_ensures_fails() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4543,6 +4649,7 @@ fn test_expr_to_z3_true_false_are_bool() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4636,6 +4743,7 @@ fn test_expr_to_z3_pow_constant_folds_full_precision() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4722,6 +4830,7 @@ fn test_tuple_result_indexing_uses_typed_components() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4900,6 +5009,7 @@ fn test_chained_comparison_normalizes_before_lowering() {
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),

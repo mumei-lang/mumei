@@ -1921,6 +1921,7 @@ fn verify_inner_impl(
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
         call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3001,7 +3002,7 @@ fn verify_inner_impl(
             if let Some(domain) = datatype::scalar_int_leaf_domain(&vc, &resolved, &body_result) {
                 solver.push();
                 solver.assert(&domain.not());
-                let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let holds_check = check_with_literal_lemmas(&vc, &solver);
                 let unknown_reason = (holds_check == SatResult::Unknown)
                     .then(|| solver.get_reason_unknown().unwrap_or_default());
                 solver.pop(1);
@@ -3050,7 +3051,7 @@ fn verify_inner_impl(
                 };
                 solver.push();
                 solver.assert(&pred_bool.not());
-                let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let holds_check = check_with_literal_lemmas(&vc, &solver);
                 let unknown_reason = (holds_check == SatResult::Unknown)
                     .then(|| solver.get_reason_unknown().unwrap_or_default());
                 solver.pop(1);
@@ -3144,6 +3145,7 @@ fn verify_inner_impl(
                         output_dir,
                         &diagnostics,
                     )?;
+                    vc.assert_literal_contains_lemmas(&solver);
                     solver.push();
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();
@@ -3475,7 +3477,7 @@ fn verify_inner_impl(
                         solver.pop(1);
                         solver.push();
                         solver.assert(&ens_bool);
-                        let holds_check = crate::verification::phase_artifacts::check(&solver);
+                        let holds_check = check_with_literal_lemmas(&vc, &solver);
                         solver.pop(1);
                         Some(holds_check)
                     } else {
@@ -4164,7 +4166,7 @@ fn verify_inner_impl(
             for obligation in &cover_obligations {
                 solver.assert(obligation);
             }
-            let cover_check = crate::verification::phase_artifacts::check(&solver);
+            let cover_check = check_with_literal_lemmas(&vc, &solver);
             let cover_unknown_reason = (cover_check == SatResult::Unknown)
                 .then(|| solver.get_reason_unknown().unwrap_or_default());
             let raised_witness = if cover_check == SatResult::Sat {
@@ -4419,7 +4421,7 @@ fn check_resource_initial_state<'a>(
                 .ok_or_else(|| MumeiError::type_error("resource invariant must be boolean"))?;
             solver.push();
             solver.assert(&inv.not());
-            let result = match crate::verification::phase_artifacts::check(solver) {
+            let result = match check_with_literal_lemmas(vc, solver) {
                 SatResult::Unsat => Ok(()),
                 SatResult::Sat => Err(MumeiError::verification(format!(
                     "resource '{resource_name}' invariant does not hold for the initial state (all fields zero): {}",

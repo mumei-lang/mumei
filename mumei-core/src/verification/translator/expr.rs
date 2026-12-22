@@ -1570,7 +1570,7 @@ pub(crate) fn shift_range_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> Shif
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&bv_shift_out_of_range(vc.ctx, &amount));
-        let result = crate::verification::phase_artifacts::check(solver);
+        let result = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match result {
             SatResult::Sat => return ShiftRangeStatus::OutOfRange,
@@ -1612,7 +1612,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&divisor_is_zero);
-        let divides_by_zero = crate::verification::phase_artifacts::check(solver);
+        let divides_by_zero = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match divides_by_zero {
             SatResult::Sat => return DivSafetyStatus::DivisionByZero,
@@ -1624,7 +1624,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&rb._eq(&zero));
-        let divides_by_zero = crate::verification::phase_artifacts::check(solver);
+        let divides_by_zero = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match divides_by_zero {
             SatResult::Sat => return DivSafetyStatus::DivisionByZero,
@@ -1639,7 +1639,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&Bool::and(ctx, &[&lb._eq(&min), &rb._eq(&minus_one)]));
-        let overflows = crate::verification::phase_artifacts::check(solver);
+        let overflows = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match overflows {
             SatResult::Sat => return DivSafetyStatus::Overflow,
@@ -2473,7 +2473,7 @@ fn check_i64_range<'a>(
         solver.assert(cond);
     }
     solver.assert(overflows);
-    let outcome = crate::verification::phase_artifacts::check(solver);
+    let outcome = super::context::check_with_literal_lemmas(vc, solver);
     solver.pop(1);
     i64_overflow_error(outcome, ty)
 }
@@ -2509,7 +2509,7 @@ fn discharge_i64_overflow_obligations_from<'a>(
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&overflows);
-        let outcome = crate::verification::phase_artifacts::check(solver);
+        let outcome = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match outcome {
             SatResult::Sat => return i64_overflow_error(outcome, ty),
@@ -2548,7 +2548,7 @@ fn bv_binary_op<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&bv_shift_out_of_range(ctx, &rb));
-                let result = crate::verification::phase_artifacts::check(solver);
+                let result = super::context::check_with_literal_lemmas(vc, solver);
                 solver.pop(1);
                 match result {
                     SatResult::Sat => {
@@ -3030,7 +3030,7 @@ fn check_call_argument_domain<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&domain.not());
-        let result = crate::verification::phase_artifacts::check(solver);
+        let result = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if result != SatResult::Unsat {
             return Err(MumeiError::verification(format!(
@@ -4049,7 +4049,7 @@ fn enum_payload_field_read<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&is_variant.not());
-        let tag_proven = crate::verification::phase_artifacts::check(solver) == SatResult::Unsat;
+        let tag_proven = super::context::check_with_literal_lemmas(vc, solver) == SatResult::Unsat;
         solver.pop(1);
         if !tag_proven {
             return Ok(None);
@@ -4067,7 +4067,7 @@ fn enum_payload_field_read<'a>(
     solver.push();
     solver.assert(&vc.path_cond_conj());
     solver.assert(&is_variant.not());
-    let tag_proven = crate::verification::phase_artifacts::check(solver) == SatResult::Unsat;
+    let tag_proven = super::context::check_with_literal_lemmas(vc, solver) == SatResult::Unsat;
     solver.pop(1);
     if !tag_proven {
         return Ok(None);
@@ -4919,7 +4919,14 @@ pub(crate) fn expr_to_z3<'a>(
             }
         }
         // Plan 9: String literal to Z3 String Sort
-        Expr::StringLit(s) => Ok(Z3String::from_str(ctx, s).unwrap().into()),
+        Expr::StringLit(s) => {
+            let value = Z3String::from_str(ctx, s).map_err(|_| {
+                MumeiError::verification(
+                    "String literals containing NUL cannot be represented in Z3 strings",
+                )
+            })?;
+            Ok(value.into())
+        }
         Expr::Variable(name) => {
             // Wire check_alive() into variable access: if the variable has been
             // consumed, report a use-after-consume error.
@@ -5419,8 +5426,27 @@ pub(crate) fn expr_to_z3<'a>(
                         let result: Bool = match name.as_str() {
                             "starts_with" => pat_z3.prefix(&str_z3),
                             "ends_with" => pat_z3.suffix(&str_z3),
-                            "contains" => str_z3.contains(&pat_z3),
-                            "not_contains" => str_z3.contains(&pat_z3).not(),
+                            "contains" | "not_contains" => {
+                                let contains_result = str_z3.contains(&pat_z3);
+                                if let Expr::StringLit(literal) = &args[1] {
+                                    if let Some(re) =
+                                        crate::verification::support::reglan::literal_search(
+                                            ctx, literal,
+                                        )
+                                    {
+                                        let regex_result = str_z3.regex_matches(&re);
+                                        vc.record_literal_contains_lemma(
+                                            solver_opt,
+                                            contains_result._eq(&regex_result),
+                                        );
+                                    }
+                                }
+                                if name == "not_contains" {
+                                    contains_result.not()
+                                } else {
+                                    contains_result
+                                }
+                            }
                             _ => unreachable!(),
                         };
                         Ok(result.into())
@@ -5939,7 +5965,7 @@ pub(crate) fn expr_to_z3<'a>(
                                         }
                                         solver.assert(&pred_bool.not());
                                         let refined_check =
-                                            crate::verification::phase_artifacts::check(solver);
+                                            super::context::check_with_literal_lemmas(vc, solver);
                                         solver.pop(1);
                                         if refined_check == SatResult::Sat {
                                             return Err(MumeiError::verification(
@@ -6693,7 +6719,7 @@ pub(crate) fn expr_to_z3<'a>(
                                         }
                                         solver.assert(&pred_bool.not());
                                         let refined_check =
-                                            crate::verification::phase_artifacts::check(solver);
+                                            super::context::check_with_literal_lemmas(vc, solver);
                                         solver.pop(1);
                                         if refined_check == SatResult::Sat {
                                             return Err(MumeiError::verification(
@@ -7260,7 +7286,8 @@ pub(crate) fn expr_to_z3<'a>(
                                 solver.assert(cond);
                             }
                             solver.assert(&rr._eq(&Real::from_real(ctx, 0, 1)));
-                            let zero_divisor = crate::verification::phase_artifacts::check(solver);
+                            let zero_divisor =
+                                super::context::check_with_literal_lemmas(vc, solver);
                             solver.pop(1);
                             match zero_divisor {
                                 SatResult::Sat => {
@@ -7704,7 +7731,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 solver.push();
                                 solver.assert(&vc.path_cond_conj());
                                 solver.assert(&predicate.not());
-                                let verdict = crate::verification::phase_artifacts::check(solver);
+                                let verdict = super::context::check_with_literal_lemmas(vc, solver);
                                 solver.pop(1);
                                 if verdict != SatResult::Unsat {
                                     return Err(MumeiError::verification(format!(
@@ -7931,10 +7958,11 @@ pub(crate) fn expr_to_z3<'a>(
                 // 網羅性: ¬(P_1 ∨ ... ∨ P_n) が Unsat か？
                 let arm_refs: Vec<&Bool> = arm_conditions.iter().collect();
                 let coverage = Bool::or(ctx, &arm_refs);
+                vc.assert_literal_contains_lemmas(check_solver);
                 check_solver.push();
                 check_solver.assert(&coverage.not());
                 let exhaustive =
-                    crate::verification::phase_artifacts::check(check_solver) == SatResult::Unsat;
+                    super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Unsat;
                 check_solver.pop(1);
 
                 if !exhaustive {
@@ -7942,7 +7970,8 @@ pub(crate) fn expr_to_z3<'a>(
                     // solver はまだ Sat 状態なので、再度チェックして model を取得
                     check_solver.push();
                     check_solver.assert(&coverage.not());
-                    if crate::verification::phase_artifacts::check(check_solver) == SatResult::Sat {
+                    if super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Sat
+                    {
                         let (counterexample, counterexample_provenance) =
                             if let Some(model) = check_solver.get_model() {
                                 // ターゲット変数の具体的な値を取得
@@ -8414,10 +8443,19 @@ pub(crate) fn expr_to_z3<'a>(
                                 fresh
                             };
 
-                            // Parse the constraint and assert it
-                            if let Some(constraint_bool) =
-                                parse_constraint_to_z3_string(ctx, constraint, &param_z3_str)
+                            // Parse the constraint and assert it. Native containment is
+                            // the primary atom; exact-regex equivalences are additional
+                            // tautological lemmas for concat propagation.
+                            if let Some((constraint_bool, literal_lemmas)) =
+                                parse_constraint_to_z3_string_with_lemmas(
+                                    ctx,
+                                    constraint,
+                                    &param_z3_str,
+                                )
                             {
+                                for lemma in literal_lemmas {
+                                    vc.record_literal_contains_lemma(Some(solver), lemma);
+                                }
                                 // Set has_string_constraints flag for sort-aware timeout
                                 if let Some(flag) = vc.has_string_constraints {
                                     flag.set(true);
@@ -8546,7 +8584,7 @@ pub(crate) fn expr_to_z3<'a>(
                             solver.push();
                             // held が true であることを仮定し、矛盾がなければ保持中
                             solver.assert(&held_bool);
-                            if crate::verification::phase_artifacts::check(solver)
+                            if super::context::check_with_literal_lemmas(vc, solver)
                                 != SatResult::Unsat
                             {
                                 solver.pop(1);
@@ -8585,7 +8623,8 @@ pub(crate) fn expr_to_z3<'a>(
                             // __alive_ が false（消費済み）であることを Z3 で確認
                             solver.push();
                             solver.assert(&alive_bool.not()); // alive = false を仮定
-                            if crate::verification::phase_artifacts::check(solver) == SatResult::Sat
+                            if super::context::check_with_literal_lemmas(vc, solver)
+                                == SatResult::Sat
                             {
                                 // 消費済み変数が存在する → await 後のアクセスは use-after-free
                                 // await ポイントでの状態をマーク（後続の検証で参照）
@@ -8841,7 +8880,7 @@ pub(crate) fn expr_to_z3<'a>(
                                     }
                                     solver.assert(&pred_bool.not());
                                     let refined_check =
-                                        crate::verification::phase_artifacts::check(solver);
+                                        super::context::check_with_literal_lemmas(vc, solver);
                                     solver.pop(1);
                                     if refined_check == SatResult::Sat {
                                         return Err(MumeiError::verification(
@@ -9318,7 +9357,9 @@ pub(crate) fn expr_to_z3<'a>(
                                             }
                                             solver.assert(&req_bool.not());
                                             let sat_result =
-                                                crate::verification::phase_artifacts::check(solver);
+                                                super::context::check_with_literal_lemmas(
+                                                    vc, solver,
+                                                );
                                             solver.pop(1);
                                             if sat_result == SatResult::Sat {
                                                 return Err(MumeiError::verification(format!(
