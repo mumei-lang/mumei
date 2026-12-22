@@ -193,6 +193,130 @@ atom caller(x: i64) -> i64
 }
 
 #[test]
+fn match_loop_and_acquire_checks_use_the_enclosing_if_path() {
+    let positive = r#"extern "Rust" {
+    fn positive_value(x: i64) -> i64
+        requires: true;
+        ensures: result > 0;
+}
+"#;
+
+    verify(
+        &format!(
+            "{positive}
+atom caller(x: i64, c: bool) -> i64
+    requires: true;
+    ensures: result == 0;
+    body: if c {{
+        let y = positive_value(x);
+        match y {{
+            a if a > 0 => 0
+        }}
+    }} else {{ 0 }};
+"
+        ),
+        None,
+    );
+
+    verify(
+        &format!(
+            "{positive}
+atom needs_positive(x: i64) -> i64
+    requires: x > 0;
+    ensures: result == x;
+    body: x;
+
+atom caller(x: i64, c: bool) -> i64
+    requires: true;
+    ensures: result == 0;
+    body: if c {{
+        let y = positive_value(x);
+        let i = 0;
+        while i < 1
+            invariant: i >= 0 && i <= 1
+            decreases: 1 - i
+        {{
+            needs_positive(y);
+            i = i + 1
+        }};
+        0
+    }} else {{ 0 }};
+"
+        ),
+        None,
+    );
+
+    verify(
+        &format!(
+            "{positive}
+resource counter {{ value: i64 }} priority: 1 mode: exclusive invariant: counter.value >= 0;
+
+atom caller(x: i64, c: bool) -> i64
+    resources: [counter];
+    requires: true;
+    ensures: result == 0;
+    body: if c {{
+        let y = positive_value(x);
+        acquire counter {{
+            counter.value = y;
+            0
+        }};
+        0
+    }} else {{ 0 }};
+"
+        ),
+        None,
+    );
+
+    for (body, expected) in [
+        (
+            "match x { a if a > 0 => 0 }",
+            "Match is not exhaustive",
+        ),
+        (
+            "let y = x; let i = 0; while i < 1 invariant: i >= 0 && i <= 1 decreases: 1 - i { needs_positive(y); i = i + 1 }; 0",
+            "precondition (requires) not satisfied",
+        ),
+        (
+            "acquire counter { counter.value = x; 0 }; 0",
+            "not re-established at unlock",
+        ),
+    ] {
+        let extra_definitions = if body.contains("needs_positive") {
+            "atom needs_positive(x: i64) -> i64
+    requires: x > 0;
+    ensures: result == x;
+    body: x;
+"
+        } else {
+            ""
+        };
+        let resource_definitions = if body.contains("acquire counter") {
+            "resource counter { value: i64 } priority: 1 mode: exclusive invariant: counter.value >= 0;
+"
+        } else {
+            ""
+        };
+        let resources_clause = if body.contains("acquire counter") {
+            "resources: [counter];\n    "
+        } else {
+            ""
+        };
+        verify(
+            &format!(
+                "{extra_definitions}{resource_definitions}
+atom caller(x: i64, c: bool) -> i64
+    {resources_clause}requires: true;
+    ensures: result == 0;
+    body: if c {{ {body} }} else {{ 0 }};
+"
+            ),
+            Some(expected),
+        );
+    }
+}
+
+#[test]
 fn recursive_facts_prove_the_merged_result() {
     verify(
         "

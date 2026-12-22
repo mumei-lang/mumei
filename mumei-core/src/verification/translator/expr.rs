@@ -8432,7 +8432,9 @@ pub(crate) fn expr_to_z3<'a>(
                 let arm_refs: Vec<&Bool> = arm_conditions.iter().collect();
                 let coverage = Bool::or(ctx, &arm_refs);
                 vc.assert_literal_contains_lemmas(check_solver);
+                let enclosing_path = vc.path_cond_conj();
                 check_solver.push();
+                check_solver.assert(&enclosing_path);
                 check_solver.assert(&coverage.not());
                 let exhaustive =
                     super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Unsat;
@@ -8442,6 +8444,7 @@ pub(crate) fn expr_to_z3<'a>(
                     // 反例（Counter-example）の取得と表示
                     // solver はまだ Sat 状態なので、再度チェックして model を取得
                     check_solver.push();
+                    check_solver.assert(&enclosing_path);
                     check_solver.assert(&coverage.not());
                     if super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Sat
                     {
