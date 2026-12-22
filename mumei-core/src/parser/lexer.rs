@@ -288,6 +288,24 @@ impl<'a> Lexer<'a> {
                 is_float = true;
                 num_str.push(c);
                 self.advance();
+            } else if matches!(c, 'e' | 'E') && {
+                let mut lookahead = self.pos + 1;
+                if matches!(self.chars.get(lookahead), Some('+' | '-')) {
+                    lookahead += 1;
+                }
+                self.chars
+                    .get(lookahead)
+                    .is_some_and(|next| next.is_ascii_digit())
+            } {
+                is_float = true;
+                num_str.push(c);
+                self.advance();
+                if matches!(self.peek(), Some('+' | '-')) {
+                    num_str.push(self.advance());
+                }
+                while self.peek().is_some_and(|next| next.is_ascii_digit()) {
+                    num_str.push(self.advance());
+                }
             } else {
                 break;
             }
@@ -442,6 +460,16 @@ mod tests {
             Lexer::new(&underflow).tokenize_checked().unwrap()[0].token,
             Token::FloatLit(0.0)
         );
+    }
+
+    #[test]
+    fn exponent_float_literals_round_trip_small_decimal_values() {
+        for (source, expected) in [("1e-5", 0.00001), ("1E+5", 100000.0), ("2.5e2", 250.0)] {
+            assert_eq!(
+                Lexer::new(source).tokenize_checked().unwrap()[0].token,
+                Token::FloatLit(expected)
+            );
+        }
     }
 
     #[test]

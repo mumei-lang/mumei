@@ -1677,6 +1677,7 @@ pub fn parse_module_from_tokens(ctx: &mut ParseContext) -> Vec<Item> {
                 } else {
                     vec![]
                 };
+                reject_duplicate_effect_formal_params(ctx, "effect", &name, &params);
                 // Plan 6: Multi-parent support — `parent: Name` or `parent: [A, B]`
                 let parent: Vec<String> = if ctx.peek() == &Token::Parent {
                     ctx.advance();
@@ -1917,6 +1918,23 @@ pub fn parse_module_from_tokens(ctx: &mut ParseContext) -> Vec<Item> {
     items
 }
 
+fn reject_duplicate_effect_formal_params(
+    ctx: &mut ParseContext,
+    kind: &str,
+    name: &str,
+    params: &[EffectDefParam],
+) {
+    let mut seen = std::collections::HashSet::new();
+    for param in params {
+        if !seen.insert(param.name.as_str()) {
+            ctx.syntax_failure(format!(
+                "{kind} '{name}' has duplicate formal parameter name '{}'",
+                param.name
+            ));
+        }
+    }
+}
+
 /// Parse the body of `type X = capability E(params) where C;` (the `capability`
 /// keyword has already been consumed). Mirrors the `Token::Effect` branch for
 /// parameters and the optional `where` refinement.
@@ -1947,6 +1965,7 @@ fn parse_capability_def(ctx: &mut ParseContext, name: String, span: Span) -> Cap
     } else {
         vec![]
     };
+    reject_duplicate_effect_formal_params(ctx, "capability", &name, &params);
 
     let constraint = if ctx.peek() == &Token::Where {
         ctx.advance();

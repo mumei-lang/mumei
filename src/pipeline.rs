@@ -199,10 +199,7 @@ pub(crate) fn try_prepare_source(
         strict_imports,
         allow_lean_verified,
     ) {
-        if strict_imports {
-            return Err(format!("Prelude resolution failed (strict mode): {e}"));
-        }
-        eprintln!("  ⚠️  Prelude load warning: {}", e);
+        return Err(format!("Prelude resolution failed: {e}"));
     }
 
     if let Some((proj_dir, m)) = manifest::find_and_load() {
