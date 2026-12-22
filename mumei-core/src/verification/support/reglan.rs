@@ -56,8 +56,9 @@ fn compile_full<'ctx>(ctx: &'ctx Context, pattern: &str) -> Option<Regexp<'ctx>>
 }
 
 /// Compile an exact string literal into substring-search form:
-/// `Σ* · literal · Σ*`. Unlike the regex parser, every character in
-/// `literal` is opaque data, never regex syntax.
+/// `re.full · literal · re.full`. Unlike the regex parser, every character in
+/// `literal` is opaque data, never regex syntax. This intentionally uses Z3's
+/// universal sequence regex rather than the ASCII-only `sigma` helper below.
 pub(crate) fn literal_search<'ctx>(ctx: &'ctx Context, literal: &str) -> Option<Regexp<'ctx>> {
     // `z3::ast::Regexp::literal` uses a C string internally and panics on NUL.
     if literal.contains('\0') {

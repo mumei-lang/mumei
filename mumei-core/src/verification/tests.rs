@@ -2229,7 +2229,7 @@ fn test_z3_literal_contains_unicode_newline_and_nul_handling() {
     let path = Z3String::new_const(&ctx, "path");
     assert!(
         parse_constraint_to_z3_string(&ctx, &nul_constraint, &path).is_none(),
-        "actual NUL must fail closed instead of panicking in Regexp::literal"
+        "actual NUL must return None instead of panicking in Regexp::literal"
     );
 }
 
