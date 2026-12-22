@@ -428,6 +428,25 @@ fn test_match_pattern_variable_is_bound_during_guard_replay() {
 }
 
 #[test]
+fn test_false_guard_restores_shadowed_match_binding() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("false_guard_restores_match_binding");
+    atom.params = vec![param("target", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr =
+        "{ let x = 10; let y = match target { x if x < 0 => 0, _ => 1 }; x }".to_string();
+    let model = HashMap::from([
+        ("target".to_string(), CexValue::Int(3)),
+        ("result".to_string(), CexValue::Int(10)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
 fn test_short_circuit_replay_skips_non_evaluable_rhs() {
     let module_env = ModuleEnv::new();
     for (body, result, violated_ensures) in [
