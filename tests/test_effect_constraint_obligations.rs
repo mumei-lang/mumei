@@ -456,6 +456,29 @@ atom caller(cap: CleanFileCap) -> i64
 }
 
 #[test]
+fn capability_fixed_width_domains_are_enforced_without_a_where_clause() {
+    let source = |value: &str| {
+        format!(
+            "effect Small(level: i64);
+type SmallCap = capability Small(level: u8);
+
+atom caller(cap: SmallCap) -> i64
+  effects: [Small(0)];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform cap.use({value});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("255"));
+    assert_reject(&source("256"), "outside the 'u8' domain");
+}
+
+#[test]
 fn unary_not_boolean_constraints_are_supported() {
     let positive = "effect CleanPath(path: Str) where !contains(path, \"..\");
 

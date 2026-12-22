@@ -5272,6 +5272,35 @@ fn validate_effect_perform_signature_and_domains<'a>(
     )
 }
 
+fn validate_effect_perform_without_solver<'a>(
+    vc: &VCtx<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    validate_effect_formal_parameter_names(effect, operation, formal_params)?;
+    validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+    if formal_params
+        .iter()
+        .zip(arg_z3_values.iter())
+        .any(|(param, value)| {
+            datatype::scalar_int_leaf_domain(
+                vc,
+                &vc.module_env.resolve_base_type(&param.type_name),
+                value,
+            )
+            .is_some()
+        })
+    {
+        return Err(MumeiError::verification(format!(
+            "Effect parameter domain for perform '{effect}.{operation}' requires solver-backed verification"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive));
+    }
+    Ok(())
+}
+
 fn enforce_effect_constraint_at_perform<'a>(
     vc: &VCtx<'a>,
     solver: &Solver<'a>,
@@ -8842,6 +8871,13 @@ pub(crate) fn expr_to_z3<'a>(
                 // Replayable non-deterministic sources accept witness-threading
                 // arguments independently of the marker effect's formal arity.
                 if !is_nondeterministic_source && !vc.in_match_guard_coverage.get() {
+                    let mut validated_capabilities = std::collections::HashSet::new();
+                    let capability_params = capability_defs
+                        .iter()
+                        .filter(|capability| {
+                            validated_capabilities.insert(capability.name.as_str())
+                        })
+                        .map(|capability| capability.params.as_slice());
                     if let Some(solver) = solver_opt {
                         validate_effect_perform_signature_and_domains(
                             vc,
@@ -8851,56 +8887,50 @@ pub(crate) fn expr_to_z3<'a>(
                             &def.params,
                             &arg_z3_values,
                         )?;
+                        for formal_params in capability_params {
+                            validate_effect_perform_signature_and_domains(
+                                vc,
+                                solver,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
+                        }
                     } else {
-                        validate_effect_formal_parameter_names(effect, operation, &def.params)?;
-                        validate_effect_perform_arguments(
+                        validate_effect_perform_without_solver(
                             vc,
                             effect,
                             operation,
                             &def.params,
                             &arg_z3_values,
                         )?;
-                        if def
-                            .params
-                            .iter()
-                            .zip(arg_z3_values.iter())
-                            .any(|(param, value)| {
-                                datatype::scalar_int_leaf_domain(
-                                    vc,
-                                    &vc.module_env.resolve_base_type(&param.type_name),
-                                    value,
-                                )
-                                .is_some()
-                            })
-                        {
-                            return Err(MumeiError::verification(format!(
-                                "Effect parameter domain for perform '{effect}.{operation}' requires solver-backed verification"
-                            ))
-                            .with_verdict(crate::verification::VerdictKind::Inconclusive));
+                        for formal_params in capability_params {
+                            validate_effect_perform_without_solver(
+                                vc,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
                         }
                     }
                 }
 
-                let mut constraint_sources: Vec<(
-                    String,
-                    Vec<crate::parser::EffectDefParam>,
-                    bool,
-                )> = Vec::new();
+                let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> =
+                    Vec::new();
                 if let Some(constraint) = def.constraint.as_deref() {
-                    constraint_sources.push((constraint.to_string(), def.params.clone(), false));
+                    constraint_sources.push((constraint.to_string(), def.params.clone()));
                 }
                 for capability in &capability_defs {
                     if let Some(constraint) = capability.constraint.as_deref() {
-                        constraint_sources.push((
-                            constraint.to_string(),
-                            capability.params.clone(),
-                            true,
-                        ));
+                        constraint_sources
+                            .push((constraint.to_string(), capability.params.clone()));
                     }
                 }
 
                 let mut seen_constraints = std::collections::HashSet::new();
-                constraint_sources.retain(|(constraint, formal_params, _)| {
+                constraint_sources.retain(|(constraint, formal_params)| {
                     let signature = (
                         constraint.clone(),
                         formal_params
@@ -8913,17 +8943,7 @@ pub(crate) fn expr_to_z3<'a>(
 
                 if !constraint_sources.is_empty() {
                     if let Some(solver) = solver_opt {
-                        for (constraint, formal_params, validate_signature) in &constraint_sources {
-                            if *validate_signature {
-                                validate_effect_perform_signature_and_domains(
-                                    vc,
-                                    solver,
-                                    effect,
-                                    operation,
-                                    formal_params,
-                                    &arg_z3_values,
-                                )?;
-                            }
+                        for (constraint, formal_params) in &constraint_sources {
                             enforce_effect_constraint_at_perform(
                                 vc,
                                 solver,
