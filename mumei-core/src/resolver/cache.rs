@@ -181,7 +181,7 @@ use std::path::Path;
 /// `--proof-cert` output path.
 /// Version 80 checks explicit task cancellation and normal-exit obligations.
 /// Version 81 checks coherence when concrete function references cross annotated callback parameters.
-/// Version 82 checks mixed-width arithmetic overflow against the wider operand type.
+/// Version 82 checks mixed-width arithmetic overflow against the wider operand type and, when overflow checking is enabled, proves fixed-width result domains.
 pub const VERIFIER_POLICY_VERSION: u32 = 82;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

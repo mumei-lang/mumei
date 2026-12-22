@@ -1918,6 +1918,7 @@ fn verify_inner_impl(
         bv_div_obligations: std::cell::RefCell::new(Vec::new()),
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+        call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2988,6 +2989,42 @@ fn verify_inner_impl(
         ensures_outcomes.push((clause, ClauseOutcome::Assumed, label));
     }
     let body_ensures = contract_view(atom, ContractView::BodyEnsures);
+
+    // `--check-i64-overflow` treats a fixed-width scalar return type as a
+    // postcondition: arithmetic may be mathematical inside the body, but the
+    // value handed to callers must inhabit the declared machine integer domain.
+    if check_i64_overflow {
+        if let Some(type_name) = atom.return_type.as_deref() {
+            let resolved = module_env.resolve_base_type(type_name);
+            if let Some(domain) = datatype::scalar_int_leaf_domain(&vc, &resolved, &body_result) {
+                solver.push();
+                solver.assert(&domain.not());
+                let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let unknown_reason = (holds_check == SatResult::Unknown)
+                    .then(|| solver.get_reason_unknown().unwrap_or_default());
+                solver.pop(1);
+                if holds_check == SatResult::Sat {
+                    return Err(MumeiError::verification_at(
+                        format!("Return value may be outside the '{resolved}' domain."),
+                        atom.span.clone(),
+                    )
+                    .with_help(format!(
+                        "Check whether the body result stays within the '{resolved}' range"
+                    ))
+                    .with_verdict(VerdictKind::Rejected));
+                }
+                if let Some(reason) = unknown_reason {
+                    return Err(MumeiError::verification_at(
+                        format!("Return value domain '{resolved}' could not be decided."),
+                        atom.span.clone(),
+                    )
+                    .with_verdict(VerdictKind::Inconclusive)
+                    .with_solver_unknown_reason(reason, effective_timeout > 0));
+                }
+                solver.assert(&domain);
+            }
+        }
+    }
 
     // A refined return type is a postcondition the callee must guarantee:
     // `atom bad() -> Pos ... { -5 }` cannot verify. Every conjunct of the

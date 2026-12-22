@@ -286,6 +286,10 @@ pub(crate) struct VCtx<'a> {
     /// `(path condition, overflows, integer type)`. Checked after the body.
     pub(crate) i64_overflow_obligations:
         std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>, &'static str)>>,
+    /// Result domains for calls lowered without a solver, as
+    /// `(path condition, domain)`. Unlike overflow obligations these are
+    /// facts, so discharging asserts their path-conditioned implications.
+    pub(crate) call_result_domain_facts: std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>)>>,
     /// Fixed-width integer type (`"u64"`, `"i32"`, ...) of `let`/assign
     /// bound locals, so `--check-i64-overflow` checks arithmetic on them
     /// against their own range rather than `i64`.

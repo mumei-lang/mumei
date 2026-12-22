@@ -2167,6 +2167,69 @@ fn int_type_from_annotation(vc: &VCtx, ty: Option<&str>) -> Option<&'static str>
     fixed_width_int(&vc.module_env.resolve_base_type(ty?)).map(|(ty, _, _)| ty)
 }
 
+/// Representation-level domains that predate the fixed-width overflow check.
+/// Narrower `u16`/`u8`/`i16`/`i8` domains are boundary facts (parameters,
+/// call arguments and results), not assumptions to make about every mutable
+/// intermediate array cell.
+fn representation_scalar_int_leaf_domain<'a>(
+    vc: &VCtx<'a>,
+    type_name: &str,
+    value: &Dynamic<'a>,
+) -> Option<Bool<'a>> {
+    let resolved = vc.module_env.resolve_base_type(type_name);
+    if !matches!(resolved.as_str(), "u64" | "u32" | "i32") {
+        return None;
+    }
+    datatype::scalar_int_leaf_domain(vc, &resolved, value)
+}
+
+fn assert_or_defer_domain_fact<'a>(vc: &VCtx<'a>, solver_opt: Option<&Solver<'a>>, fact: Bool<'a>) {
+    match solver_opt {
+        Some(solver) => solver.assert(&fact),
+        None => vc
+            .call_result_domain_facts
+            .borrow_mut()
+            .push((vc.path_cond_conj(), fact)),
+    }
+}
+
+fn assume_fixed_width_result_domain<'a>(
+    vc: &VCtx<'a>,
+    solver_opt: Option<&Solver<'a>>,
+    result_type: Option<&str>,
+    result: &Dynamic<'a>,
+) {
+    if !vc.check_i64_overflow.get() {
+        return;
+    }
+    let Some(type_name) = result_type else {
+        return;
+    };
+    let resolved = vc.module_env.resolve_base_type(type_name);
+    let Some(bound) = datatype::scalar_int_leaf_domain(vc, &resolved, result) else {
+        return;
+    };
+    assert_or_defer_domain_fact(vc, solver_opt, bound);
+}
+
+fn function_type_of_param(
+    vc: &VCtx,
+    param: &crate::parser::ast::Param,
+) -> Option<crate::ast::TypeRef> {
+    param
+        .type_ref
+        .as_ref()
+        .filter(|ty| ty.is_fn_type())
+        .cloned()
+        .or_else(|| {
+            param.type_name.as_deref().and_then(|name| {
+                let resolved = vc.module_env.resolve_base_type(name);
+                let parsed = crate::parser::parse_type_ref(&resolved);
+                parsed.is_fn_type().then_some(parsed)
+            })
+        })
+}
+
 fn bind_pattern_int_types(
     vc: &VCtx,
     pattern: &Pattern,
@@ -2430,6 +2493,11 @@ fn discharge_i64_overflow_obligations_from<'a>(
         .borrow_mut()
         .drain(start..)
         .collect();
+    let domain_facts: Vec<(Bool<'a>, Bool<'a>)> =
+        vc.call_result_domain_facts.borrow_mut().drain(..).collect();
+    for (path_cond, fact) in &domain_facts {
+        solver.assert(&path_cond.implies(fact));
+    }
     let mut undecided = None;
     for (path_cond, overflows, ty) in obligations {
         solver.push();
@@ -2864,7 +2932,7 @@ fn check_call_argument_domain<'a>(
             }
         } else if matches!(
             vc.module_env.resolve_base_type(element_type).as_str(),
-            "u64" | "u32" | "i32"
+            "u64" | "u32" | "u16" | "u8" | "i32" | "i16" | "i8"
         ) {
             return Err(MumeiError::verification(format!(
                 "Call to '{callee_name}' argument '{param_name}' may be outside the '{}' domain",
@@ -4186,7 +4254,7 @@ fn bind_struct_array_fields<'a>(
                 super::z3_types::struct_array_leaf_array(vc, array_name, &path, &field_type, env);
             let selected = leaf_array.select(index);
             let bound = datatype::enum_value_leaf_domain(vc, &selected)
-                .or_else(|| datatype::scalar_int_leaf_domain(vc, &field_type, &selected));
+                .or_else(|| representation_scalar_int_leaf_domain(vc, &field_type, &selected));
             if let (Some(solver), Some(bound)) = (solver_opt, bound) {
                 solver.assert(&bound);
             }
@@ -4342,7 +4410,7 @@ fn read_struct_array_field<'a>(
         super::z3_types::struct_array_leaf_array(vc, array_name, &path, &leaf_type, env);
     let selected = leaf_array.select(&index);
     let bound = datatype::enum_value_leaf_domain(vc, &selected)
-        .or_else(|| datatype::scalar_int_leaf_domain(vc, &leaf_type, &selected));
+        .or_else(|| representation_scalar_int_leaf_domain(vc, &leaf_type, &selected));
     if let (Some(solver), Some(bound)) = (solver_opt, bound) {
         solver.assert(&bound);
     }
@@ -6034,15 +6102,13 @@ pub(crate) fn expr_to_z3<'a>(
                             datatype::param_z3_value_for_vc(vc, result_name.as_str(), result_type)
                         };
 
-                        // A widened-integer enum payload leaf
-                        // (`u64`/`u32`/`i32`) keeps its declared width on a
-                        // call result too — the result const is minted
-                        // fresh here, so the param-time domain asserts
+                        // Scalar and enum payload leaves keep their declared
+                        // widths on a call result too — the result const is
+                        // minted fresh here, so the param-time domain asserts
                         // cannot reach it.
-                        if let (Some(solver), Some(bound)) =
-                            (solver_opt, datatype::enum_value_leaf_domain(vc, &result_z3))
-                        {
-                            solver.assert(&bound);
+                        assume_fixed_width_result_domain(vc, solver_opt, result_type, &result_z3);
+                        if let Some(bound) = datatype::enum_value_leaf_domain(vc, &result_z3) {
+                            assert_or_defer_domain_fact(vc, solver_opt, bound);
                         }
 
                         // Array results: mint the result's `len` symbol up
@@ -6960,8 +7026,9 @@ pub(crate) fn expr_to_z3<'a>(
             }
             let selected = array.select(&idx);
             if let Some(solver) = solver_opt {
-                let bound = datatype::enum_value_leaf_domain(vc, &selected)
-                    .or_else(|| datatype::scalar_int_leaf_domain(vc, &element_type, &selected));
+                let bound = datatype::enum_value_leaf_domain(vc, &selected).or_else(|| {
+                    representation_scalar_int_leaf_domain(vc, &element_type, &selected)
+                });
                 if let Some(bound) = bound {
                     solver.assert(&bound);
                 }
@@ -7446,9 +7513,10 @@ pub(crate) fn expr_to_z3<'a>(
             // merge_sort(mid)` ensures-asserts (`left == mid`) live for the
             // outer postcondition check.
             // Binding types are scoped like the value env: each branch runs
-            // on a fresh snapshot, and afterwards only entries the two
-            // branches agree on survive (an if-local `let` must not leak its
-            // inferred type onto an outer binding).
+            // on a fresh snapshot. Afterwards entries keep a type only when
+            // both branches agree; entries rebindable on either side survive
+            // with an unknown type so they cannot fall back to a shadowed
+            // parameter's width.
             let types_before = vc.local_enum_types.borrow().clone();
             let struct_types_before = vc.local_struct_types.borrow().clone();
             let lambdas_before = vc.local_lambdas.borrow().clone();
@@ -8012,11 +8080,23 @@ pub(crate) fn expr_to_z3<'a>(
                     }
                 }
                 let full_cond = if let Some(guard) = &arm.guard {
-                    // The guard only runs when the arm's pattern matches.
-                    vc.path_cond_stack.borrow_mut().push(arm_cond.clone());
+                    // The guard only runs when prior arms did not match and
+                    // this arm's pattern matches.
+                    {
+                        let mut stack = vc.path_cond_stack.borrow_mut();
+                        for neg in &accumulated_negations {
+                            stack.push(neg.clone());
+                        }
+                        stack.push(arm_cond.clone());
+                    }
                     let pending = vc.i64_overflow_obligations.borrow().len();
                     let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, None);
-                    vc.path_cond_stack.borrow_mut().pop();
+                    {
+                        let mut stack = vc.path_cond_stack.borrow_mut();
+                        for _ in 0..=accumulated_negations.len() {
+                            stack.pop();
+                        }
+                    }
                     // Check now, under the solver's assumptions (a loop body's
                     // invariant), rather than after the body without them.
                     if let Some(solver) = solver_opt {
@@ -8783,15 +8863,13 @@ pub(crate) fn expr_to_z3<'a>(
                         datatype::param_z3_value_for_vc(vc, result_name.as_str(), result_type)
                     };
 
-                    // A widened-integer enum payload leaf
-                    // (`u64`/`u32`/`i32`) keeps its declared width on a
-                    // call result too — the result const is minted fresh
-                    // here, so the param-time domain asserts cannot reach
-                    // it.
-                    if let (Some(solver), Some(bound)) =
-                        (solver_opt, datatype::enum_value_leaf_domain(vc, &result_z3))
-                    {
-                        solver.assert(&bound);
+                    // Scalar and enum payload leaves keep their declared
+                    // widths on a call result too — the result const is
+                    // minted fresh here, so the param-time domain asserts
+                    // cannot reach it.
+                    assume_fixed_width_result_domain(vc, solver_opt, result_type, &result_z3);
+                    if let Some(bound) = datatype::enum_value_leaf_domain(vc, &result_z3) {
+                        assert_or_defer_domain_fact(vc, solver_opt, bound);
                     }
 
                     // Array results on the congruent path mint their `len`
@@ -9128,6 +9206,15 @@ pub(crate) fn expr_to_z3<'a>(
                         .iter()
                         .find(|p| p.name == *callee_var_name)
                     {
+                        let return_type_name = function_type_of_param(vc, param)
+                            .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
+                        assume_fixed_width_result_domain(
+                            vc,
+                            solver_opt,
+                            return_type_name.as_deref(),
+                            &result,
+                        );
+
                         // Check either clause when a callback contract is declared.
                         if param.fn_contract_ensures.is_some()
                             || param.fn_contract_requires.is_some()
@@ -9580,18 +9667,7 @@ fn check_function_param_call_domains<'a>(
     }) else {
         return Ok(());
     };
-    let function_type = param
-        .type_ref
-        .as_ref()
-        .filter(|ty| ty.is_fn_type())
-        .cloned()
-        .or_else(|| {
-            param.type_name.as_deref().and_then(|name| {
-                let resolved = vc.module_env.resolve_base_type(name);
-                let parsed = crate::parser::parse_type_ref(&resolved);
-                parsed.is_fn_type().then_some(parsed)
-            })
-        });
+    let function_type = function_type_of_param(vc, param);
     let Some(function_type) = function_type else {
         return Err(MumeiError::verification(format!(
             "Call through function parameter '{callee_var_name}' has no typed signature to check argument domains"

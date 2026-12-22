@@ -176,6 +176,17 @@ fn a_match_guard_is_checked_under_its_pattern() {
 }
 
 #[test]
+fn a_match_guard_is_checked_only_after_prior_arms_fail() {
+    for (case, guard) in [("prior_arm_first", "n + 1"), ("prior_arm_second", "1 + n")] {
+        let source = format!(
+            "atom pat(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: {{ match x {{ 9223372036854775807 => 0, n if {guard} > 0 => 1, _ => 0 }} }};\n"
+        );
+        let output = verify(case, &source, &["--check-i64-overflow"]);
+        assert!(output.status.success(), "{case}: {}", text(&output));
+    }
+}
+
+#[test]
 fn a_match_guard_in_a_loop_is_checked_under_the_invariant() {
     let source = "atom loop_guard(n: i64) -> i64\n\
         requires: n >= 0 && n < 1000;\n\
@@ -785,6 +796,186 @@ fn narrow_bindings_keep_their_type_through_lambdas_matches_and_branches() {
         assert!(
             text(&output).contains(&format!("Integer arithmetic may overflow {ty}")),
             "{tag}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn mixed_sign_arithmetic_returned_as_u32_is_checked_against_u32() {
+    for (case, b, expected) in [
+        ("fits_u32", u32::MAX - 1, true),
+        ("outside_u32", u32::MAX, false),
+    ] {
+        for body in ["b - a", "(b - a) + 0"] {
+            let source = format!(
+                "atom check(a: i8, b: u32) -> u32\nrequires: a == -1 && b == {b};\nensures: true;\nbody: {{ {body} }};\n"
+            );
+            let output = verify(case, &source, &["--check-i64-overflow"]);
+            assert_eq!(
+                output.status.success(),
+                expected,
+                "{case}: {body}: {}",
+                text(&output)
+            );
+            if !expected {
+                assert!(
+                    text(&output).contains("Return value may be outside the 'u32' domain"),
+                    "{case}: {body}: {}",
+                    text(&output)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_fixed_width_return_types_reject_out_of_domain_literals() {
+    for (ty, value) in [("u8", 256), ("u16", 65536), ("i8", 128), ("i16", 32768)] {
+        let source = format!(
+            "atom check() -> {ty}\nrequires: true;\nensures: true;\nbody: {{ {value} }};\n"
+        );
+        let output = verify("return_domain", &source, &["--check-i64-overflow"]);
+        assert!(!output.status.success(), "{ty}: {}", text(&output));
+        assert!(
+            text(&output).contains(&format!("Return value may be outside the '{ty}' domain")),
+            "{ty}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn fixed_width_input_domains_do_not_depend_on_the_overflow_flag() {
+    for (ty, fact) in [("u8", "result >= 0"), ("i8", "result <= 127")] {
+        let source = format!(
+            "atom check(xs: [{ty}]) -> {ty}\nrequires: len(xs) > 0;\nensures: {fact};\nbody: {{ xs[0] }};\n"
+        );
+        let output = verify("array_domain_without_flag", &source, &[]);
+        assert!(output.status.success(), "{ty}: {}", text(&output));
+    }
+}
+
+#[test]
+fn fixed_width_call_results_carry_their_domain_when_overflow_checked() {
+    let direct = "atom produce() -> u32
+requires: true;
+ensures: true;
+body: { 0 };
+atom use_direct() -> u32
+requires: true;
+ensures: true;
+body: { produce() };
+";
+    let output = verify(
+        "direct_call_result_domain",
+        direct,
+        &["--check-i64-overflow"],
+    );
+    assert!(output.status.success(), "direct: {}", text(&output));
+
+    let callback = "atom use_callback(f: atom_ref(u32) -> u32, n: u32) -> u32
+requires: true;
+ensures: true;
+body: { call(f, n) };
+";
+    let output = verify(
+        "callback_call_result_domain",
+        callback,
+        &["--check-i64-overflow"],
+    );
+    assert!(output.status.success(), "callback: {}", text(&output));
+}
+
+#[test]
+fn fixed_width_call_results_keep_their_domain_in_match_guards() {
+    for (case, guard, expected) in [
+        ("guard_zero_first", "zero() + 0", true),
+        ("guard_zero_second", "0 + zero()", true),
+        ("guard_max_identity", "maximum() + 0", true),
+        ("guard_max_first", "maximum() + 1", false),
+        ("guard_max_second", "1 + maximum()", false),
+    ] {
+        let source = format!(
+            "atom zero() -> u16\nrequires: true;\nensures: true;\nbody: {{ 0 }};\natom maximum() -> u16\nrequires: true;\nensures: true;\nbody: {{ 65535 }};\natom check(x: u16) -> u16\nrequires: true;\nensures: true;\nbody: {{ match x {{ n if {guard} > 0 => 1, _ => 0 }} }};\n"
+        );
+        let output = verify(case, &source, &["--check-i64-overflow"]);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("Integer arithmetic may overflow u16"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn enum_call_result_payloads_keep_their_domain_in_match_guards() {
+    for (case, guard, expected) in [
+        ("enum_guard_identity", "v + 0", true),
+        ("enum_guard_overflow", "v + 1", false),
+        ("enum_guard_overflow_swapped", "1 + v", false),
+    ] {
+        let source = format!(
+            "enum E {{ Value(u32) }}\natom produce() -> E\nrequires: true;\nensures: true;\nbody: {{ E::Value(0) }};\natom check(x: u32) -> u32\nrequires: true;\nensures: true;\nbody: {{ match x {{ n if (match produce() {{ E::Value(v) => {guard} }}) == 0 => 1, _ => 0 }} }};\n"
+        );
+        let output = verify(case, &source, &["--check-i64-overflow"]);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("Integer arithmetic may overflow u32"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_width_array_element_domains_do_not_vacuously_hide_stores() {
+    let source = "atom check(xs: [u16]) -> u16
+requires: len(xs) > 0;
+ensures: true;
+body: { xs[0] = 65536; xs[0] + 0 };
+";
+    let output = verify("array_store_not_vacuous", source, &["--check-i64-overflow"]);
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("Integer arithmetic may overflow u16"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn fixed_width_array_elements_carry_their_declared_domain() {
+    for ty in ["u8", "u16", "i8", "i16"] {
+        let source = format!(
+            "atom check(xs: [{ty}]) -> {ty}\nrequires: len(xs) > 0;\nensures: true;\nbody: {{ xs[0] + 0 }};\n"
+        );
+        let output = verify("array_element_identity", &source, &["--check-i64-overflow"]);
+        assert!(output.status.success(), "{ty} identity: {}", text(&output));
+
+        let source = format!(
+            "atom check(xs: [{ty}]) -> {ty}\nrequires: len(xs) > 0;\nensures: true;\nbody: {{ xs[0] + 1 }};\n"
+        );
+        let output = verify("array_element_overflow", &source, &["--check-i64-overflow"]);
+        assert!(!output.status.success(), "{ty} overflow: {}", text(&output));
+        assert!(
+            text(&output).contains(&format!("Integer arithmetic may overflow {ty}")),
+            "{ty} overflow: {}",
             text(&output)
         );
     }
