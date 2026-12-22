@@ -2,6 +2,7 @@ use crate::parser;
 use crate::verification::{ModuleEnv, MumeiError, MumeiResult};
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -11,6 +12,57 @@ use super::imports::{
     register_imported_items_with_source, resolve_imports_recursive, verify_import_certificate,
     ResolverContext,
 };
+
+#[derive(Debug, thiserror::Error)]
+pub enum ManifestDependencyError {
+    #[error("{0}")]
+    Entry(String),
+    #[error(transparent)]
+    Resolution(Box<MumeiError>),
+}
+
+impl From<MumeiError> for ManifestDependencyError {
+    fn from(error: MumeiError) -> Self {
+        Self::Resolution(Box::new(error))
+    }
+}
+
+fn load_dependency_entry(
+    package_dir: &Path,
+    dep_name: &str,
+) -> Result<Option<(PathBuf, Vec<parser::Item>)>, ManifestDependencyError> {
+    for entry_path in [
+        package_dir.join("src/main.mm"),
+        package_dir.join("main.mm"),
+        package_dir.join(format!("{dep_name}.mm")),
+    ] {
+        let read_error = |error| {
+            ManifestDependencyError::Entry(format!(
+                "Failed to read dependency '{dep_name}' at '{}': {error}",
+                entry_path.display(),
+            ))
+        };
+        match fs::metadata(&entry_path) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(read_error(error)),
+        }
+        let source = fs::read_to_string(&entry_path).map_err(read_error)?;
+        let items = parser::parse_module_checked(&source).map_err(|failures| {
+            ManifestDependencyError::Entry(format!(
+                "Dependency '{dep_name}' module '{}' has syntax errors: {}",
+                entry_path.display(),
+                failures.join("; ")
+            ))
+        })?;
+        return Ok(Some((entry_path, items)));
+    }
+    Ok(None)
+}
 
 struct DeferredCertificateCheck {
     dependency_name: String,
@@ -122,6 +174,10 @@ pub fn resolve_manifest_dependencies_with_full_options_and_persistence(
         persist_cache,
         None,
     )
+    .map_err(|error| match error {
+        ManifestDependencyError::Entry(message) => MumeiError::verification(message),
+        ManifestDependencyError::Resolution(error) => *error,
+    })
 }
 
 /// Same as [`resolve_manifest_dependencies_with_full_options_and_persistence`]
@@ -139,43 +195,34 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
     allow_lean_verified: bool,
     persist_cache: bool,
     source_file: Option<&str>,
-) -> MumeiResult<()> {
+) -> Result<(), ManifestDependencyError> {
     let mut deferred_certificates = Vec::new();
+    let mut resolution_errors = Vec::new();
+    let mut dependencies: Vec<_> = manifest.dependencies.iter().collect();
+    dependencies.sort_by_key(|(left, _)| *left);
 
-    for (dep_name, dep) in &manifest.dependencies {
+    for (dep_name, dep) in dependencies {
         // パス依存
         if let Some(dep_path) = dep.as_path() {
             let abs_path = project_dir.join(dep_path);
-            let entry_candidates = [
-                abs_path.join("src/main.mm"),
-                abs_path.join("main.mm"),
-                abs_path.join(format!("{}.mm", dep_name)),
-            ];
-            let entry = entry_candidates.iter().find(|p| p.exists());
-            if let Some(entry_path) = entry {
-                let source = fs::read_to_string(entry_path).map_err(|e| {
-                    MumeiError::verification(format!(
-                        "Failed to read dependency '{}' at '{}': {}",
-                        dep_name,
-                        entry_path.display(),
-                        e
-                    ))
-                })?;
-                let items = parser::parse_module(&source);
+            if let Some((entry_path, items)) = load_dependency_entry(&abs_path, dep_name)? {
                 let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                 let cache_path = dep_base_dir.join(".mumei_cache");
                 let mut cache = load_cache(&cache_path);
                 let mut ctx = ResolverContext::new();
                 ctx.allow_lean_verified = allow_lean_verified;
                 ctx.strict_imports = strict_imports;
-                resolve_imports_recursive(
+                if let Err(error) = resolve_imports_recursive(
                     &items,
                     dep_base_dir,
                     &mut ctx,
                     &mut cache,
                     module_env,
                     entry_path.to_str(),
-                )?;
+                ) {
+                    resolution_errors.push(ManifestDependencyError::from(error));
+                    continue;
+                }
                 // Manifest dependencies load into the root file's module
                 // environment just like `import` statements do, so record the
                 // entry edge in the root's import closure — otherwise the
@@ -196,7 +243,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     dependency_name: dep_name.clone(),
                     package_alias,
                     module_dir: abs_path,
-                    entry_path: entry_path.to_path_buf(),
+                    entry_path: entry_path.clone(),
                     items,
                     spec: dep.clone(),
                     load_message: Some(format!(
@@ -244,22 +291,31 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 cmd_args.push(url.to_string());
                 cmd_args.push(clone_dir.to_string_lossy().to_string());
 
-                let status = std::process::Command::new("git")
+                let status = match std::process::Command::new("git")
                     .args(&cmd_args)
                     .stdout(Stdio::null())
                     .status()
-                    .map_err(|e| {
-                        MumeiError::verification(format!(
-                            "git clone failed for '{}': {}",
-                            dep_name, e
-                        ))
-                    })?;
+                {
+                    Ok(status) => status,
+                    Err(error) => {
+                        resolution_errors.push(ManifestDependencyError::from(
+                            MumeiError::verification(format!(
+                                "git clone failed for '{}': {}",
+                                dep_name, error
+                            )),
+                        ));
+                        continue;
+                    }
+                };
 
                 if !status.success() {
-                    return Err(MumeiError::verification(format!(
-                        "git clone failed for dependency '{}' ({})",
-                        dep_name, url
-                    )));
+                    resolution_errors.push(ManifestDependencyError::from(
+                        MumeiError::verification(format!(
+                            "git clone failed for dependency '{}' ({})",
+                            dep_name, url
+                        )),
+                    ));
+                    continue;
                 }
 
                 // 特定の rev にチェックアウト
@@ -277,35 +333,24 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
             }
 
             // クローンしたディレクトリからエントリファイルを解決
-            let entry_candidates = [
-                clone_dir.join("src/main.mm"),
-                clone_dir.join("main.mm"),
-                clone_dir.join(format!("{}.mm", dep_name)),
-            ];
-            if let Some(entry_path) = entry_candidates.iter().find(|p| p.exists()) {
-                let source = fs::read_to_string(entry_path).map_err(|e| {
-                    MumeiError::verification(format!(
-                        "Failed to read dependency '{}' at '{}': {}",
-                        dep_name,
-                        entry_path.display(),
-                        e
-                    ))
-                })?;
-                let items = parser::parse_module(&source);
+            if let Some((entry_path, items)) = load_dependency_entry(&clone_dir, dep_name)? {
                 let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                 let cache_path = dep_base_dir.join(".mumei_cache");
                 let mut cache = load_cache(&cache_path);
                 let mut ctx = ResolverContext::new();
                 ctx.allow_lean_verified = allow_lean_verified;
                 ctx.strict_imports = strict_imports;
-                resolve_imports_recursive(
+                if let Err(error) = resolve_imports_recursive(
                     &items,
                     dep_base_dir,
                     &mut ctx,
                     &mut cache,
                     module_env,
                     entry_path.to_str(),
-                )?;
+                ) {
+                    resolution_errors.push(ManifestDependencyError::from(error));
+                    continue;
+                }
                 // Manifest dependencies load into the root file's module
                 // environment just like `import` statements do, so record the
                 // entry edge in the root's import closure — otherwise the
@@ -326,7 +371,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                     dependency_name: dep_name.clone(),
                     package_alias,
                     module_dir: clone_dir,
-                    entry_path: entry_path.to_path_buf(),
+                    entry_path,
                     items,
                     spec: dep.clone(),
                     load_message: None,
@@ -347,46 +392,43 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 Some(dir) => Some(dir),
                 // P24: fall back to the configured remote registry. Opt-in —
                 // without `[registry] url` / `MUMEI_REGISTRY_URL` this is a no-op.
-                None => crate::registry::remote::resolve(
+                None => match crate::registry::remote::resolve(
                     &manifest.registry,
                     dep_name,
                     version,
                     strict_imports,
-                )
-                .map_err(|e| {
-                    MumeiError::verification(format!("Dependency '{}': {}", dep_name, e))
-                })?,
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        resolution_errors.push(ManifestDependencyError::from(
+                            MumeiError::verification(format!(
+                                "Dependency '{}': {}",
+                                dep_name, error
+                            )),
+                        ));
+                        continue;
+                    }
+                },
             };
             if let Some(pkg_dir) = resolved {
-                let entry_candidates: Vec<PathBuf> = vec![
-                    pkg_dir.join("src/main.mm"),
-                    pkg_dir.join("main.mm"),
-                    pkg_dir.join(format!("{}.mm", dep_name)),
-                ];
-                if let Some(entry_path) = entry_candidates.iter().find(|p| p.exists()) {
-                    let source = fs::read_to_string(entry_path).map_err(|e| {
-                        MumeiError::verification(format!(
-                            "Failed to read dependency '{}' at '{}': {}",
-                            dep_name,
-                            entry_path.display(),
-                            e
-                        ))
-                    })?;
-                    let items = parser::parse_module(&source);
+                if let Some((entry_path, items)) = load_dependency_entry(&pkg_dir, dep_name)? {
                     let dep_base_dir = entry_path.parent().unwrap_or(Path::new("."));
                     let cache_path = dep_base_dir.join(".mumei_cache");
                     let mut cache = load_cache(&cache_path);
                     let mut ctx = ResolverContext::new();
                     ctx.allow_lean_verified = allow_lean_verified;
                     ctx.strict_imports = strict_imports;
-                    resolve_imports_recursive(
+                    if let Err(error) = resolve_imports_recursive(
                         &items,
                         dep_base_dir,
                         &mut ctx,
                         &mut cache,
                         module_env,
                         entry_path.to_str(),
-                    )?;
+                    ) {
+                        resolution_errors.push(ManifestDependencyError::from(error));
+                        continue;
+                    }
                     // Manifest dependencies load into the root file's module
                     // environment just like `import` statements do, so record
                     // the entry edge in the root's import closure — otherwise
@@ -407,7 +449,7 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                         dependency_name: dep_name.clone(),
                         package_alias,
                         module_dir: pkg_dir.clone(),
-                        entry_path: entry_path.to_path_buf(),
+                        entry_path,
                         items,
                         spec: dep.clone(),
                         load_message: Some(format!(
@@ -431,6 +473,13 @@ pub fn resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 }
             }
         }
+    }
+
+    // Resolution failures are warnings in normal mode, so finish scanning the
+    // remaining dependency entries before reporting the first one. Otherwise a
+    // broken import in one package could hide a malformed entry in another.
+    if let Some(error) = resolution_errors.into_iter().next() {
+        return Err(error);
     }
 
     // A dependency can declare its own manifest dependencies: a package
