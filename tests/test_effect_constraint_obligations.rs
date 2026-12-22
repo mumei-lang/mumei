@@ -533,6 +533,26 @@ atom caller(path: Str) -> i64
 }
 
 #[test]
+fn while_condition_performs_fail_closed_in_solverless_loop_translation() {
+    let source = "effect SecureHttpGet(url: Str) where starts_with(url, \"https://\");
+
+atom caller(url: Str) -> i64
+  effects: [SecureHttpGet(url)];
+  requires: true;
+  ensures: result == 0;
+  body: {
+    let i = 0;
+    while starts_with(url, \"https://\") && perform SecureHttpGet.get(url) == \"\" && i < 1
+      invariant: i >= 0
+      decreases: 1 - i
+      { i = i + 1; };
+    0
+  }
+";
+    assert_reject(source, "requires solver-backed verification");
+}
+
+#[test]
 fn narrow_integer_types_are_supported_in_effect_constraints() {
     let positive = "effect SmallSigned(level: i8) where level >= 0;
 effect SmallUnsigned(level: u16) where level >= 0;
