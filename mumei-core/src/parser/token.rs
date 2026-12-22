@@ -153,36 +153,9 @@ pub(crate) fn escape_string_content(s: &str) -> String {
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
             c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Decode the escapes currently recognized by the lexer. Unknown escapes stay
-/// as their two source characters; the string-literal follow-up makes them
-/// fail closed rather than changing that behavior here.
-pub(crate) fn decode_string_content(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let Some(escaped) = chars.next() else {
-            out.push('\\');
-            break;
-        };
-        match escaped {
-            'n' => out.push('\n'),
-            't' => out.push('\t'),
-            '\\' => out.push('\\'),
-            '"' => out.push('"'),
-            _ => {
-                out.push('\\');
-                out.push(escaped);
-            }
         }
     }
     out

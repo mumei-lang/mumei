@@ -29,3 +29,20 @@ atom str_tab_round_trip() -> Str
   body: {
     "c\td"
   };
+
+atom str_cr_round_trip() -> Str
+  requires: true;
+  ensures: result == "c\rd";
+  body: {
+    "c\rd"
+  };
+
+// Backslash-r (2 chars) and carriage return (\r, 1 char) are distinct.
+atom str_backslash_r_distinct() -> i64
+  requires: true;
+  ensures: result == 1;
+  body: {
+    let a = "x\\ry"
+    let b = "x\ry"
+    if a != b { 1 } else { 0 }
+  };
