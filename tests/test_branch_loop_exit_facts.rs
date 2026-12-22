@@ -164,3 +164,35 @@ body: {
     );
     assert_eq!(run.report["status"], "success", "{}", run.text);
 }
+
+#[test]
+fn repeated_loop_condition_translation_uses_the_invariant_for_call_preconditions() {
+    let run = verify(
+        r#"
+atom nonneg(x: i64) -> i64
+requires: x >= 0;
+ensures: result >= 0;
+body: x;
+
+atom f() -> i64
+requires: true;
+ensures: result == 0;
+body: {
+    let i = 0;
+    while nonneg(i) >= 0 && i < 1
+    invariant: i >= 0
+    decreases: 1 - i
+    {
+        i = i + 1;
+    };
+    0
+};
+"#,
+    );
+    assert!(
+        run.output.status.success(),
+        "expected invariant-backed call precondition to verify:\n{}",
+        run.text
+    );
+    assert_eq!(run.report["status"], "success", "{}", run.text);
+}
