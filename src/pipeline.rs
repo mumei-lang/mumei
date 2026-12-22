@@ -203,34 +203,23 @@ pub(crate) fn try_prepare_source(
     }
 
     if let Some((proj_dir, m)) = manifest::find_and_load() {
-        if strict_imports || allow_lean_verified {
-            if let Err(e) =
-                resolver::resolve_manifest_dependencies_with_full_options_persistence_and_source(
-                    &m,
-                    &proj_dir,
-                    &mut module_env,
-                    strict_imports,
-                    allow_lean_verified,
-                    persist_cache,
-                    Some(input),
-                )
-            {
-                if strict_imports {
-                    return Err(format!("Dependency resolution failed (strict mode): {}", e));
-                }
-                eprintln!("  ⚠️  Dependency resolution warning: {}", e);
-            }
-        } else if let Err(e) =
+        if let Err(e) =
             resolver::resolve_manifest_dependencies_with_full_options_persistence_and_source(
                 &m,
                 &proj_dir,
                 &mut module_env,
-                false,
-                false,
+                strict_imports,
+                allow_lean_verified,
                 persist_cache,
                 Some(input),
             )
         {
+            if strict_imports {
+                return Err(format!("Dependency resolution failed (strict mode): {}", e));
+            }
+            if let resolver::ManifestDependencyError::Entry(_) = e {
+                return Err(format!("Dependency resolution failed: {}", e));
+            }
             eprintln!("  ⚠️  Dependency resolution warning: {}", e);
         }
     }
