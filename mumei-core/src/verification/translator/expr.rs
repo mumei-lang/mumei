@@ -2174,7 +2174,7 @@ fn representation_scalar_int_leaf_domain<'a>(
 }
 
 fn assert_or_defer_domain_fact<'a>(vc: &VCtx<'a>, solver_opt: Option<&Solver<'a>>, fact: Bool<'a>) {
-    if vc.in_match_guard_coverage.get() {
+    if vc.in_match_guard_coverage.get() && solver_opt.is_none() {
         return;
     }
     match solver_opt {
@@ -8386,7 +8386,7 @@ pub(crate) fn expr_to_z3<'a>(
                             stack.push(cond.clone());
                         }
                         let coverage_mode = vc.in_match_guard_coverage.replace(true);
-                        let guard_z3 = expr_to_z3(vc, guard, &mut check_env, None);
+                        let guard_z3 = expr_to_z3(vc, guard, &mut check_env, Some(check_solver));
                         vc.in_match_guard_coverage.set(coverage_mode);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
