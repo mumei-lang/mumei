@@ -808,65 +808,67 @@ pub(crate) fn verify_effect_consistency(atom: &Atom, module_env: &ModuleEnv) -> 
 
 /// 定数制約チェック（Constant Folding）。
 /// 定数パスに対する制約を Rust 側で直接検証する。
-pub(crate) fn check_constant_constraint(value: &str, constraint: &str) -> bool {
-    // Compound constraint: split on && and check all sub-constraints
-    // NOTE: This naive split does not respect && inside quoted strings
-    // (e.g., not_contains(path, "a&&b") would be incorrectly split).
-    // This is an acceptable limitation since constraint string arguments
-    // are path patterns that should never contain "&&".
-    if constraint.contains("&&") {
-        return constraint
-            .split("&&")
-            .all(|part| check_constant_constraint(value, part.trim()));
-    }
+pub(crate) fn check_constant_constraint(
+    value: &str,
+    constraint: &str,
+    formal_names: &[&str],
+) -> bool {
+    let bindings: Vec<_> = formal_names.iter().map(|name| (*name, value)).collect();
+    check_constant_constraint_with_bindings(&bindings, constraint)
+}
 
-    // パーサーは "starts_with(path, \"/tmp/\")" のように2引数形式で制約を出力する。
-    // 文字列引数（最後のクォートされた値）を抽出して検証する。
-    let extract_string_arg = |c: &str| -> Option<String> {
-        // 最後の "..." を抽出する
-        if let Some(last_quote_end) = c.rfind('"') {
-            let before = &c[..last_quote_end];
-            if let Some(last_quote_start) = before.rfind('"') {
-                return Some(c[last_quote_start + 1..last_quote_end].to_string());
-            }
-        }
-        None
+fn check_constant_constraint_with_bindings(bindings: &[(&str, &str)], constraint: &str) -> bool {
+    let Ok(ast) = parse_expression_checked(constraint) else {
+        return false;
     };
+    let mut parts = Vec::new();
+    flatten_effect_constraint_conjunction(&ast, &mut parts);
+    parts
+        .into_iter()
+        .all(|part| evaluate_constant_constraint(part, bindings) == Some(true))
+}
 
-    // starts_with 制約（1引数 or 2引数形式）
-    if constraint.starts_with("starts_with(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.starts_with(&arg);
+pub(crate) fn flatten_effect_constraint_conjunction<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
+    match expr {
+        Expr::BinaryOp(left, Op::And, right) => {
+            flatten_effect_constraint_conjunction(left, parts);
+            flatten_effect_constraint_conjunction(right, parts);
         }
+        Expr::Paren(inner) => flatten_effect_constraint_conjunction(inner, parts),
+        _ => parts.push(expr),
     }
-    // contains 制約
-    if constraint.starts_with("contains(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.contains(&arg);
+}
+
+fn evaluate_constant_constraint(expr: &Expr, bindings: &[(&str, &str)]) -> Option<bool> {
+    match expr {
+        Expr::Paren(inner) => evaluate_constant_constraint(inner, bindings),
+        Expr::BinaryOp(left, op @ (Op::And | Op::Or), right) => {
+            let left = evaluate_constant_constraint(left, bindings)?;
+            let right = evaluate_constant_constraint(right, bindings)?;
+            Some(if *op == Op::And {
+                left && right
+            } else {
+                left || right
+            })
         }
-    }
-    // ends_with 制約
-    if constraint.starts_with("ends_with(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.ends_with(&arg);
-        }
-    }
-    // not_contains 制約
-    if constraint.starts_with("not_contains(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return !value.contains(&arg);
-        }
-    }
-    // Plan 10: matches() 制約 — Rust regex crate による定数パスの正規表現マッチング
-    if constraint.starts_with("matches(") {
-        if let Some(pattern) = extract_string_arg(constraint) {
-            if let Ok(re) = regex::Regex::new(&pattern) {
-                return re.is_match(value);
+        Expr::Call(name, args) => {
+            let [Expr::Variable(param), Expr::StringLit(arg)] = args.as_slice() else {
+                return None;
+            };
+            let value = bindings
+                .iter()
+                .find_map(|(formal, value)| (*formal == param).then_some(*value))?;
+            match name.as_str() {
+                "starts_with" => Some(value.starts_with(arg)),
+                "contains" => Some(value.contains(arg)),
+                "ends_with" => Some(value.ends_with(arg)),
+                "not_contains" => Some(!value.contains(arg)),
+                "matches" => Some(regex::Regex::new(arg).ok()?.is_match(value)),
+                _ => None,
             }
         }
+        _ => None,
     }
-    // 不明な制約は false を返す（安全側に倒す — 検証できない場合は拒否）
-    false
 }
 
 /// エフェクトパラメータの検証。
@@ -880,20 +882,43 @@ pub(crate) fn verify_effect_params(atom: &Atom, module_env: &ModuleEnv) -> Mumei
             .get(&effect.name)
             .or_else(|| module_env.effects.get(&effect.name));
         if let Some(def) = effect_def {
+            if let Some(ref constraint) = def.constraint {
+                let constant_bindings: Vec<_> = def
+                    .params
+                    .iter()
+                    .zip(effect.params.iter())
+                    .filter_map(|(formal, actual)| {
+                        actual
+                            .is_constant
+                            .then_some((formal.name.as_str(), actual.value.as_str()))
+                    })
+                    .collect();
+                if def.params.len() == effect.params.len()
+                    && constant_bindings.len() == def.params.len()
+                {
+                    let valid = if let [formal] = def.params.as_slice() {
+                        check_constant_constraint(
+                            &effect.params[0].value,
+                            constraint,
+                            &[formal.name.as_str()],
+                        )
+                    } else {
+                        check_constant_constraint_with_bindings(&constant_bindings, constraint)
+                    };
+                    if !valid {
+                        return Err(MumeiError::verification_at(
+                            format!(
+                                "Effect '{}' constant parameter assignment violates constraint: {}",
+                                effect.name, constraint
+                            ),
+                            effect.span.clone(),
+                        ));
+                    }
+                }
+            }
             for param in &effect.params {
                 if param.is_constant {
-                    // Constant Folding: 定数パスは Rust 側で直接チェック (fast path)
-                    if let Some(ref constraint) = def.constraint {
-                        if !check_constant_constraint(&param.value, constraint) {
-                            return Err(MumeiError::verification_at(
-                                format!(
-                                    "Effect '{}' parameter '{}' violates constraint: {}",
-                                    effect.name, param.value, constraint
-                                ),
-                                effect.span.clone(),
-                            ));
-                        }
-                    }
+                    // Constants are checked once above with positional bindings.
                 } else {
                     // Plan 5: Variable path — verify with Z3 String Sort.
                     // Create a fresh Z3 context and solver to check the constraint

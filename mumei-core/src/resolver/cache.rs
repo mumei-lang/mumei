@@ -187,6 +187,7 @@ use std::path::Path;
 /// Version 85 adds exact substring-regex equivalence lemmas for literal string containment.
 /// Version 86 proves effect parameter constraints at perform sites instead of assuming them.
 /// Version 87 fails closed on unreadable or malformed manifest dependency entries.
+/// Version 88 checks constant effect declarations using the parsed constraint AST.
 /// Version 89 confines imported call facts to the paths that evaluate the calls.
 pub const VERIFIER_POLICY_VERSION: u32 = 89;
 
