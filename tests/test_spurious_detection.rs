@@ -447,6 +447,67 @@ fn test_false_guard_restores_shadowed_match_binding() {
 }
 
 #[test]
+fn test_successful_guard_restores_shadowed_match_binding() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("successful_guard_restores_match_binding");
+    atom.params = vec![param("target", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr =
+        "{ let x = 10; let y = match target { x if x >= 0 => x, _ => 1 }; x }".to_string();
+    let model = HashMap::from([
+        ("target".to_string(), CexValue::Int(3)),
+        ("result".to_string(), CexValue::Int(10)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_integer_literal_match_patterns_replay_in_first_match_order() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("integer_literal_match_replay");
+    atom.params = vec![param("x", "i64")];
+    atom.ensures = "result == 0".to_string();
+    atom.body_expr = "match x { 1 => 1, 2 => 2, _ => 3 }".to_string();
+    let model = HashMap::from([
+        ("x".to_string(), CexValue::Int(2)),
+        ("result".to_string(), CexValue::Int(2)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(validation.is_valid, "{:?}", validation.failed_constraints);
+    assert_eq!(validation.validation_status, "validated");
+}
+
+#[test]
+fn test_variant_match_patterns_remain_fail_closed_in_replay() {
+    let module_env = ModuleEnv::new();
+    let mut atom = base_atom("variant_match_replay_fail_closed");
+    atom.params = vec![param("x", "i64")];
+    atom.body_expr = "match x { E::A(v) => v, _ => 0 }".to_string();
+    let model = HashMap::from([
+        ("x".to_string(), CexValue::Int(0)),
+        ("result".to_string(), CexValue::Int(0)),
+    ]);
+
+    let validation = validate_counterexample(&atom, &model, &module_env);
+
+    assert!(!validation.is_valid);
+    assert!(
+        validation
+            .failed_constraints
+            .iter()
+            .any(|constraint| constraint.contains("body not replayable")),
+        "{:?}",
+        validation.failed_constraints
+    );
+}
+
+#[test]
 fn test_short_circuit_replay_skips_non_evaluable_rhs() {
     let module_env = ModuleEnv::new();
     for (body, result, violated_ensures) in [
