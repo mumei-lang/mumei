@@ -437,6 +437,85 @@ fn bounded_verify_can_exhaust_resources_after_spec_validation() {
 }
 
 #[test]
+fn bounded_verify_preserves_counterexample_when_auxiliary_query_exhausts_resources() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("cubic.mm");
+    std::fs::write(
+        &input,
+        r#"
+atom cubic(x: i64, y: i64, z: i64) -> i64
+requires: x > 0 && y > 0 && z > 0;
+ensures: result == 0;
+body: { x * x * x + y * y * y - z * z * z };
+"#,
+    )
+    .unwrap();
+    let reports = root.path().join("reports");
+    let artifacts = root.path().join("phases");
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(root.path())
+        .arg("verify")
+        .arg(&input)
+        .args([
+            "--json",
+            "--verifier-resource-limit",
+            "10000",
+            "--report-dir",
+        ])
+        .arg(&reports)
+        .arg("--keep-phase-artifacts")
+        .arg(&artifacts)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = read_json(&reports.join("report.json"));
+    assert_eq!(json["exit_code"], 1);
+    assert_eq!(json["status"], "failed");
+    assert_eq!(report["status"], "failed");
+    assert_eq!(json["failure_type"], "postcondition_violated");
+    assert_eq!(report["failure_type"], json["failure_type"]);
+    let counterexample = &json["counterexample"];
+    for parameter in ["x", "y", "z"] {
+        assert!(counterexample[parameter].is_string(), "{json:#}");
+    }
+    assert_eq!(report["counterexample"], *counterexample);
+    let resource = serde_json::json!({
+        "limit": 10000,
+        "exhausted": true,
+        "unknown_retry_fired": false
+    });
+    assert_eq!(json["verifier_resource"]["exhausted"], true);
+    assert_eq!(json["verifier_resource"]["checks"]["cubic"], resource);
+    assert_eq!(report["verifier_resource"], resource);
+
+    let source_dir = find_artifact_component(&artifacts, input.to_str().unwrap());
+    let atom_dir = find_artifact_component(&source_dir, "cubic");
+    let trace = read_json(&atom_dir.join("phases.json"));
+    let phases = trace["phases"].as_array().unwrap();
+    assert!(phases.iter().any(|phase| {
+        phase["phase"] == "Phase 0a: spec validation" && phase["result"] == "passed"
+    }));
+    let ensures = phases
+        .iter()
+        .find(|phase| phase["phase"] == "Phase 5: ensures verification")
+        .unwrap();
+    let all_query_results = phases
+        .iter()
+        .filter_map(|phase| phase["queries"].as_array())
+        .flatten()
+        .filter(|query| query["result"] == "unknown")
+        .count();
+    assert_eq!(all_query_results, 1, "{trace:#}");
+    // The negated postcondition finds a model before the follow-up check
+    // asks whether the postcondition itself can hold.
+    let queries = ensures["queries"].as_array().unwrap();
+    assert_eq!(queries.len(), 2, "{ensures:#}");
+    assert_eq!(queries[0]["result"], "sat");
+    assert_eq!(queries[1]["result"], "unknown");
+}
+
+#[test]
 fn bounded_certificate_does_not_claim_exhausted_spec_is_satisfiable() {
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("bounded.mm");

@@ -597,6 +597,75 @@ fn default_generated_proof_certificate_is_accepted_for_an_import() {
 }
 
 #[test]
+fn bounded_verify_preserves_certificate_backed_import_trust() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write(
+        dir,
+        "dep.mm",
+        &UNPROVEN_DEPENDENCY.replace("body: x;", "body: x + 1;"),
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .arg("verify")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    };
+    assert_exit(&run(&["--proof-cert", "dep.mm"]), EXIT_VERIFIED);
+    assert!(dir.join("dep.proof.json").is_file());
+    write(
+        dir,
+        "caller.mm",
+        &format!("import \"dep\";\n{DEPENDENT_ATOM}"),
+    );
+
+    let bounded_verify = |strict: bool| {
+        let mut args = vec!["--json", "--verifier-resource-limit", "5000", "caller.mm"];
+        if strict {
+            args.push("--strict-imports");
+        }
+        run(&args)
+    };
+    let output = bounded_verify(true);
+    assert_exit(&output, EXIT_VERIFIED);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "success");
+    assert_eq!(json["exit_code"], EXIT_VERIFIED);
+    assert_eq!(
+        json["verifier_resource"]["checks"],
+        serde_json::json!({
+            "caller": { "limit": 5000, "exhausted": false, "unknown_retry_fired": false }
+        })
+    );
+
+    write(dir, "dep.mm", UNPROVEN_DEPENDENCY);
+    let output = bounded_verify(false);
+    assert_exit(&output, EXIT_INCONCLUSIVE);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["status"], "unverifiable");
+    assert_eq!(json["exit_code"], EXIT_INCONCLUSIVE);
+    assert!(json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| { entry["atom"] == "caller" && entry["code"] == "unproven_import" }));
+    let output = bounded_verify(true);
+    assert_exit(&output, EXIT_INPUT_ERROR);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["exit_code"], EXIT_INPUT_ERROR);
+    assert!(
+        json["diagnostics"].as_array().unwrap().iter().any(|entry| {
+            entry["message"].as_str().is_some_and(|message| {
+                message.contains("atom 'dep' failed certificate verification")
+            })
+        }),
+        "{json:#}"
+    );
+}
+
+#[test]
 fn malformed_directory_certificate_still_shadows_a_default_source_certificate() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
