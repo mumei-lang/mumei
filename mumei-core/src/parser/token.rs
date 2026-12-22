@@ -159,6 +159,35 @@ pub(crate) fn escape_string_content(s: &str) -> String {
     out
 }
 
+/// Decode the escapes currently recognized by the lexer. Unknown escapes stay
+/// as their two source characters; the string-literal follow-up makes them
+/// fail closed rather than changing that behavior here.
+pub(crate) fn decode_string_content(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(escaped) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        match escaped {
+            'n' => out.push('\n'),
+            't' => out.push('\t'),
+            '\\' => out.push('\\'),
+            '"' => out.push('"'),
+            _ => {
+                out.push('\\');
+                out.push(escaped);
+            }
+        }
+    }
+    out
+}
+
 impl std::fmt::Display for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

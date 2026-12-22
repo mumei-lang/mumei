@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "bundle_schema_version": 2,
-  "timestamp": "2026-12-22T15:33:43Z",
+  "timestamp": "2026-12-22T17:31:51Z",
   "file": "golden.mm",
   "mumei_version": "0.7.6",
   "summary": {
@@ -27,7 +27,7 @@
       "z3_result_class": "unknown",
       "status": "escalation_candidate",
       "content_hash": "b2453fc8f7232e99ddb714b5d5d7a278fa01577cc0f57f33d8ebf8bfd1d0d32f",
-      "proof_hash": "a44b559299d992887ab480d3f43b9d5c8589a31a93fccf1e789ebaf42fed27a5",
+      "proof_hash": "ee3017ce8e73d88148d29d5326ae2bf41ab0b57f28ce021a1172a1adad6a9d47",
       "dependencies": [],
       "effects": [],
       "requires": "x > 0 && y > 0 && z > 0",

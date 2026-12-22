@@ -18,10 +18,10 @@ pub(crate) use law_verification::{
 pub use law_verification::{verify_impl, verify_impl_with_options};
 
 pub(crate) use effects::{
-    check_constant_constraint, evaluate_string_constraint, parse_constraint_to_z3_string,
-    parse_constraint_to_z3_string_with_lemmas, save_effect_polymorphism_report,
-    save_effect_propagation_report, save_effect_violation_report, verify_effect_consistency,
-    verify_effect_containment, verify_effect_params, EffectCtx,
+    check_constant_constraint, evaluate_string_constraint, flatten_effect_constraint_conjunction,
+    parse_constraint_to_z3_string, parse_constraint_to_z3_string_with_lemmas,
+    save_effect_polymorphism_report, save_effect_propagation_report, save_effect_violation_report,
+    verify_effect_consistency, verify_effect_containment, verify_effect_params, EffectCtx,
 };
 pub use effects::{AllowedEffect, SecurityPolicy};
 
