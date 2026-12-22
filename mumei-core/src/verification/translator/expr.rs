@@ -4905,10 +4905,8 @@ impl EffectConstraintType {
 }
 
 fn effect_constraint_type_is_integer(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "i64" | "i32" | "u64" | "u32" | "usize" | "isize" | "Int" | "int" | "Nat" | "Pos"
-    )
+    fixed_width_int(type_name).is_some()
+        || matches!(type_name, "usize" | "isize" | "Int" | "int" | "Nat" | "Pos")
 }
 
 fn effect_constraint_declared_type(vc: &VCtx<'_>, type_name: &str) -> EffectConstraintType {
@@ -5160,13 +5158,25 @@ fn validate_effect_perform_arguments<'a>(
     Ok(())
 }
 
+fn flatten_effect_constraint_conjunction(expr: &Expr, parts: &mut Vec<Expr>) {
+    match expr {
+        Expr::BinaryOp(left, Op::And, right) => {
+            flatten_effect_constraint_conjunction(left, parts);
+            flatten_effect_constraint_conjunction(right, parts);
+        }
+        Expr::Paren(inner) => flatten_effect_constraint_conjunction(inner, parts),
+        _ => parts.push(expr.clone()),
+    }
+}
+
 fn lower_effect_constraint_part<'a>(
     vc: &VCtx<'a>,
-    constraint_part: &str,
+    constraint_ast: &Expr,
     formal_params: &[crate::parser::EffectDefParam],
     arg_z3_values: &[Dynamic<'a>],
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<Bool<'a>> {
+    let constraint_part = crate::verification::invariant_inference::expr_to_string(constraint_ast);
     let formal_types: std::collections::HashMap<&str, EffectConstraintType> = formal_params
         .iter()
         .map(|param| {
@@ -5176,9 +5186,8 @@ fn lower_effect_constraint_part<'a>(
             )
         })
         .collect();
-    let constraint_ast = parse_expression(constraint_part);
     let constraint_type =
-        validate_effect_constraint_expr(&constraint_ast, &formal_types).map_err(|reason| {
+        validate_effect_constraint_expr(constraint_ast, &formal_types).map_err(|reason| {
             MumeiError::verification(format!(
                 "Effect constraint '{constraint_part}' cannot be enforced symbolically: {reason}"
             ))
@@ -5194,13 +5203,21 @@ fn lower_effect_constraint_part<'a>(
     for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
         constraint_env.insert(param.name.clone(), value.clone());
     }
-    let lowered =
-        expr_to_z3(vc, &constraint_ast, &mut constraint_env, solver_opt).map_err(|err| {
-            MumeiError::verification(format!(
-                "Effect constraint '{constraint_part}' could not be lowered: {err}"
-            ))
-            .with_verdict(crate::verification::VerdictKind::Inconclusive)
-        })?;
+    let int_types_before = vc.local_int_types.borrow().clone();
+    for param in formal_params {
+        let ty = int_type_from_annotation(vc, Some(&param.type_name));
+        vc.local_int_types
+            .borrow_mut()
+            .insert(param.name.clone(), ty);
+    }
+    let lowered = expr_to_z3(vc, constraint_ast, &mut constraint_env, solver_opt);
+    *vc.local_int_types.borrow_mut() = int_types_before;
+    let lowered = lowered.map_err(|err| {
+        MumeiError::verification(format!(
+            "Effect constraint '{constraint_part}' could not be lowered: {err}"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)
+    })?;
     lowered.as_bool().ok_or_else(|| {
         MumeiError::type_error(format!(
             "Effect constraint '{constraint_part}' must evaluate to bool"
@@ -5222,15 +5239,25 @@ fn enforce_effect_constraint_at_perform<'a>(
     }
     validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
 
-    let mut constraint_parts =
-        crate::verification::nlae_reporter::split_compound_constraint(constraint);
+    let constraint_ast =
+        crate::parser::parse_expression_checked(constraint).map_err(|failures| {
+            MumeiError::verification(format!(
+                "Effect constraint '{constraint}' cannot be parsed completely: {}",
+                failures.join("; ")
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        })?;
+    let mut constraint_parts = Vec::new();
+    flatten_effect_constraint_conjunction(&constraint_ast, &mut constraint_parts);
     if constraint_parts.is_empty() {
-        constraint_parts.push(constraint.to_string());
+        constraint_parts.push(constraint_ast);
     }
-    for (part_index, constraint_part) in constraint_parts.iter().enumerate() {
+    for (part_index, constraint_ast) in constraint_parts.iter().enumerate() {
+        let constraint_part =
+            crate::verification::invariant_inference::expr_to_string(constraint_ast);
         let constraint_bool = lower_effect_constraint_part(
             vc,
-            constraint_part,
+            constraint_ast,
             formal_params,
             arg_z3_values,
             Some(solver),

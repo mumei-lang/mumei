@@ -339,7 +339,7 @@ atom caller(path: Str) -> i64
     assert_verify(positive);
 
     let negative = positive.replace("requires: !contains(path, \"..\");", "requires: true;");
-    assert_reject(&negative, "contains(path, \"..\")");
+    assert_reject(&negative, "Effect constraint not satisfied at perform site");
 }
 
 #[test]
@@ -361,7 +361,7 @@ atom caller(offset: Int, len: Int) -> i64
         "requires: offset >= 0 && len >= 0 && offset + len <= 1024;",
         "requires: offset >= 0 && len >= 0;",
     );
-    assert_reject(&negative, "offset + len <= 1024");
+    assert_reject(&negative, "offset + len");
 }
 
 #[test]
@@ -442,4 +442,110 @@ atom caller(url: Str) -> i64
   };
 ";
     assert_reject(negative, "Effect constraint not satisfied at perform site");
+}
+
+#[test]
+fn mixed_boolean_precedence_is_not_split_as_a_conjunction() {
+    let source = |args: &str| {
+        format!(
+            "effect Flag(allow: bool, audit: bool, ready: bool) where allow || audit && ready;
+
+atom caller() -> i64
+  effects: [Flag({args})];
+  requires: true;
+  ensures: result == 0;
+  body: {{
+    perform Flag.use({args});
+    0
+  }}
+"
+        )
+    };
+
+    assert_verify(&source("true, false, false"));
+    assert_verify(&source("false, true, true"));
+    assert_reject(
+        &source("false, true, false"),
+        "Effect constraint not satisfied at perform site",
+    );
+}
+
+#[test]
+fn unsigned_u64_constraints_use_the_effect_formal_type() {
+    let high_half = "4611686018427387904 * 2";
+    let positive = format!(
+        "effect HighLevel(level: u64) where level > 0;
+
+atom caller(x: u64) -> i64
+  effects: [HighLevel(x)];
+  requires: x >= {high_half};
+  ensures: result == 0;
+  body: {{
+    perform HighLevel.use(x);
+    0
+  }}
+"
+    );
+    assert_verify(&positive);
+
+    let negative = format!(
+        "effect HighLevel(level: u64) where level < {high_half};
+
+atom caller(x: u64) -> i64
+  effects: [HighLevel(x)];
+  requires: x >= {high_half};
+  ensures: result == 0;
+  body: {{
+    perform HighLevel.use(x);
+    0
+  }}
+"
+    );
+    assert_reject(&negative, "level <");
+}
+
+#[test]
+fn malformed_effect_constraints_fail_closed_instead_of_truncating() {
+    let source = |constraint: &str| {
+        format!(
+            "effect SafeFileRead(path: Str) where {constraint};
+
+atom caller(path: Str) -> i64
+  effects: [SafeFileRead(path)];
+  requires: starts_with(path, \"/tmp/\");
+  ensures: result == 0;
+  body: {{
+    perform SafeFileRead.read(path);
+    0
+  }}
+"
+        )
+    };
+
+    assert_reject(
+        &source("starts_with(path, \"/tmp/\") trailing garbage"),
+        "cannot be parsed completely",
+    );
+    assert_reject(
+        &source("starts_with(path, \"/tmp/\") &&"),
+        "cannot be parsed completely",
+    );
+}
+
+#[test]
+fn narrow_integer_types_are_supported_in_effect_constraints() {
+    let positive = "effect SmallSigned(level: i8) where level >= 0;
+effect SmallUnsigned(level: u16) where level >= 0;
+
+atom caller(x: i8, y: u16) -> i64
+  effects: [SmallSigned(x), SmallUnsigned(y)];
+  requires: x >= 0 && y >= 0;
+  ensures: result == 0;
+  body: {
+    perform SmallSigned.use(x);
+    perform SmallUnsigned.use(y);
+    0
+  }
+";
+    assert_verify(positive);
 }
