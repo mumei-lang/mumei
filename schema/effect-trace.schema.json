@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/effect-trace.schema.json",
+  "title": "Mumei Effect Trace v1",
+  "description": "Closed schema-versioned finite effect-event trace. Validation is representation checking only; a trace is finite runtime observation evidence, never a deductive proof, and unsupported or unobserved behavior fails closed in consumer checking.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "trace_id",
+    "subject",
+    "capture",
+    "events",
+    "termination",
+    "boundary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.effect-trace/v1"
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "identity"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "identity": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observation_kind",
+        "runtime_observed",
+        "capture_complete",
+        "producer"
+      ],
+      "properties": {
+        "observation_kind": {
+          "enum": [
+            "finite_runtime_observation",
+            "static_inference",
+            "agent_generated_claim"
+          ]
+        },
+        "runtime_observed": {
+          "type": "boolean"
+        },
+        "capture_complete": {
+          "type": "boolean"
+        },
+        "producer": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence",
+          "visibility",
+          "kind",
+          "effect",
+          "request_id",
+          "arguments",
+          "result"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visibility": {
+            "enum": [
+              "observable",
+              "internal"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effect": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "arguments": true,
+          "result": true
+        }
+      }
+    },
+    "termination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "normal",
+            "abnormal",
+            "external_intervention",
+            "incomplete_capture"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "boundary": {
+      "const": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
+    }
+  }
+}

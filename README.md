@@ -103,7 +103,7 @@ With `cargo build --features otel` and `OTEL_ENABLED=true`, `mumei verify` expor
 ```bash
 curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
 brew install mumei-lang/mumei/mumei
-curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.6
+curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash -s -- --version v0.7.7
 ```
 
 See [Releases](https://github.com/mumei-lang/mumei/releases) for older versions. No Rust toolchain is required; OS/arch is detected automatically.
@@ -142,9 +142,12 @@ The complete CLI command table is in [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md), M
 | [Architecture](docs/ARCHITECTURE.md) | Compiler internals and repository structure |
 | [Verifier Specification](docs/VERIFIER_SPEC.md) | Declarative rules for what `mumei verify` decides: phases, outcomes, trust modes, trust boundaries, exit codes |
 | [Report Schema](docs/REPORT_SCHEMA.md) | `report.json`, semantic feedback, and rich diagnostics JSON |
+| [Canonical Contract Inspection](docs/CANONICAL_CONTRACT.md) | Read-only canonical elaborated contract report, warnings, and hash boundary |
+| [Source→HIR Correspondence](docs/SOURCE_HIR_CORRESPONDENCE.md) | Bounded read-only source→HIR checker, fail-closed statuses, and hash/fingerprint boundaries |
 | [Cross-Spec Verification](docs/CROSS_SPEC_GUIDE.md) | System-wide contract consistency, invariants, and dependency cycles |
 | [Toolchain](docs/TOOLCHAIN.md) | CLI commands, package management, CI/release |
 | [Onboarding Guide](docs/ONBOARDING.md) | Gradual path from existing code and natural language to `.mm` |
+| [Cross-Repo Adoption Guide](docs/ADOPTION_GUIDE.md) | Minimal safe defaults, CI maturity, and the mumei/mumei-agent/mumei-lean option matrix |
 | [LSP Integration](docs/LSP_INTEGRATION.md) | Editor CodeLens, intent drift, spec-code mapping, and `mumei-agent` spec/code diagnostics |
 | [LSP Diagnostic Data](docs/LSP_DIAGNOSTIC_DATA.md) | Cross-editor diagnostic and CodeLens data contract |
 | [MCP Tool Contract](docs/MCP_TOOL_CONTRACT.md) | Canonical mumei-forge and mumei-agent tool signatures |
@@ -156,6 +159,7 @@ The complete CLI command table is in [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md), M
 | [Plugin Guide](docs/PLUGIN_GUIDE.md) | Emitter plugin development |
 | [HIR Emitter Design](docs/HIR_EMITTER_DESIGN.md) | Design for making HIR the single input to every emitter |
 | [Proof Certificate](docs/PROOF_CERTIFICATE.md) | Proof certificate schema and usage |
+| [Assurance Classification](docs/ASSURANCE_CLASSIFICATION.md) | Machine-readable structural termination, progress, vacuity, resource, and panic/abort evidence boundaries |
 | [Spec Guide](docs/SPEC_GUIDE.md) | Spec-writing guidelines for Z3-decidable fragments |
 | [Lemma Export](docs/LEMMA_EXPORT.md) | Design spec for exporting `ensures` as triggered quantified facts |
 | [FFI](docs/FFI.md) | Foreign function interface (Rust/C) |

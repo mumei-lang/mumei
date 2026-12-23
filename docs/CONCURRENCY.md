@@ -4,10 +4,10 @@
 
 ## Overview
 
-Mumei adopts **Structured Concurrency**, formally guaranteeing task lifecycle
-properties through the type system and Z3 solver.
-By verifying at compile time that parent tasks do not terminate before child tasks,
-dangling tasks and resource leaks are prevented.
+Mumei adopts **Structured Concurrency**. The type system and solver check
+ownership and lifecycle ordering, including that parent completion implies
+child completion. That implication does not establish that a child finishes
+or that a held guard is eventually released.
 
 ## Existing Async Foundation
 
@@ -183,6 +183,145 @@ child, alongside the existing `cancelled ⇒ resource_released`. Under
 5. Check constraint satisfaction → compile error on violation
 ```
 
+## Channel receives during cancellation
+
+An unboxed channel receive can return the same zero slot for a legitimate
+payload and for cooperative cancellation. During native code generation,
+`warning: [unchecked-cancelled-recv]` identifies uses of a receive value in a
+`task_group:any` child that can run without confirming cancellation status.
+Guard the use with a fresh `__mumei_task_group_should_cancel_current()` poll
+after the receive, using the value only when the poll returns `0`. A
+comparison against the payload itself is not a cancellation check. The
+implicit loop-header poll guards execution inside the loop, not code after
+the loop, which the cancellation edge can also reach.
+
+This is a compile-time warning, not a verification verdict. It does not
+analyze boxed payloads, receives inside called helpers, value flow through
+memory, or guards that carry a poll beyond an immediately preceding
+unconditional jump. It does not change the channel ABI.
+
+### Checked task exits and copy-and-commit
+
+A direct child of `task_group:any` can end in
+`task_exit(value, normal_condition, recovery_invariant, cancellation_condition)`.
+The verifier checks the recovery invariant and cancellation postcondition
+against the local state at the checkpoint. It checks the normal postcondition
+separately, with the successful receive value in scope, if there is one.
+Only the normal path evaluates and publishes `value`. The other path exits the
+child without entering the winner selection. The predicates are proof-only:
+they do not run at runtime. As with `ensures`, `--check-i64-overflow` does
+not check their arithmetic; it still checks executable bindings and the
+result expression. Omit the fourth argument to leave the cancellation
+postcondition **unspecified**, not to assert `true`. A child with no
+`task_exit` has no explicit exit contracts.
+
+Copy inputs into local bindings, return a candidate from each child, and
+commit only the group's winning result in the parent:
+
+```mumei
+atom pick(n: i64) -> i64
+requires: n >= 0 && n < 100;
+ensures: result == n + 1 || result == n + 2;
+body: {
+    let committed = n;
+    let candidate = if true {
+        task_group:any {
+            task {
+                let draft = n + 1;
+                task_exit(draft, draft == n + 1, draft >= 0, draft == n + 1)
+            };
+            task {
+                let draft = n + 2;
+                let signal = recv(0);
+                task_exit(draft, draft == n + 2, draft >= 0, draft == n + 2)
+            }
+        }
+    } else { n + 1 };
+    committed = candidate;
+    committed
+};
+```
+
+This form supports scalar local copies and optionally a single scalar
+`recv` on a literal channel ID immediately before the checkpoint. Explicit
+partial-state predicates describe local work; shared state is unchanged by
+the child. The child can also be skipped before entry, before any local work
+or shared write. Payloads (including a legitimate zero) are unavailable to
+cancellation predicates. This is not a contract for arbitrary loops, writes
+through shared references, nested cancellation, asynchronous interruption,
+or resource-release liveness. This form uses the default integer model;
+bitvector verification is not supported. The existing receive lint still
+applies to ordinary task bodies; the checkpoint's poll guards the normal
+result.
+
+### Deterministic scheduler and runtime mutation tests
+
+`runtime/mumei_runtime.c` includes a test-only hook and fault-injection layer
+guarded by `#ifdef MUMEI_RUNTIME_TEST_HOOKS`. Production builds do not define
+that macro and emit none of the test hooks or fault toggles.
+
+`tests/test_runtime_scheduler.rs` and `tests/fixtures/runtime_scheduler_harness.c`
+replay representative wait, cancellation, notification, and join schedules
+(including waking an already-blocked receiver or sender when cancellation
+arrives, nested group cancellation, and seeded `task_group:any` winner races)
+and run predefined simulated faults in isolated subprocesses under a bounded
+wall-clock protection budget. Each run records its `seed`, ordered `call_path`,
+and whether execution was incomplete (`incomplete_execution`), following
+`schema/runtime-scheduler-report.schema.json`. Assertions check runtime state
+and hook event ordering; the wall-clock budget protects tests against stalled
+mutants and is not a liveness proof.
+
+### Wake debt and release liveness
+
+[`mumei_core::wake_debt`](../mumei-core/src/wake_debt.rs) is a read-only
+accounting model for one wait invocation. A false exit predicate at the point
+of blocking incurs `WakeDebt::Outstanding`. The debt is discharged only when
+that invocation exits for an applicable `WakeSource`. A fast-path exit incurs
+no debt but still records its `exit_source`. An exit reason is not a claim about
+which notification woke the thread. A spurious wake, an unrelated cancellation
+broadcast, or another waiter taking the slot can leave the predicate false; record
+`RecheckedPending` and keep the same debt. An incomplete event prefix can
+end with debt still outstanding.
+
+| Wait point | Normal source and notification | Cooperative cancellation |
+|---|---|---|
+| Channel receive | A sender fills the slot and broadcasts. A value must still be available on recheck, and the receive must not take the cancellation path. | The current group or an ancestor is cancelled; the runtime broadcasts to initialized channels. |
+| Channel send on a full slot | A receiver drains the slot and broadcasts. The slot must still be free on recheck, and the send must not take the cancellation path. | Same group/ancestor check and channel broadcast as receive. |
+| Generated `task_group:any` wait | The winning child publishes completion and signals the waiting parent. | The group or an ancestor is cancelled; the runtime broadcasts to initialized groups. |
+| Task join | The target thread must actually exit and join must succeed. | No direct broadcast to join. Cooperative cancellation can help the child reach an exit, but is not itself a join exit. |
+
+The report keeps three items independent:
+
+- **Lock order** is an input from the resource-order check, or `not_checked`.
+  A pass does not establish that a guard holder will reach its unlock.
+- **Finite progress reasons** are conditional rules, not proofs that a source
+  occurs. The matching event must occur and reach this waiter in finite steps,
+  and the actual exit predicate must hold. The rules reference
+  `concurrency.runtime-resources` and `concurrency.waiter-scheduling` in the
+  [environment premise ledger specimen](../tests/fixtures/environment-premise-ledger.json);
+  both are assumptions, not promoted by a successful schedule replay.
+- **Timeout guarantee** is `not_guaranteed`. An external deadline can stop an
+  observation but neither satisfies the runtime predicate nor releases a guard.
+
+Inside an `acquire` section the current thread holds a named guard across the
+wait: outstanding debt blocks that section, and a successful wait alone does
+not demonstrate release. The local obligation is to reach the section's unlock
+after the wait (including on a cooperative cancellation path); only a separate
+`GuardReleased` event records release. Callers outside an acquire section
+have no such named-guard obligation in this report. This is distinct from
+cross-thread obligations to fill or drain the channel, publish a winner, or
+finish a child. The [receive warning](#channel-receives-during-cancellation) and
+[per-exit postconditions](#checked-task-exits-and-copy-and-commit) still cover
+how the caller handles an exit; they do not prove that it occurs.
+
+This model does not instrument production, derive events from arbitrary runtime
+logs, or change verifier verdicts. It covers the generated group wait, not the
+pointer-based runtime helper, and does not cover arbitrary extern blocking,
+all internal mutex acquisition points, or general scheduler fairness.
+Consumers should use the typed fields in `WaitReport` and exact premise IDs,
+not match the prose in `WakeRule` or treat the serialized report as a versioned
+proof or interchange schema.
+
 ## Implementation Status
 
 | Item | Status |
@@ -210,7 +349,7 @@ child, alongside the existing `cancelled ⇒ resource_released`. Under
 
 | Property | Verification Method | Status |
 |---|---|---|
-| Deadlock prevention | Z3 verification of resource hierarchy (priority) | ✅ Implemented |
+| Named-resource lock ordering | Z3 verification of resource hierarchy (priority), not eventual guard release | ✅ Implemented |
 | Resource hold across await | Detect await inside acquire block | ✅ Implemented |
 | Async recursion depth | BMC unroll limit check | ✅ Implemented |
 | Parent task termination constraint | Z3 verification of TaskGroup join semantics | ✅ Implemented |

@@ -7,7 +7,7 @@ use super::status;
 use super::validation::{
     compute_certificate_hash, manual_lemma_reason_for_atom, parse_unsat_core_labels,
 };
-use crate::parser::parse_body_expr;
+use crate::parser::{parse_body_expr, Atom};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::resolver;
 use crate::verification::{self, ModuleEnv};
@@ -54,14 +54,13 @@ fn hash_sorted_entries(hasher: &mut Sha256, label: &str, mut entries: Vec<(&Stri
     }
 }
 
-/// `spec_metadata` keys the resolver / pipeline attach to describe *where* an
-/// atom was loaded from rather than *what* it proves. They differ between the
-/// certifying run and an importing run of the same source, so they are
-/// excluded from the content hash.
+/// Source and clause provenance describe an atom without changing what it proves.
 pub const CONTENT_HASH_EXCLUDED_METADATA_KEYS: &[&str] = &[
     "source_file",
     crate::resolver::IMPORT_ALIAS_METADATA_KEY,
     crate::resolver::PRELUDE_METADATA_KEY,
+    Atom::DECLARED_REQUIRES,
+    Atom::DECLARED_ENSURES,
 ];
 
 fn hash_spec_metadata(hasher: &mut Sha256, map: &HashMap<String, String>) {
@@ -356,34 +355,57 @@ pub fn generate_certificate_with_reconstruction_losses(
                     minimal_constraint_set: report.minimal_constraint_set,
                 }
             });
-            let spec_validation_result = Some(
-                verification::check_spec_satisfiability(atom, module_env).unwrap_or_else(|err| {
-                    verification::SpecValidationResult::from_contradiction(atom, &err)
-                }),
+            let (spec_validation, resource) = verification::with_verifier_resource_limit(
+                verification::resource_limit::report().map(|report| report.limit),
+                || verification::check_spec_satisfiability(atom, module_env),
             );
+            if let Some(report) = resource {
+                verification::resource_limit::merge_observations(report);
+            }
+            let spec_validation_result =
+                (!resource.is_some_and(|report| report.exhausted)).then(|| {
+                    spec_validation.unwrap_or_else(|err| {
+                        verification::SpecValidationResult::from_contradiction(atom, &err)
+                    })
+                });
+            let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
+            let certificate_z3_result = if cover_solver_unknown {
+                status::Z3_UNKNOWN.to_string()
+            } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+                status::Z3_SKIPPED.to_string()
+            } else {
+                z3_result.clone()
+            };
+            let assurance_classification = Some(crate::assurance::classify_atom_assurance(
+                crate::assurance::AssuranceSubject {
+                    atom,
+                    module_env,
+                    content_hash: &content_hash,
+                    proof_hash: &proof_hash,
+                    z3_result: &certificate_z3_result,
+                    verification_status: &status,
+                    spec_validation: spec_validation_result.as_ref(),
+                },
+                crate::assurance::AssuranceEvidence::default(),
+            ));
             let solver_process_metadata = solver_process_metadata_from_env(&content_hash);
             let reconstruction_loss = reconstruction_losses
                 .and_then(|losses| losses.get(&atom.name))
                 .cloned();
             let self_correction_metadata = self_correction_metadata_from_env(&atom.name);
 
-            let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             AtomCertificate {
                 name: atom.name.clone(),
-                z3_check_result: if cover_solver_unknown {
-                    status::Z3_UNKNOWN.into()
-                } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
-                    status::Z3_SKIPPED.into()
-                } else {
-                    z3_result
-                },
+                z3_check_result: certificate_z3_result,
                 cover_solver_unknown,
                 content_hash,
                 status,
                 reused_from_store: false,
                 verification_reuse: None,
+                acceptance_path: None,
                 skipped_clause_details: Vec::new(),
                 spec_validation_result,
+                assurance_classification,
                 proof_hash,
                 dependencies,
                 dependency_hashes: Some(resolver::compute_dependency_hashes(atom, module_env)),
@@ -426,6 +448,7 @@ pub fn generate_certificate_with_reconstruction_losses(
                 } else {
                     super::models::ProofEncoding::Int
                 },
+                evidence_generation: None,
                 escalation_reason: classification.escalation_reason,
                 logic_fragment_tag: classification.logic_fragment_tag,
                 logic_fragment_tags: classification.logic_fragment_tags,
@@ -495,6 +518,7 @@ pub fn generate_certificate_with_reconstruction_losses(
         verifier_policy_version: crate::resolver::VERIFIER_POLICY_VERSION,
         core_build_identity: None,
         std_tree_digest: None,
+        runtime_effective_configuration: None,
     };
 
     // P5-A: Compute certificate_hash as SHA-256 of serialized cert (with empty hash field)

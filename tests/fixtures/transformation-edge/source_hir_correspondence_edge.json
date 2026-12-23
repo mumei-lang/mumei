@@ -1,0 +1,60 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "source_hir_correspondence:clamp_positive:c38ebebdca9006d4f1ca810d0040301305d4998f591d40af59c18b85b342ed0d:source_atom->hir:pure_scalar_lowering",
+  "from": {
+    "node": "source_atom",
+    "sha256": "c38ebebdca9006d4f1ca810d0040301305d4998f591d40af59c18b85b342ed0d",
+    "identity": null
+  },
+  "to": {
+    "node": "hir",
+    "sha256": "dfbe3d8aa26acd4707641871d06bad7f5f7db8dc1fd5a60c618fca21f517369a",
+    "identity": null
+  },
+  "relation_kind": "identity",
+  "status": "checked",
+  "bounded_profile": "mumei.source-hir-pure-scalar/v1",
+  "input_domain": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions",
+  "evidence": null,
+  "excluded_behavior": [
+    "assignments_loops_arrays_structs_enums_unions_matches_and_atom_calls",
+    "async_effects_resources_and_effect_state",
+    "clause_assume_check_modes",
+    "consumed_or_borrowed_parameters",
+    "expression_blocks",
+    "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
+    "generics_and_where_bounds",
+    "higher_order_function_contracts",
+    "implicit_return_types_and_spec_metadata_overrides",
+    "quantifiers_invariants_decreases_and_trusted_or_unverified_atoms",
+    "scalar_numeric_widths_other_than_i64"
+  ],
+  "assumptions": [
+    "comparison is representation correspondence, not semantic equivalence",
+    "canonical contract hashes and HIR fingerprints are representation identities only",
+    "the compiler parser, resolver environment, and lowering input are shared trusted inputs"
+  ],
+  "backend": {
+    "toolchain": "mumei-compiler",
+    "compiler_version": "0.7.6",
+    "llvm_version": null,
+    "z3_version": null,
+    "target_triple": null
+  },
+  "consumer_recheck": {
+    "state": "available",
+    "procedure": "run `mumei inspect-source-hir <source.mm> --format json` with the same compiler version and compare per-atom status, atom content hash, canonical contract hash, HIR fingerprint, and transformation-edge status",
+    "reason": "the deterministic checker reruns from source and HIR without producer-supplied verdicts"
+  },
+  "projection": {
+    "surface": "source_hir_correspondence",
+    "surface_schema_version": "mumei.source-hir-correspondence/v1",
+    "legacy": {
+      "relation": "source_hir_pure_scalar_lowering",
+      "validation": "deterministic_source_hir_comparison",
+      "status": "checked_correspondence",
+      "reason": "deterministic bounded source-to-HIR comparison passed"
+    }
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}

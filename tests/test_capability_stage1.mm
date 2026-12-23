@@ -17,12 +17,13 @@ effect SafeFileRead(path: Str) where starts_with(path, "/tmp/") && not_contains(
 type FileCap = capability SafeFileRead(path: Str) where starts_with(path, "/tmp/");
 
 // capability parameter version: `cap: FileCap` contributes SafeFileRead
+// The suffix starts with `/` so a trailing `.` in user_id cannot form `..` at the boundary.
 atom read_via_capability(cap: FileCap, user_id: Str)
     effects: [SafeFileRead(path)];
     requires: not_contains(user_id, "..") && not_contains(user_id, "/") && not_contains(user_id, "\0");
     ensures: result >= 0;
     body: {
-        let path = "/tmp/" + user_id + ".log";
+        let path = "/tmp/" + user_id + "/log.txt";
         perform cap.read(path);
         1
     }
@@ -33,7 +34,7 @@ atom read_via_effect(user_id: Str)
     requires: not_contains(user_id, "..") && not_contains(user_id, "/") && not_contains(user_id, "\0");
     ensures: result >= 0;
     body: {
-        let path = "/tmp/" + user_id + ".log";
+        let path = "/tmp/" + user_id + "/log.txt";
         perform SafeFileRead.read(path);
         1
     }

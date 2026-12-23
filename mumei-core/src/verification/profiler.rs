@@ -1,7 +1,80 @@
+use crate::structured_feedback::{classify_outcome, OutcomeClass, OutcomeEvidence};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::time::Instant;
-use z3::{Context, Solver, Statistics, StatisticsValue};
+use z3::{Context, SatResult, Solver, Statistics, StatisticsValue};
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UnmeasuredObligation {
+    Assumed,
+    Trivial,
+    UnsupportedClause,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WallTimeTimeout {
+    NotChecked,
+    NotObserved,
+    NotTimedOut,
+    TimedOut,
+    Unknown,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ObligationCost {
+    clause: String,
+    count: Option<usize>,
+    unmeasured_reason: Option<UnmeasuredObligation>,
+    wall_time_timeout: WallTimeTimeout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wall_time_timeout_reason: Option<&'static str>,
+}
+
+impl ObligationCost {
+    pub(crate) fn unmeasured(clause: &str, reason: UnmeasuredObligation) -> Self {
+        Self {
+            clause: clause.to_string(),
+            count: None,
+            unmeasured_reason: Some(reason),
+            wall_time_timeout: WallTimeTimeout::NotChecked,
+            wall_time_timeout_reason: None,
+        }
+    }
+
+    pub(crate) fn primary_query(
+        clause: &str,
+        assertion_count: usize,
+        result: SatResult,
+        unknown_reason: Option<&str>,
+        timeout_configured: bool,
+        cache_hit: bool,
+    ) -> Self {
+        let wall_time_timeout = match (cache_hit, result) {
+            // The query input is still observable; solver wall time is not.
+            (true, _) => WallTimeTimeout::NotObserved,
+            (false, SatResult::Sat | SatResult::Unsat) => WallTimeTimeout::NotTimedOut,
+            (false, SatResult::Unknown) => {
+                // Match the existing diagnostic classification of solver cancellation.
+                match classify_outcome(OutcomeEvidence::SolverUnknown {
+                    reason: unknown_reason.unwrap_or_default(),
+                    timeout_configured,
+                }) {
+                    OutcomeClass::Timeout => WallTimeTimeout::TimedOut,
+                    _ => WallTimeTimeout::Unknown,
+                }
+            }
+        };
+        Self {
+            clause: clause.to_string(),
+            count: Some(assertion_count),
+            unmeasured_reason: None,
+            wall_time_timeout,
+            wall_time_timeout_reason: cache_hit.then_some("query_cache_reused"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConstraintProfile {
@@ -109,7 +182,7 @@ impl<'a> IncrementalProfiler<'a> {
     }
 }
 
-fn extract_rlimit_from_stats(stats: &Statistics<'_>) -> u64 {
+pub(crate) fn extract_rlimit_from_stats(stats: &Statistics<'_>) -> u64 {
     for key in ["rlimit count", ":rlimit-count", "rlimit-count", "rlimit"] {
         if let Some(value) = stats.value(key) {
             return statistics_value_to_u64(value);
@@ -151,5 +224,74 @@ pub(crate) fn top_consumers_summary(constraints: &[ConstraintProfile], top_n: us
         "none".to_string()
     } else {
         summary
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, to_value};
+
+    #[test]
+    fn timeout_is_separate_from_obligation_count_and_unmeasured_reason() {
+        let timed_out = to_value(ObligationCost::primary_query(
+            "result > 0",
+            3,
+            SatResult::Unknown,
+            Some("timeout"),
+            true,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(timed_out["count"], 3);
+        assert_eq!(timed_out.get("unmeasured_reason"), Some(&json!(null)));
+        assert_eq!(timed_out["wall_time_timeout"], "timed_out");
+
+        let canceled = to_value(ObligationCost::primary_query(
+            "result > 0",
+            3,
+            SatResult::Unknown,
+            Some("canceled"),
+            false,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(canceled["count"], timed_out["count"]);
+        assert_eq!(canceled["wall_time_timeout"], "unknown");
+
+        let canceled_with_timeout = to_value(ObligationCost::primary_query(
+            "result > 0",
+            3,
+            SatResult::Unknown,
+            Some("canceled"),
+            true,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(canceled_with_timeout, timed_out);
+    }
+
+    #[test]
+    fn a_measured_zero_is_not_an_unmeasured_clause() {
+        let measured = to_value(ObligationCost::primary_query(
+            "true",
+            0,
+            SatResult::Sat,
+            None,
+            true,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(measured["count"], 0);
+        assert_eq!(measured["wall_time_timeout"], "not_timed_out");
+
+        let trivial = to_value(ObligationCost::unmeasured(
+            "true",
+            UnmeasuredObligation::Trivial,
+        ))
+        .unwrap();
+        assert_eq!(trivial.get("count"), Some(&json!(null)));
+        assert_eq!(trivial["unmeasured_reason"], "trivial");
+        assert_eq!(trivial["wall_time_timeout"], "not_checked");
     }
 }

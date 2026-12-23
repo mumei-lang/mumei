@@ -140,3 +140,214 @@ def test_forall_constraints_atom_is_accepted():
     instance["atoms"][0]["forall_constraints"][0]["q_type"] = "bogus"
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance, schema)
+
+
+def _assurance_classification():
+    attribute = {"status": "unknown", "basis": "test"}
+    return {
+        "schema": "mumei.assurance-classification/v2",
+        "boundary": "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior",
+        "atom_identity": {
+            "name": "atom",
+            "content_hash": "a" * 64,
+            "proof_hash": "b" * 64,
+            "canonical_contract_hash": "c" * 64,
+            "canonical_contract_hash_algorithm": "sha256(canonical-contract-json-v1)",
+            "canonical_contract_hash_scope": "elaborated_representation_not_semantic_equivalence",
+        },
+        "partial_correctness": dict(attribute),
+        "termination": dict(attribute),
+        "success_witness": dict(attribute),
+        "vacuity": dict(attribute),
+        "resource_exhaustion": {"status": "outside_model", "basis": "test"},
+        "panic_abort": {"status": "outside_model", "basis": "test"},
+        "covers": [
+            {
+                "clause": "x > 0",
+                "label": "positive",
+                "status": "reached",
+                "basis": "solver_model_witness",
+            }
+        ],
+    }
+
+
+def test_assurance_classification_shape_is_accepted():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0]["assurance_classification"] = _assurance_classification()
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_assurance_classification_accepts_full_reserved_vocabulary():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["termination"]["status"] = "proven"
+    classification["termination"]["basis"] = (
+        "mumei.structural-termination/loop-free-static-dag/v1"
+    )
+    classification["resource_exhaustion"]["status"] = "may_satisfy_contract"
+    classification["panic_abort"]["status"] = "allowed"
+    instance["atoms"][0]["assurance_classification"] = classification
+    jsonschema.validate(instance, _load_schema())
+
+    classification["resource_exhaustion"]["status"] = "ruled_out"
+    classification["panic_abort"]["status"] = "ruled_out"
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_positive_termination_requires_versioned_structural_basis():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["termination"]["status"] = "proven"
+    instance["atoms"][0]["assurance_classification"] = classification
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+    classification["termination"]["basis"] = (
+        "mumei.structural-termination/loop-free-static-dag/v1"
+    )
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_v1_assurance_classification_remains_schema_compatible():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["schema"] = "mumei.assurance-classification/v1"
+    classification["boundary"] = "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior"
+    classification["termination"]["status"] = "proven"
+    classification["termination"]["basis"] = "legacy_reserved_v1_vocabulary"
+    instance["atoms"][0]["assurance_classification"] = classification
+    jsonschema.validate(instance, _load_schema())
+
+
+@pytest.mark.parametrize(
+    ("schema", "boundary"),
+    [
+        (
+            "mumei.assurance-classification/v1",
+            "evidence classification only; it does not upgrade solver verdicts, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior; termination=proven is limited to schema-versioned structural loop-free non-recursive static-call closure evidence and excludes OS/runtime/time/resource behavior",
+        ),
+        (
+            "mumei.assurance-classification/v2",
+            "evidence classification only; it does not upgrade solver verdicts, prove termination, establish semantic equivalence, validate certificates, or model runtime resource exhaustion and panic/abort behavior",
+        ),
+    ],
+    ids=["v1-with-v2-boundary", "v2-with-v1-boundary"],
+)
+def test_assurance_schema_and_boundary_versions_must_match(schema, boundary):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    classification["schema"] = schema
+    classification["boundary"] = boundary
+    instance["atoms"][0]["assurance_classification"] = classification
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+@pytest.mark.parametrize(
+    ("mutate",),
+    [
+        (lambda value: value.update(schema="wrong"),),
+        (lambda value: value.update(boundary="evidence classification only"),),
+        (lambda value: value["atom_identity"].update(canonical_contract_hash="not-a-hash"),),
+        (lambda value: value["covers"][0].update(status="covered"),),
+        (lambda value: value["resource_exhaustion"].update(status="proven"),),
+        (lambda value: value["termination"].update(status="exists"),),
+    ],
+    ids=[
+        "wrong-schema",
+        "truncated-boundary",
+        "wrong-canonical-hash",
+        "legacy-cover-vocabulary",
+        "wrong-resource-vocabulary",
+        "wrong-termination-vocabulary",
+    ],
+)
+def test_assurance_classification_rejects_drifted_shape(mutate):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    classification = _assurance_classification()
+    mutate(classification)
+    instance["atoms"][0]["assurance_classification"] = classification
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+def _evidence_generation():
+    return {
+        "schema": "mumei.evidence-generation/v1",
+        "semantic_model": {
+            "integer_encoding": "int",
+            "f64_model": "exact_rational",
+        },
+        "additional_checks": {
+            "fixed_width_overflow_check": False,
+        },
+        "assurance_checks": {
+            "vacuity_check": False,
+        },
+        "execution_envelope": {
+            "status": "deferred",
+            "detail": "execution-envelope provenance is operational policy, not semantic evidence identity",
+        },
+    }
+
+
+def test_evidence_generation_shape_is_accepted():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = _evidence_generation()
+    jsonschema.validate(instance, _load_schema())
+
+
+@pytest.mark.parametrize(
+    ("mutate",),
+    [
+        (lambda value: value.update(schema="mumei.evidence-generation/v2"),),
+        (lambda value: value["semantic_model"].update(integer_encoding="bv32"),),
+        (lambda value: value["semantic_model"].update(f64_model="default"),),
+        (lambda value: value["additional_checks"].update(fixed_width_overflow_check="on"),),
+        (lambda value: value["assurance_checks"].update(vacuity_check="on"),),
+        (lambda value: value["execution_envelope"].update(status="recorded"),),
+        (lambda value: value.pop("execution_envelope"),),
+    ],
+    ids=[
+        "unsupported-schema",
+        "noncanonical-integer-encoding",
+        "noncanonical-f64-model",
+        "overflow-check-not-boolean",
+        "vacuity-check-not-boolean",
+        "execution-envelope-not-deferred",
+        "execution-envelope-missing",
+    ],
+)
+def test_evidence_generation_rejects_drifted_shape(mutate):
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    metadata = _evidence_generation()
+    mutate(metadata)
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = metadata
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+def test_legacy_certificate_without_evidence_generation_remains_schema_compatible():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0].pop("evidence_generation", None)
+    jsonschema.validate(instance, _load_schema())
+
+
+def test_evidence_generation_unknown_extension_fields_are_rejected():
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    metadata = _evidence_generation()
+    metadata["semantic_model"]["future_mode"] = "unknown"
+    instance["atoms"][0]["encoding"] = "int"
+    instance["atoms"][0]["evidence_generation"] = metadata
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())
+
+
+def test_explicit_null_evidence_generation_is_malformed_not_legacy_absence() -> None:
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    instance["atoms"][0]["evidence_generation"] = None
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance, _load_schema())

@@ -150,7 +150,258 @@ pub struct IndependentSemanticsReport {
     pub mismatches: Vec<IndependentSemanticsMismatch>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactSemanticsProfile {
+    pub target_profile: &'static str,
+    pub observation_granularity: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProfileEvidenceLevel {
+    Unverified,
+    Assumed,
+    Checked,
+    Proven,
+}
+
+impl ProfileEvidenceLevel {
+    pub fn le(self, other: Self) -> bool {
+        self <= other
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileNondetWidth {
+    Deterministic,
+    Bounded(usize),
+    /// No finite bound is promised.
+    Unbounded,
+}
+
+impl ProfileNondetWidth {
+    /// Compare promised successor bounds: determinism allows at most one successor.
+    pub fn le(self, other: Self) -> bool {
+        match (self, other) {
+            (_, Self::Unbounded) => true,
+            (Self::Unbounded, _) => false,
+            (Self::Deterministic, Self::Deterministic) => true,
+            (Self::Deterministic, Self::Bounded(b)) => 1 <= b,
+            (Self::Bounded(a), Self::Deterministic) => a <= 1,
+            (Self::Bounded(a), Self::Bounded(b)) => a <= b,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileDescriptor {
+    pub profile: ExactSemanticsProfile,
+    pub nondet_width: ProfileNondetWidth,
+    pub premise_evidence: ProfileEvidenceLevel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileMonotonicitySideConditions {
+    pub scope_subset: bool,
+    pub step_preserving: bool,
+    pub observation_agrees: bool,
+    pub nondet_width_monotonic: bool,
+    pub premise_evidence_not_inflated: bool,
+    pub narrow_closed: bool,
+}
+
+impl ProfileMonotonicitySideConditions {
+    pub fn inclusion_holds(&self) -> bool {
+        self.scope_subset
+            && self.step_preserving
+            && self.observation_agrees
+            && self.nondet_width_monotonic
+            && self.premise_evidence_not_inflated
+    }
+
+    pub fn subset_sufficiency_holds(&self) -> bool {
+        self.narrow_closed
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileTransferClaim {
+    NotEstablished,
+    /// Preserves old runs only; does not establish equivalence.
+    InclusionOnly,
+    /// Rules out extra runs on old instructions, but need not preserve old runs.
+    ClosureOnly,
+    /// Equivalence only for programs entirely within the narrow scope.
+    SubsetSufficientEquivalenceOnNarrow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileConformanceResult {
+    pub narrow: ProfileDescriptor,
+    pub wide: ProfileDescriptor,
+    pub side_conditions: ProfileMonotonicitySideConditions,
+    pub claim: ProfileTransferClaim,
+    pub missing_side_conditions: Vec<&'static str>,
+}
+
+/// Classify transfer under the supplied scope, step preservation, and closure
+/// facts. An exact-step observation alone does not establish these facts.
+pub fn evaluate_profile_conformance(
+    narrow: ProfileDescriptor,
+    wide: ProfileDescriptor,
+    scope_subset: bool,
+    step_preserving: bool,
+    narrow_closed: bool,
+) -> ProfileConformanceResult {
+    let side_conditions = ProfileMonotonicitySideConditions {
+        scope_subset,
+        step_preserving,
+        observation_agrees: narrow.profile.observation_granularity
+            == wide.profile.observation_granularity,
+        nondet_width_monotonic: narrow.nondet_width.le(wide.nondet_width),
+        premise_evidence_not_inflated: wide.premise_evidence.le(narrow.premise_evidence),
+        narrow_closed,
+    };
+    let missing_side_conditions = [
+        ("scope_subset", side_conditions.scope_subset),
+        ("step_preserving", side_conditions.step_preserving),
+        ("observation_agrees", side_conditions.observation_agrees),
+        (
+            "nondet_width_monotonic",
+            side_conditions.nondet_width_monotonic,
+        ),
+        (
+            "premise_evidence_not_inflated",
+            side_conditions.premise_evidence_not_inflated,
+        ),
+        ("narrow_closed", side_conditions.narrow_closed),
+    ]
+    .into_iter()
+    .filter_map(|(name, holds)| (!holds).then_some(name))
+    .collect();
+    let claim = match (
+        side_conditions.inclusion_holds(),
+        side_conditions.subset_sufficiency_holds(),
+    ) {
+        (true, true) => ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow,
+        (true, false) => ProfileTransferClaim::InclusionOnly,
+        (false, true) => ProfileTransferClaim::ClosureOnly,
+        (false, false) => ProfileTransferClaim::NotEstablished,
+    };
+    ProfileConformanceResult {
+        narrow,
+        wide,
+        side_conditions,
+        claim,
+        missing_side_conditions,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactStepClassification {
+    Exact,
+    Unsupported,
+}
+
+impl ExactStepClassification {
+    fn from_checked(instruction: &IndependentSemanticsCheckedInstruction) -> Self {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        let Some(base) = instruction.mnemonic.strip_suffix(['b', 'l', 'q']) else {
+            return Self::Unsupported;
+        };
+        // The first slice is register/immediate arithmetic and local flag
+        // writes. The broader families also contain division and flag readers
+        // such as branches, which need separate models.
+        let binary = match (instruction.family, base) {
+            (IntegerAlu, "add" | "sub" | "and" | "or" | "xor") | (Flags, "cmp" | "test") => true,
+            (IntegerAlu, "inc" | "dec" | "neg" | "not") => false,
+            _ => return Self::Unsupported,
+        };
+        let is_register =
+            |operand: &str| matches!(parse_operand(operand), Ok(Operand::Register { .. }));
+        let supported = match (binary, split(&instruction.operands).as_slice()) {
+            (true, [source, destination]) => {
+                matches!(
+                    parse_operand(source),
+                    Ok(Operand::Register { .. } | Operand::Immediate(_))
+                ) && is_register(destination)
+            }
+            (false, [destination]) => is_register(destination),
+            _ => false,
+        };
+        if supported {
+            Self::Exact
+        } else {
+            Self::Unsupported
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactStepEvidence {
+    pub status: &'static str,
+    pub steps: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExactStepObservationView {
+    pub profile: ExactSemanticsProfile,
+    pub replay: ExactStepEvidence,
+    pub reachability: ExactStepEvidence,
+    pub hardware_observation: &'static str,
+    pub exact_steps: usize,
+    pub unsupported_steps: usize,
+    pub is_exact: bool,
+}
+
 impl IndependentSemanticsReport {
+    /// Project local symbolic agreement, not replay or reachability evidence.
+    pub fn exact_step_observation(&self) -> ExactStepObservationView {
+        let mut steps = BTreeMap::new();
+        for instruction in &self.checked {
+            let classification = ExactStepClassification::from_checked(instruction);
+            steps
+                .entry(instruction.offset)
+                .and_modify(|previous| {
+                    if classification == ExactStepClassification::Unsupported {
+                        *previous = classification;
+                    }
+                })
+                .or_insert(classification);
+        }
+        for offset in self
+            .unchecked
+            .iter()
+            .map(|instruction| instruction.offset)
+            .chain(self.mismatches.iter().map(|instruction| instruction.offset))
+        {
+            steps.insert(offset, ExactStepClassification::Unsupported);
+        }
+        let exact_steps = steps
+            .values()
+            .filter(|&&step| step == ExactStepClassification::Exact)
+            .count();
+        let unsupported_steps = steps.len() - exact_steps;
+        let not_performed = ExactStepEvidence {
+            status: "not_performed",
+            steps: 0,
+        };
+        ExactStepObservationView {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_simple_v1",
+                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+            },
+            // Window equality does not run a replay or prove reachability
+            // from function entry, and neither would observe a physical CPU.
+            replay: not_performed,
+            reachability: not_performed,
+            hardware_observation: "not_observed",
+            exact_steps,
+            unsupported_steps,
+            is_exact: exact_steps > 0 && unsupported_steps == 0,
+        }
+    }
+
     pub fn status(&self) -> &'static str {
         if !self.mismatches.is_empty() {
             "mismatch_rejected"
@@ -3324,3 +3575,340 @@ mod boundary;
 #[cfg(test)]
 #[path = "machine_tv_independent_semantics_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod exact_step_tests {
+    use super::*;
+
+    fn checked(
+        offset: u64,
+        mnemonic: &str,
+        operands: &str,
+        family: IndependentSemanticsFamily,
+    ) -> IndependentSemanticsCheckedInstruction {
+        IndependentSemanticsCheckedInstruction {
+            offset,
+            mnemonic: mnemonic.to_owned(),
+            operands: operands.to_owned(),
+            family,
+        }
+    }
+
+    fn unchecked(offset: u64, reason: &'static str) -> IndependentSemanticsUncheckedInstruction {
+        IndependentSemanticsUncheckedInstruction {
+            offset,
+            mnemonic: "addq".to_owned(),
+            operands: String::new(),
+            reason,
+        }
+    }
+
+    #[test]
+    fn all_supported_checked_steps_are_exact_without_claiming_other_evidence() {
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(
+                    0,
+                    "addq",
+                    "$-1, %rax",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(4, "cmpq", "%rdx, %rax", IndependentSemanticsFamily::Flags),
+                checked(8, "testb", "$1, %al", IndependentSemanticsFamily::Flags),
+                checked(12, "negq", "%rax", IndependentSemanticsFamily::IntegerAlu),
+            ],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (4, 0));
+        assert!(view.is_exact);
+        assert_eq!(view.profile.target_profile, "x86_64_finite_simple_v1");
+        assert_eq!(
+            view.profile.observation_granularity,
+            "symbolic_registers_modeled_flags_and_step_location"
+        );
+        assert_eq!(
+            (view.replay.status, view.replay.steps),
+            ("not_performed", 0)
+        );
+        assert_eq!(
+            (view.reachability.status, view.reachability.steps),
+            ("not_performed", 0)
+        );
+        assert_eq!(view.hardware_observation, "not_observed");
+    }
+
+    #[test]
+    fn checked_steps_outside_the_slice_and_unchecked_steps_are_unsupported() {
+        let view = IndependentSemanticsReport {
+            checked: vec![checked(0, "retq", "", IndependentSemanticsFamily::Return)],
+            unchecked: vec![unchecked(4, "solver_unknown")],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (0, 2));
+        assert!(!view.is_exact);
+    }
+
+    #[test]
+    fn checked_branches_divides_and_memory_forms_are_outside_the_exact_slice() {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        for (mnemonic, operands, family) in [
+            ("je", "4", Flags),
+            ("jne", "-4", Flags),
+            ("jge", "4", Flags),
+            ("idivq", "%rdi", IntegerAlu),
+            ("divq", "8(%rdi)", IntegerAlu),
+            ("addq", "8(%rdi,%rcx,4), %rax", IntegerAlu),
+            ("addq", "%rax, 8(%rdi)", IntegerAlu),
+            ("cmpq", "$0, (%rdi)", Flags),
+            ("setne", "%al", Flags),
+            ("addq", "", IntegerAlu),
+        ] {
+            let view = IndependentSemanticsReport {
+                checked: vec![checked(0, mnemonic, operands, family)],
+                ..Default::default()
+            }
+            .exact_step_observation();
+            assert_eq!(
+                (view.exact_steps, view.unsupported_steps, view.is_exact),
+                (0, 1, false),
+                "{mnemonic} {operands}"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_results_count_each_offset_once_and_fail_closed() {
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(
+                    0,
+                    "addq",
+                    "$1, %rax",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(
+                    4,
+                    "addq",
+                    "$1, %rdi",
+                    IndependentSemanticsFamily::IntegerAlu,
+                ),
+                checked(8, "cmpq", "$0, %rax", IndependentSemanticsFamily::Flags),
+                checked(
+                    16,
+                    "leaq",
+                    "(%rdi,%rcx), %rax",
+                    IndependentSemanticsFamily::SibAddress,
+                ),
+            ],
+            unchecked: vec![
+                unchecked(4, "solver_unknown"),
+                unchecked(12, "sret_missing_return_outside_f0"),
+                unchecked(12, "sret_call_outside_f0"),
+            ],
+            mismatches: vec![
+                IndependentSemanticsMismatch {
+                    offset: 8,
+                    mnemonic: "cmpq".to_owned(),
+                    operands: String::new(),
+                    family: IndependentSemanticsFamily::Flags,
+                    observables: vec!["flags".to_owned()],
+                },
+                IndependentSemanticsMismatch {
+                    offset: 20,
+                    mnemonic: "addq".to_owned(),
+                    operands: String::new(),
+                    family: IndependentSemanticsFamily::IntegerAlu,
+                    observables: vec!["register %rax".to_owned()],
+                },
+            ],
+        }
+        .exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (1, 5));
+        assert!(!view.is_exact);
+    }
+
+    #[test]
+    fn empty_report_is_not_exact() {
+        let view = IndependentSemanticsReport::default().exact_step_observation();
+        assert_eq!((view.exact_steps, view.unsupported_steps), (0, 0));
+        assert!(!view.is_exact);
+    }
+
+    fn conformance_profiles() -> (ProfileDescriptor, ProfileDescriptor) {
+        let narrow = ProfileDescriptor {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_simple_v1",
+                observation_granularity: "symbolic_registers_modeled_flags_and_step_location",
+            },
+            nondet_width: ProfileNondetWidth::Deterministic,
+            premise_evidence: ProfileEvidenceLevel::Proven,
+        };
+        let wide = ProfileDescriptor {
+            profile: ExactSemanticsProfile {
+                target_profile: "x86_64_finite_extended_v1",
+                ..narrow.profile
+            },
+            nondet_width: ProfileNondetWidth::Unbounded,
+            ..narrow
+        };
+        (narrow, wide)
+    }
+
+    #[test]
+    fn inclusion_and_closure_establish_equivalence_on_narrow_programs() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert_eq!((result.narrow, result.wide), (narrow, wide));
+        assert!(result.side_conditions.inclusion_holds());
+        assert!(result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(
+            result.claim,
+            ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
+        );
+        assert!(result.missing_side_conditions.is_empty());
+    }
+
+    #[test]
+    fn inclusion_without_closure_is_not_equivalence() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, true, false);
+        assert!(result.side_conditions.inclusion_holds());
+        assert!(!result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(result.claim, ProfileTransferClaim::InclusionOnly);
+        assert_eq!(result.missing_side_conditions, ["narrow_closed"]);
+    }
+
+    #[test]
+    fn closure_without_step_preservation_is_not_equivalence() {
+        let (narrow, wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, true, false, true);
+        assert!(!result.side_conditions.inclusion_holds());
+        assert!(result.side_conditions.subset_sufficiency_holds());
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["step_preserving"]);
+    }
+
+    #[test]
+    fn premise_evidence_order_disallows_inflation() {
+        use ProfileEvidenceLevel::{Assumed, Checked, Proven, Unverified};
+
+        let levels = [Unverified, Assumed, Checked, Proven];
+        for (a_rank, a) in levels.into_iter().enumerate() {
+            for (b_rank, b) in levels.into_iter().enumerate() {
+                assert_eq!(a.le(b), a_rank <= b_rank, "{a:?} <= {b:?}");
+            }
+        }
+
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.premise_evidence = Checked;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.premise_evidence_not_inflated);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(
+            result.missing_side_conditions,
+            ["premise_evidence_not_inflated"]
+        );
+
+        wide.premise_evidence = Assumed;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, false);
+        assert!(result.side_conditions.premise_evidence_not_inflated);
+        assert_eq!(result.claim, ProfileTransferClaim::InclusionOnly);
+    }
+
+    #[test]
+    fn nondeterminism_width_compares_successor_bounds() {
+        use ProfileNondetWidth::{Bounded, Deterministic, Unbounded};
+
+        let widths = [
+            (Bounded(0), Some(0)),
+            (Deterministic, Some(1)),
+            (Bounded(1), Some(1)),
+            (Bounded(2), Some(2)),
+            (Bounded(usize::MAX), Some(usize::MAX)),
+            (Unbounded, None),
+        ];
+        for (a, a_bound) in widths {
+            for (b, b_bound) in widths {
+                let expected = b_bound.is_none() || a_bound.is_some_and(|a| Some(a) <= b_bound);
+                assert_eq!(a.le(b), expected, "{a:?} <= {b:?}");
+            }
+        }
+
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.nondet_width = Unbounded;
+        wide.nondet_width = Deterministic;
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.nondet_width_monotonic);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["nondet_width_monotonic"]);
+    }
+
+    #[test]
+    fn observation_mismatch_or_scope_violation_blocks_inclusion() {
+        let (narrow, mut wide) = conformance_profiles();
+        let result = evaluate_profile_conformance(narrow, wide, false, true, true);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["scope_subset"]);
+
+        wide.profile.observation_granularity = "symbolic_registers_only";
+        let result = evaluate_profile_conformance(narrow, wide, true, true, true);
+        assert!(!result.side_conditions.observation_agrees);
+        assert_eq!(result.claim, ProfileTransferClaim::ClosureOnly);
+        assert_eq!(result.missing_side_conditions, ["observation_agrees"]);
+    }
+
+    #[test]
+    fn no_transfer_claim_lists_all_missing_conditions() {
+        let (mut narrow, mut wide) = conformance_profiles();
+        narrow.nondet_width = ProfileNondetWidth::Unbounded;
+        narrow.premise_evidence = ProfileEvidenceLevel::Unverified;
+        wide.nondet_width = ProfileNondetWidth::Deterministic;
+        wide.profile.observation_granularity = "symbolic_registers_only";
+        let result = evaluate_profile_conformance(narrow, wide, false, false, false);
+        assert_eq!(result.claim, ProfileTransferClaim::NotEstablished);
+        assert_eq!(
+            result.missing_side_conditions,
+            [
+                "scope_subset",
+                "step_preserving",
+                "observation_agrees",
+                "nondet_width_monotonic",
+                "premise_evidence_not_inflated",
+                "narrow_closed",
+            ]
+        );
+    }
+
+    #[test]
+    fn narrow_alu_observation_matches_the_conformance_fixture() {
+        use IndependentSemanticsFamily::{Flags, IntegerAlu};
+
+        let view = IndependentSemanticsReport {
+            checked: vec![
+                checked(0, "addq", "$1, %rax", IntegerAlu),
+                checked(4, "subq", "%rdx, %rax", IntegerAlu),
+                checked(8, "cmpq", "$0, %rax", Flags),
+            ],
+            ..Default::default()
+        }
+        .exact_step_observation();
+        let (narrow, wide) = conformance_profiles();
+        assert_eq!(view.profile, narrow.profile);
+        assert_eq!((view.exact_steps, view.unsupported_steps), (3, 0));
+        assert!(view.is_exact);
+
+        let descriptor = ProfileDescriptor {
+            profile: view.profile,
+            ..narrow
+        };
+        let result = evaluate_profile_conformance(descriptor, wide, true, true, true);
+        assert_eq!(
+            result.claim,
+            ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
+        );
+        assert!(result.missing_side_conditions.is_empty());
+    }
+}

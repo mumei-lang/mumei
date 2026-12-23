@@ -10,7 +10,9 @@ keywords: "mumei CLI, formal verification CLI, LLVM, Z3, mumei run"
 For the exhaustive generated command, positional-argument, option, default, and
 accepted-value list, see the [CLI Option Reference](CLI_REFERENCE.md). The
 [Environment Variable Reference](ENV_REFERENCE.md) covers the complete set of
-environment variables; this page remains the narrative guide.
+environment variables; this page remains the narrative guide. For adoption
+ordering, CI maturity, and the cross-repository option-risk taxonomy, see the
+[Cross-Repo Adoption Guide](ADOPTION_GUIDE.md).
 
 ## `mumei run`
 
@@ -31,6 +33,24 @@ mumei run src/main.mm --emit llvm-ir -o dist/app
 7. executes the resulting binary and returns its exit code
 
 `atom main()` must be present and take no parameters. Its integer or floating-point result is converted to the process exit code. Runtime support includes channel helpers, named resource mutex lookup, and default effect-handler stubs for compiled `perform Effect.operation(...)` calls.
+
+## `mumei inspect-contract`
+
+```bash
+mumei inspect-contract src/main.mm
+mumei inspect-contract src/main.mm --format json
+```
+
+`inspect-contract` is a read-only view of canonical elaborated contracts after parsing, resolution, monomorphization, clause splitting, clause-mode classification, quantifier extraction, and HIR lowering. It does not run Z3 or write proof evidence. Use it to review surface-vs-elaborated contract differences, semantic mode, logic-fragment classification, and warnings such as trivial or empty contracts. The schema and honesty boundary are documented in [Canonical elaborated contract inspection](CANONICAL_CONTRACT.md).
+
+## `mumei inspect-source-hir`
+
+```bash
+mumei inspect-source-hir src/main.mm
+mumei inspect-source-hir src/main.mm --format json
+```
+
+`inspect-source-hir` is a read-only deterministic checker for the bounded `mumei.source-hir-pure-scalar/v1` source→HIR representation-correspondence profile. It does not run Z3, write proof evidence, verify MIR/LLVM, or establish semantic equivalence. JSON reports use schema `mumei.source-hir-correspondence/v1` and embed one `mumei.transformation-edge/v1` projection per atom. Outside-profile atoms remain `unsupported`; incomplete evidence remains `unchecked`. Exit codes are `0` when at least one atom is present and all atoms are checked, `1` when any atom is inconsistent, and `3` when no atom is present or evidence is unchecked or unsupported. The exact profile, hash-identity boundary, and consumer recheck procedure are documented in [Source→HIR correspondence profile](SOURCE_HIR_CORRESPONDENCE.md).
 
 ## `mumei verify`
 
@@ -383,6 +403,38 @@ files in a directory run); `executionSuccessful` is true for exit codes 0, 1,
 and 3. Requesting SARIF does not change verification verdicts, the `--json`
 payload, or the exit-code contract above.
 
+### Bounding normal verification
+
+`mumei verify --verifier-resource-limit N` sets a positive Z3 `rlimit` for
+each solver query in normal verification, including specification checks,
+body and law checks, and Unknown retries. A retry never uses more than the
+smaller of `N` and its existing limit. This is not a wall-clock timeout or a
+shared budget across queries, atoms or files. If a query exhausts the limit,
+the atom is inconclusive rather than verified (exit code 3 when there is no
+definite rejection). Omitting the flag keeps existing solver and cache behavior.
+
+Bounded verification bypasses the project verification cache, proof store,
+and SMT query cache so a pre-existing proof cannot stand in for a bounded
+query. Existing import trust rules still apply to imported contracts.
+`--solver-resource-limit` belongs to the separate evidence commands and is
+not an alias for this flag. Independently requested Lean checks and
+cross-spec reports are not part of the normal Z3 solver budget.
+
+The opt-in `verifier_resource` object has `limit`,
+`unknown_retry_fired`, and `exhausted`. It appears per atom in
+`report.json` and `phases.json`, and in `report.json` when a trait law
+exhausts the limit. In each file's `--json` result the booleans summarize
+the verdict checks and `checks` maps atom or trait implementation names
+to their individual observations. Checks not executed (for example, an
+imported contract trusted under the existing import policy) have no entry.
+If the run generates a proof certificate, its separate checks for
+specification metadata are reported under `certificate_spec_validation`.
+Exhausted metadata checks leave the certificate's corresponding
+`spec_validation_result` unset; they do not change the verdict.
+The certificate also records an explicit limit as
+`mumei.cli.verify.verifier_resource_limit`, which a
+`verify-cert --runtime-policy` `surface_value` requirement can match.
+
 ### Preserving phase artifacts
 
 `mumei verify <file-or-directory> --keep-phase-artifacts <DIR>` preserves each
@@ -413,6 +465,30 @@ when they have no queries. Results may be `passed`, `failed`, `unknown`,
 `unverifiable`, `contradiction`, or `aborted`. For an unchanged cached atom,
 the file records `outcome: "cached"` and an empty `phases` array. An
 unrecognized phase is retained verbatim and marked `in_phase_contract: false`.
+
+The `cost_report` in `phases.json` covers explicit postconditions in Phase 5.
+Its `primary_query_assertions` metric counts the active solver assertions
+(`smt_assertion` units) for the first query that checks each conjunct, including
+the negated conjunct. This is a count of query input, not solver effort or a
+count of checks. Fallback, witness and consistency queries are not counted.
+The same encoded query has the same assertion count even when it times out.
+
+`obligations` lists the observed conjuncts, with assumed conjuncts first,
+then the remaining conjuncts in check order. An assumed, trivial or unsupported
+conjunct has `count: null` and an `unmeasured_reason`, not a zero count.
+A standalone literal `true` postcondition is omitted, with or without
+parentheses, just like the implicit default when no postcondition is given.
+`wall_time_timeout` describes the primary query separately: `timed_out` when
+the solver reports a timeout (or cancellation with a timeout configured, as
+in the verification diagnostics), `not_timed_out` for a definitive answer,
+`unknown` for other inconclusive outcomes, and `not_checked` when no query was
+issued. When a query-cache hit answers without running the solver, the count
+is still available, but the timeout is `not_observed` with
+`wall_time_timeout_reason: "query_cache_reused"`. An empty list can indicate
+no explicit checks; when the phase was not reached or the atom was reused
+from cache, the report-level
+`unmeasured_reason` distinguishes those cases. If verification stops partway
+through the phase, only the observations made before it stopped are listed.
 
 Phase capture is diagnostic only: it does not change solver input, the
 incremental-cache key, verification verdicts, `report.json`, `--json` output,

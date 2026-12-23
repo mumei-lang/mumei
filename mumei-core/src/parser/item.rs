@@ -13,6 +13,7 @@ use crate::parser::{
 use std::collections::HashSet;
 
 use super::expr::parse_expr;
+use super::lexer::Lexer;
 use super::token::{SpannedToken, Token};
 use super::ParseContext;
 
@@ -470,8 +471,17 @@ fn parse_single_effect(input: &str) -> Effect {
 fn parse_effect_params(input: &str) -> Vec<EffectParam> {
     let mut params = Vec::new();
     let mut in_quote = false;
+    let mut escaped = false;
     let mut current_start = 0;
     for (byte_idx, ch) in input.char_indices() {
+        if in_quote && escaped {
+            escaped = false;
+            continue;
+        }
+        if in_quote && ch == '\\' {
+            escaped = true;
+            continue;
+        }
         match ch {
             '"' => in_quote = !in_quote,
             ',' if !in_quote => {
@@ -492,12 +502,19 @@ fn parse_effect_params(input: &str) -> Vec<EffectParam> {
 }
 
 fn parse_single_effect_param(part: &str) -> EffectParam {
-    if (part.starts_with('"') && part.ends_with('"'))
-        || (part.starts_with('\'') && part.ends_with('\''))
-    {
-        let value = part[1..part.len() - 1].to_string();
+    if part.starts_with('"') && part.ends_with('"') {
+        // Checked module lexing rejects unknown escapes before this point, so
+        // the raw-slice fallback only serves tolerant legacy parse callers.
+        let value = crate::parser::lexer::decode_string_literal_source(part)
+            .unwrap_or_else(|_| part[1..part.len() - 1].to_string());
         EffectParam {
             value,
+            refinement: None,
+            is_constant: true,
+        }
+    } else if part.starts_with('\'') && part.ends_with('\'') {
+        EffectParam {
+            value: part[1..part.len() - 1].to_string(),
             refinement: None,
             is_constant: true,
         }
@@ -948,7 +965,7 @@ fn collect_balanced_parens(ctx: &mut ParseContext) -> String {
                 match &tok.token {
                     Token::StringLit(s) => {
                         text.push('"');
-                        text.push_str(s);
+                        text.push_str(&crate::parser::token::escape_string_content(s));
                         text.push('"');
                     }
                     other => text.push_str(&format!("{}", other)),
@@ -1676,6 +1693,7 @@ pub fn parse_module_from_tokens(ctx: &mut ParseContext) -> Vec<Item> {
                 } else {
                     vec![]
                 };
+                reject_duplicate_effect_formal_params(ctx, "effect", &name, &params);
                 // Plan 6: Multi-parent support — `parent: Name` or `parent: [A, B]`
                 let parent: Vec<String> = if ctx.peek() == &Token::Parent {
                     ctx.advance();
@@ -1916,6 +1934,23 @@ pub fn parse_module_from_tokens(ctx: &mut ParseContext) -> Vec<Item> {
     items
 }
 
+fn reject_duplicate_effect_formal_params(
+    ctx: &mut ParseContext,
+    kind: &str,
+    name: &str,
+    params: &[EffectDefParam],
+) {
+    let mut seen = std::collections::HashSet::new();
+    for param in params {
+        if !seen.insert(param.name.as_str()) {
+            ctx.syntax_failure(format!(
+                "{kind} '{name}' has duplicate formal parameter name '{}'",
+                param.name
+            ));
+        }
+    }
+}
+
 /// Parse the body of `type X = capability E(params) where C;` (the `capability`
 /// keyword has already been consumed). Mirrors the `Token::Effect` branch for
 /// parameters and the optional `where` refinement.
@@ -1946,6 +1981,7 @@ fn parse_capability_def(ctx: &mut ParseContext, name: String, span: Span) -> Cap
     } else {
         vec![]
     };
+    reject_duplicate_effect_formal_params(ctx, "capability", &name, &params);
 
     let constraint = if ctx.peek() == &Token::Where {
         ctx.advance();
@@ -2249,6 +2285,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
         match ctx.peek().clone() {
             Token::Requires => {
                 ctx.advance();
+                spec_metadata.insert(Atom::DECLARED_REQUIRES.to_string(), String::new());
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
@@ -2278,6 +2315,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
             }
             Token::Ensures => {
                 ctx.advance();
+                spec_metadata.insert(Atom::DECLARED_ENSURES.to_string(), String::new());
                 let mode = take_clause_trust_mode(ctx);
                 let label = take_clause_label(ctx);
                 ctx.expect(Token::Colon);
@@ -2399,7 +2437,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                         match &tok.token {
                             Token::StringLit(s) => {
                                 effect_text.push('"');
-                                effect_text.push_str(s);
+                                effect_text
+                                    .push_str(&crate::parser::token::escape_string_content(s));
                                 effect_text.push('"');
                             }
                             other => effect_text.push_str(&format!("{}", other)),
@@ -2478,12 +2517,32 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
     }
 
     let mut params = params;
+    let mut seen_contracts = HashSet::new();
     for (param_name, fn_req, fn_ens) in &contracts {
-        for p in params.iter_mut() {
-            if p.name == *param_name {
+        if !seen_contracts.insert(param_name) {
+            ctx.syntax_failure(format!(
+                "ambiguous callback contract for '{param_name}' in '{name}'"
+            ));
+            continue;
+        }
+        let mut targets = params.iter_mut().filter(|p| p.name == *param_name);
+        match (targets.next(), targets.next()) {
+            (Some(p), None) if p.type_ref.as_ref().is_some_and(TypeRef::is_fn_type) => {
+                if fn_req.is_none() && fn_ens.is_none() {
+                    ctx.syntax_failure(format!("missing callback contract clauses for '{param_name}' in '{name}'"));
+                }
+                for clause in [fn_req, fn_ens].into_iter().flatten() {
+                    if let Err(errors) = super::parse_expression_checked(clause) {
+                        ctx.syntax_failure(format!(
+                            "invalid callback contract for '{param_name}' in '{name}': {}",
+                            errors.join("; ")
+                        ));
+                    }
+                }
                 p.fn_contract_requires = fn_req.clone();
                 p.fn_contract_ensures = fn_ens.clone();
             }
+            _ => ctx.syntax_failure(format!("callback contract for '{param_name}' in '{name}' requires a unique atom_ref parameter")),
         }
     }
 
@@ -2572,34 +2631,53 @@ fn conjoin_clause(existing: &str, addition: &str) -> String {
 }
 
 fn parse_contract_clauses(clauses: &str) -> (Option<String>, Option<String>) {
-    let mut fn_req: Option<String> = None;
-    let mut fn_ens: Option<String> = None;
-    let req_markers = ["requires :", "requires:"];
-    let ens_markers = ["ensures :", "ensures:"];
-    for req_marker in &req_markers {
-        if let Some(req_idx) = clauses.find(req_marker) {
-            let after_req = &clauses[req_idx + req_marker.len()..];
-            for ens_marker in &ens_markers {
-                if let Some(ens_pos) = after_req.find(ens_marker) {
-                    let req_val = after_req[..ens_pos].trim().trim_end_matches(',').trim();
-                    fn_req = Some(req_val.to_string());
-                    let ens_val = after_req[ens_pos + ens_marker.len()..].trim();
-                    fn_ens = Some(ens_val.to_string());
-                    return (fn_req, fn_ens);
-                }
+    let tokens = Lexer::new(clauses).tokenize();
+    let tokens: Vec<_> = tokens.iter().map(|token| &token.token).collect();
+    let [first @ (Token::Requires | Token::Ensures), Token::Colon, rest @ .., Token::Eof] =
+        tokens.as_slice()
+    else {
+        return (None, None);
+    };
+    let other = if **first == Token::Requires {
+        Token::Ensures
+    } else {
+        Token::Requires
+    };
+    let mut depth = 0;
+    let split = rest.iter().enumerate().find_map(|(index, token)| {
+        match token {
+            Token::LParen | Token::LBrace | Token::LBracket => depth += 1,
+            Token::RParen | Token::RBrace | Token::RBracket => depth -= 1,
+            Token::Comma
+                if depth == 0
+                    && rest.get(index + 1) == Some(&&other)
+                    && rest.get(index + 2) == Some(&&Token::Colon) =>
+            {
+                return Some(index)
             }
-            fn_req = Some(after_req.trim().to_string());
-            return (fn_req, fn_ens);
+            _ => {}
         }
-    }
-    for ens_marker in &ens_markers {
-        if let Some(ens_idx) = clauses.find(ens_marker) {
-            let ens_val = clauses[ens_idx + ens_marker.len()..].trim();
-            fn_ens = Some(ens_val.to_string());
-            return (fn_req, fn_ens);
+        None
+    });
+    let source = |tokens: &[&Token]| {
+        let mut text = String::new();
+        for token in tokens {
+            append_token(&mut text, token);
         }
+        text
+    };
+    let (first_clause, second_clause) = match split {
+        Some(index) => (
+            Some(source(&rest[..index])),
+            Some(source(&rest[index + 3..])),
+        ),
+        None => (Some(source(rest)), None),
+    };
+    if **first == Token::Requires {
+        (first_clause, second_clause)
+    } else {
+        (second_clause, first_clause)
     }
-    (fn_req, fn_ens)
 }
 
 fn parse_trait_method_from_str(line: &str) -> Option<TraitMethod> {

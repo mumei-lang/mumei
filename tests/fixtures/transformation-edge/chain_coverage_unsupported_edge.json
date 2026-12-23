@@ -1,0 +1,47 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "chain_coverage_matrix:source_atom->machine_code:machine_lift",
+  "from": {
+    "node": "source_atom",
+    "sha256": null,
+    "identity": null
+  },
+  "to": {
+    "node": "machine_code",
+    "sha256": null,
+    "identity": null
+  },
+  "relation_kind": "equivalence",
+  "status": "unsupported",
+  "bounded_profile": "machine-tv-test-profile",
+  "input_domain": "lifted_instruction_observables_only",
+  "evidence": null,
+  "excluded_behavior": [
+    "outside_profile: cyclic_control_flow"
+  ],
+  "assumptions": [
+    "matrix_producer_authenticity_unverified",
+    "pinned_evidence_producer_authenticity_unverified"
+  ],
+  "backend": {
+    "toolchain": "mumei-native-chain",
+    "compiler_version": null,
+    "llvm_version": "LLVM 17",
+    "z3_version": null,
+    "target_triple": "x86_64-pc-linux-gnu"
+  },
+  "consumer_recheck": {
+    "state": "unavailable",
+    "procedure": null,
+    "reason": "no pinned evidence artifact is bound to this chain-coverage cell, so an edge-level consumer recheck cannot be linked"
+  },
+  "projection": {
+    "surface": "chain_coverage_matrix",
+    "surface_schema_version": "mumei.chain-coverage/v1",
+    "legacy": {
+      "status": "not_applicable",
+      "reason": "outside_profile: cyclic_control_flow"
+    }
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}

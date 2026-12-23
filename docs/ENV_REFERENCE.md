@@ -17,7 +17,7 @@ Variables are grouped by how they are used. Integration and build variables are 
 | `ENABLE_RECONSTRUCTION_LOSS` | off | Adds reconstruction-loss details to `mumei verify` failure reports when the value is non-empty and is not `0` or `false` after trimming and lowercasing. |
 | `ENABLE_SELF_CORRECTION` | off | Adds self-correction feedback instructions to `mumei verify` loss-vector reports when the value is non-empty and is not `0` or `false` after trimming and lowercasing. |
 | `MUMEI_ENABLE_VACUITY_CHECK` | off | Enables vacuity checks only for `mumei build` when set exactly to `1`; `mumei verify` uses `--enable-vacuity-check` instead. |
-| `MUMEI_ENABLE_BOUNDED_AGGREGATES` | off | Opts `mumei native-bundle` (`build`, `check`, `recheck-source`, `recheck-llvm`, `recheck-evidence`) into the experimental CompositeV30 bounded sum aggregate profile (`v31`) when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; default native admission stays at CompositeV29. |
+| `MUMEI_ENABLE_BOUNDED_AGGREGATES` | off | Opts `mumei native-bundle` (`build`, `check`, `chain-coverage`, `recheck-source`, `recheck-llvm`, `recheck-evidence`) into the experimental CompositeV30 bounded sum aggregate profile (`v31`) when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; default native admission stays at CompositeV29. |
 | `MUMEI_ALLOW_UNTESTED_Z3` | off | Relaxes the machine-code TV tested-Z3 gate and static object-acceptance Evidence projection for untested or unknown producer Z3 when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; emits a warning once per process. |
 | `MUMEI_WORKER_STACK_SIZE` | 268435456 (256 MiB) | Worker-thread stack reservation in bytes for deep-recursion verification headroom; the reservation counts against address-space limits (RLIMIT_AS), so memory-constrained sandboxes can lower it at the cost of maximum verifiable nesting depth; values below 1 MiB are ignored with a warning. |
 | `MUMEI_LEAN_PATH` | auto-detected when unset | Overrides `mumei verify`'s bridge discovery and accepts `bridge.py` itself or a checkout with `scripts/bridge.py`; unset searches current and adjacent checkouts plus `$HOME/repos/mumei-lean`. |
@@ -33,6 +33,12 @@ Variables are grouped by how they are used. Integration and build variables are 
 |---|---|---|
 | `MUMEI_MACHINE_TV_TRACE` | unset | Emits one stderr trace line per budgeted machine-TV solver run (tier, result, unknown-reason) so wall-clock backstop firing is visible rather than silent. |
 | `MUMEI_PROOF_BUNDLE` | unset | Fallback proof-certificate bundle used when resolving imported modules. |
+| `MUMEI_ORCHESTRATION_ACTIVE` | unset | Explicit non-secret MCP orchestration handoff marker; it declares parent-controlled injection for this process but does not authenticate arbitrary ambient environment variables. |
+| `MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS` | unset | Closed integer solver timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS` | unset | Closed integer wall-clock cancellation timeout in milliseconds supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB` | unset | Closed integer worker memory limit in MiB supplied by the MCP orchestration parent for runtime provenance. |
+| `MUMEI_ORCHESTRATION_CACHE_POLICY` | unset | Closed MCP parent cache lookup outcome for the child verification, limited to disabled or miss; a hit normally means no child certificate exists. |
+| `MUMEI_ORCHESTRATION_TASK_ID_SOURCE` | unset | Closed MCP task identifier provenance, limited to caller_supplied or generated; the task identifier value itself is not copied into runtime provenance. |
 | `MUMEI_CANCEL_REASON` | unset | Cancellation reason included in generated proof-certificate provenance. |
 | `MUMEI_GENERATION_ID` | unset | Generation identifier included in proof-certificate provenance. |
 | `MUMEI_SELF_CORRECTION_METADATA` | unset | JSON metadata from self-correction included in proof-certificate provenance. |

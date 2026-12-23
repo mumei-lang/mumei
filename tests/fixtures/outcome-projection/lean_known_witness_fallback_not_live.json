@@ -1,0 +1,102 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
+  "projection_id": "lean_known_witness_fallback_not_live",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+    "producer_artifact_schema_version": "mumei.lean-cert/1.0-lean",
+    "producer_tool": {
+      "name": "mumei-lean",
+      "version": "unversioned"
+    },
+    "producer_semantics_version": "mumei-lean-bridge-harness/v1",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [
+    {
+      "row_id": "lean:std/math/abs:abs_saturating",
+      "row_role": "claim",
+      "claim_kind": "correctness_proposition",
+      "outcome_meaning": "proposition_relative_support_refutation",
+      "claim_outcome": "positive",
+      "evidence_scope": "universal_within_declared_model",
+      "production_mechanisms": [
+        "external_proof_bridge",
+        "known_witness_fallback"
+      ],
+      "production_causes": [
+        "contract_satisfied",
+        "known_witness_fallback"
+      ],
+      "not_established_reasons": [],
+      "producer_detail": {
+        "command": "lean-bridge",
+        "state_kind": "lean_theorem_state",
+        "local_outcome": "known_witness_fallback",
+        "detail": "known_witness_fallback; known_witness_used=true; proof_strategy=known_witness_module; lake build validated the committed witness; live generated path not promoted",
+        "status": "lean_verified",
+        "known_witness_used": true,
+        "proof_strategy": {
+          "strategy": "known_witness_module",
+          "module": "MumeiLean.StdMathAbs",
+          "theorem": "abs_saturating_correct"
+        },
+        "translator_version": "mumei-lean-translator-ir-v2",
+        "bridge_lemma_hash": "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136",
+        "axiom_audit": "passed",
+        "theorem_name": "abs_saturating_correct",
+        "lean_module": "MumeiLean.StdMathAbs",
+        "lean_theorem_name": "abs_saturating_correct",
+        "proof_path": "MumeiLean/StdMathAbs.lean",
+        "z3_check_result": "lean_verified"
+      },
+      "pinned_proposition": {
+        "proposition_id": "correctness:lean:std/math/abs:abs_saturating",
+        "statement": "the committed witness theorem MumeiLean.StdMathAbs.abs_saturating_correct exactly represents the pinned source correctness proposition for abs_saturating within the declared integer model"
+      },
+      "source_artifact_id": "lean-cert"
+    }
+  ],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "lean-cert",
+        "expected": true,
+        "state": "present",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "mumei.lean-cert/1.0-lean"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "lean-bridge",
+        "execution_state": "completed",
+        "row_claim_outcome_effect": "row_facts_produced",
+        "failure_classes": [
+          "operational_fallback"
+        ]
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "mapped",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}

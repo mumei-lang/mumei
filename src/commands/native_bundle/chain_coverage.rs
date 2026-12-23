@@ -1,5 +1,8 @@
 use super::*;
-use mumei_core::claimbook::ChainCoverageReference;
+use mumei_core::claimbook::{ChainCoverageReference, TransformationCellSummary};
+use mumei_core::transformation_edge::{
+    project_chain_coverage_cell, ChainCoverageCell, ChainCoverageContext, ChainCoverageLegacyStatus,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -82,6 +85,65 @@ struct Matrix {
     llvm_version: String,
     target_triple: String,
     atoms: BTreeMap<String, Row>,
+}
+
+fn projection_status(status: Status) -> ChainCoverageLegacyStatus {
+    match status {
+        Status::Verified => ChainCoverageLegacyStatus::Verified,
+        Status::Unknown => ChainCoverageLegacyStatus::Unknown,
+        Status::Unchecked => ChainCoverageLegacyStatus::Unchecked,
+        Status::NotApplicable => ChainCoverageLegacyStatus::NotApplicable,
+    }
+}
+
+fn projection_cell(cell: &Cell) -> ChainCoverageCell {
+    ChainCoverageCell {
+        status: projection_status(cell.status),
+        reason: cell.reason.clone(),
+        evidence: cell.evidence.as_ref().map(|evidence| {
+            mumei_core::transformation_edge::EvidenceReference {
+                kind: evidence.kind.clone(),
+                sha256: evidence.sha256.clone(),
+                entry: evidence.entry.clone(),
+            }
+        }),
+        profile: cell.profile.clone(),
+        domain: cell.domain.clone(),
+        z3_version: cell.z3_version.clone(),
+    }
+}
+
+fn project_transformation_rows(matrix: &Matrix) -> Vec<TransformationCellSummary> {
+    let mut projections = Vec::new();
+    for (row_key, row) in &matrix.atoms {
+        let context = ChainCoverageContext {
+            matrix_schema_version: matrix.schema_version.clone(),
+            llvm_version: matrix.llvm_version.clone(),
+            target_triple: matrix.target_triple.clone(),
+            native_bundle_build_id: matrix.native_bundle_build_id.clone(),
+            source_closure_sha256: matrix.source_sha256.clone(),
+            source_inputs: matrix.source_inputs.clone(),
+            matrix_row_key: row_key.clone(),
+            bundle_profile: matrix.bundle_profile.clone(),
+        };
+        for (cell_name, cell) in [
+            ("hir_mir", &row.hir_mir),
+            ("llvm_tv", &row.llvm_tv),
+            ("machine_lift", &row.machine_lift),
+            ("independent_semantics", &row.independent_semantics),
+            ("native_acceptance", &row.native_acceptance),
+        ] {
+            let projection =
+                project_chain_coverage_cell(cell_name, &projection_cell(cell), &context);
+            projections.push(match projection {
+                Ok(edge) => TransformationCellSummary::from_chain_edge(row_key, cell_name, edge),
+                Err(error) => {
+                    TransformationCellSummary::projection_error(row_key, cell_name, error)
+                }
+            });
+        }
+    }
+    projections
 }
 
 struct BundleBinding {
@@ -520,7 +582,7 @@ pub(crate) fn claim_reference(
     args: &[String],
     input: &Path,
     source: &str,
-) -> Result<Option<ChainCoverageReference>, BundleError> {
+) -> Result<Option<(ChainCoverageReference, Vec<TransformationCellSummary>)>, BundleError> {
     let Some((matrix, reference)) = matrix_reference(args)? else {
         return Ok(None);
     };
@@ -543,8 +605,18 @@ pub(crate) fn claim_reference(
         {
             return Err(mismatch());
         }
+        let admission = multifile_refined_admission_with_options(
+            &matrix.bundle_profile,
+            matrix.bundle_profile.ends_with("/v31"),
+        )
+        .map_err(|_| mismatch())?;
+        let prepared = prepare_multifile_source(&sources.root, &sources.members, admission)
+            .map_err(|_| mismatch())?;
+        if sha256(prepared.merged.as_bytes()) != matrix.source_sha256 {
+            return Err(mismatch());
+        }
     }
-    Ok(Some(reference))
+    Ok(Some((reference, project_transformation_rows(&matrix))))
 }
 
 pub(super) fn bundle_reference(

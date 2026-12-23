@@ -63,14 +63,16 @@ pub(crate) fn assert_temporal_effect_transition<'a>(
                 // TODO(http_server): Once the Rust FFI layer exposes a no-zero-result
                 // guarantee for valid bind/accept inputs, tighten std/http_server.mm
                 // contracts back to `result > 0 && <witness>(result)`.
-                solver.assert(&result.gt(&Int::from_i64(vc.ctx, 0)).implies(&bound));
+                solver.assert(&vc.call_fact_for_current_path(
+                    &result.gt(&Int::from_i64(vc.ctx, 0)).implies(&bound),
+                ));
             }
         }
         "http_server_listen" | "listen_server" => {
             if let Some(handle) = arg_vals.first().and_then(Dynamic::as_int) {
                 let bound = temporal_witness_app(vc.ctx, "server_bound", &handle);
                 let listening = temporal_witness_app(vc.ctx, "server_listening", &handle);
-                solver.assert(&bound.implies(&listening));
+                solver.assert(&vc.call_fact_for_current_path(&bound.implies(&listening)));
             }
         }
         "http_server_accept" | "accept_request" => {
@@ -82,7 +84,7 @@ pub(crate) fn assert_temporal_effect_transition<'a>(
                 let live = temporal_witness_app(vc.ctx, "request_live", &result);
                 let successful_accept =
                     Bool::and(vc.ctx, &[&listening, &result.gt(&Int::from_i64(vc.ctx, 0))]);
-                solver.assert(&successful_accept.implies(&live));
+                solver.assert(&vc.call_fact_for_current_path(&successful_accept.implies(&live)));
             }
         }
         "http_server_respond" | "send_response" => {}

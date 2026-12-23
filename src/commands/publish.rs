@@ -10,10 +10,10 @@ fn verify_atom_for_publish(
     atom: &parser::Atom,
     output_dir: &Path,
     module_env: &verification::ModuleEnv,
-) -> verification::MumeiResult<()> {
+) -> verification::MumeiResult<bool> {
     let unproven = verification::unproven_import_dependencies(atom, module_env);
     if unproven.is_empty() && module_env.is_verified(&atom.name) {
-        return Ok(());
+        return Ok(true);
     }
     let hir_atom = lower_atom_to_hir_with_env(atom, Some(module_env));
     verification::verify(&hir_atom, output_dir, module_env)?;
@@ -26,7 +26,7 @@ fn verify_atom_for_publish(
         ));
     }
     println!("  ⚖️  '{}': verified ✅", atom.name);
-    Ok(())
+    Ok(false)
 }
 
 pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
@@ -71,11 +71,15 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
     let mut failed = 0;
     let mut verification_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
+    let mut import_reused_atoms = std::collections::HashSet::new();
 
     for item in &items {
         match item {
             Item::Atom(atom) => match verify_atom_for_publish(atom, output_dir, &module_env) {
-                Ok(_) => {
+                Ok(import_reused) => {
+                    if import_reused {
+                        import_reused_atoms.insert(atom.name.clone());
+                    }
                     module_env.mark_verified(&atom.name);
                     atom_count += 1;
                     let result = if atom.trust_level == parser::TrustLevel::Trusted {
@@ -106,7 +110,10 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
                     let mut qualified_method = method.clone();
                     qualified_method.name = qualified_name.clone();
                     match verify_atom_for_publish(&qualified_method, output_dir, &module_env) {
-                        Ok(_) => {
+                        Ok(import_reused) => {
+                            if import_reused {
+                                import_reused_atoms.insert(qualified_name.clone());
+                            }
                             module_env.mark_verified(&qualified_name);
                             atom_count += 1;
                             let result = if method.trust_level == parser::TrustLevel::Trusted {
@@ -220,20 +227,61 @@ pub(crate) fn cmd_publish(proof_only: bool, allow_lean_verified: bool) {
         let impl_refs: Vec<&parser::Atom> = impl_atoms.iter().collect();
         cert_atoms.extend(impl_refs);
 
-        let mut cert = proof_cert::generate_certificate(
-            entry,
-            &cert_atoms,
-            &verification_results,
-            &module_env,
-            Some(pkg_name),
-            Some(pkg_version),
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: proof_cert::harness_contract_from_env(),
-                intent_fidelity: proof_cert::intent_fidelity_from_env(),
-                artifact_paths: proof_cert::artifact_paths_from_env(),
-                budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
-            }),
-        );
+        let reuse_policy = proof_cert::ReusePolicy::new(false, false, true, true);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(cert_atoms.len());
+        for atom in &cert_atoms {
+            let (z3_result, status) = verification_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let reuse = if import_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::Import)
+            } else {
+                None
+            };
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                false,
+                reuse,
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: invalid publish acceptance permit: {err}")
+            });
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                entry,
+                &cert_atoms,
+                &acceptance_permits,
+                &module_env,
+                Some(pkg_name),
+                Some(pkg_version),
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: proof_cert::harness_contract_from_env(),
+                    intent_fidelity: proof_cert::intent_fidelity_from_env(),
+                    artifact_paths: proof_cert::artifact_paths_from_env(),
+                    budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
+                }),
+                None,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: publish certificate minting rejected by authority: {err}")
+            });
+        proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
+        // Import reuse contract-trusts evidence produced by another certificate.
+        // That certificate's generation metadata is not propagated through
+        // ModuleEnv, so this run must not relabel it with default solver modes.
+        for atom in &mut cert.atoms {
+            if import_reused_atoms.contains(&atom.name) {
+                atom.evidence_generation = None;
+                atom.verification_reuse = Some(proof_cert::VerificationReuse::Import);
+            }
+        }
         super::source_cert_identity::record(&mut cert, entry);
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = pkg_dir.join("proof_certificate.json");

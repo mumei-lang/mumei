@@ -6,9 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "scripts" / "check_proof_bundle_drift.py"
+BUNDLER = ROOT / "scripts" / "bundle_std_certs.py"
 PACKAGED_CHECKER = ROOT / "scripts" / "verify_packaged_certs.py"
 METRICS = """\
 # Metrics
@@ -88,6 +91,7 @@ def _run(
     *,
     baseline: dict | None = None,
     as_json: bool = False,
+    certs_dir: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     bundle_path = tmp_path / "bundle.json"
@@ -111,6 +115,8 @@ def _run(
     ]
     if as_json:
         command.append("--json")
+    if certs_dir is not None:
+        command.extend(["--certs-dir", str(certs_dir)])
     return subprocess.run(
         command,
         capture_output=True,
@@ -336,6 +342,112 @@ def test_missing_artifact_path(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "artifact_missing" in result.stderr
+
+
+@pytest.fixture
+def generated_bundle(tmp_path: Path) -> tuple[Path, dict]:
+    certs_dir = tmp_path / "certs"
+    certs_dir.mkdir()
+    for module, cert in _bundle(tmp_path)["modules"].items():
+        atom = cert["atoms"][0]
+        atom.update(
+            requires="true",
+            ensures="result == 1",
+            body_expr="1",
+            dependencies=[],
+            dependency_hashes={},
+            assumed_clauses=[],
+            proof_hash="proof",
+        )
+        cert["verifier_policy_version"] = 1
+        (certs_dir / f"{Path(module).name}.proof.json").write_text(
+            json.dumps(cert), encoding="utf-8"
+        )
+    output = subprocess.check_output(
+        [sys.executable, str(BUNDLER), "--certs-dir", str(certs_dir), "--stdout"]
+    )
+    return certs_dir, json.loads(output)
+
+
+def test_generated_bundle_matches_fresh_certificate_set(tmp_path, generated_bundle):
+    certs_dir, bundle = generated_bundle
+    bundle["generated_at"] = "2000-01-01T00:00:00+00:00"
+    bundle["mumei_version"] = "distribution label"
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("cert_number", "matches"),
+    [("1e-1", True), ("0.10000000000000000000001", False)],
+)
+def test_certificate_decimal_identity_is_exact(tmp_path, generated_bundle, cert_number, matches):
+    certs_dir, bundle = generated_bundle
+    cert = bundle["modules"]["std/core"]
+    cert["atoms"][0]["coverage"] = "decimal-placeholder"
+    (certs_dir / "core.proof.json").write_text(
+        json.dumps(cert).replace('"decimal-placeholder"', cert_number), encoding="utf-8"
+    )
+    cert["atoms"][0]["coverage"] = 0.1
+    assert float(cert_number) == cert["atoms"][0]["coverage"]
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == (0 if matches else 1), result.stderr
+    if not matches:
+        assert "artifact_identity_mismatch: bundle field modules" in result.stderr
+
+
+@pytest.mark.parametrize("field", ["generated_at", "mumei_version"])
+@pytest.mark.parametrize("invalid", [None, True, ""])
+def test_excluded_bundle_fields_must_still_be_well_formed(
+    tmp_path, generated_bundle, field, invalid
+):
+    certs_dir, bundle = generated_bundle
+    if invalid is None:
+        del bundle[field]
+    else:
+        bundle[field] = invalid
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == 1
+    assert f"artifact_identity_invalid: bundle field {field}" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("bundle_version",), "other"),
+        (("modules", "std/core", "verifier_policy_version"), True),
+        (("modules", "std/core", "atoms", 0, "requires"), "false"),
+        (("modules", "std/core", "atoms", 0, "ensures"), "false"),
+        (("modules", "std/core", "atoms", 0, "body_expr"), "2"),
+        (("modules", "std/core", "atoms", 0, "dependencies"), ["callee"]),
+        (("modules", "std/core", "atoms", 0, "dependency_hashes"), {"callee": "hash"}),
+        (("modules", "std/core", "atoms", 0, "assumed_clauses"), ["ensures: true"]),
+        (("modules", "std/core", "atoms", 0, "proof_hash"), "different"),
+        (("modules", "std/core", "atoms"), []),
+        (("artifact_paths",), []),
+        (("lean_provenance",), [{"translator_version": "other", "bridge_lemma_hash": "other"}]),
+        (("summary", "all_verified"), 42),
+    ],
+)
+def test_generated_bundle_rejects_drift(tmp_path, generated_bundle, path, value):
+    certs_dir, bundle = generated_bundle
+    parent = bundle
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = value
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == 1
+    assert f"artifact_identity_mismatch: bundle field {path[0]}" in result.stderr
+
+
+def test_generated_bundle_rejects_unreadable_extra_certificate(tmp_path, generated_bundle):
+    certs_dir, bundle = generated_bundle
+    (certs_dir / "extra.proof.json").write_text(
+        '{"atoms": [], "atoms": []}', encoding="utf-8"
+    )
+    result = _run(tmp_path, bundle, certs_dir=certs_dir)
+    assert result.returncode == 1
+    assert "artifact_reference_invalid" in result.stderr
 
 
 def test_metrics_check_without_mumei_binary(tmp_path: Path) -> None:

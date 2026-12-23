@@ -55,7 +55,7 @@ pub use dependencies::{
     resolve_manifest_dependencies, resolve_manifest_dependencies_with_full_options,
     resolve_manifest_dependencies_with_full_options_and_persistence,
     resolve_manifest_dependencies_with_full_options_persistence_and_source,
-    resolve_manifest_dependencies_with_options,
+    resolve_manifest_dependencies_with_options, ManifestDependencyError,
 };
 pub use imports::{
     resolve_imports, resolve_imports_with_full_options,
@@ -525,6 +525,7 @@ atom caller(n: i64) -> i64
                 skipped_clauses: 2,
                 inferred_invariants: Vec::new(),
                 cover_results: Vec::new(),
+                assurance: None,
             },
         );
 
@@ -589,6 +590,7 @@ atom caller(n: i64) -> i64
                     skipped_clauses: 0,
                     inferred_invariants: Vec::new(),
                     cover_results: Vec::new(),
+                    assurance: None,
                 },
             );
         }

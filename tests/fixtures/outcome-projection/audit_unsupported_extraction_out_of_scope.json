@@ -1,0 +1,90 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
+  "projection_id": "audit-unsupported-extraction-out-of-scope",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+    "producer_artifact_schema_version": "mumei.audit-findings/v1",
+    "producer_tool": {
+      "name": "mumei-agent",
+      "version": "0.1.0"
+    },
+    "producer_semantics_version": "mumei.audit-tier-validation/v1",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [
+    {
+      "row_id": "audit:example.py:unsupported-extraction",
+      "row_role": "lane_summary",
+      "claim_kind": "operational_fact",
+      "outcome_meaning": "proposition_relative_support_refutation",
+      "claim_outcome": "out_of_scope",
+      "evidence_scope": "none",
+      "production_mechanisms": [
+        "none"
+      ],
+      "production_causes": [
+        "extraction_failure"
+      ],
+      "not_established_reasons": [
+        "outside_declared_model",
+        "evidence_insufficient"
+      ],
+      "producer_detail": {
+        "command": "audit",
+        "state_kind": "audit_evidence_tier",
+        "local_outcome": "unsupported_extraction",
+        "evidence_tier": "unsupported_extraction",
+        "verification_basis": "mumei-encoding",
+        "detail": "encoding coverage limitation; no implementation correctness evidence"
+      },
+      "pinned_proposition": {
+        "proposition_id": "correctness:audit:implementation",
+        "statement": "the audited implementation satisfies its pinned correctness proposition"
+      },
+      "source_artifact_id": "audit-findings"
+    }
+  ],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "audit-findings",
+        "expected": true,
+        "state": "present",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "mumei.audit-findings/v1"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "verify-main",
+        "execution_state": "partial",
+        "row_claim_outcome_effect": "partial_rows_only",
+        "failure_classes": [
+          "extraction_failure"
+        ]
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "mapped",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}

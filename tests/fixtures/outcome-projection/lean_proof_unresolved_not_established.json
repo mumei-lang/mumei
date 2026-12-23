@@ -1,0 +1,91 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
+  "projection_id": "lean_proof_unresolved_not_established",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+    "producer_artifact_schema_version": "mumei.lean-cert/1.0-lean",
+    "producer_tool": {
+      "name": "mumei-lean",
+      "version": "unversioned"
+    },
+    "producer_semantics_version": "mumei-lean-bridge-harness/v1",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [
+    {
+      "row_id": "lean:Generated.StdMath:lean_proof_unresolved",
+      "row_role": "claim",
+      "claim_kind": "correctness_proposition",
+      "outcome_meaning": "proposition_relative_support_refutation",
+      "claim_outcome": "not_established",
+      "evidence_scope": "none",
+      "production_mechanisms": [
+        "none"
+      ],
+      "production_causes": [
+        "evidence_insufficient"
+      ],
+      "not_established_reasons": [
+        "evidence_insufficient"
+      ],
+      "producer_detail": {
+        "command": "lean-bridge",
+        "state_kind": "lean_theorem_state",
+        "local_outcome": "lean_proof_unresolved",
+        "detail": "harness.failure_taxonomy=lean_proof_unresolved; declaration uses sorry/sorryAx; axiom_audit=rejected; external proof text present; producer claims proof completed",
+        "translator_version": "mumei-lean-translator-ir-v2",
+        "bridge_lemma_hash": "849a80d4e0bbf5ffaa418b0bb2252d8adaee550d84f707ebacb251883de56136",
+        "axiom_audit": "rejected",
+        "z3_check_result": "unknown"
+      },
+      "pinned_proposition": {
+        "proposition_id": "correctness:lean:lean_proof_unresolved",
+        "statement": "the pinned source correctness proposition for the escalated unknown atom holds within the declared integer model"
+      },
+      "source_artifact_id": "lean-cert"
+    }
+  ],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "lean-cert",
+        "expected": true,
+        "state": "present",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "mumei.lean-cert/1.0-lean"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "lean-bridge",
+        "execution_state": "partial",
+        "row_claim_outcome_effect": "partial_rows_only",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "mapped",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}

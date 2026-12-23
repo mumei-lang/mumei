@@ -1,0 +1,1325 @@
+{
+  "schema_version": "mumei.evidence-outcome-mapping/v1.3",
+  "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+  "mapping_revision": "mumei.core-outcome-map/v1.3",
+  "producer_tool_name": "mumei",
+  "supported_producer_artifact_schema_versions": [
+    "mumei.verify-report/v1",
+    "mumei.proof-cert/v1.0",
+    "mumei.proof-cert/v1.1",
+    "mumei.audit-findings/v1",
+    "mumei.migration-execution/v1",
+    "mumei.lean-cert/1.0-lean",
+    "mumei-lean-bridge-harness/v1",
+    "mumei-demo.evidence-completeness-matrix/v0",
+    "mumei-demo.evidence-completeness-matrix/v1",
+    "mumei.chain-coverage/v1"
+  ],
+  "states": [
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_0",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate verified exit is lane execution evidence only; row-level positive support requires pinned atom rows.",
+      "exit_code": 0,
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_1",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate rejection is lane execution evidence only and is not converted into defect verdicts without pinned rows.",
+      "exit_code": 1,
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_2",
+      "row_presence": "no_row_fact",
+      "notes": "Usage error occurs before claim evaluation and is fail-closed lane state.",
+      "exit_code": 2,
+      "lane_projection": {
+        "execution_state": "usage_error",
+        "failure_classes": [
+          "usage_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_3",
+      "row_presence": "no_row_fact",
+      "notes": "Inconclusive exit is not negative evidence and not defect absence.",
+      "exit_code": 3,
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_4",
+      "row_presence": "no_row_fact",
+      "notes": "Input errors are lane/input facts, not row-level refutation.",
+      "exit_code": 4,
+      "lane_projection": {
+        "execution_state": "input_error",
+        "failure_classes": [
+          "input_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "exit_code",
+      "local_state": "exit_5",
+      "row_presence": "no_row_fact",
+      "notes": "Internal errors are operational lane failures, not row-level outcomes.",
+      "exit_code": 5,
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "operational_failure",
+          "internal_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "passed",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate summary status passed is lane execution evidence only; it neither replaces atom rows nor is the report schema success string.",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "failed",
+      "row_presence": "no_row_fact",
+      "notes": "Aggregate failed status is lane execution evidence only and needs pinned proposition rows for negative support.",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "inconclusive",
+      "row_presence": "no_row_fact",
+      "notes": "Inconclusive status is neither defect evidence nor defect absence.",
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "unverifiable",
+      "row_presence": "no_row_fact",
+      "notes": "Special aggregate run status when verification is inconclusive with unverifiable atoms and no failed atoms; outside-model/inconclusive lane evidence only, not defect absence.",
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "input_error",
+      "row_presence": "no_row_fact",
+      "notes": "Input error is a lane/input fact.",
+      "lane_projection": {
+        "execution_state": "input_error",
+        "failure_classes": [
+          "input_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "json_status",
+      "local_state": "internal_error",
+      "row_presence": "no_row_fact",
+      "notes": "Internal error is an operational lane failure.",
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "operational_failure",
+          "internal_error"
+        ]
+      }
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=success/outcome_class=passed",
+      "row_presence": "row_fact",
+      "notes": "Verification-report composite detail: status=success and outcome_class=passed. Positive support for the pinned proposition only.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_satisfied"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=failed/outcome_class=refuted/failure_type=postcondition_violated",
+      "row_presence": "row_fact",
+      "notes": "Verification-report composite detail: status=failed, outcome_class=refuted, and failure_type=postcondition_violated. A finite counterexample witness refutes the pinned proposition; it is not automatically an implementation-defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "report_result",
+      "local_state": "status=failed",
+      "row_presence": "row_fact",
+      "notes": "Verification-report status failed without enough outcome_class/failure_type detail is ambiguous: it can represent a proposition-refuting witness, solver-inconclusive failure, or input/encoding failure. It must not become negative evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "unsupported_producer_detail"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.verify-report/v1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "verified",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; positive support for the pinned proposition only.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_satisfied"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "failed",
+      "row_presence": "row_fact",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "unsupported_producer_detail"
+        ]
+      },
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`. Generic failed is ambiguous without verification-report outcome_class/failure_type detail and must not become negative evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "skipped",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; skipped obligations are not correctness or defect-absence evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_checked",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "skipped_clause",
+          "not_checked"
+        ],
+        "not_established_reasons": [
+          "not_checked"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "trusted",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; trusted atoms are trust declarations, not positive correctness evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "trust_declaration",
+        "claim_outcome": "trust_declared",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "trust_boundary"
+        ],
+        "not_established_reasons": [
+          "trust_boundary"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "escalation_candidate",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; escalation candidacy is inconclusive and external exit status is not deductive proof.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "checker_inconclusive"
+        ],
+        "not_established_reasons": [
+          "checker_inconclusive"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "unknown",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; solver unknown is inconclusive.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "solver_unknown"
+        ],
+        "not_established_reasons": [
+          "solver_inconclusive"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify",
+      "state_kind": "atom_status",
+      "local_state": "unverifiable",
+      "row_presence": "row_fact",
+      "notes": "Proof-certificate atom status emitted during `mumei verify --proof-cert`; unverifiable obligations are outside the checked model, not defect absence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "outside_declared_model",
+          "not_checked"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "not_checked"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "proven",
+      "row_presence": "row_fact",
+      "notes": "Certificate recheck binds existing proof evidence; hash equality is not itself deductive proof.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "checker_adjudication",
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "contract_satisfied",
+          "certificate_match"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "trusted",
+      "row_presence": "row_fact",
+      "notes": "A trusted certificate row is a trust declaration, not positive correctness evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "trust_declaration",
+        "claim_outcome": "trust_declared",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "trust_boundary"
+        ],
+        "not_established_reasons": [
+          "trust_boundary"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "changed",
+      "row_presence": "row_fact",
+      "notes": "Changed source invalidates the pinned binding and is not negative proposition evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "certificate_mismatch"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "dependency_changed",
+      "row_presence": "row_fact",
+      "notes": "Dependency drift is a binding/freshness fact, not a defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck",
+          "hash_equality"
+        ],
+        "production_causes": [
+          "dependency_changed"
+        ],
+        "not_established_reasons": [
+          "dependency_uncertain",
+          "stale_evidence"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "dependency_unchecked",
+      "row_presence": "row_fact",
+      "notes": "Unchecked dependency freshness remains not established.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "not_checked",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "dependency_unchecked"
+        ],
+        "not_established_reasons": [
+          "dependency_uncertain",
+          "not_checked"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "stale_translator",
+      "row_presence": "row_fact",
+      "notes": "Stale translator evidence is not positive or negative proposition evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "stale_translator"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "unproven",
+      "row_presence": "row_fact",
+      "notes": "Unproven means the certificate did not establish the proposition; it is not automatic refutation.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "axiom_rejected",
+      "row_presence": "row_fact",
+      "notes": "Rejected bridge evidence is not positive evidence and not a row-level defect verdict.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "external_proof_bridge",
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "axiom_rejected"
+        ],
+        "not_established_reasons": [
+          "axiom_rejected"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "verify-cert",
+      "state_kind": "certificate_status",
+      "local_state": "missing",
+      "row_presence": "row_fact",
+      "notes": "A missing atom is missing evidence, not proposition refutation.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "certificate_evidence",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "certificate_recheck"
+        ],
+        "production_causes": [
+          "missing_atom"
+        ],
+        "not_established_reasons": [
+          "missing_evidence"
+        ]
+      },
+      "producer_artifact_schema_versions": [
+        "mumei.proof-cert/v1.0",
+        "mumei.proof-cert/v1.1"
+      ]
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "verified_defect_evidence",
+      "row_presence": "row_fact",
+      "notes": "Deterministic audit defect evidence refutes only the pinned proposition within the bounded evidence scope established by the row; it is not an implementation-defect verdict beyond that proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "verified_defect_evidence/verification_basis=z3",
+      "row_presence": "row_fact",
+      "notes": "Solver-backed deterministic audit defect evidence refutes only the pinned proposition through a finite counterexample witness; it is not an implementation-defect verdict beyond that proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "negative",
+        "evidence_scope": "finite_witness",
+        "production_mechanisms": [
+          "solver_model_witness",
+          "checker_adjudication"
+        ],
+        "production_causes": [
+          "contract_violated",
+          "solver_sat_counterexample"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "llm_hypothesis",
+      "row_presence": "row_fact",
+      "notes": "LLM-influenced extraction alone is only a partial hypothesis about the audited implementation and is not verified defect evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "llm_influenced_extraction"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "llm_hypothesis/verification_basis=z3",
+      "row_presence": "row_fact",
+      "notes": "Composite LLM-influenced extraction plus solver-backed checking is a hypothesis about the audited implementation and is not verified defect evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "partial",
+        "production_mechanisms": [
+          "llm_influenced_extraction",
+          "solver_model_witness"
+        ],
+        "production_causes": [
+          "solver_sat_counterexample",
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "spec_quality",
+      "row_presence": "row_fact",
+      "notes": "Spec-quality diagnostics are outside implementation correctness propositions and are neither defect evidence nor defect absence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "unsupported_extraction",
+      "row_presence": "row_fact",
+      "notes": "Unsupported extraction rows are outside implementation correctness propositions; they are extraction-coverage facts, never defect evidence or defect absence.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "extraction_failure"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model",
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "environment",
+      "row_presence": "row_fact",
+      "notes": "Environment rows are operational facts outside implementation correctness propositions; nothing about the audited implementation was learned.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "producer_tool_name": "mumei-agent",
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "operational_failure"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "audit",
+      "state_kind": "audit_evidence_tier",
+      "local_state": "spec_refinement_candidate",
+      "row_presence": "row_fact",
+      "notes": "Reserved spec-refinement candidates are outside implementation correctness propositions in this registry slice.",
+      "producer_artifact_schema_versions": [
+        "mumei.audit-findings/v1"
+      ],
+      "projection": {
+        "row_role": "lane_summary",
+        "claim_kind": "operational_fact",
+        "claim_outcome": "out_of_scope",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "not_applicable"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "audit",
+      "state_kind": "migration_execution_state",
+      "local_state": "ready_for_human_review",
+      "row_presence": "no_row_fact",
+      "notes": "Migration execution packaging is reviewer-ready evidence packaging only; it is not positive evidence, approval, correctness, adequacy, or production acceptance. The lane fact is structural manual review routing, not evidence of correctness.",
+      "producer_artifact_schema_versions": [
+        "mumei.migration-execution/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "manual_routing"
+        ]
+      },
+      "producer_tool_name": "mumei-agent"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "partial_translation",
+      "row_presence": "row_fact",
+      "notes": "Partial translation means the generated Lean theorem does not faithfully cover the pinned proposition; it is unproven translator work, never implementation-defect evidence or proof.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "translation_incomplete"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "manual_lemma_required",
+      "row_presence": "row_fact",
+      "notes": "A manual lemma requirement is unresolved manual proof work for the pinned proposition, never automatic positive evidence or a defect verdict.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "manual_work_required"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "stale_translator",
+      "row_presence": "row_fact",
+      "notes": "Stale translator metadata is a translator/bridge freshness or version mismatch; it is neither implementation defect evidence nor theorem falsity.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "stale_translator"
+        ],
+        "not_established_reasons": [
+          "stale_evidence"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "lean_proof_unresolved",
+      "row_presence": "row_fact",
+      "notes": "Lean proof failure, sorry, or unattributed proof failure leaves the theorem unresolved. Coarse proof text or diagnostics are not checker-adjudicated evidence and do not refute the pinned proposition.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_theorem_state",
+      "local_state": "known_witness_fallback",
+      "row_presence": "row_fact",
+      "notes": "Known-witness fallback records positive external-proof evidence only when committed-witness metadata is current, axiom-audit/kernel validation passed, and theorem binding is exact; it is never live generated-path success.",
+      "producer_artifact_schema_versions": [
+        "mumei.lean-cert/1.0-lean"
+      ],
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "correctness_proposition",
+        "claim_outcome": "positive",
+        "evidence_scope": "universal_within_declared_model",
+        "production_mechanisms": [
+          "external_proof_bridge",
+          "known_witness_fallback"
+        ],
+        "production_causes": [
+          "contract_satisfied",
+          "known_witness_fallback"
+        ],
+        "not_established_reasons": []
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "manual_lemma_required",
+      "row_presence": "no_row_fact",
+      "notes": "Manual lemma routing is structural manual work routing in the bridge lane, not row-level correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "manual_routing"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "known_witness_fallback",
+      "row_presence": "no_row_fact",
+      "notes": "Known-witness fallback is explicit operational fallback routing in the bridge lane and is not live generated-path success.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "operational_fallback"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "lake_missing",
+      "row_presence": "no_row_fact",
+      "notes": "Missing lake is a toolchain/environment operational lane failure; no theorem row becomes unproven or defective because of it.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "operational_failure",
+        "failure_classes": [
+          "environment",
+          "operational_failure"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "ci_mode_fallback",
+      "row_presence": "no_row_fact",
+      "notes": "CI-mode fallback preserves generated artifacts and skips export after build failure; it is operational fallback routing, not row-level correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "partial",
+        "failure_classes": [
+          "operational_fallback"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "lean-bridge",
+      "state_kind": "lean_bridge_state",
+      "local_state": "no_unknown_atoms",
+      "row_presence": "no_row_fact",
+      "notes": "A zero-unknown scan is an empty coverage lane fact, not universal correctness evidence.",
+      "producer_artifact_schema_versions": [
+        "mumei-lean-bridge-harness/v1"
+      ],
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      },
+      "producer_tool_name": "mumei-lean"
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "established_independent",
+      "notes": "Report-only matrix cell fact: independently established evidence is present within the pinned cell boundary; it is not host semantic equivalence, implementation correctness, approval, or production acceptance.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "independent_consumer_recheck"
+        ],
+        "production_causes": [
+          "independent_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "established_finite",
+      "notes": "Report-only matrix cell fact: finite evidence is present within the pinned cell boundary; finite observation is never universal correctness or semantic equivalence evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "finite_observation",
+        "production_mechanisms": [
+          "finite_observation"
+        ],
+        "production_causes": [
+          "finite_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "producer_declared",
+      "notes": "Report-only matrix cell fact: producer-declared evidence is present as producer-declared quality only; the declaration never becomes independent consumer evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "static_analysis",
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "producer_declared_evidence_present"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "historical_reconstruction",
+      "notes": "Report-only matrix cell fact: reconstructed historical evidence is present with historical provenance; it is never contemporaneous evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "positive",
+        "evidence_scope": "bounded",
+        "production_mechanisms": [
+          "static_analysis",
+          "finite_observation"
+        ],
+        "production_causes": [
+          "historical_reconstruction"
+        ],
+        "not_established_reasons": []
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "assumed",
+      "notes": "Report-only matrix cell fact: an assumed correspondence is visible as an assumption, not proof-equivalent linkage or established evidence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "producer_declaration"
+        ],
+        "production_causes": [
+          "assumed_correspondence"
+        ],
+        "not_established_reasons": [
+          "evidence_insufficient",
+          "trust_boundary"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "not_established",
+      "notes": "Report-only matrix cell fact: evidence is absent for the pinned cell; absence of evidence is distinct from unsupported/evidence-of-absence.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "not_established",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "evidence_insufficient"
+        ],
+        "not_established_reasons": [
+          "missing_evidence",
+          "evidence_insufficient"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_matrix_cell_state",
+      "row_presence": "row_fact",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v0",
+        "mumei-demo.evidence-completeness-matrix/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "local_state": "unsupported",
+      "notes": "Report-only matrix cell fact: the pinned cell is unsupported or outside the declared model as an honest boundary; this is distinct from not_established.",
+      "projection": {
+        "row_role": "claim",
+        "claim_kind": "evidence_quality_fact",
+        "claim_outcome": "unsupported",
+        "evidence_scope": "none",
+        "production_mechanisms": [
+          "none"
+        ],
+        "production_causes": [
+          "outside_declared_model",
+          "evidence_of_absence"
+        ],
+        "not_established_reasons": [
+          "outside_declared_model"
+        ]
+      }
+    },
+    {
+      "command": "demo-evidence-matrix",
+      "state_kind": "demo_native_chain_coverage_state",
+      "local_state": "embedded_cross_checked",
+      "row_presence": "no_row_fact",
+      "notes": "The embedded native chain coverage object is a v1 artifact/lane execution fact cross-checked before embedding; it is separated from matrix cell row facts and never upgrades a cell status.",
+      "producer_artifact_schema_versions": [
+        "mumei-demo.evidence-completeness-matrix/v1",
+        "mumei.chain-coverage/v1"
+      ],
+      "producer_tool_name": "mumei-demo",
+      "lane_projection": {
+        "execution_state": "completed",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    }
+  ]
+}

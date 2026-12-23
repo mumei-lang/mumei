@@ -1,6 +1,7 @@
 use super::fragment::*;
 use super::module_env::*;
 use super::nlae_reporter::*;
+use super::profiler::{ObligationCost, UnmeasuredObligation};
 use super::support::*;
 use super::translator::*;
 use super::types::*;
@@ -11,6 +12,51 @@ use crate::verification::invariant_inference::InferredInvariant;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone)]
+pub struct SolverRuntimeRecord {
+    pub base_ms: u64,
+    pub multiplier: u64,
+    pub effective_ms: u64,
+    pub string_constraints: bool,
+    pub array_forall: bool,
+}
+
+thread_local! {
+    static SOLVER_RUNTIME_RECORDS: std::cell::RefCell<std::collections::HashMap<String, SolverRuntimeRecord>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static VISUALIZER_REPORT_CAPTURE: std::cell::RefCell<Option<Option<serde_json::Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the last visualizer report written by this operation, without rereading it from disk.
+pub fn with_visualizer_report_capture<T>(
+    enabled: bool,
+    run: impl FnOnce() -> T,
+) -> (T, Option<serde_json::Value>) {
+    if !enabled {
+        return (run(), None);
+    }
+    struct Restore(Option<Option<serde_json::Value>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VISUALIZER_REPORT_CAPTURE.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(VISUALIZER_REPORT_CAPTURE.replace(Some(None)));
+    let result = run();
+    (result, VISUALIZER_REPORT_CAPTURE.replace(None).flatten())
+}
+
+fn record_solver_runtime(atom_name: &str, record: SolverRuntimeRecord) {
+    SOLVER_RUNTIME_RECORDS.with(|records| {
+        records.borrow_mut().insert(atom_name.to_string(), record);
+    });
+}
+
+pub fn take_solver_runtime(atom_name: &str) -> Option<SolverRuntimeRecord> {
+    SOLVER_RUNTIME_RECORDS.with(|records| records.borrow_mut().remove(atom_name))
+}
 
 fn clause_label_for<'a>(
     atom: &'a crate::parser::Atom,
@@ -135,11 +181,12 @@ pub fn verify_with_config(
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
     )
-    .map(|(inferred_invariants, _)| inferred_invariants)
+    .map(|(inferred_invariants, _, _)| inferred_invariants)
 }
 
 pub fn verify_with_verification_config(
@@ -147,7 +194,11 @@ pub fn verify_with_verification_config(
     output_dir: &Path,
     module_env: &ModuleEnv,
     config: &VerificationConfig,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     verify_inner(
         hir_atom,
         output_dir,
@@ -161,6 +212,7 @@ pub fn verify_with_verification_config(
             bitvec_i64: config.bitvec_i64,
             check_i64_overflow: config.check_i64_overflow,
             property_based_config: config.property_based_test.as_ref(),
+            ignore_ambient_verification_timeout: config.ignore_ambient_verification_timeout,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
@@ -203,6 +255,7 @@ pub fn verify(hir_atom: &HirAtom, output_dir: &Path, module_env: &ModuleEnv) -> 
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         },
@@ -220,6 +273,7 @@ pub(crate) struct VerifyInnerOptions<'a> {
     bitvec_i64: bool,
     check_i64_overflow: bool,
     property_based_config: Option<&'a PropertyBasedTestConfig>,
+    ignore_ambient_verification_timeout: bool,
     task_id: Option<String>,
     generation_id: Option<String>,
 }
@@ -235,6 +289,7 @@ impl<'a> VerifyInnerOptions<'a> {
             bitvec_i64: false,
             check_i64_overflow: false,
             property_based_config: None,
+            ignore_ambient_verification_timeout: false,
             task_id: orchestration_task_id_from_env(),
             generation_id: orchestration_generation_id_from_env(),
         }
@@ -549,7 +604,7 @@ fn drain_pending_termination<'a>(
     for (obligation, callee_name) in &pending {
         solver.push();
         solver.assert(&obligation.not());
-        let check = solver.check();
+        let check = super::resource_limit::check(solver);
         let err = match check {
             SatResult::Sat => Some(termination_violation_error(
                 vc,
@@ -666,6 +721,20 @@ fn normalize_foreign_boolean_literals(clause: &str) -> String {
     FALSE_RE.replace_all(&normalized, "false").into_owned()
 }
 
+fn is_literal_true(mut clause: &str) -> bool {
+    loop {
+        let trimmed = clause.trim();
+        if matches!(trimmed, "true" | "True") {
+            return true;
+        }
+        let unwrapped = super::spec_validation::strip_wrapping_parens(trimmed);
+        if unwrapped == trimmed {
+            return false;
+        }
+        clause = unwrapped;
+    }
+}
+
 fn lower_clause_with_skip<'a>(
     vc: &VCtx<'a>,
     env: &mut Env<'a>,
@@ -741,14 +810,53 @@ fn lower_clause_with_skip<'a>(
     Ok(ClauseLoweringOutcome::Lowered(clause_bool))
 }
 
+fn resource_exhaustion_without_rejection(
+    error: Option<&MumeiError>,
+    span: &Span,
+) -> Option<MumeiError> {
+    if error.is_some_and(|error| error.verdict() == Some(VerdictKind::Rejected)) {
+        return None;
+    }
+    super::resource_limit::exhaustion_error(span)
+}
+
 pub(crate) fn verify_inner(
     hir_atom: &HirAtom,
     output_dir: &Path,
     module_env: &ModuleEnv,
     options: VerifyInnerOptions<'_>,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     super::phase_artifacts::begin_atom(&hir_atom.atom.span.file, &hir_atom.atom.name);
     let result = verify_inner_impl(hir_atom, output_dir, module_env, options);
+    let result = if let Some(error) =
+        resource_exhaustion_without_rejection(result.as_ref().err(), &hir_atom.atom.span)
+    {
+        let atom = &hir_atom.atom;
+        save_visualizer_report(
+            output_dir,
+            "inconclusive",
+            &atom.name,
+            "N/A",
+            "N/A",
+            &error.to_string(),
+            None,
+            "resource_limit",
+            None,
+            Some(&atom.span),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        Err(error)
+    } else {
+        result
+    };
     if let Err(err) = &result {
         if err.is_encoding_error() {
             let atom = &hir_atom.atom;
@@ -792,7 +900,11 @@ fn verify_inner_impl(
     output_dir: &Path,
     module_env: &ModuleEnv,
     options: VerifyInnerOptions<'_>,
-) -> MumeiResult<(Vec<InferredInvariant>, Vec<serde_json::Value>)> {
+) -> MumeiResult<(
+    Vec<InferredInvariant>,
+    Vec<serde_json::Value>,
+    VerificationAssuranceMetadata,
+)> {
     let vacuity_options = options.clone();
     let VerifyInnerOptions {
         timeout_ms,
@@ -803,10 +915,15 @@ fn verify_inner_impl(
         bitvec_i64,
         check_i64_overflow,
         property_based_config,
+        ignore_ambient_verification_timeout,
         task_id,
         generation_id: _generation_id,
     } = options;
-    let timeout_ms = orchestration_timeout_ms_from_env().unwrap_or(timeout_ms);
+    let timeout_ms = if ignore_ambient_verification_timeout {
+        timeout_ms
+    } else {
+        orchestration_timeout_ms_from_env().unwrap_or(timeout_ms)
+    };
     let atom = &hir_atom.atom;
     reject_struct_projection_path_collisions(module_env, atom)?;
     reject_parameter_projection_slot_collisions(module_env, atom)?;
@@ -839,7 +956,11 @@ fn verify_inner_impl(
     // ジェネリック atom は単相化後に検証される
     // 例: pipe<E: Effect> は検証スキップ、pipe<FileWrite> が検証対象
     if !atom.type_params.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            VerificationAssuranceMetadata::default(),
+        ));
     }
 
     // Nested arrays (`[[T]]` params / return types) have no encoding: an
@@ -896,14 +1017,18 @@ fn verify_inner_impl(
 
     // Phase 0a: 仕様健全性チェック（proof attempt 前の requires/ensures/refinement SAT）
     let phase_start = std::time::Instant::now();
-    if let Err(err) = check_spec_satisfiability_with_timeout(
+    let spec_result = check_spec_satisfiability_with_timeout(
         atom,
         module_env,
         property_based_config,
         ieee754_f64,
         bitvec_i64_global,
         timeout_ms,
-    ) {
+    );
+    if let Some(error) = super::resource_limit::exhaustion_error(&atom.span) {
+        return Err(error);
+    }
+    if let Err(err) = spec_result {
         if matches!(
             err.kind.as_str(),
             FAILURE_ENCODING_ERROR | "spec_not_boolean" | "spec_lowering_failed"
@@ -977,7 +1102,11 @@ fn verify_inner_impl(
 
     // Phase 0: 信頼レベルチェック（Trust Boundary）
     if write_body_skip_report(atom, output_dir, &diagnostics) {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            VerificationAssuranceMetadata::default(),
+        ));
     }
 
     #[cfg(feature = "otel")]
@@ -1088,6 +1217,7 @@ fn verify_inner_impl(
     // every perform, so the same inputs reproduce the same trace.
     let phase_start = std::time::Instant::now();
     verify_replayability(atom, &hir_atom.body_stmt, module_env, output_dir)?;
+    verify_perform_result_use(atom, &hir_atom.body_stmt, module_env)?;
     metrics.record_phase("Phase 1f-1: replayability", phase_start.elapsed());
 
     // Phase 1b: 有界モデル検査（ループ内 acquire パターン）
@@ -1247,6 +1377,8 @@ fn verify_inner_impl(
     }
     metrics.record_phase("Phase 1h: MIR move analysis", phase_start.elapsed());
 
+    let mut assurance_metadata = VerificationAssuranceMetadata::default();
+
     // Phase 1i: Vacuity checking via mutation testing
     let phase_start = std::time::Instant::now();
     if enable_vacuity_check && mir_body.check_analysis_budget().is_ok() {
@@ -1259,6 +1391,12 @@ fn verify_inner_impl(
             &vacuity_options,
         ) {
             Ok(result) => {
+                assurance_metadata.vacuity = Some(VacuityAssuranceMetadata {
+                    total_mutations_tested: result.total_mutations_tested,
+                    killed_mutations: result.killed_mutations,
+                    survived_mutations: result.survived_mutations,
+                    unanalyzable_mutations: result.unanalyzable_mutations,
+                });
                 eprintln!(
                     "  ✓ Vacuity check passed for '{}': tested {}, killed {}, survived {}, unanalyzable {}",
                     atom.name,
@@ -1381,7 +1519,7 @@ fn verify_inner_impl(
 
                                 if budget_ok {
                                     // Create a scoped Z3 context + solver for this probe.
-                                    let mut z3_cfg = Config::new();
+                                    let mut z3_cfg = super::resource_limit::config();
                                     z3_cfg.set_timeout_msec(timeout_ms);
                                     let z3_ctx = Context::new(&z3_cfg);
                                     let z3_solver = Solver::new(&z3_ctx);
@@ -1705,6 +1843,16 @@ fn verify_inner_impl(
         (false, false) => 1,
     };
     let effective_timeout = timeout_ms * timeout_multiplier;
+    record_solver_runtime(
+        &atom.name,
+        SolverRuntimeRecord {
+            base_ms: timeout_ms,
+            multiplier: timeout_multiplier,
+            effective_ms: effective_timeout,
+            string_constraints: has_string_constraints_cell_pre.get(),
+            array_forall: has_array_forall,
+        },
+    );
 
     metrics.timeout_ms = effective_timeout;
     metrics.solver_config_fingerprint = orchestration_solver_config_fingerprint_from_env()
@@ -1718,7 +1866,7 @@ fn verify_inner_impl(
             )
         });
 
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(effective_timeout);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -1759,6 +1907,7 @@ fn verify_inner_impl(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: Some(&has_string_constraints_cell),
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1771,6 +1920,8 @@ fn verify_inner_impl(
         bv_div_obligations: std::cell::RefCell::new(Vec::new()),
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+        call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -2821,6 +2972,7 @@ fn verify_inner_impl(
 
     // 5. 事後条件 (ensures)
     let phase_start = std::time::Instant::now();
+    super::phase_artifacts::begin_ensures_cost();
     let mut skipped_ensures = false;
     let mut context_reachability = ContextReachability::Unknown;
     let mut ensures_outcomes = Vec::new();
@@ -2834,9 +2986,48 @@ fn verify_inner_impl(
             None => format!("assumed ensures clause `{clause}` is trusted and was not proved"),
         };
         diagnostics.push(format!("warning: {warning}"));
+        super::phase_artifacts::record_ensures_cost(|| {
+            ObligationCost::unmeasured(&clause, UnmeasuredObligation::Assumed)
+        });
         ensures_outcomes.push((clause, ClauseOutcome::Assumed, label));
     }
     let body_ensures = contract_view(atom, ContractView::BodyEnsures);
+
+    // `--check-i64-overflow` treats a fixed-width scalar return type as a
+    // postcondition: arithmetic may be mathematical inside the body, but the
+    // value handed to callers must inhabit the declared machine integer domain.
+    if check_i64_overflow {
+        if let Some(type_name) = atom.return_type.as_deref() {
+            let resolved = module_env.resolve_base_type(type_name);
+            if let Some(domain) = datatype::scalar_int_leaf_domain(&vc, &resolved, &body_result) {
+                solver.push();
+                solver.assert(&domain.not());
+                let holds_check = check_with_literal_lemmas(&vc, &solver);
+                let unknown_reason = (holds_check == SatResult::Unknown)
+                    .then(|| solver.get_reason_unknown().unwrap_or_default());
+                solver.pop(1);
+                if holds_check == SatResult::Sat {
+                    return Err(MumeiError::verification_at(
+                        format!("Return value may be outside the '{resolved}' domain."),
+                        atom.span.clone(),
+                    )
+                    .with_help(format!(
+                        "Check whether the body result stays within the '{resolved}' range"
+                    ))
+                    .with_verdict(VerdictKind::Rejected));
+                }
+                if let Some(reason) = unknown_reason {
+                    return Err(MumeiError::verification_at(
+                        format!("Return value domain '{resolved}' could not be decided."),
+                        atom.span.clone(),
+                    )
+                    .with_verdict(VerdictKind::Inconclusive)
+                    .with_solver_unknown_reason(reason, effective_timeout > 0));
+                }
+                solver.assert(&domain);
+            }
+        }
+    }
 
     // A refined return type is a postcondition the callee must guarantee:
     // `atom bad() -> Pos ... { -5 }` cannot verify. Every conjunct of the
@@ -2860,7 +3051,7 @@ fn verify_inner_impl(
                 };
                 solver.push();
                 solver.assert(&pred_bool.not());
-                let holds_check = crate::verification::phase_artifacts::check(&solver);
+                let holds_check = check_with_literal_lemmas(&vc, &solver);
                 let unknown_reason = (holds_check == SatResult::Unknown)
                     .then(|| solver.get_reason_unknown().unwrap_or_default());
                 solver.pop(1);
@@ -2908,6 +3099,8 @@ fn verify_inner_impl(
         // failure or unknown so diagnostics cover every clause. The first
         // error is still the one returned, so atom verdicts are unchanged.
         let mut first_ensures_error: Option<MumeiError> = None;
+        // Only omit a literal true that stood alone before filtering assumptions.
+        let omit_cost = is_literal_true(&atom.ensures);
         for ens_clause in split_top_level_conjunctions(&body_ensures) {
             match lower_clause_with_skip(
                 &vc,
@@ -2921,9 +3114,20 @@ fn verify_inner_impl(
             .map_err(|err| {
                 report_termination_error(err, atom, module_env, output_dir, &diagnostics)
             })? {
+                ClauseLoweringOutcome::Trivial if !omit_cost => {
+                    super::phase_artifacts::record_ensures_cost(|| {
+                        ObligationCost::unmeasured(ens_clause.trim(), UnmeasuredObligation::Trivial)
+                    });
+                }
                 ClauseLoweringOutcome::Trivial => {}
                 ClauseLoweringOutcome::Skipped => {
                     skipped_ensures = true;
+                    super::phase_artifacts::record_ensures_cost(|| {
+                        ObligationCost::unmeasured(
+                            ens_clause.trim(),
+                            UnmeasuredObligation::UnsupportedClause,
+                        )
+                    });
                     ensures_outcomes.push((
                         ens_clause.trim().to_string(),
                         ClauseOutcome::Skipped,
@@ -2941,12 +3145,28 @@ fn verify_inner_impl(
                         output_dir,
                         &diagnostics,
                     )?;
+                    vc.assert_literal_contains_lemmas(&solver);
                     solver.push();
                     solver.assert(&ens_bool.not());
                     let assertions = solver.get_assertions();
-                    let mut ensures_check = crate::verification::phase_artifacts::check(&solver);
+                    let (mut ensures_check, cache_hit) =
+                        super::phase_artifacts::check_with_cache_status(&solver);
                     let unknown_reason = (ensures_check == SatResult::Unknown)
                         .then(|| solver.get_reason_unknown().unwrap_or_default());
+                    // Reuse the primary query snapshot so retries, replay and wall time do not
+                    // affect the count for the same encoded obligation.
+                    if !omit_cost {
+                        super::phase_artifacts::record_ensures_cost(|| {
+                            ObligationCost::primary_query(
+                                ens_clause.trim(),
+                                assertions.len(),
+                                ensures_check,
+                                unknown_reason.as_deref(),
+                                effective_timeout > 0,
+                                cache_hit,
+                            )
+                        });
+                    }
                     let mut ensures_retry_result = None;
                     if ensures_check == SatResult::Unknown {
                         let tracked_literals = vc.tracked_literals.borrow();
@@ -3257,7 +3477,7 @@ fn verify_inner_impl(
                         solver.pop(1);
                         solver.push();
                         solver.assert(&ens_bool);
-                        let holds_check = crate::verification::phase_artifacts::check(&solver);
+                        let holds_check = check_with_literal_lemmas(&vc, &solver);
                         solver.pop(1);
                         Some(holds_check)
                     } else {
@@ -3427,7 +3647,12 @@ fn verify_inner_impl(
                                 );
                             }
                         }
-                        if first_ensures_error.is_none() {
+                        if first_ensures_error.is_none()
+                            || (super::resource_limit::report().is_some()
+                                && first_ensures_error.as_ref().is_some_and(|first| {
+                                    first.verdict() == Some(VerdictKind::Inconclusive)
+                                }))
+                        {
                             first_ensures_error = Some(err);
                         }
                         continue;
@@ -3941,7 +4166,7 @@ fn verify_inner_impl(
             for obligation in &cover_obligations {
                 solver.assert(obligation);
             }
-            let cover_check = crate::verification::phase_artifacts::check(&solver);
+            let cover_check = check_with_literal_lemmas(&vc, &solver);
             let cover_unknown_reason = (cover_check == SatResult::Unknown)
                 .then(|| solver.get_reason_unknown().unwrap_or_default());
             let raised_witness = if cover_check == SatResult::Sat {
@@ -4114,7 +4339,7 @@ fn verify_inner_impl(
         return Err(err);
     }
     let inferred_invariants = inferred_invariants_cell.borrow().clone();
-    Ok((inferred_invariants, cover_results))
+    Ok((inferred_invariants, cover_results, assurance_metadata))
 }
 
 fn reject_resource_state_shadowing(
@@ -4196,7 +4421,7 @@ fn check_resource_initial_state<'a>(
                 .ok_or_else(|| MumeiError::type_error("resource invariant must be boolean"))?;
             solver.push();
             solver.assert(&inv.not());
-            let result = match crate::verification::phase_artifacts::check(solver) {
+            let result = match check_with_literal_lemmas(vc, solver) {
                 SatResult::Unsat => Ok(()),
                 SatResult::Sat => Err(MumeiError::verification(format!(
                     "resource '{resource_name}' invariant does not hold for the initial state (all fields zero): {}",
@@ -4613,6 +4838,9 @@ pub(crate) fn save_visualizer_report(
     if let Some(cancel_reason) = orchestration_cancel_reason_from_env() {
         report["cancel_reason"] = json!(cancel_reason);
     }
+    if let Some(resource) = super::resource_limit::report() {
+        report["verifier_resource"] = json!(resource);
+    }
     // Use contextual suggestion when counterexample/unsat_core available, fallback to static
     let structured_unsat_core = semantic_feedback.and_then(|sf| sf.get("structured_unsat_core"));
     report["suggestion"] = json!(build_contextual_suggestion(
@@ -4648,8 +4876,22 @@ pub(crate) fn save_visualizer_report(
         }
     }
     StructuredFeedback::attach_to_report(&mut report);
+    write_visualizer_report(output_dir, &report, false);
+}
+
+pub(crate) fn write_visualizer_report(output_dir: &Path, report: &serde_json::Value, pretty: bool) {
+    let content = if pretty {
+        serde_json::to_string_pretty(report).unwrap_or_else(|_| report.to_string())
+    } else {
+        report.to_string()
+    };
     let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(output_dir.join("report.json"), report.to_string());
+    let _ = fs::write(output_dir.join("report.json"), content);
+    VISUALIZER_REPORT_CAPTURE.with_borrow_mut(|capture| {
+        if let Some(slot) = capture {
+            *slot = Some(report.clone());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -4657,6 +4899,32 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::collections::HashMap;
+
+    #[test]
+    fn resource_exhaustion_does_not_override_a_confirmed_rejection() {
+        let limit = std::num::NonZeroU32::new(1);
+        super::super::with_verifier_resource_limit(limit, || {
+            let span = Span::default();
+            let rejected = MumeiError::verification_at("confirmed violation", span.clone())
+                .with_verdict(VerdictKind::Rejected)
+                .with_counterexample(Some(json!({"x": 1})));
+
+            let ctx = Context::new(&super::super::resource_limit::config());
+            let solver = Solver::new(&ctx);
+            let x = Int::new_const(&ctx, "auxiliary_witness");
+            solver.assert(&x.gt(&Int::from_i64(&ctx, 0)));
+            assert_eq!(
+                super::super::resource_limit::check(&solver),
+                SatResult::Unknown
+            );
+
+            assert_eq!(
+                resource_exhaustion_without_rejection(None, &span).and_then(|err| err.verdict()),
+                Some(VerdictKind::Inconclusive)
+            );
+            assert!(resource_exhaustion_without_rejection(Some(&rejected), &span).is_none());
+        });
+    }
 
     #[test]
     fn check_convergence_requires_three_zero_loss_successes() {

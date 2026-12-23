@@ -33,6 +33,151 @@ fn write_fixture(name: &str, source: &str) -> std::path::PathBuf {
     path
 }
 
+#[test]
+fn runtime_channel_recv_zero_and_cancelled_have_the_same_value_but_different_status() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().expect("runtime fixture build directory");
+    for (fixture, cancelled) in [
+        ("channel_recv_zero", false),
+        ("channel_recv_cancelled", true),
+    ] {
+        let binary = dir.path().join(fixture);
+        let build = Command::new("cc")
+            .args(["-std=c11", "-pthread"])
+            .arg(root.join("runtime/mumei_runtime.c"))
+            .arg(root.join(format!("tests/fixtures/{fixture}.c")))
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .expect("compile runtime fixture");
+        assert!(
+            build.status.success(),
+            "{fixture}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new("timeout")
+            .arg("5s")
+            .arg(&binary)
+            .output()
+            .expect("run runtime fixture");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{fixture}: {}\n{stderr}", run.status);
+        assert_eq!(
+            stderr.contains("cancelled before a value arrived; returning 0"),
+            cancelled,
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn native_channel_recv_cancellation_lint() {
+    let cases = [
+        ("direct", "recv(0) + 1", true),
+        ("alias", "let x = recv(0); let y = x; y + 1", true),
+        ("payload_is_zero", "let x = recv(0); if x == 0 { 1 } else { x }", true),
+        ("discarded", "recv(0); 1", false),
+        ("overwritten", "let x = recv(0); x = 3; x", false),
+        ("guarded", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x } else { 1 }", false),
+        ("guarded_else", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { 1 } else { x }", false),
+        ("guarded_with_one", "let x = recv(0); if 1 == __mumei_task_group_should_cancel_current() { 1 } else { x }", false),
+        ("guarded_short_circuit", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 && x > 0 { x } else { 1 }", false),
+        ("unguarded_short_circuit_else", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 && x > 0 { 1 } else { x }", true),
+        ("guarded_short_circuit_or", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 || x > 0 { 1 } else { x }", false),
+        ("guarded_with_ordering", "let x = recv(0); if __mumei_task_group_should_cancel_current() > 0 { 1 } else { x }", false),
+        ("guarded_with_match", "let x = recv(0); match __mumei_task_group_should_cancel_current() { 0 => x, _ => 1 }", false),
+        ("stale_match_poll", "let status = __mumei_task_group_should_cancel_current(); let x = recv(0); match status { 0 => x, _ => 1 }", true),
+        ("unguarded_match_arm", "let x = recv(0); match __mumei_task_group_should_cancel_current() { 0 => 1, _ => x }", true),
+        ("cancelled_with_one", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 1 { x } else { 1 }", true),
+        ("cancelled_arm", "let x = recv(0); if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }", true),
+        ("stale_poll", "let cancelled = __mumei_task_group_should_cancel_current(); let x = recv(0); if cancelled == 0 { x } else { 1 }", true),
+        ("ignored_poll", "let x = recv(0); __mumei_task_group_should_cancel_current(); x", true),
+        ("later_receive", "let x = recv(0); if __mumei_task_group_should_cancel_current() == 0 { x + recv(1) } else { 1 }", true),
+        ("unsafe_merge", "let x = recv(0); let y = if __mumei_task_group_should_cancel_current() != 0 { x } else { 1 }; y + 1", true),
+        ("dead_receive", "if 1 == 0 { recv(0) + 1 } else { 1 }", false),
+        ("live_receive", "if 1 == 1 { recv(0) + 1 } else { 1 }", true),
+        ("dead_use", "let x = recv(0); if 1 == 0 { x + 1 } else { 1 }", false),
+        ("nested_branch_merge", "let x = if 1 == 1 { recv(0) } else { 1 }; x + 1", true),
+        ("loop_body", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { send(1, x); i = i + 1; }; 1", false),
+        ("loop_receive", "let i = 0; while i < 1 invariant: i >= 0 { let x = recv(0); send(1, x); i = i + 1; }; 1", true),
+        ("after_loop", "let x = recv(0); let i = 0; while i < 1 invariant: i >= 0 { i = i + 1; }; x", true),
+    ];
+    let mut source = r#"
+extern "C" {
+    fn __mumei_task_group_should_cancel_current() -> i64
+        requires: true;
+        ensures: true;
+}
+
+trusted atom outside_group() -> i64
+requires: true;
+ensures: true;
+body: { recv(0) };
+
+trusted atom standalone_task() -> i64
+requires: true;
+ensures: true;
+body: { task { recv(0) + 1 } };
+
+trusted atom all_group() -> i64
+requires: true;
+ensures: true;
+body: { task_group:all { task { recv(0) + 1 }; task { 7 } } };
+
+trusted atom helper_receive() -> i64
+requires: true;
+ensures: true;
+body: { task_group:any { task { outside_group() }; task { 7 } } };
+
+struct Point { x: i64, y: i64 }
+
+trusted atom boxed_receive(ch: chan<Point>) -> i64
+requires: true;
+ensures: true;
+body: { task_group:any { task { let x = recv(ch); x.y }; task { 7 } } };
+"#
+    .to_string();
+    for (name, body, _) in cases {
+        source.push_str(&format!(
+            "trusted atom {name}() -> i64\nrequires: true;\nensures: true;\n\
+             body: {{ task_group:any {{ task {{ {body} }}; task {{ 7 }} }} }};\n"
+        ));
+    }
+    let fixture = write_fixture("channel_recv_cancellation_lint", &source);
+    let dir = fixture.parent().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .arg("build")
+        .arg(&fixture)
+        .args(["--emit", "llvm-ir"])
+        .current_dir(dir)
+        .output()
+        .expect("build cancellation lint fixture");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "lint must not fail the build\n{}\n{stderr}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let mut actual: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| {
+            let warning = line.strip_prefix("warning: [unchecked-cancelled-recv] in ")?;
+            Some(warning.split_once(':')?.0)
+        })
+        .collect();
+    actual.sort_unstable();
+    let mut expected: Vec<_> = cases
+        .into_iter()
+        .filter_map(|(name, _, warn)| warn.then_some(name))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(actual, expected, "{stderr}");
+    let boxed_ir = std::fs::read_to_string(dir.join("katana_boxed_receive.ll"))
+        .expect("read boxed receive IR");
+    assert!(boxed_ir.contains("payload_unbox_is_null"), "{boxed_ir}");
+    std::fs::remove_dir_all(dir).expect("remove cancellation lint fixture");
+}
+
 // Regression tests for the non-i64 task-capture bug: before the fix,
 // `emit_task_spawn_only` only marshalled i64 captures and silently dropped
 // every other type, so a captured struct became a zeroed value in the spawned
@@ -341,12 +486,17 @@ body: {
 // the patterns beyond `task_group:any` winner cancellation.
 
 fn verify_fixture(name: &str, source: &str) -> std::process::Output {
+    verify_fixture_with_flags(name, source, &[])
+}
+
+fn verify_fixture_with_flags(name: &str, source: &str, flags: &[&str]) -> std::process::Output {
     let bin = env!("CARGO_BIN_EXE_mumei");
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
     let fixture = write_fixture(name, source);
     let report_dir = unique_report_dir();
     let output = Command::new(bin)
         .arg("verify")
+        .args(flags)
         .arg("--report-dir")
         .arg(&report_dir)
         .arg(&fixture)
@@ -370,6 +520,334 @@ fn assert_rejected(output: &std::process::Output, expected_fragment: &str, conte
     assert!(
         combined.contains(expected_fragment),
         "expected diagnostic containing {expected_fragment:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn task_exit_checks_each_clause_independently() {
+    let cases = [
+        (
+            "both",
+            "draft == n + 1",
+            "draft >= 0",
+            ", draft == n + 1",
+            None,
+        ),
+        (
+            "normal",
+            "draft == n",
+            "draft >= 0",
+            ", true",
+            Some("task_exit normal postcondition failed"),
+        ),
+        (
+            "recovery",
+            "true",
+            "draft < 0",
+            ", true",
+            Some("task_exit recovery invariant failed"),
+        ),
+        (
+            "cancelled",
+            "true",
+            "draft >= 0",
+            ", draft == n",
+            Some("task_exit cancellation postcondition failed"),
+        ),
+        (
+            "non_bool",
+            "true",
+            "draft >= 0",
+            ", draft",
+            Some("task_exit cancellation postcondition must be boolean"),
+        ),
+        (
+            "payload_cancelled",
+            "true",
+            "draft >= 0",
+            ", payload == 0",
+            Some("task_exit cancellation postcondition must be a scalar predicate"),
+        ),
+        ("omitted", "draft == n + 1", "draft >= 0", "", None),
+        (
+            "explicit_true",
+            "draft == n + 1",
+            "draft >= 0",
+            ", true",
+            None,
+        ),
+    ];
+    for (name, normal, recovery, cancelled, rejection) in cases {
+        let source = format!(
+            r#"
+atom check(n: i64) -> i64
+requires: n >= 0 && n < 100;
+ensures: result == n + 1;
+body: {{
+    task_group:any {{
+        task {{
+            let draft = n + 1;
+            let payload = recv(0);
+            task_exit(draft, {normal}, {recovery}{cancelled})
+        }}
+    }}
+}};
+"#,
+        );
+        let output = verify_fixture(&format!("task_exit_{name}"), &source);
+        if let Some(diagnostic) = rejection {
+            assert_rejected(&output, diagnostic, name);
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{name}\n{stdout}\n{stderr}");
+            assert_eq!(
+                stderr.contains("cancellation postcondition: unspecified"),
+                name == "omitted"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_exit_uses_local_integer_types_without_leaking_to_siblings() {
+    for (case, signed_condition, diagnostic) in [
+        ("signed", "n < 0", None),
+        (
+            "unsigned",
+            "n > 0",
+            Some("task_exit normal postcondition failed"),
+        ),
+    ] {
+        let source = format!(
+            r#"
+atom check(n: u64) -> i64
+requires: n > 0;
+ensures: result == 0;
+body: {{
+    task_group:any {{
+        task {{
+            let n = 0 - 1;
+            task_exit(0, {signed_condition}, n < 0, n < 0)
+        }};
+        task {{ if n > 0 {{ 0 }} else {{ 1 }} }}
+    }}
+}};
+"#
+        );
+        let output = verify_fixture(&format!("task_exit_shadow_{case}"), &source);
+        if let Some(diagnostic) = diagnostic {
+            assert_rejected(&output, diagnostic, case);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn task_exit_overflow_flag_checks_executable_arithmetic_only() {
+    for (case, prefix, value, diagnostic) in [
+        ("proof_only", "", "n", None),
+        (
+            "prefix",
+            "let draft = n + 1;",
+            "draft",
+            Some("Integer arithmetic may overflow i64"),
+        ),
+        (
+            "result",
+            "",
+            "n + 1",
+            Some("Integer arithmetic may overflow i64"),
+        ),
+    ] {
+        let source = format!(
+            r#"
+atom check(n: i64) -> i64
+requires: true;
+ensures: true;
+body: {{
+    task_group:any {{
+        task {{
+            {prefix}
+            task_exit({value}, n + 1 > n, n + 1 > n, n + 1 > n)
+        }}
+    }}
+}};
+"#
+        );
+        let output = verify_fixture_with_flags(
+            &format!("task_exit_overflow_{case}"),
+            &source,
+            &["--check-i64-overflow"],
+        );
+        if let Some(diagnostic) = diagnostic {
+            assert_rejected(&output, diagnostic, case);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn task_exit_overflow_flag_checks_the_wider_result_operand() {
+    for (order, value) in [("narrow_first", "copy + b"), ("wide_first", "b + copy")] {
+        for (b, rejected) in [(i64::MAX - 1, false), (i64::MAX, true)] {
+            let source = format!(
+                r#"
+atom check(a: u8, b: i64) -> i64
+requires: a == 1 && b == {b};
+ensures: result == a + b;
+body: {{
+    task_group:any {{
+        task {{
+            let copy = a;
+            task_exit({value}, true, true, true)
+        }}
+    }}
+}};
+"#,
+            );
+            let case = format!("task_exit_mixed_width_{order}_{b}");
+            let output = verify_fixture_with_flags(&case, &source, &["--check-i64-overflow"]);
+            if rejected {
+                assert_rejected(&output, "Integer arithmetic may overflow i64", &case);
+            } else {
+                assert!(output.status.success(), "{case}: {output:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn task_exit_rejects_unmodelled_placement_and_mutation() {
+    let cases = [
+        (
+            "outside",
+            "task_exit(n, true, true, true)",
+            "task_exit must be the final expression",
+        ),
+        (
+            "all",
+            "task_group:all { task { task_exit(n, true, true, true) } }",
+            "task_exit must be the final expression",
+        ),
+        (
+            "nonterminal",
+            "task_group:any { task { task_exit(n, true, true, true); n } }",
+            "task_exit must be the final expression",
+        ),
+        (
+            "write",
+            "task_group:any { task { n = 1; task_exit(n, true, true, true) } }",
+            "task_exit requires local scalar let bindings",
+        ),
+        (
+            "arity",
+            "task_group:any { task { task_exit(n, true) } }",
+            "task_exit expects",
+        ),
+    ];
+    for (name, body, diagnostic) in cases {
+        let source = format!(
+            "atom check(n: i64) -> i64\nrequires: true;\nensures: result == result;\nbody: {{ {body} }};"
+        );
+        assert_rejected(
+            &verify_fixture(&format!("task_exit_{name}"), &source),
+            diagnostic,
+            name,
+        );
+    }
+}
+
+#[test]
+fn native_task_exit_copy_and_commit_uses_only_the_winner() {
+    for (name, setup, children, expected) in [
+        ("cancel", "", "task { task_exit(7, true, true, true) };", 7),
+        ("receive_zero", "send(0, 0);", "", 10),
+    ] {
+        let source = format!(
+            r#"
+atom main() -> i64
+requires: true;
+ensures: true;
+body: {{
+    {setup}
+    let committed = 3;
+    let winner = if true {{
+        task_group:any {{
+            {children}
+            task {{
+                let draft = 10;
+                let payload = recv(0);
+                task_exit(draft + payload, draft == 10 && payload == payload, draft >= 0, draft == 10)
+            }}
+        }}
+    }} else {{ 0 }};
+    committed = winner;
+    committed
+}};
+"#,
+        );
+        let fixture = write_fixture(&format!("task_exit_{name}"), &source);
+        let output = Command::new("timeout")
+            .arg("10s")
+            .arg(env!("CARGO_BIN_EXE_mumei"))
+            .arg("run")
+            .arg(&fixture)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("run task exit fixture");
+        std::fs::remove_dir_all(fixture.parent().unwrap()).expect("remove fixture");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{name}\n{stdout}\n{stderr}"
+        );
+        assert!(!stderr.contains("[unchecked-cancelled-recv]"), "{stderr}");
+    }
+}
+
+#[test]
+fn task_exit_cancel_edge_does_not_publish_a_result() {
+    let ir = emit_atom_ir(
+        "task_exit_cancel_edge",
+        r#"
+atom checkpoint() -> i64
+requires: true;
+ensures: true;
+body: {
+    task_group:any {
+        task {
+            let payload = recv(0);
+            task_exit(payload + 1, payload == payload, true, true)
+        }
+    }
+};
+"#,
+        "checkpoint",
+    );
+    let (_, checkpoint) = ir.split_once("task_exit_poll = call").expect(&ir);
+    let (branch, edges) = checkpoint.split_once("\ntask_exit_cancel:").expect(&ir);
+    let (cancel, normal) = edges.split_once("\ntask_exit_normal:").expect(&ir);
+    assert!(
+        branch.contains("label %task_exit_cancel, label %task_exit_normal"),
+        "{branch}"
+    );
+    assert!(
+        cancel.contains("call void @__mumei_task_group_leave()"),
+        "{cancel}"
+    );
+    assert!(cancel.contains("ret ptr null"), "{cancel}");
+    assert!(
+        !cancel.contains("store") && !cancel.contains("@__mumei_task_group_complete"),
+        "{cancel}"
+    );
+    assert!(
+        normal.contains("add i64") && normal.contains("call i64 @__mumei_task_group_complete"),
+        "{normal}"
     );
 }
 

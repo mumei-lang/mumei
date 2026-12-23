@@ -1,10 +1,16 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::dual_checker::{self, Blocker};
+use mumei_core::claimbook::external_check::{
+    CurrentInputs, ExternalCheckClaim, ExternalCheckProjection,
+};
 use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
-    attach_controls, attach_observations, create_claimbook, fails_discrimination_gate,
-    limiting_premises_text, render_markdown, SealGrade,
+    attach_controls, attach_observations, attach_transformation_cells, create_claimbook,
+    fails_discrimination_gate, limiting_premises_text, refresh_upper_summary, render_markdown,
+    SealGrade,
 };
+use mumei_core::native_bundle::{is_digest, sha256};
 use mumei_core::parser::Item;
 use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +19,8 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_EXTERNAL_CHECK_CLAIM_BYTES: u64 = 64 * 1024;
+const MAX_EXTERNAL_CHECK_INPUT_BYTES: u64 = 32 * 1024 * 1024;
 const CLAIMBOOK_JSON: &str = "claimbook.json";
 const TRUST_INVENTORY_JSON: &str = "trust-inventory.json";
 const CLAIMBOOK_MARKDOWN: &str = "CLAIMBOOK.md";
@@ -27,6 +35,8 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) trust_approvals: Option<&'a str>,
     pub(crate) observations: Option<&'a str>,
     pub(crate) chain_coverage: &'a [String],
+    pub(crate) external_check_claim: &'a [PathBuf],
+    pub(crate) require_dual_checker: &'a [String],
     pub(crate) controls_enabled: bool,
     pub(crate) max_mutants: usize,
     pub(crate) require_discriminating: bool,
@@ -110,6 +120,46 @@ fn same_existing_file(input: &Path, output: &Path) -> bool {
     false
 }
 
+fn project_external_check(paths: &[PathBuf]) -> Result<Option<ExternalCheckProjection>, String> {
+    let [claim, artifact, toolchain, options, profile] = paths else {
+        return if paths.is_empty() {
+            Ok(None)
+        } else {
+            Err("expected claim, artifact, toolchain, options and profile".to_owned())
+        };
+    };
+    let read = |label, path: &Path, limit| {
+        super::input::read_regular(path, limit)
+            .map_err(|error| format!("cannot read {label}: {error}"))
+    };
+    let claim = ExternalCheckClaim::parse(&read("claim", claim, MAX_EXTERNAL_CHECK_CLAIM_BYTES)?)?;
+    let read_input = |label, path: &Path| read(label, path, MAX_EXTERNAL_CHECK_INPUT_BYTES);
+    Ok(Some(claim.project(CurrentInputs {
+        artifact: &read_input("artifact", artifact)?,
+        toolchain: &read_input("toolchain", toolchain)?,
+        options: &read_input("options", options)?,
+        profile: &read_input("profile", profile)?,
+    })))
+}
+
+fn load_dual_check_bridge(
+    path: &Path,
+    expected_digest: &str,
+) -> Result<proof_cert::ProofCertificate, Blocker> {
+    let expected_digest = expected_digest.to_ascii_lowercase();
+    if !is_digest(&expected_digest) {
+        return Err(Blocker::BridgeDigestMismatch);
+    }
+    let bytes = super::input::read_regular(path, MAX_IMPORTED_CERTIFICATE_BYTES)
+        .map_err(|_| Blocker::BridgeInputUnavailable)?;
+    // The caller supplies this pin from the trusted bridge run. Comparing bytes
+    // binds that output; it does not establish who ran the bridge.
+    if sha256(&bytes) != expected_digest {
+        return Err(Blocker::BridgeDigestMismatch);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| Blocker::BridgeInputInvalid)
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
@@ -121,6 +171,8 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         trust_approvals,
         observations,
         chain_coverage,
+        external_check_claim,
+        require_dual_checker,
         controls_enabled,
         max_mutants,
         require_discriminating,
@@ -131,15 +183,30 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
+    let report_outputs = [
+        (write_json, CLAIMBOOK_JSON),
+        (
+            write_json && (trust_inventory || trust_baseline.is_some()),
+            TRUST_INVENTORY_JSON,
+        ),
+        (write_markdown, CLAIMBOOK_MARKDOWN),
+    ];
+    for (enabled, artifact) in report_outputs {
+        if enabled
+            && external_check_claim
+                .iter()
+                .any(|path| same_existing_file(path, &output_dir.join(artifact)))
+        {
+            eprintln!("❌ --external-check-claim must not refer to the {artifact} output");
+            std::process::exit(super::verify::EXIT_INPUT_ERROR);
+        }
+    }
+    let external_check = project_external_check(external_check_claim).unwrap_or_else(|error| {
+        eprintln!("❌ --external-check-claim: {error}");
+        std::process::exit(super::verify::EXIT_INPUT_ERROR);
+    });
     if let Some(matrix) = chain_coverage.first() {
-        for (enabled, artifact) in [
-            (write_json, CLAIMBOOK_JSON),
-            (
-                write_json && (trust_inventory || trust_baseline.is_some()),
-                TRUST_INVENTORY_JSON,
-            ),
-            (write_markdown, CLAIMBOOK_MARKDOWN),
-        ] {
+        for (enabled, artifact) in report_outputs {
             if enabled && same_existing_file(Path::new(matrix), &output_dir.join(artifact)) {
                 eprintln!("❌ --chain-coverage must not refer to the {artifact} output");
                 std::process::exit(super::verify::EXIT_INPUT_ERROR);
@@ -147,17 +214,12 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         }
     }
     if let Some(baseline) = trust_baseline {
-        let artifacts = [
-            (write_json, CLAIMBOOK_JSON),
-            (write_json, TRUST_INVENTORY_JSON),
-            (write_markdown, CLAIMBOOK_MARKDOWN),
-        ];
         for (flag, path) in [
             ("--trust-baseline", Some(baseline)),
             ("--trust-approvals", trust_approvals),
         ] {
             let Some(path) = path else { continue };
-            for (enabled, artifact) in artifacts {
+            for (enabled, artifact) in report_outputs {
                 if enabled && same_existing_file(Path::new(path), &output_dir.join(artifact)) {
                     eprintln!("❌ {flag} must not refer to the {artifact} output");
                     std::process::exit(super::verify::EXIT_INPUT_ERROR);
@@ -168,6 +230,17 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let cert_path = cert_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| super::verify::proof_certificate_path(input, None));
+    if let [bridge, _] = require_dual_checker {
+        for path in [Path::new(bridge), cert_path.as_path(), Path::new(input)] {
+            if report_outputs
+                .iter()
+                .any(|(enabled, name)| *enabled && same_existing_file(path, &output_dir.join(name)))
+            {
+                eprintln!("❌ --require-dual-checker inputs must not refer to a Claim Book output");
+                std::process::exit(super::verify::EXIT_INPUT_ERROR);
+            }
+        }
+    }
     let cert = if cert_path.exists() {
         match proof_cert::load_certificate(&cert_path) {
             Ok(cert) => Some(cert),
@@ -227,15 +300,30 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         allow_lean_verified,
         Some(&module_env),
     );
-    book.chain_coverage = super::native_bundle::chain_coverage::claim_reference(
-        chain_coverage,
-        Path::new(input),
-        &source,
-    )
-    .unwrap_or_else(|error| {
-        eprintln!("❌ {error}");
-        std::process::exit(super::verify::EXIT_INPUT_ERROR);
-    });
+    book.external_check = external_check;
+    if let [bridge, digest] = require_dual_checker {
+        let bridge = load_dual_check_bridge(Path::new(bridge), digest);
+        book.dual_checker_release = Some(dual_checker::evaluate(
+            &book,
+            &parser::parse_module(&source),
+            cert.as_ref(),
+            bridge.as_ref().map_err(|reason| *reason),
+        ));
+    }
+    if let Some((reference, transformation_cells)) =
+        super::native_bundle::chain_coverage::claim_reference(
+            chain_coverage,
+            Path::new(input),
+            &source,
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("❌ {error}");
+            std::process::exit(super::verify::EXIT_INPUT_ERROR);
+        })
+    {
+        book.chain_coverage = Some(reference);
+        attach_transformation_cells(&mut book, transformation_cells);
+    }
     if trust_inventory || trust_baseline.is_some() {
         let inventory = collect_trust_inventory(input, &source, cert.as_ref(), &module_env)
             .unwrap_or_else(|error| {
@@ -291,6 +379,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
             });
         attach_controls(&mut book, &report.atoms);
     }
+    refresh_upper_summary(&mut book);
     if let Err(error) = fs::create_dir_all(output_dir) {
         eprintln!(
             "❌ Could not create output directory '{}': {error}",
@@ -349,11 +438,25 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         "Claim Book: {} atoms; effective grades: {}; freshness: {}",
         book.summary.total, grades, freshness
     );
+    if let Some(external_check) = &book.external_check {
+        match external_check {
+            ExternalCheckProjection::FreshnessOnly { .. } => {
+                println!("External check claim: freshness only (not re-run)");
+            }
+            ExternalCheckProjection::Stale { .. } => {
+                println!("External check claim: stale; claim excluded");
+            }
+        }
+    }
     if let Some(inventory) = &book.trust_inventory {
         print!("\nTrust Inventory\n\n{}", inventory.render_summary());
     }
 
     let mut rejected = book.trust_gate.as_ref().is_some_and(|gate| !gate.accepted);
+    if let Some(report) = &book.dual_checker_release {
+        println!("{}", report.summary());
+        rejected |= !report.accepted();
+    }
     if let Some(gate) = &book.trust_gate {
         print!("\n{}", gate.render_summary());
     }

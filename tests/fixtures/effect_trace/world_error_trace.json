@@ -1,0 +1,78 @@
+{
+  "schema_version": "mumei.effect-trace/v1",
+  "trace_id": "line-read-world-error",
+  "subject": {
+    "kind": "fixture",
+    "identity": "line-read-fixture"
+  },
+  "capture": {
+    "observation_kind": "finite_runtime_observation",
+    "runtime_observed": true,
+    "capture_complete": true,
+    "producer": "repository-fixture"
+  },
+  "events": [
+    {
+      "sequence": 1,
+      "visibility": "observable",
+      "kind": "file_line_read_request",
+      "effect": "file_line_read",
+      "request_id": "r1",
+      "arguments": {
+        "path": "input.txt"
+      },
+      "result": null
+    },
+    {
+      "sequence": 2,
+      "visibility": "internal",
+      "kind": "internal_state_transition",
+      "effect": "internal",
+      "request_id": null,
+      "arguments": {
+        "note": "buffer cache update"
+      },
+      "result": null
+    },
+    {
+      "sequence": 3,
+      "visibility": "observable",
+      "kind": "file_line_read_response",
+      "effect": "file_line_read",
+      "request_id": "r1",
+      "arguments": null,
+      "result": {
+        "status": "ok",
+        "line": "first"
+      }
+    },
+    {
+      "sequence": 4,
+      "visibility": "observable",
+      "kind": "file_line_read_request",
+      "effect": "file_line_read",
+      "request_id": "r2",
+      "arguments": {
+        "path": "input.txt"
+      },
+      "result": null
+    },
+    {
+      "sequence": 5,
+      "visibility": "observable",
+      "kind": "file_line_read_response",
+      "effect": "file_line_read",
+      "request_id": "r2",
+      "arguments": null,
+      "result": {
+        "status": "error",
+        "error": "fixture_read_error"
+      }
+    }
+  ],
+  "termination": {
+    "kind": "abnormal",
+    "detail": null
+  },
+  "boundary": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
+}

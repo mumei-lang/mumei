@@ -1,0 +1,13 @@
+{
+  "schema_version": "mumei.effect-trace-check/v1",
+  "profile_id": "line-read-minimal",
+  "trace_id": "trace-valid",
+  "status": "checked",
+  "runtime_observation_present": true,
+  "proof_relationship": "finite_runtime_observation_not_deductive_proof",
+  "total_event_count": 5,
+  "observable_event_count": 4,
+  "internal_event_count": 1,
+  "failures": [],
+  "boundary": "finite runtime observation only: checked means this trace satisfies the declared narrow profile, not that all executions satisfy it deductively; profile-external behavior, OS/filesystem semantics, runtime capture completeness, loader behavior and producer authenticity remain outside the check unless separately evidenced"
+}

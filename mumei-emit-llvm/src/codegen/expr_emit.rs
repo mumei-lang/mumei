@@ -2205,6 +2205,9 @@ pub(crate) fn compile_hir_expr<'a>(
             .ok_or_else(|| MumeiError::codegen(format!("Undefined variable: {}", name))),
 
         HirExpr::Call { name, args, .. } => match name.as_str() {
+            mumei_core::hir::TASK_EXIT => {
+                Err(MumeiError::codegen(mumei_core::hir::TASK_EXIT_PLACEMENT))
+            }
             "sqrt" => {
                 let arg = compile_hir_expr(
                     context, builder, module, function, &args[0], variables, var_types, array_ptrs,
@@ -4120,15 +4123,21 @@ pub(crate) fn compile_hir_expr<'a>(
                 .map(|name| resolve_param_type(context, Some(name.as_str()), module_env))
                 .transpose()?
                 .filter(|ty| *ty != context.i64_type().into());
-            match payload_ty {
+            let value = match payload_ty {
                 Some(ty) => {
-                    Ok(
-                        unbox_payload_from_i64(context, builder, module, raw.into_int_value(), ty)
-                            .unwrap_or(raw),
-                    )
+                    unbox_payload_from_i64(context, builder, module, raw.into_int_value(), ty)
+                        .unwrap_or(raw)
                 }
-                None => Ok(raw),
+                None => raw,
+            };
+            if let Some(receives) = &array_ptrs.cancellable_receives {
+                if !payload_ty.is_some_and(payload_needs_box) {
+                    if let Some(instruction) = value.as_instruction_value() {
+                        receives.borrow_mut().push(instruction);
+                    }
+                }
             }
+            Ok(value)
         }
 
         // Plan 14: Enum variant construction — build tagged union struct
