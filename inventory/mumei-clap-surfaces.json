@@ -6084,7 +6084,7 @@
           "default_values": [
             "false"
           ],
-          "help": "Treat drifted certificates as failures: exit non-zero when an atom is reported `changed` or when the certificate carries no `certificate_hash` to re-derive. Intended for CI gates that distribute certificates alongside sources",
+          "help": "Treat drifted or integrity-unestablished certificates as failures: exit non-zero when an atom is reported `changed` or when `certificate_hash` is absent or cannot be re-derived comparably. Intended for CI gates that distribute certificates alongside sources",
           "help_heading": null,
           "id": "strict",
           "kind": "option",

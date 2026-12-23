@@ -560,6 +560,7 @@ pub(crate) fn cmd_verify_cert(
     }
     let all_verified_now = cert.all_verified
         && !tampered
+        && !integrity_unestablished
         && results.iter().all(|check| {
             check.status == proof_cert::status::CERTIFICATE_PROVEN
                 || check.status == proof_cert::status::CERTIFICATE_TRUSTED
@@ -599,26 +600,36 @@ pub(crate) fn cmd_verify_cert(
     };
     let strict_unaudited_failure = !unaudited_lean_atoms.is_empty();
     let strict_dependency_failure = strict && dependency_unchecked > 0;
-    let strict_failure = strict
-        && (changed > 0
-            || dependency_changed > 0
-            || strict_dependency_failure
-            || unhashed
-            || strict_unaudited_failure);
+    let strict_freshness_failure =
+        strict && (changed > 0 || dependency_changed > 0 || strict_dependency_failure);
+    let strict_integrity_failure = strict && integrity_unestablished;
+    let strict_failure =
+        strict_freshness_failure || strict_integrity_failure || strict_unaudited_failure;
     if strict_unaudited_failure {
         eprintln!(
             "❌ --strict: --allow-lean-verified accepted unaudited Lean atom(s): {}. Re-run mumei-lean to attach kernel axiom audit metadata.",
             unaudited_lean_atoms.join(", ")
         );
     }
-    if strict && (changed > 0 || dependency_changed > 0 || strict_dependency_failure || unhashed) {
+    if strict_integrity_failure {
+        human!();
+        let reason = if unhashed {
+            "certificate_hash absent"
+        } else {
+            "certificate_hash cannot be compared across mumei versions"
+        };
+        eprintln!(
+            "❌ --strict: certificate '{}' integrity is not established ({}). Re-run `mumei verify --proof-cert` with this build.",
+            cert_path, reason
+        );
+    }
+    if strict_freshness_failure {
         human!();
         eprintln!(
-            "❌ --strict: certificate '{}' no longer matches '{}' ({} changed atom(s), certificate_hash {}).",
+            "❌ --strict: certificate '{}' no longer matches '{}' ({} changed atom(s)).",
             cert_path,
             input,
             changed + dependency_changed + dependency_unchecked,
-            if unhashed { "absent" } else { "present" }
         );
     }
     let z3_version_failure = require_z3_match && z3_version_mismatch;

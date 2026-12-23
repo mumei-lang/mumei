@@ -398,6 +398,11 @@ fn strict_rejects_a_certificate_without_a_certificate_hash() {
         "without --strict an absent certificate_hash stays a warning\nstdout:\n{}",
         String::from_utf8_lossy(&lenient.stdout)
     );
+    assert!(
+        String::from_utf8_lossy(&lenient.stdout).contains("All verified: false"),
+        "an absent certificate_hash cannot support an all-verified result\nstdout:\n{}",
+        String::from_utf8_lossy(&lenient.stdout)
+    );
 
     let strict = verify_cert(&cert, &source, false, true);
     assert!(
@@ -408,6 +413,52 @@ fn strict_rejects_a_certificate_without_a_certificate_hash() {
     assert!(
         String::from_utf8_lossy(&strict.stderr).contains("certificate_hash absent"),
         "expected the absent-hash reason in stderr"
+    );
+}
+
+#[test]
+fn cross_version_certificate_hash_mismatch_is_not_all_verified_and_strict_fails_closed() {
+    let dir = fixture_dir("cross_version_hash_mismatch");
+    let source = dir.join("main.mm");
+    let cert = dir.join("main.proof.json");
+    std::fs::write(&source, SOURCE).expect("write source");
+    certify(&source, &cert);
+
+    let raw = std::fs::read_to_string(&cert).expect("read certificate");
+    let mut parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse certificate");
+    parsed["atoms"][0]["proof_hash"] = serde_json::Value::String("0".repeat(64));
+    parsed["mumei_version"] = serde_json::Value::String("0.0.0-test-old".to_string());
+    std::fs::write(&cert, parsed.to_string()).expect("write cross-version mismatched certificate");
+
+    let lenient = verify_cert(&cert, &source, false, false);
+    assert!(
+        lenient.status.success(),
+        "without --strict a cross-version hash mismatch remains a warning\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lenient.stdout),
+        String::from_utf8_lossy(&lenient.stderr)
+    );
+    let lenient_stdout = String::from_utf8_lossy(&lenient.stdout);
+    assert!(
+        lenient_stdout.contains("Serialization may differ across versions"),
+        "expected the cross-version warning\nstdout:\n{lenient_stdout}"
+    );
+    assert!(
+        lenient_stdout.contains("All verified: false"),
+        "unestablished certificate integrity must not support all-verified\nstdout:\n{lenient_stdout}"
+    );
+
+    let strict = verify_cert(&cert, &source, false, true);
+    assert!(
+        !strict.status.success(),
+        "--strict must fail closed when certificate integrity cannot be established\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&strict.stdout),
+        String::from_utf8_lossy(&strict.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&strict.stderr)
+            .contains("certificate_hash cannot be compared across mumei versions"),
+        "expected the cross-version integrity reason in stderr:\n{}",
+        String::from_utf8_lossy(&strict.stderr)
     );
 }
 
