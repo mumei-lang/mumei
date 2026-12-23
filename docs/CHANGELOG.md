@@ -1,8 +1,124 @@
-### Unreleased
+### v0.7.7 release
 
-- `mumei verify --verifier-resource-limit` opts into a per-query Z3 resource
-  limit for normal verification, including specification checks and Unknown
-  retries. The verification reports distinguish exhaustion and retry execution.
+- **Contract-checking soundness**: solver-backed checks now cover while-condition
+  obligations, call contracts in match guards, indirect-call preconditions on
+  the active path, effect constraints at perform sites, unconstrained effect
+  perform signatures and domains, and misuse of custom effect perform results.
+  Match coverage imports solver-backed call facts while confining those facts
+  to the branch that made the call and suppressing duplicate perform state.
+  Effect-constraint checks handle quoted string literals correctly, match
+  guards use source-level binding and short-circuiting, and mixed-width
+  arithmetic overflow uses the narrowest signed or unsigned machine-integer
+  range that covers both operands. (#2131, #2279, #2280, #2283, #2307, #2309,
+  #2334–#2339)
+- **Parser and literal fidelity**: manifest dependency entries are parsed with
+  the checked parser, floating-literal token spans use the source lexeme
+  length, CR and NUL string escapes are decoded, and literal string
+  containment is canonicalized. (#2282, #2303, #2305, #2333)
+- **Higher-order contracts and effect traces**: higher-order contract transfer
+  compares signature, clause-origin, effect, ownership, termination, and
+  cancellation components before callee facts are imported. Effect trace
+  checking now carries explicit world parameters. These checks do not infer
+  transitive termination, cancellation, or resource behavior. (#2078, #2079,
+  #2108, #2109, #2120)
+- **Verification resource limits**: `mumei verify --verifier-resource-limit`
+  opts into a per-query Z3 resource limit for normal verification, including
+  specification checks and Unknown retries. Verification reports distinguish
+  exhaustion and retry execution, with deterministic ladder and CLI edge-case
+  coverage. (#2087, #2088, #2132, #2150)
+- **Canonical contract inspection**: `mumei inspect-contract` exposes the
+  elaborated contract consumed by the toolchain without running Z3 or writing
+  proof evidence, including verification views, semantic mode, logic-fragment
+  classification, warnings, and a canonical-contract representation hash. A
+  read-only obligation-ID trial separates path identity from query identity
+  for a small predicate subset. (#2019, #2059, #2091)
+- **Source→HIR and transformation-edge evidence**: `mumei inspect-source-hir`
+  checks the bounded `mumei.source-hir-pure-scalar/v1` representation
+  correspondence profile without claiming semantic equivalence. The versioned
+  transformation-edge vocabulary gives producer-disclosed edges a common
+  projection with explicit failure mappings and consumer-recheck boundaries.
+  (#2020, #2028, #2033, #2069, #2097)
+- **Three-layer evidence outcome projection**: the v1.3 projection contract
+  separates row/claim facts, artifact/lane execution facts, and consumer
+  evaluation instead of flattening them into a single verdict. Mappings cover
+  representative `verify`, `verify-cert`, audit, migration, Lean bridge, and
+  evidence-matrix states; malformed, missing, unsupported, stale, trusted, and
+  operationally failed evidence remains distinct and is not promoted to
+  implementation correctness or a defect verdict. (#1826, #2036, #2038, #2041,
+  #2043)
+- **Assurance classification and structural termination**: proof certificates
+  can carry `mumei.assurance-classification/v2` metadata for partial
+  correctness, termination, progress, vacuity, cover reachability, and
+  resource/panic boundaries. Claim Book's additive upper summary projects
+  source-contract assurance and scoped transformation cells without changing
+  grades, gates, verdicts, or exit codes. Positive structural termination
+  evidence is limited to the schema-versioned loop-free static call-DAG subset;
+  trusted and assumed boundaries remain explicit. (#2021, #2022, #2027, #2029,
+  #2035)
+- **Runtime option provenance**: the option taxonomy, static surface mapping,
+  and runtime effective-configuration schema record provenance, resolution,
+  applicability, and secret-handling state.
+  `mumei verify-cert --runtime-policy` can require additive runtime provenance
+  facts to match a closed exact-match policy. (#2046, #2048–#2050)
+- **Evidence-generation pins**: new certificates can record
+  `mumei.evidence-generation/v1` metadata for the integer model, floating-point
+  model, fixed-width overflow checking, and vacuity checking used to generate
+  each atom's evidence. `mumei verify-cert --evidence-pin` compares that
+  recorded metadata against exact or minimum-strength expectations. Missing or
+  unsupported generation metadata remains unknown-generation evidence and fails
+  closed when a pin is supplied; the comparison never re-runs the solver or
+  overrides proof, integrity, freshness, toolchain, or verdict failures.
+  (#2042)
+- **Certificate and claim trust surfaces**: certificate validation now has
+  typed verdict authority, explicit acceptance paths, and a dependency
+  allowlist gate. External check claims can be compared by freshness inputs
+  without rerunning the check, extern axioms are inventoried separately from
+  trusted atoms, and `mumei claims --require-dual-checker` adds an opt-in
+  dual-checker release gate. These surfaces record or compare evidence; they
+  do not authenticate producers or broaden default admission. (#2053, #2073,
+  #2075, #2093, #2115, #2121, #2128)
+- **Native artifact evidence**: Machine-TV consumer rechecks cover static ABI
+  and runtime assumptions for pinned bundles, the exact-step profile separates
+  replay, reachability, and hardware observation, and
+  `mumei native-bundle accept-link` reports bounded semantic closure for a
+  pinned multifile native link. Profile-conformance fixtures make scope
+  inclusion, step preservation, nondeterminism width, premise evidence, and
+  narrow closure explicit before any subset-sufficiency claim. The link check
+  compares archived inputs, effect/capability providers, undefined-symbol
+  surfaces, and object-to-executable correspondence; default object acceptance
+  is unchanged.
+  (#2014, #2051, #2077, #2080, #2081, #2105, #2113, #2122)
+- **Environment and extern boundaries**: added a minimal environment premise
+  ledger, an extern memory-footprint schema and validator, and deterministic
+  checking of finite effect-event traces through
+  `mumei evidence check-effect-trace`. Missing runtime observation never
+  promotes an effect trace to checked. (#2031, #2065, #2084, #2099)
+- **Concurrency and runtime checking**: wake debt and release liveness are
+  accounted per wait, any-group task children can carry per-exit
+  postconditions, unchecked channel receives in cancellable tasks are warned,
+  and deterministic scheduler/runtime mutation tests cover the runtime model.
+  (#2054, #2066, #2071, #2076, #2090, #2098, #2103, #2111)
+- **Evidence integrity and cache validation**: loaded evidence is compared
+  against regenerated artifacts while excluding generation timestamps only
+  where documented. Proof-store operation sequences are model-tested, cache
+  reuse and invalidation across edits and undo are covered, query-cache use is
+  compared against non-cache verification, non-vacuity controls were added,
+  and an isolated verifier fault campaign runs in scheduled CI. (#2056, #2064,
+  #2068, #2070, #2072, #2074, #2086, #2096, #2100, #2101, #2104, #2112)
+- **Documentation, diagnostics, and CI operations**: added the cross-repo
+  adoption guide and option matrix, inventories of verifier acceptance paths
+  and string-reinterpretation routes, a three-stage standard-handle audit, a
+  deterministic cost report in phase artifacts, and documentation for artifact
+  identity and link-time closure.
+  Native-bundle proof certificates no longer carry solver end timestamps.
+  Core CI separates slow Machine-TV tests into a parallel lane, shares FFI
+  build work, caches dependencies, and bounds the aggregate job with a
+  timeout. (#1821, #2055, #2060, #2061, #2083, #2085, #2089, #2092, #2094,
+  #2095, #2129, #2224, #2278)
+- **Verifier policy**: verifier policy 95 invalidates cached results produced
+  under earlier policies.
+- **Version and installation examples**: aligned the released crates and
+  version-pinned install examples with `v0.7.7`.
 
 ### v0.7.6 release
 

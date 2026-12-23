@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CONTRACT_FILE: contracts/api.mm
-      MUMEI_VERSION: v0.7.6
+      MUMEI_VERSION: v0.7.7
     steps:
       - name: Install released Mumei
         shell: bash
