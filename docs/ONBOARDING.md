@@ -10,7 +10,7 @@ keywords: "mumei onboarding, formal verification, existing code audit, mumei-age
 
 Mumei can start from existing code or natural-language requirements, then gradually move the most important logic into `.mm`. Use this path when you want formal feedback before committing to a full `.mm` rewrite.
 
-For the full command and option list, see the [generated CLI option reference](CLI_REFERENCE.md). Environment defaults and integration variables are listed in the [generated environment reference](ENV_REFERENCE.md).
+For the full command and option list, see the [generated CLI option reference](CLI_REFERENCE.md). Environment defaults and integration variables are listed in the [generated environment reference](ENV_REFERENCE.md). For the minimal-safe CI rollout and option-risk matrix across `mumei`, `mumei-agent`, and `mumei-lean`, see the [Cross-Repo Adoption Guide](ADOPTION_GUIDE.md).
 
 ## Canonical vocabulary
 

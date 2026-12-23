@@ -1,0 +1,93 @@
+{
+  "schema_version": "mumei.evidence-outcome-projection/v1.3",
+  "projection_id": "demo_matrix_not_established",
+  "provenance": {
+    "shared_taxonomy_version": "mumei.evidence-outcome-taxonomy/v1.3",
+    "producer_artifact_schema_version": "mumei-demo.evidence-completeness-matrix/v0",
+    "producer_tool": {
+      "name": "mumei-demo",
+      "version": "0.7.6"
+    },
+    "producer_semantics_version": "mumei-demo.evidence-completeness-matrix/v0",
+    "mapping_revision": "mumei.core-outcome-map/v1.3",
+    "consumer_policy_revision": "consumer-policy/example-v1"
+  },
+  "row_facts": [
+    {
+      "row_id": "demo-matrix:payment_ledger:business_approval",
+      "row_role": "claim",
+      "claim_kind": "evidence_quality_fact",
+      "outcome_meaning": "proposition_relative_support_refutation",
+      "claim_outcome": "not_established",
+      "evidence_scope": "none",
+      "production_mechanisms": [
+        "none"
+      ],
+      "production_causes": [
+        "evidence_insufficient"
+      ],
+      "not_established_reasons": [
+        "missing_evidence",
+        "evidence_insufficient"
+      ],
+      "producer_detail": {
+        "command": "demo-evidence-matrix",
+        "state_kind": "demo_matrix_cell_state",
+        "local_outcome": "not_established",
+        "matrix_lane": "payment_ledger",
+        "matrix_dimension": "business_approval",
+        "contemporaneity": "not_applicable",
+        "independence": "not_applicable",
+        "detail": "no business approval artifact \u2014 approval is a human act, never inferred",
+        "status": "not_established"
+      },
+      "pinned_proposition": {
+        "proposition_id": "evidence-quality:demo-matrix:payment_ledger:business_approval:not_established",
+        "statement": "the evidence-completeness matrix cell payment_ledger/business_approval has no established report-only evidence; absence of evidence is not evidence of absence or approval"
+      },
+      "source_artifact_id": "evidence-matrix"
+    }
+  ],
+  "artifact_lane_facts": {
+    "artifacts": [
+      {
+        "artifact_id": "evidence-matrix",
+        "expected": true,
+        "state": "present",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_version": "mumei-demo.evidence-completeness-matrix/v0"
+      }
+    ],
+    "lanes": [
+      {
+        "lane_id": "demo-evidence-matrix",
+        "execution_state": "completed",
+        "row_claim_outcome_effect": "row_facts_produced",
+        "failure_classes": [
+          "none"
+        ]
+      }
+    ]
+  },
+  "consumer_evaluation": {
+    "mapping_state": "mapped",
+    "binding_evaluation": "not_evaluated",
+    "freshness_evaluation": "not_evaluated",
+    "validation_outcome": "accepted",
+    "independence_evaluation": "unavailable",
+    "policy_disposition": "not_evaluated",
+    "trust_admission": "not_evaluated",
+    "policy_effects": [
+      "none"
+    ],
+    "evaluation_basis": {
+      "validation": "consumer_schema_validation",
+      "binding": "not_evaluated",
+      "freshness": "not_evaluated",
+      "independence": "unavailable",
+      "policy": "not_evaluated",
+      "trust": "not_evaluated"
+    }
+  },
+  "boundary": "proposition-relative projection only; not implementation correctness, defect verdict, approval, production acceptance, host equivalence, semantic equivalence, deductive proof, or producer authenticity"
+}

@@ -166,6 +166,45 @@ specification weakness. The generator skips a small set of obvious equivalent
 mutations, but other semantically equivalent mutants may survive and need
 human judgment; see [Contract controls](CONTROLS.md).
 
+## Dual-checker release gate
+
+`mumei claims source.mm --require-dual-checker LEAN_CERT SHA256` opts into
+`closed-integer-contracts/v1`. In a trusted release job, run
+`mumei verify --proof-cert source.mm` in a clean working directory, then run the
+Lean bridge with `--cert source.proof.json --dual-check --lean-cert-out LEAN_CERT`.
+Pass the SHA-256 of that bridge output through the trusted job, not through an
+untrusted artifact manifest. Keep the original certificate for `claims` (the
+default certificate path, or pass it explicitly with `--cert`).
+
+The original must use the current certificate format and verifier policy, be
+intact, and record a fresh Z3 discharge and a successful specification
+validation without skipped clauses for every atom. The bridge must preserve
+the original typed payload except for the derived certificate hash and Lean
+producer metadata (dual-check results, the harness contract, and additions to
+the translation diagnostics and available bridge lemmas). The profile is
+limited to standalone integer atoms without imports, calls, external effects,
+assumed clauses, or fixed-width overflow checking. Bounded `forall` and
+`exists` postconditions can pass when both checkers prove the contract.
+Precondition quantifiers extracted by the parser are incomparable: the
+specification check covers only the remaining precondition text. The gate
+requires at least one atom and a live, current, axiom-audited Lean proof
+alongside each Z3 discharge. It checks the evidence but does not execute either checker or
+authenticate the producer; the job must run and trust both tools.
+
+The report distinguishes agreement, comparable atoms, and incomparable atoms.
+The stage table states what a successful run establishes; those guarantees
+do not apply to a rejected report.
+Unknown, resource limit, timeout, stale or missing evidence, and a failed
+proof attempt without a refutation do not count as agreement. A disagreement,
+any incomparable atom, or any input blocker rejects the release (exit 1 when
+the report is produced). The stage table distinguishes separate checkers from
+their shared specification, exported obligations, and acceptance policy; it
+does not claim independence end to end or attest to native binaries. A
+freshness-only external check claim is not admissible in this gate. The gate
+does not change Seal Grades, verifier verdicts, or the default gate. See
+[Artifact identity](ARTIFACT_IDENTITY.md) for the separate check that compares
+loaded and regenerated evidence.
+
 ## Seal Grade
 
 | Grade | Label | Meaning |
@@ -314,10 +353,210 @@ in the JSON and Markdown reports. The file digest and source binding must
 match, including every explicitly imported source in a multifile bundle.
 The reference does not affect claim grades, evidence acceptance or
 the trusted base, and the Claim Book does not run any of the native checks.
+It does project the matrix's transformation cells into the additive upper
+summary described below; this projection is reporting only.
+
+## External check claim
+
+```sh
+mumei claims source.mm --external-check-claim \
+  claim.json replay.json toolchain.json options.json profile.json
+```
+
+The [external check claim schema](../schema/external-check-claim.schema.json)
+currently recognizes `translator_acceptance`. The four inputs are the replay
+artifact and the current toolchain, effective options, and checking profile.
+Supply these independently of the recorded claim, from the configuration you
+intend to use now. A file representing more than one component must bind the
+contents of every component; file names and paths alone do not bind them.
+The producer and consumer hash the same exact bytes in each dimension.
+
+Claim Book JSON reports `external_check.status = "freshness_only"` when
+all four digests match. The producer must rerun the check before recording
+a new outcome and report digest. Claim Book checks only the four digests;
+it does not authenticate the producer, read the historical report, or verify
+that the producer reran the check. The outcome remains a historical claim,
+not a verdict.
+
+A mismatch yields `external_check.status = "stale"`; `changed_dimensions`
+lists the mismatched keys by dimension, and the recorded outcome is excluded
+without failing the command. Translator or bridge inventory drift is one
+example of a toolchain mismatch when the toolchain file binds those versions.
+A match is not a replacement for the external checker's translator gate.
+Invalid or missing inputs produce an input error rather than a projection;
+consumers must check the command succeeded before using an output file.
+These statuses describe the claim, not the freshness or integrity of a proof
+certificate; neither affects Seal Grades, acceptance paths, or grade gates.
+Without the option, the field is omitted and the existing output is unchanged.
+
+## Assurance upper summary
+
+`summary.upper` is a schema-versioned upper projection
+(`mumei.claimbook-upper-summary/v2`) intended as a first human and machine
+orientation layer. It is additive: it does not change claim grades, evidence
+acceptance, solver verdicts, gates, or exit codes. Version v2 names the general
+property table `assurance_properties`; the v1 key
+`termination_progress_resource` did not cover vacuity and panic/abort rows and
+is superseded rather than interpreted as current evidence.
+
+The upper summary classifies each source-contract target into the assurance
+vocabulary `checked`, `assumed`, `unchecked`, `unsupported`, or
+`inconsistent`, and records the target objects in each state. The projection is
+conservative:
+
+- fresh, complete G3+ evidence whose dependency contracts are freshly
+  established (or absent) is `checked`;
+- fresh, complete G1 evidence is `assumed`;
+- stale, incomplete, failed, uncertified, dependency-unchecked, or
+  observation-only claims are `unchecked` (observations are not deductive
+  correctness proof);
+- a fresh claim whose certificate records an unsatisfiable specification, or a
+  claim contradicted by attached runtime observation evidence, is
+  `inconsistent`;
+- an atom declaring a semantics mode outside the verifier's supported model is
+  `unsupported`; incapacity is never treated as an unchecked solver result or
+  as evidence either way.
+
+The layer table separates source contracts from HIR, LLVM IR, object code,
+executable code, and runtime observation. A linked native chain coverage matrix
+projects only its transformation cells into that table. `hir_mir` feeds `hir`,
+`llvm_tv` feeds `llvm_ir`, and `machine_lift`, `independent_semantics`, and
+`native_acceptance` feed `object`. The matrix's pinned `source` cell is not a
+transformation edge and is never projected as one; because the current matrix
+has no executable-target transformation edge, `executable` remains unsupported
+unless a future edge provides scoped evidence. Without linked transformation
+evidence the transformation layers are `unsupported` by this artifact.
+
+Each non-empty transformation layer carries row-scoped `transformation_cells`
+entries keyed by matrix row and cell. In the current chain-coverage producer
+that row key is the certificate atom name, so the row/cell pair preserves the
+atom-to-pinned-evidence-entry correspondence without rebinding it. Their
+status applies only to that row/cell and its recorded bounded profile or input
+domain; it is never a matrix-wide, all-machine-code, backend-wide, or
+semantic-equivalence claim. Cells carrying
+`unchecked`, unsupported/outside-profile, or not-applicable evidence remain
+fail-closed and are never promoted. A verified chain-coverage cell is projected
+as `checked` only when it also carries pinned evidence, a bounded profile, and
+an input domain; missing scope or evidence makes the projection inconsistent
+input rather than a positive claim. Projection input that cannot be represented
+as a valid edge is disclosed as a fail-closed projection error rather than
+dropped or upgraded. Valid edge entries preserve the transformation-edge
+schema version, edge identifier, relation kind, endpoints, bounded
+profile/domain, evidence reference, excluded behavior, optional failure
+mapping (in JSON), assumptions, backend
+toolchain identity, and consumer-recheck state/procedure/reason. When a chain
+cell has an existing consumer-side CLI replay, the entry also carries the
+schema-versioned `consumer_recheck.linkage` object
+(`mumei.chain-cell-recheck-linkage/v1`) with the matrix row key, cell, pinned
+evidence reference, native-bundle build ID, matrix source-closure digest plus
+any multifile source-input member digests (together the matrix's closure
+binding, rechecked against the current merged closure for multifile inputs),
+procedure kind, command template and canonical comparison rule. Projection
+errors disclose only the fail-closed row/cell outcome rather than treating
+malformed input as evidence. The digest pins identify bytes only; matrix and
+pinned-evidence producer authenticity remain explicit unverified assumptions
+rather than correctness evidence. Recheck availability means only that the
+indexed existing CLI procedure can be rerun or inspected for that row/entry.
+It does not mean the rerun succeeded, and it never replaces acceptance,
+erases the bounded profile/excluded behavior/toolchain assumptions, proves
+producer authenticity, or makes a matrix-wide, backend-wide,
+all-machine-code or semantic-equivalence claim. Cells without such an existing
+procedure remain `unavailable` with explicit reasons.
+The upper-summary version remains v2 because `transformation_cells` is an
+additive optional field and no existing v2 field is renamed or removed. The
+summary does not replace the pinned matrix, evidence reports, certificate, or
+other detailed evidence needed for an acceptance decision.
+Mixed rows use the same fail-closed rollup as the assurance properties: a
+checked cell plus an unchecked or unsupported cell does not make the whole
+layer checked. Runtime observations can make observational contradictions
+visible as `inconsistent`, but supporting observations remain `unchecked`
+because finite observation is not proof.
+
+The property table projects per-atom assurance classifications from the
+certificate into termination, progress, resource-failure, vacuity, and
+panic-abort orientations. The projection uses a classification only when the
+certificate integrity matches, the atom and its dependency evidence are fresh
+for the current source, the schema and honesty boundary are exactly a supported
+v1 or v2 pair, and the classification identity matches the certificate atom
+name/content/proof hashes. v1 remains a backward-compatible input for the
+non-positive evidence it defined; because v1 never defined positive structural
+termination, even its reserved `termination=proven` spelling is projected only
+as `unknown`. Only v2 can project `termination=proven`. The canonical contract
+hash is recomputed from the current source atom and module environment rather
+than trusted as producer metadata. Positive termination evidence must use the
+exact versioned basis `mumei.structural-termination/loop-free-static-dag/v1`
+and is independently re-analyzed against the current source atom, module
+environment, and transitive static call closure; a producer claim whose closure
+no longer satisfies that profile is unusable rather than projected.
+Structural termination is independent of the partial-correctness verdict:
+within those freshness and identity gates, once its embedded basis matches
+exactly and the current closure reanalysis succeeds, it may project even when
+partial correctness failed or remains unknown, without upgrading either one.
+Its meaning and outer boundary are defined by
+[Assurance Classification](ASSURANCE_CLASSIFICATION.md); in particular it is
+not a time/resource bound, panic/abort claim, OS/runtime/loader behavior claim,
+type/encoding/compile-time well-formedness proof, or semantic-equivalence
+claim. Other proof-dependent positive evidence (a ruled-out resource/panic row
+or an existing success witness) is projected only when the consumer-side
+certificate check accepts the atom as proven. A success witness of `exists` is
+also rejected unless the same classification reports proven partial correctness
+and at least one reached cover.
+
+A missing classification is `unsupported`; stale, malformed,
+identity-mismatched, or unrecognized-vocabulary evidence is fail-closed and
+never becomes `checked` (unsupported schema versions remain `unsupported`,
+while other unusable current evidence is `unchecked`).
+Unrecognized detailed statuses are aggregated only as `unrecognized_vocabulary`;
+the summary does not echo arbitrary producer-supplied status strings.
+
+The detailed-to-upper mapping is:
+
+| Property | `checked` | `inconsistent` | `unchecked` | `unsupported` |
+|---|---|---|---|---|
+| termination | `proven` | — | `unknown`, `not_claimed`, or unrecognized | absent |
+| progress | `exists` | `impossible` or an unreachable cover | `unknown`, `not_checked`, or unrecognized | absent |
+| resource failure | `ruled_out` | — | `may_satisfy_contract` or unrecognized | `outside_model` or absent |
+| vacuity | `not_vacuous` | `vacuous` | `unknown`, `not_checked`, or unrecognized | absent |
+| panic/abort | `ruled_out` | — | `allowed` or unrecognized | `outside_model` or absent |
+
+For these property rows, `inconsistent` means machine-checkable negative
+evidence against the expected property (for example a contradictory
+specification, an unreachable declared cover, or a vacuous specification), not
+that two evidence artifacts corruptly disagree.
+
+The artifact-wide rollup is fail-closed and the per-state target lists are in
+each row's non-empty `states` object: negative evidence makes the row
+`inconsistent`; inconclusive or stale evidence makes it `unchecked`; a mixture
+of positive and unsupported targets is `unchecked` rather than silently
+complete; when no target is inconsistent or unchecked, `unsupported` means
+there is no checked/assumed target to balance the unsupported ones; otherwise
+`assumed` or `checked` reflects the weakest represented evidence. A
+solver-model cover witness is finite evidence, not runtime execution,
+termination, or total correctness. Mutation non-vacuity is scoped to the
+checked mutation operators and is not universal non-vacuity proof. `outside_model` means the current verification model does not represent
+that runtime behavior.
+
+The upper summary also reports trust-boundary count and provenance,
+freshness/staleness, dependency freshness, toolchain identity, and the
+consumer-side recheck entrypoint (`mumei verify-cert <certificate> <input>
+--strict`). Dependency freshness is separate from source freshness:
+`dependency_unchecked` certificates do not establish that current dependency
+contracts match the checked evidence. Freshness remains evidence-currency
+metadata: a stale result is not treated as current correctness evidence, and
+freshness itself is not a correctness proof.
+
+**The upper summary does not replace detailed evidence.** Consumers must use
+`claims`, certificates, trust inventory, native coverage matrices, and other
+linked evidence for acceptance decisions. In particular, a target counted as
+`checked` is checked only for the source-contract claim represented by the
+Claim Book, and a transformation cell counted as `checked` is checked only for
+that matrix row/cell within its recorded bounded profile; the summary never
+claims that all HIR, LLVM IR, machine code, executable behavior, termination,
+progress, or runtime behavior has been verified.
 
 ## JSON
 
-The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
+The deterministic JSON schema is `mumei.claimbook/v1`. A compact example (repetitive empty upper-summary state objects omitted):
 
 ```json
 {
@@ -341,7 +580,59 @@ The deterministic JSON schema is `mumei.claimbook/v1`. A compact example:
   "summary": {
     "by_effective_grade": {"G0": 0, "G1": 0, "G2": 0, "G3": 0, "G4": 1, "G5": 0},
     "by_freshness": {"fresh": 1, "drifted": 0, "uncertified": 0},
-    "total": 1
+    "total": 1,
+    "upper": {
+      "schema": "mumei.claimbook-upper-summary/v2",
+      "boundary": "human-oriented upper projection of existing Claim Book evidence only; it does not replace detailed evidence, establish transformation correctness, termination, progress, runtime correctness, or semantic equivalence",
+      "headline": "source-contract targets: 1 checked, 0 assumed, 0 unchecked, 0 unsupported, 0 inconsistent; non-source layers and assurance properties are projected separately and do not upgrade these source-contract counts",
+      "source_contract_claims": {
+        "checked": {"count": 1, "targets": ["increment"]},
+        "assumed": {"count": 0, "targets": []},
+        "unchecked": {"count": 0, "targets": []},
+        "unsupported": {"count": 0, "targets": []},
+        "inconsistent": {"count": 0, "targets": []}
+      },
+      "layers": {
+        "source": {"status": "checked", "detail": "source-contract claim states: checked=1, assumed=0, unchecked=0, unsupported=0, inconsistent=0"},
+        "hir": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "llvm_ir": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "object": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "executable": {"status": "unsupported", "detail": "no transformation-edge evidence is linked into this Claim Book artifact"},
+        "runtime_observation": {"status": "unsupported", "detail": "no runtime observation evidence is attached to this Claim Book artifact"}
+      },
+      "assurance_properties": {
+        "termination": {"status": "unchecked", "detail": "inputs: not_claimed=1; ..."},
+        "progress": {"status": "unchecked", "detail": "inputs: not_checked=1; ..."},
+        "resource_failure": {"status": "unsupported", "detail": "inputs: outside_model=1; ..."},
+        "vacuity": {"status": "unchecked", "detail": "inputs: not_checked=1; ..."},
+        "panic_abort": {"status": "unsupported", "detail": "inputs: outside_model=1; ..."}
+      },
+      "trust_boundaries": {"count": 0, "source": "trusted_base_projection", "detail": "projected from trusted atoms, assumed clauses, and kernel axioms"},
+      "freshness": {
+        "status": "fresh",
+        "detail": "freshness is evidence currency, not correctness; fresh=1, drifted=0, uncertified=0",
+        "by_freshness": {"fresh": 1, "drifted": 0, "uncertified": 0}
+      },
+      "dependency_freshness": {
+        "status": "not_applicable",
+        "detail": "dependency freshness is separate from source freshness",
+        "states": {
+          "fresh": {"count": 0, "targets": []},
+          "stale": {"count": 0, "targets": []},
+          "unchecked": {"count": 0, "targets": []},
+          "unavailable": {"count": 0, "targets": []},
+          "not_applicable": {"count": 1, "targets": ["increment"]}
+        }
+      },
+      "toolchain": {"mumei_version": "0.6.22", "z3_version": "4.14.1", "translator_versions": [], "bridge_lemma_hashes": []},
+      "consumer_recheck": {
+        "status": "available",
+        "entrypoint": "mumei verify-cert <certificate> <input> --strict",
+        "input": "src/main.mm",
+        "certificate": "src/main.proof.json",
+        "detail": "consumer recheck remains required for acceptance; this summary is an index into detailed evidence, not an independent checker verdict"
+      }
+    }
   },
   "claims": [{
     "atom": "increment",

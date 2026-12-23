@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/runtime-consumer-policy.schema.json",
+  "title": "Mumei Runtime Consumer Policy",
+  "description": "Closed exact-match runtime policy fixture. It is intentionally not a general-purpose policy DSL.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "requirements"
+  ],
+  "properties": {
+    "schema": {
+      "const": "mumei.runtime-consumer-policy/v1"
+    },
+    "requirements": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "surface_value",
+              "atom_execution",
+              "atom_timeout"
+            ]
+          },
+          "canonical_id": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "boolean",
+              "integer",
+              "string"
+            ]
+          },
+          "provenance_any_of": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "explicit_cli",
+                "explicit_mcp",
+                "environment",
+                "internal_propagation",
+                "config_file",
+                "profile_expansion",
+                "default",
+                "integration_injection",
+                "derived",
+                "producer_recorded",
+                "unknown"
+              ]
+            },
+            "minItems": 1
+          },
+          "atom_index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fresh_solver_invocation": {
+            "type": "boolean"
+          },
+          "execution_state": {
+            "enum": [
+              "resolved",
+              "not_evaluated",
+              "not_applicable",
+              "feature_not_executed"
+            ]
+          },
+          "base_ms": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "multiplier": {
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "effective_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "surface_value"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "canonical_id",
+                "value"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "atom_execution"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "atom_index",
+                "fresh_solver_invocation",
+                "execution_state"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "atom_timeout"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "atom_index",
+                "base_ms",
+                "multiplier",
+                "effective_ms"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

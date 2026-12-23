@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/runtime-scheduler-report.schema.json",
+  "title": "Runtime scheduler and mutation test report",
+  "description": "Records deterministic runtime schedule runs and isolated subprocess fault-injection checks. Wall-clock budgets protect test execution only and do not constitute a liveness proof.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "boundary",
+    "runs",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.runtime-scheduler-report/v1"
+    },
+    "boundary": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Explicit scope boundary stating that results are finite schedule observations and mutation-sensitivity measurements, not a liveness proof or general scheduler."
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/run"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_total",
+        "baseline_completed",
+        "fault_total",
+        "fault_distinguished",
+        "fault_incomplete_executions",
+        "fault_assertion_failures"
+      ],
+      "properties": {
+        "baseline_total": { "type": "integer", "minimum": 0 },
+        "baseline_completed": { "type": "integer", "minimum": 0 },
+        "fault_total": { "type": "integer", "minimum": 0 },
+        "fault_distinguished": { "type": "integer", "minimum": 0 },
+        "fault_incomplete_executions": { "type": "integer", "minimum": 0 },
+        "fault_assertion_failures": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schedule",
+        "seed",
+        "fault",
+        "outcome",
+        "incomplete_execution",
+        "termination_reason",
+        "budget_ms",
+        "call_path",
+        "failure_detail",
+        "distinguished_from_baseline"
+      ],
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fault": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "assertion_failed",
+            "incomplete_execution"
+          ]
+        },
+        "incomplete_execution": {
+          "type": "boolean"
+        },
+        "termination_reason": {
+          "enum": [
+            "completed",
+            "assertion_failed",
+            "budget_exceeded",
+            "signal_terminated"
+          ]
+        },
+        "budget_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "call_path": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "failure_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "distinguished_from_baseline": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

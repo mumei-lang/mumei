@@ -1,0 +1,389 @@
+{
+  "schema_version": "mumei.capability-contract/v1",
+  "contract_revision": "2026-12-20",
+  "taxonomy_ref": {
+    "schema_version": "mumei.option-taxonomy/v1",
+    "taxonomy_revision": "2026-12-20"
+  },
+  "capabilities": [
+    {
+      "capability_id": "verify_contract",
+      "version": "v1",
+      "summary": "Check Mumei source contracts with the configured verifier without accepting external proof by itself",
+      "inputs": [
+        {
+          "name": "mumei_source"
+        },
+        {
+          "name": "verification_options"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "verification_report"
+        },
+        {
+          "name": "proof_certificate_optional"
+        }
+      ],
+      "evidence_artifacts": [
+        "verification_report",
+        "proof_certificate_optional"
+      ],
+      "trust_boundaries": [
+        "host_source_to_verification_model",
+        "solver_deduction"
+      ]
+    },
+    {
+      "capability_id": "verify_certificate",
+      "version": "v1",
+      "summary": "Re-check a proof certificate against pinned current source and consumer-side pins",
+      "inputs": [
+        {
+          "name": "proof_certificate"
+        },
+        {
+          "name": "mumei_source"
+        },
+        {
+          "name": "consumer_pins"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "certificate_recheck_report"
+        }
+      ],
+      "evidence_artifacts": [
+        "certificate_recheck_report"
+      ],
+      "trust_boundaries": [
+        "artifact_integrity",
+        "solver_deduction",
+        "consumer_policy"
+      ]
+    },
+    {
+      "capability_id": "build_artifact",
+      "version": "v1",
+      "summary": "Verify and compile Mumei source into the selected artifact family",
+      "inputs": [
+        {
+          "name": "mumei_source"
+        },
+        {
+          "name": "build_options"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "llvm_ir_or_selected_artifact"
+        },
+        {
+          "name": "optional_sidecars"
+        }
+      ],
+      "evidence_artifacts": [
+        "llvm_ir_or_selected_artifact",
+        "optional_sidecars"
+      ],
+      "trust_boundaries": [
+        "host_source_to_verification_model",
+        "toolchain_reproduction"
+      ]
+    },
+    {
+      "capability_id": "native_bundle_build",
+      "version": "v1",
+      "summary": "Build a restricted native identity bundle under the pinned native profile",
+      "inputs": [
+        {
+          "name": "mumei_source"
+        },
+        {
+          "name": "native_profile_options"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "native_bundle"
+        }
+      ],
+      "evidence_artifacts": [
+        "native_bundle"
+      ],
+      "trust_boundaries": [
+        "toolchain_reproduction",
+        "artifact_integrity"
+      ]
+    },
+    {
+      "capability_id": "native_bundle_recheck",
+      "version": "v1",
+      "summary": "Recheck native bundle source/LLVM/artifact/machine-TV layers within declared bounded profiles",
+      "inputs": [
+        {
+          "name": "native_bundle"
+        },
+        {
+          "name": "mumei_source"
+        },
+        {
+          "name": "pins"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "native_recheck_evidence"
+        },
+        {
+          "name": "chain_coverage_matrix_optional"
+        }
+      ],
+      "evidence_artifacts": [
+        "native_recheck_evidence",
+        "chain_coverage_matrix_optional"
+      ],
+      "trust_boundaries": [
+        "artifact_integrity",
+        "toolchain_reproduction",
+        "consumer_policy"
+      ]
+    },
+    {
+      "capability_id": "audit_existing_code",
+      "version": "v1",
+      "summary": "Extract and audit foreign-language code into candidate contracts and findings",
+      "inputs": [
+        {
+          "name": "host_source"
+        },
+        {
+          "name": "audit_options"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "audit_findings"
+        },
+        {
+          "name": "candidate_specifications"
+        }
+      ],
+      "evidence_artifacts": [
+        "audit_findings",
+        "candidate_specifications"
+      ],
+      "trust_boundaries": [
+        "generated_candidate_acceptance",
+        "solver_deduction"
+      ]
+    },
+    {
+      "capability_id": "migrate_or_heal",
+      "version": "v1",
+      "summary": "Generate or repair candidate Mumei artifacts subject to deterministic acceptance gates",
+      "inputs": [
+        {
+          "name": "audit_or_source_input"
+        },
+        {
+          "name": "generation_policy"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "migration_or_heal_candidates"
+        },
+        {
+          "name": "migration_execution_evidence"
+        }
+      ],
+      "evidence_artifacts": [
+        "migration_or_heal_candidates",
+        "migration_execution_evidence"
+      ],
+      "trust_boundaries": [
+        "generated_candidate_acceptance",
+        "consumer_policy"
+      ]
+    },
+    {
+      "capability_id": "lean_escalation",
+      "version": "v1",
+      "summary": "Translate eligible solver-unknown obligations to Lean and export kernel-checked evidence under explicit gates",
+      "inputs": [
+        {
+          "name": "proof_certificate_or_bundle"
+        },
+        {
+          "name": "bridge_options"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "lean_certificate"
+        },
+        {
+          "name": "bridge_summary"
+        }
+      ],
+      "evidence_artifacts": [
+        "lean_certificate",
+        "bridge_summary"
+      ],
+      "trust_boundaries": [
+        "external_proof_bridge",
+        "artifact_integrity"
+      ]
+    },
+    {
+      "capability_id": "conformance_traceability",
+      "version": "v1",
+      "summary": "Check or report specification/code conformance and traceability without replacing proof acceptance",
+      "inputs": [
+        {
+          "name": "specification"
+        },
+        {
+          "name": "implementation_or_evidence"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "conformance_or_traceability_report"
+        }
+      ],
+      "evidence_artifacts": [
+        "conformance_or_traceability_report"
+      ],
+      "trust_boundaries": [
+        "generated_candidate_acceptance",
+        "consumer_policy"
+      ]
+    }
+  ],
+  "lane_bindings": [
+    {
+      "execution_lane_instance_id": "verify-main",
+      "capability_id": "verify_contract",
+      "binding_kind": "primary",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "verify-cert-main",
+      "capability_id": "verify_certificate",
+      "binding_kind": "primary",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "lean-bridge",
+      "capability_id": "lean_escalation",
+      "binding_kind": "primary",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "audit-extraction",
+      "capability_id": "audit_existing_code",
+      "binding_kind": "stage",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "audit-environment",
+      "capability_id": "audit_existing_code",
+      "binding_kind": "stage",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "migration-execution",
+      "capability_id": "migrate_or_heal",
+      "binding_kind": "primary",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "demo-evidence-matrix",
+      "capability_id": "conformance_traceability",
+      "binding_kind": "representative_projection",
+      "compatibility": "existing #1826 lane instance ID retained"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-chain-coverage",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "build-main",
+      "capability_id": "build_artifact",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-build",
+      "capability_id": "native_bundle_build",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-check",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-recheck-source",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-recheck-llvm",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-recheck-evidence",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "native-bundle-recheck-machine-tv",
+      "capability_id": "native_bundle_recheck",
+      "binding_kind": "representative_ci_lane",
+      "compatibility": "new static binding; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-project-cache",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-proof-store",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-import-reuse",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "verify-query-cache",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    },
+    {
+      "execution_lane_instance_id": "mcp-orchestration-parent",
+      "capability_id": "verify_contract",
+      "binding_kind": "stage",
+      "compatibility": "new static stage binding for runtime effective-configuration sublane identity; not a #1826 rename"
+    }
+  ]
+}

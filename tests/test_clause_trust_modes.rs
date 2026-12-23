@@ -93,6 +93,37 @@ body: weak_post();
 }
 
 #[test]
+fn extern_postcondition_can_discharge_a_wrapper_postcondition() {
+    for (name, postcondition, expected_exit) in [
+        ("extern_guarantee", "result > 100", 0),
+        ("extern_no_guarantee", "true", 1),
+    ] {
+        let source = format!(
+            r#"
+extern "C" {{
+    fn foreign_value() -> i64
+      requires: true;
+      ensures: {postcondition};
+}}
+
+atom wrapper() -> i64
+  requires: true;
+  ensures: result > 100;
+  body: foreign_value();
+"#
+        );
+        let (dir, output, _) = verify(name, &source);
+        remove_fixture(dir);
+        assert_eq!(
+            output.status.code(),
+            Some(expected_exit),
+            "{}",
+            output_text(&output)
+        );
+    }
+}
+
+#[test]
 fn checked_ensures_are_proved_but_not_assumed_at_call_sites() {
     let (dir, output, _) = verify(
         "checked_ensures_caller",

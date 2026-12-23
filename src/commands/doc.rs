@@ -959,21 +959,31 @@ atom json_parse(input: String) -> String
 
     #[test]
     fn test_verify_cli_accepts_harness_metadata_options() {
-        let cli = Cli::try_parse_from([
-            "mumei",
-            "verify",
-            "--proof-cert",
-            "--harness-contract",
-            "contracts/harness.json",
-            "--intent-fidelity",
-            r#"{"natural_language_prompt_hash":"sha256:prompt"}"#,
-            "--artifact-paths",
-            "reports/a.json,out/b.json",
-            "--budget-policy-fingerprint",
-            "sha256:budget",
-            "input.mm",
-        ])
-        .unwrap();
+        // Building the full clap command is close to the default test-thread
+        // stack limit; parse it in a larger worker stack.
+        let cli = std::thread::Builder::new()
+            .name("verify-cli-parse".to_owned())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                Cli::try_parse_from([
+                    "mumei",
+                    "verify",
+                    "--proof-cert",
+                    "--harness-contract",
+                    "contracts/harness.json",
+                    "--intent-fidelity",
+                    r#"{"natural_language_prompt_hash":"sha256:prompt"}"#,
+                    "--artifact-paths",
+                    "reports/a.json,out/b.json",
+                    "--budget-policy-fingerprint",
+                    "sha256:budget",
+                    "input.mm",
+                ])
+                .unwrap()
+            })
+            .expect("spawn verify CLI parser")
+            .join()
+            .expect("verify CLI parser completes");
 
         match cli.command {
             Some(Command::Verify {

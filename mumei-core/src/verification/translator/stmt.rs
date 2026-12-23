@@ -49,6 +49,30 @@ fn collect_array_shared_markers<'a>(env: &Env<'a>) -> Env<'a> {
         .collect()
 }
 
+// Termination and post-loop lowering retranslate a condition whose proof
+// obligations were already checked by the inductive step. Reuse the existing
+// retranslation-probe mode so those duplicate lowerings do not re-record
+// obligations or mutate effect/linear state. The loop invariant is part of
+// the retranslation path: solver-backed facts and any repeated obligation
+// probes may rely on it, but facts they import stay conditional on it.
+fn repeated_loop_condition_to_z3<'a>(
+    vc: &VCtx<'a>,
+    cond: &Expr,
+    env: &mut Env<'a>,
+    solver: &Solver<'a>,
+    loop_assumption: &Bool<'a>,
+) -> MumeiResult<Dynamic<'a>> {
+    let coverage_mode = vc.in_match_guard_coverage.replace(true);
+    let path_len = vc.path_cond_stack.borrow().len();
+    vc.path_cond_stack
+        .borrow_mut()
+        .push(loop_assumption.clone());
+    let result = expr_to_z3(vc, cond, env, Some(solver));
+    vc.path_cond_stack.borrow_mut().truncate(path_len);
+    vc.in_match_guard_coverage.set(coverage_mode);
+    result
+}
+
 /// Insert `__z3_arr_<var>` for every caller variable the call may store
 /// through — the same may-write set `havoc_array_args` /
 /// `apply_local_lambda` havoc at call evaluation, so loop-carried havoc
@@ -497,7 +521,7 @@ fn check_while_invariant<'a>(
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
         solver.push();
         solver.assert(&Bool::and(ctx, &[&path_cond, &inv.not()]));
-        let base = crate::verification::phase_artifacts::check(solver);
+        let base = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if base != SatResult::Unsat {
             return Ok(false);
@@ -512,12 +536,13 @@ fn check_while_invariant<'a>(
             })?
             .as_bool()
             .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
-            let c_h = expr_to_z3(vc, cond, &mut step_env, None)?
-                .as_bool()
-                .ok_or(MumeiError::type_error("While condition must be boolean"))?;
             solver.push();
             let result = (|| -> MumeiResult<SatResult> {
+                solver.assert(&path_cond);
                 solver.assert(&inv_h);
+                let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                    .as_bool()
+                    .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                 solver.assert(&c_h);
                 stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
                 if vc.body_obligation_failures.borrow().len() > recorder_len_at_trial_start {
@@ -530,7 +555,7 @@ fn check_while_invariant<'a>(
                 .as_bool()
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                 solver.assert(&inv_after.not());
-                Ok(crate::verification::phase_artifacts::check(solver))
+                Ok(super::context::check_with_literal_lemmas(vc, solver))
             })();
             solver.pop(1);
             result
@@ -544,14 +569,14 @@ fn check_while_invariant<'a>(
     result
 }
 
-/// Record the fixed-width integer type of a let/assign binding (`i64` when
-/// the value declares none), so a local shadowing a `u64` parameter is
-/// checked as `i64` and a local computed from one is checked as `u64`.
-fn record_binding_int_type(vc: &VCtx, var: &str, value: &Expr) {
-    let ty = crate::verification::translator::expr::fixed_width_int_type(vc, value);
-    vc.local_int_types
-        .borrow_mut()
-        .insert(var.to_string(), ty.unwrap_or("i64"));
+/// Record the integer width of a let/assign binding, including unknown widths.
+fn record_binding_int_type(vc: &VCtx, var: &str, value: &Expr, lowered: &Dynamic) {
+    let ty = if vc.check_i64_overflow.get() && lowered.as_int().is_some() {
+        super::expr::overflow_binding_int_type(vc, value)
+    } else {
+        Some(super::expr::fixed_width_int_type(vc, value).unwrap_or("i64"))
+    };
+    vc.local_int_types.borrow_mut().insert(var.to_string(), ty);
 }
 
 /// Record (or clear, when the value has no inferable enum type) the
@@ -1667,7 +1692,7 @@ fn struct_field_assign<'a>(
             solver.push();
             solver.assert(&vc.path_cond_conj());
             solver.assert(&predicate.not());
-            let verdict = crate::verification::phase_artifacts::check(solver);
+            let verdict = super::context::check_with_literal_lemmas(vc, solver);
             solver.pop(1);
             if verdict != SatResult::Unsat {
                 return Err(MumeiError::verification(format!(
@@ -1831,7 +1856,7 @@ fn enum_field_assign<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&is_v.not());
-        let verdict = crate::verification::phase_artifacts::check(solver);
+        let verdict = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if verdict != SatResult::Unsat {
             return Err(MumeiError::verification(format!(
@@ -2004,7 +2029,7 @@ fn enum_field_assign<'a>(
                     solver.push();
                     solver.assert(&vc.path_cond_conj());
                     solver.assert(&predicate.not());
-                    let verdict = crate::verification::phase_artifacts::check(solver);
+                    let verdict = super::context::check_with_literal_lemmas(vc, solver);
                     solver.pop(1);
                     if verdict != SatResult::Unsat {
                         return Err(MumeiError::verification(format!(
@@ -2328,6 +2353,152 @@ fn enum_struct_payload_field_assign<'a>(
     result
 }
 
+fn task_exit_parts(child: &Stmt) -> Option<(&[Stmt], &[Expr])> {
+    let body = match child {
+        Stmt::Task { body, .. } => body.as_ref(),
+        other => other,
+    };
+    let (tail, prefix) = match body {
+        Stmt::Block(stmts, _) => stmts.split_last()?,
+        other => (other, [].as_slice()),
+    };
+    match tail {
+        Stmt::Expr(Expr::Call(name, args), _) if name == crate::hir::TASK_EXIT => {
+            Some((prefix, args))
+        }
+        _ => None,
+    }
+}
+
+fn task_exit_term(expr: &Expr, env: &Env<'_>) -> bool {
+    match expr {
+        Expr::Number(_) => true,
+        Expr::Variable(name) if matches!(name.as_str(), "true" | "false") => true,
+        Expr::Variable(name) => env
+            .get(name)
+            .is_some_and(|value| value.as_bool().is_some() || value.as_int().is_some()),
+        Expr::BinaryOp(
+            left,
+            Op::Add
+            | Op::Sub
+            | Op::Eq
+            | Op::Neq
+            | Op::Lt
+            | Op::Le
+            | Op::Gt
+            | Op::Ge
+            | Op::And
+            | Op::Or,
+            right,
+        ) => task_exit_term(left, env) && task_exit_term(right, env),
+        _ => false,
+    }
+}
+
+fn verify_task_exit<'a>(
+    vc: &VCtx<'a>,
+    prefix: &[Stmt],
+    args: &[Expr],
+    mut env: Env<'a>,
+    solver: &Solver<'a>,
+) -> DynResult<'a> {
+    let (result, normal, recovery, cancelled) = match args {
+        [result, normal, recovery, cancelled] => (result, normal, recovery, Some(cancelled)),
+        [result, normal, recovery] => (result, normal, recovery, None),
+        _ => return Err(MumeiError::verification(
+            "task_exit expects (value, normal_condition, recovery_invariant[, cancellation_condition])",
+        )),
+    };
+    if vc.bitvec_i64 {
+        return Err(
+            MumeiError::verification("task_exit is not supported with bitvector integers")
+                .with_verdict(VerdictKind::Inconclusive),
+        );
+    }
+    let mut receive = None;
+    for (index, stmt) in prefix.iter().enumerate() {
+        // Local copies and a terminal receive are the only supported prefix.
+        // In particular there is no shared write or unmodelled cancellation
+        // point between wrapper entry and this checkpoint.
+        let Stmt::Let { var, value, .. } = stmt else {
+            return Err(MumeiError::verification(
+                "task_exit requires local scalar let bindings and at most one final receive",
+            ));
+        };
+        match value.as_ref() {
+            Expr::ChanRecv { channel }
+                if index + 1 == prefix.len() && matches!(channel.as_ref(), Expr::Number(_)) =>
+            {
+                receive = Some((var, value.as_ref()));
+            }
+            expr if task_exit_term(expr, &env) => {
+                let value = expr_to_z3(vc, expr, &mut env, Some(solver))?;
+                record_binding_int_type(vc, var, expr, &value);
+                env.insert(var.clone(), value);
+            }
+            _ => {
+                return Err(MumeiError::verification(
+                    "task_exit requires local scalar let bindings and at most one final receive",
+                ))
+            }
+        }
+    }
+    let check = |clause: &Expr, name: &str, env: &mut Env<'a>| -> MumeiResult<()> {
+        if !task_exit_term(clause, env) {
+            return Err(MumeiError::verification(format!(
+                "task_exit {name} must be a scalar predicate over state available on that exit"
+            )));
+        }
+        let check_i64_overflow = vc.check_i64_overflow.replace(false);
+        let condition = expr_to_z3(vc, clause, env, Some(solver));
+        vc.check_i64_overflow.set(check_i64_overflow);
+        let condition = condition?
+            .as_bool()
+            .ok_or_else(|| MumeiError::type_error(format!("task_exit {name} must be boolean")))?;
+        solver.push();
+        solver.assert(&vc.path_cond_conj());
+        solver.assert(&condition.not());
+        let verdict = super::context::check_with_literal_lemmas(vc, solver);
+        solver.pop(1);
+        match verdict {
+            SatResult::Unsat => Ok(()),
+            SatResult::Sat => Err(MumeiError::verification(format!("task_exit {name} failed"))
+                .with_verdict(VerdictKind::Rejected)),
+            SatResult::Unknown => Err(MumeiError::verification(format!(
+                "task_exit {name} could not be proved"
+            ))
+            .with_verdict(VerdictKind::Inconclusive)),
+        }
+    };
+    // A cancelled receive does not supply a value, including when the ABI
+    // returns the same zero as a successful receive.
+    if let Some((name, _)) = receive {
+        env.remove(name);
+    }
+    check(recovery, "recovery invariant", &mut env)?;
+    if let Some(cancelled) = cancelled {
+        check(cancelled, "cancellation postcondition", &mut env)?;
+    } else {
+        eprintln!("task_exit cancellation postcondition: unspecified");
+    }
+    if let Some((name, recv)) = receive {
+        let value = expr_to_z3(vc, recv, &mut env, Some(solver))?;
+        record_binding_int_type(vc, name, recv, &value);
+        env.insert(name.clone(), value);
+    }
+    check(normal, "normal postcondition", &mut env)?;
+    if !task_exit_term(result, &env) {
+        return Err(MumeiError::verification(
+            "task_exit result must be a scalar expression",
+        ));
+    }
+    let value = expr_to_z3(vc, result, &mut env, Some(solver))?;
+    if value.as_int().is_none() {
+        return Err(MumeiError::type_error("task_exit result must be i64"));
+    }
+    Ok(value)
+}
+
 /// `let a = arr` / `a = arr` where `arr` is an array name: alias the backing
 /// Z3 array const and `len_<name>` symbol so `a[i]` accesses and stores share
 /// `arr`'s constraint state instead of starting over with an unconstrained
@@ -2375,7 +2546,7 @@ pub(crate) fn stmt_to_z3<'a>(
             let shared = val.as_array().is_some() && array_binding_is_shared_source(value, env);
             super::z3_types::clear_array_shared(ctx, env, var);
             record_binding_enum_type(vc, var, value);
-            record_binding_int_type(vc, var, value);
+            record_binding_int_type(vc, var, value, &val);
             record_binding_struct_type(vc, var, value);
             record_binding_lambda(vc, var, value, env, solver_opt);
             env.insert(var.clone(), val.clone());
@@ -2445,7 +2616,7 @@ pub(crate) fn stmt_to_z3<'a>(
             let shared = val.as_array().is_some() && array_binding_is_shared_source(value, env);
             super::z3_types::clear_array_shared(ctx, env, var);
             record_binding_enum_type(vc, var, value);
-            record_binding_int_type(vc, var, value);
+            record_binding_int_type(vc, var, value, &val);
             record_binding_struct_type(vc, var, value);
             record_binding_lambda(vc, var, value, env, solver_opt);
             env.insert(var.clone(), val.clone());
@@ -2950,36 +3121,40 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     let marks = obligation_marks(vc);
-                    let c_h = expr_to_z3(vc, cond, &mut step_env, None)?
-                        .as_bool()
-                        .ok_or(MumeiError::type_error("While condition must be boolean"))?;
-                    rebind_deferred_obligations(vc, marks, &inv_h);
                     solver.push();
-                    solver.assert(&inv_h);
-                    solver.assert(&c_h);
-                    // The inductive-step re-translation is a hypothetical
-                    // sub-verification context: obligation failures inside
-                    // it belong to the loop check itself, not to the main
-                    // translation pass, so they must not duplicate into the
-                    // recorder.
-                    let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
-                    stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
-                    vc.body_obligation_failures
-                        .borrow_mut()
-                        .truncate(recorder_len_before_step);
-                    loop_shared_markers.extend(collect_array_shared_markers(&step_env));
-                    let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
-                        expr_to_z3(vc, &effective_invariant, env, None)
-                    })?
-                    .as_bool()
-                    .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
-                    solver.assert(&inv_after.not());
-                    let check = super::context::check_body_obligation(
-                        vc,
-                        solver,
-                        "Invariant not preserved",
-                    );
+                    let result = (|| -> MumeiResult<Result<SatResult, MumeiError>> {
+                        solver.assert(&path_cond);
+                        solver.assert(&inv_h);
+                        let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                            .as_bool()
+                            .ok_or(MumeiError::type_error("While condition must be boolean"))?;
+                        rebind_deferred_obligations(vc, marks, &inv_h);
+                        solver.assert(&c_h);
+                        // The inductive-step re-translation is a hypothetical
+                        // sub-verification context: obligation failures inside
+                        // it belong to the loop check itself, not to the main
+                        // translation pass, so they must not duplicate into the
+                        // recorder.
+                        let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
+                        stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                        vc.body_obligation_failures
+                            .borrow_mut()
+                            .truncate(recorder_len_before_step);
+                        loop_shared_markers.extend(collect_array_shared_markers(&step_env));
+                        let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
+                            expr_to_z3(vc, &effective_invariant, env, None)
+                        })?
+                        .as_bool()
+                        .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
+                        solver.assert(&inv_after.not());
+                        Ok(super::context::check_body_obligation(
+                            vc,
+                            solver,
+                            "Invariant not preserved",
+                        ))
+                    })();
                     solver.pop(1);
+                    let check = result?;
                     match check {
                         Ok(SatResult::Sat) => {
                             vc.body_obligation_failures.borrow_mut().push(
@@ -3015,9 +3190,10 @@ pub(crate) fn stmt_to_z3<'a>(
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     let marks = obligation_marks(vc);
-                    let c_h = expr_to_z3(vc, cond, &mut term_env, None)?
-                        .as_bool()
-                        .ok_or(MumeiError::type_error("While condition must be boolean"))?;
+                    let c_h =
+                        repeated_loop_condition_to_z3(vc, cond, &mut term_env, solver, &inv_h)?
+                            .as_bool()
+                            .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     let marks = obligation_marks(vc);
                     let v_before =
@@ -3029,6 +3205,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         ))?;
                     rebind_deferred_obligations(vc, marks, &inv_h);
                     solver.push();
+                    solver.assert(&path_cond);
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     solver.assert(&v_before.lt(&Int::from_i64(ctx, 0)));
@@ -3057,6 +3234,7 @@ pub(crate) fn stmt_to_z3<'a>(
                         return Err(error);
                     }
                     solver.push();
+                    solver.assert(&path_cond);
                     solver.assert(&inv_h);
                     solver.assert(&c_h);
                     // Same isolation for the termination-step re-translation.
@@ -3118,10 +3296,11 @@ pub(crate) fn stmt_to_z3<'a>(
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
                 rebind_deferred_obligations(vc, marks, &inv_post);
                 let marks = obligation_marks(vc);
-                let c_not_post = expr_to_z3(vc, cond, &mut post_env, None)?
-                    .as_bool()
-                    .ok_or(MumeiError::type_error("While condition must be boolean"))?
-                    .not();
+                let c_not_post =
+                    repeated_loop_condition_to_z3(vc, cond, &mut post_env, solver, &inv_post)?
+                        .as_bool()
+                        .ok_or(MumeiError::type_error("While condition must be boolean"))?
+                        .not();
                 rebind_deferred_obligations(vc, marks, &inv_post);
                 let path_cond = vc.path_cond_conj();
                 solver.assert(&path_cond.implies(&Bool::and(ctx, &[&inv_post, &c_not_post])));
@@ -3196,8 +3375,9 @@ pub(crate) fn stmt_to_z3<'a>(
                         .as_bool()
                         .ok_or(MumeiError::type_error("resource invariant must be boolean"))?;
                         solver.push();
+                        solver.assert(&vc.path_cond_conj());
                         solver.assert(&inv_after.not());
-                        let result = crate::verification::phase_artifacts::check(solver);
+                        let result = super::context::check_with_literal_lemmas(vc, solver);
                         solver.pop(1);
                         match result {
                             z3::SatResult::Sat => {
@@ -3258,6 +3438,26 @@ pub(crate) fn stmt_to_z3<'a>(
             join_semantics,
             ..
         } => {
+            // Check each independently in the group's entry state, before
+            // translating any ordinary child that could modify that state.
+            let contracted_results = children
+                .iter()
+                .map(|child| match task_exit_parts(child) {
+                    Some((prefix, args)) if *join_semantics == JoinSemantics::Any => {
+                        let solver = solver_opt.ok_or_else(|| {
+                            MumeiError::verification("task_exit requires body verification")
+                        })?;
+                        let int_types = vc.local_int_types.borrow().clone();
+                        solver.push();
+                        let result = verify_task_exit(vc, prefix, args, env.clone(), solver);
+                        solver.pop(1);
+                        *vc.local_int_types.borrow_mut() = int_types;
+                        result.map(Some)
+                    }
+                    Some(_) => Err(MumeiError::verification(crate::hir::TASK_EXIT_PLACEMENT)),
+                    None => Ok(None),
+                })
+                .collect::<MumeiResult<Vec<_>>>()?;
             static TASK_GROUP_COUNTER: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
             let task_group_uid =
@@ -3267,11 +3467,14 @@ pub(crate) fn stmt_to_z3<'a>(
             let mut child_done_vars = Vec::new();
             let mut child_cancelled_vars = Vec::new();
             let mut child_resource_released_vars = Vec::new();
-            for (i, child) in children.iter().enumerate() {
+            for (i, (child, contracted)) in children.iter().zip(contracted_results).enumerate() {
                 let child_id = format!("{task_group_id}_child_{i}");
                 let child_alive = Bool::new_const(ctx, format!("{}_alive", child_id).as_str());
                 env.insert(format!("{}_alive", child_id), child_alive.clone().into());
-                let result = stmt_to_z3(vc, child, env, solver_opt)?;
+                let result = match contracted {
+                    Some(result) => result,
+                    None => stmt_to_z3(vc, child, env, solver_opt)?,
+                };
                 child_results.push(result);
                 let done_var = Bool::new_const(ctx, format!("{}_done", child_id).as_str());
                 child_done_vars.push(done_var.clone());

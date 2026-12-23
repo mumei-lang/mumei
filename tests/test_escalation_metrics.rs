@@ -58,6 +58,7 @@ fn lean_verified_atom(
         content_hash: format!("{name}-content"),
         status: "verified".to_string(),
         spec_validation_result: None,
+        assurance_classification: None,
         proof_hash: format!("{name}-proof"),
         dependencies: Vec::new(),
         dependency_hashes: None,
@@ -69,6 +70,7 @@ fn lean_verified_atom(
         body_expr: "0".to_string(),
         body_summary: "0".to_string(),
         encoding: ProofEncoding::Int,
+        evidence_generation: None,
         z3_result_class: "unknown".to_string(),
         escalation_reason: reason,
         logic_fragment_tag: Some(LogicFragment::NonlinearArithmetic),
@@ -96,6 +98,7 @@ fn lean_verified_atom(
         cost_success_metrics: None,
         reused_from_store: false,
         verification_reuse: None,
+        acceptance_path: None,
         skipped_clause_details: Vec::new(),
     }
 }

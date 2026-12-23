@@ -12,7 +12,9 @@ use mumei_core::{
     },
     verification,
 };
+use serde_json::json;
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::Once;
@@ -103,7 +105,7 @@ impl ProfileSource {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ProfileFlags {
     strict_imports: bool,
     strict_array_types: bool,
@@ -351,7 +353,10 @@ fn warn_phase_artifact_write_failures() {
     }
 }
 
-pub(crate) fn cmd_verify_command(command: Command) {
+pub(crate) fn cmd_verify_command(
+    command: Command,
+    runtime_capture: crate::cli::RuntimeInputCapture,
+) {
     verification::query_cache::reset_stats();
     // Attach parent OTel context from TRACEPARENT/TRACESTATE env vars so that
     // all spans created within this command are children of the caller's trace.
@@ -363,6 +368,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
         profile,
         task_id,
         solver_timeout,
+        verifier_resource_limit,
         cache_scope,
         proof_cert,
         escalate_lean,
@@ -433,6 +439,7 @@ pub(crate) fn cmd_verify_command(command: Command) {
         enable_vacuity_check,
         detect_loops,
     };
+    let pre_profile_flags = profile_flags.clone();
     if let Some((profile, source)) = resolved_profile {
         profile.apply(&mut profile_flags);
         eprintln!(
@@ -441,6 +448,11 @@ pub(crate) fn cmd_verify_command(command: Command) {
             source.label()
         );
     }
+    let runtime_verify_capture = RuntimeVerifyCapture {
+        input_capture: runtime_capture,
+        pre_profile_flags,
+        resolved_profile,
+    };
     let strict_imports = profile_flags.strict_imports;
     let strict_array_types = profile_flags.strict_array_types;
     let warn_fragment = profile_flags.warn_fragment;
@@ -575,10 +587,12 @@ pub(crate) fn cmd_verify_command(command: Command) {
                 cmd_verify(VerifyOptions {
                     input: &file_str,
                     manifest_config: manifest_config.clone(),
+                    runtime_capture: runtime_verify_capture.clone(),
                     proof_store,
                     disable_execution_log,
                     task_id: task_id.as_deref(),
                     solver_timeout,
+                    verifier_resource_limit,
                     cache_scope: &cache_scope,
                     generate_proof_cert: proof_cert,
                     escalate_lean,
@@ -659,10 +673,12 @@ pub(crate) fn cmd_verify_command(command: Command) {
             cmd_verify(VerifyOptions {
                 input: &input,
                 manifest_config: manifest_config.clone(),
+                runtime_capture: runtime_verify_capture.clone(),
                 proof_store,
                 disable_execution_log,
                 task_id: task_id.as_deref(),
                 solver_timeout,
+                verifier_resource_limit,
                 cache_scope: &cache_scope,
                 generate_proof_cert: proof_cert,
                 escalate_lean,
@@ -798,13 +814,22 @@ pub(crate) fn cmd_verify_command(command: Command) {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct RuntimeVerifyCapture {
+    input_capture: crate::cli::RuntimeInputCapture,
+    pre_profile_flags: ProfileFlags,
+    resolved_profile: Option<(VerifyProfile, ProfileSource)>,
+}
+
 pub(crate) struct VerifyOptions<'a> {
     pub(crate) input: &'a str,
     pub(crate) manifest_config: Option<(PathBuf, manifest::Manifest)>,
+    pub(crate) runtime_capture: RuntimeVerifyCapture,
     pub(crate) proof_store: bool,
     pub(crate) disable_execution_log: bool,
     pub(crate) task_id: Option<&'a str>,
     pub(crate) solver_timeout: Option<u64>,
+    pub(crate) verifier_resource_limit: Option<NonZeroU32>,
     pub(crate) cache_scope: &'a str,
     pub(crate) generate_proof_cert: bool,
     pub(crate) escalate_lean: bool,
@@ -847,12 +872,98 @@ pub(crate) struct VerifyOptions<'a> {
     suggest_cegis: bool,
 }
 
+#[derive(Clone)]
+struct LaneRuntimeObservation {
+    applicability_state: &'static str,
+    execution_state: &'static str,
+    outcome: &'static str,
+    detail: &'static str,
+}
+
+impl LaneRuntimeObservation {
+    fn not_evaluated() -> Self {
+        Self {
+            applicability_state: "not_evaluated",
+            execution_state: "not_evaluated",
+            outcome: "unknown",
+            detail: "lane_outcome_not_evaluated",
+        }
+    }
+
+    fn reused(detail: &'static str) -> Self {
+        Self {
+            applicability_state: "applicable",
+            execution_state: "resolved",
+            outcome: "reused",
+            detail,
+        }
+    }
+
+    fn miss(detail: &'static str) -> Self {
+        Self {
+            applicability_state: "applicable",
+            execution_state: "resolved",
+            outcome: "miss",
+            detail,
+        }
+    }
+
+    fn disabled(detail: &'static str) -> Self {
+        Self {
+            applicability_state: "not_applicable",
+            execution_state: "not_applicable",
+            outcome: "disabled",
+            detail,
+        }
+    }
+}
+
+struct AtomRuntimeObservation {
+    solver_timeout: Option<verification::SolverRuntimeRecord>,
+    verifier_resource: Option<verification::VerifierResourceReport>,
+    execution_state: &'static str,
+    fresh_solver_invocation: bool,
+    reuse_kind: &'static str,
+    solver_detail: &'static str,
+    project_cache: LaneRuntimeObservation,
+    proof_store: LaneRuntimeObservation,
+    query_cache: LaneRuntimeObservation,
+    import_reuse: LaneRuntimeObservation,
+    property_execution_state: &'static str,
+}
+
+impl AtomRuntimeObservation {
+    fn new(query_cache_enabled: bool) -> Self {
+        Self {
+            solver_timeout: None,
+            verifier_resource: None,
+            execution_state: "not_evaluated",
+            fresh_solver_invocation: false,
+            reuse_kind: "unknown",
+            solver_detail: "solver_execution_not_evaluated",
+            project_cache: LaneRuntimeObservation::not_evaluated(),
+            proof_store: LaneRuntimeObservation::not_evaluated(),
+            query_cache: if query_cache_enabled {
+                LaneRuntimeObservation::not_evaluated()
+            } else {
+                LaneRuntimeObservation::disabled("query_cache_disabled")
+            },
+            import_reuse: LaneRuntimeObservation::miss("import_reuse_not_used"),
+            property_execution_state: "not_evaluated",
+        }
+    }
+}
+
 struct VerifyContext<'a> {
+    verifier_resource_limit: Option<NonZeroU32>,
+    prior_rejection_report: &'a mut Option<serde_json::Value>,
     module_env: &'a mut verification::ModuleEnv,
     verification_cache: &'a mut std::collections::HashMap<String, resolver::VerificationCacheEntry>,
+    error_cover_results: &'a mut std::collections::HashMap<String, Vec<serde_json::Value>>,
     proof_store: Option<&'a resolver::ProofStore>,
     reused_atoms: &'a mut std::collections::HashSet<String>,
     verification_reuse: &'a mut std::collections::HashMap<String, proof_cert::VerificationReuse>,
+    runtime_observations: &'a mut std::collections::HashMap<String, AtomRuntimeObservation>,
     verification_config: &'a verification::VerificationConfig,
     output_dir: &'a Path,
     source: &'a str,
@@ -893,6 +1004,77 @@ fn first_error_line(error_text: &str) -> String {
         .find(|line| !line.is_empty())
         .unwrap_or("verification failed")
         .to_string()
+}
+
+struct AssuranceRefreshInputs<'a> {
+    atom_refs: &'a [&'a parser::Atom],
+    module_env: &'a verification::ModuleEnv,
+    verification_cache: &'a std::collections::HashMap<String, resolver::VerificationCacheEntry>,
+    error_cover_results: &'a std::collections::HashMap<String, Vec<serde_json::Value>>,
+    diagnostics: &'a [verification::Diagnostic],
+    failure_diagnostics: &'a [verification::Diagnostic],
+    vacuity_check_enabled: bool,
+}
+
+fn refresh_assurance_classification(
+    cert: &mut proof_cert::ProofCertificate,
+    inputs: AssuranceRefreshInputs<'_>,
+) {
+    let AssuranceRefreshInputs {
+        atom_refs,
+        module_env,
+        verification_cache,
+        error_cover_results,
+        diagnostics,
+        failure_diagnostics,
+        vacuity_check_enabled,
+    } = inputs;
+    for atom_cert in &mut cert.atoms {
+        let Some(source_atom) = atom_refs
+            .iter()
+            .copied()
+            .find(|atom| atom.name == atom_cert.name)
+        else {
+            continue;
+        };
+        let cache_entry = verification_cache.get(&atom_cert.name);
+        let empty_cover_results: &[serde_json::Value] = &[];
+        let cover_results = error_cover_results
+            .get(&atom_cert.name)
+            .map(Vec::as_slice)
+            .or_else(|| cache_entry.map(|entry| entry.cover_results.as_slice()))
+            .unwrap_or(empty_cover_results);
+        let failure_type = failure_diagnostics
+            .iter()
+            .chain(diagnostics.iter())
+            .filter(|diagnostic| diagnostic.atom == atom_cert.name)
+            .find_map(|diagnostic| diagnostic.failure_type.as_deref());
+        let messages = failure_diagnostics
+            .iter()
+            .chain(diagnostics.iter())
+            .filter(|diagnostic| diagnostic.atom == atom_cert.name)
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        atom_cert.assurance_classification = Some(mumei_core::assurance::classify_atom_assurance(
+            mumei_core::assurance::AssuranceSubject {
+                atom: source_atom,
+                module_env,
+                content_hash: &atom_cert.content_hash,
+                proof_hash: &atom_cert.proof_hash,
+                z3_result: &atom_cert.z3_check_result,
+                verification_status: &atom_cert.status,
+                spec_validation: atom_cert.spec_validation_result.as_ref(),
+            },
+            mumei_core::assurance::AssuranceEvidence {
+                cover_results,
+                verification_metadata: cache_entry.and_then(|entry| entry.assurance.as_ref()),
+                failure_message: (!messages.is_empty()).then_some(messages.as_str()),
+                failure_type,
+                vacuity_check_enabled: Some(vacuity_check_enabled),
+            },
+        ));
+    }
 }
 
 fn failure_classification_for_diagnostic(
@@ -1067,7 +1249,14 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         Ok(()) => true,
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     };
+    *ctx.prior_rejection_report = None;
     let unproven_imports = verification::unproven_import_dependencies(atom, ctx.module_env);
+    ctx.runtime_observations.insert(
+        name.to_string(),
+        AtomRuntimeObservation::new(
+            ctx.verifier_resource_limit.is_none() && verification::query_cache::enabled(),
+        ),
+    );
     // An atom that uses `&`/`|`/`^`/`<<`/`>>`, or opts in with
     // `semantics: bitvec;`, is verified with the `BV(64)` encoding even without
     // `--bitvec-i64`: the `Int` encoding cannot express its contract. Every
@@ -1146,6 +1335,17 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             ctx.structured_feedbacks
                 .push(structured_feedback_for_passed_atom(atom).into());
         }
+        if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+            observation.execution_state = "feature_not_executed";
+            observation.fresh_solver_invocation = false;
+            observation.reuse_kind = "import";
+            observation.solver_detail = "import_reuse_no_fresh_solver";
+            observation.project_cache =
+                LaneRuntimeObservation::disabled("import_reuse_before_project_cache");
+            observation.proof_store =
+                LaneRuntimeObservation::disabled("import_reuse_before_proof_store");
+            observation.import_reuse = LaneRuntimeObservation::reused("import_contract_reused");
+        }
         if promote_outside_fragment {
             let (z3_result, status) = if atom.trust_level == parser::TrustLevel::Trusted {
                 (
@@ -1188,7 +1388,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     let project_cache_entry = ctx
         .verification_cache
         .get(name)
-        .filter(|entry| unproven_imports.is_empty() && entry.reusable_for(&proof_hash))
+        .filter(|entry| {
+            ctx.verifier_resource_limit.is_none()
+                && unproven_imports.is_empty()
+                && entry.reusable_for(&proof_hash)
+        })
         .cloned();
     let cached_entry = project_cache_entry.or_else(|| {
         if !unproven_imports.is_empty()
@@ -1205,6 +1409,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         let key = resolver::ProofStore::key(&proof_hash, &z3_version);
         match store.lookup(&key, &proof_hash, &z3_version) {
             resolver::StoreLookup::Hit(entry) => {
+                let entry = *entry;
                 ctx.verification_cache
                     .insert(name.to_string(), entry.clone());
                 ctx.reused_atoms.insert(name.to_string());
@@ -1218,6 +1423,29 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     });
     if let Some(cached_entry) = cached_entry {
+        let proof_store_hit = ctx.reused_atoms.contains(name);
+        if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+            observation.execution_state = "feature_not_executed";
+            observation.fresh_solver_invocation = false;
+            observation.reuse_kind = if proof_store_hit {
+                "proof_store"
+            } else {
+                "project_cache"
+            };
+            observation.solver_detail = "cache_reuse_no_fresh_solver";
+            observation.project_cache = if proof_store_hit {
+                LaneRuntimeObservation::miss("project_cache_lookup_miss")
+            } else {
+                LaneRuntimeObservation::reused("project_cache_hit")
+            };
+            observation.proof_store = if proof_store_hit {
+                LaneRuntimeObservation::reused("proof_store_hit")
+            } else if ctx.proof_store.is_some() {
+                LaneRuntimeObservation::not_evaluated()
+            } else {
+                LaneRuntimeObservation::disabled("proof_store_disabled")
+            };
+        }
         if !ctx.reused_atoms.contains(name) {
             ctx.verification_reuse.insert(
                 name.to_string(),
@@ -1302,13 +1530,64 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
         }
     }
 
-    match verification::verify_with_verification_config(
-        &hir_atom,
-        ctx.output_dir,
-        ctx.module_env,
-        atom_verification_config,
-    ) {
-        Ok((inferred, cover_results)) => {
+    if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+        observation.project_cache = if ctx.verifier_resource_limit.is_some() {
+            LaneRuntimeObservation::disabled("verifier_resource_limit")
+        } else {
+            LaneRuntimeObservation::miss("project_cache_lookup_miss")
+        };
+        if atom.trust_level == parser::TrustLevel::Trusted {
+            observation.execution_state = "not_applicable";
+            observation.fresh_solver_invocation = false;
+            observation.reuse_kind = "none";
+            observation.solver_detail = "trusted_atom_body_unverified";
+            observation.proof_store =
+                LaneRuntimeObservation::disabled("trusted_atom_no_proof_store");
+            observation.property_execution_state =
+                if ctx.verification_config.property_based_test.is_some() {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                };
+        } else {
+            observation.execution_state = "resolved";
+            observation.fresh_solver_invocation = true;
+            observation.reuse_kind = "none";
+            observation.solver_detail = "solver_invocation_observed";
+            observation.proof_store = if ctx.proof_store.is_some() {
+                LaneRuntimeObservation::miss("proof_store_lookup_miss")
+            } else {
+                LaneRuntimeObservation::disabled("proof_store_disabled")
+            };
+            observation.property_execution_state =
+                if ctx.verification_config.property_based_test.is_some() {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                };
+        }
+    }
+    let ((result, resource), captured_report) =
+        verification::with_visualizer_report_capture(ctx.verifier_resource_limit.is_some(), || {
+            verification::with_verifier_resource_limit(ctx.verifier_resource_limit, || {
+                verification::verify_with_verification_config(
+                    &hir_atom,
+                    ctx.output_dir,
+                    ctx.module_env,
+                    atom_verification_config,
+                )
+            })
+        });
+    if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+        observation.verifier_resource = resource;
+    }
+    match result {
+        Ok((inferred, cover_results, assurance_metadata)) => {
+            if let Some(record) = verification::take_solver_runtime(name) {
+                if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+                    observation.solver_timeout = Some(record);
+                }
+            }
             collect_unchecked_trusted_cover(atom, ctx);
             if !unproven_imports.is_empty() {
                 let strict_prelude = ctx.strict_imports
@@ -1408,6 +1687,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     skipped_clauses: 0,
                     inferred_invariants: inferred,
                     cover_results,
+                    assurance: Some(assurance_metadata),
                 },
             );
             if !matches!(
@@ -1427,6 +1707,11 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             *ctx.verified += 1;
         }
         Err(e) => {
+            if let Some(record) = verification::take_solver_runtime(name) {
+                if let Some(observation) = ctx.runtime_observations.get_mut(name) {
+                    observation.solver_timeout = Some(record);
+                }
+            }
             let error_text = format!("{e}");
             let is_type_error = matches!(e, verification::MumeiError::TypeError { .. });
             let is_encoding_error = e.is_encoding_error();
@@ -1569,11 +1854,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             } else {
                 ctx.failure_diagnostics.push(diagnostic);
             }
+            let definite_rejection = status == "failed" && !is_solver_inconclusive(&z3_result);
             ctx.cert_results
                 .insert(name.to_string(), (z3_result, status.to_string()));
-            let report = report_cleared
-                .then(|| read_atom_report(ctx.output_dir, name))
-                .flatten();
+            let report = if ctx.verifier_resource_limit.is_some() {
+                captured_report.filter(|report| report["atom"].as_str() == Some(name))
+            } else {
+                report_cleared
+                    .then(|| read_atom_report(ctx.output_dir, name))
+                    .flatten()
+            };
+            if let Some(results) = report
+                .as_ref()
+                .and_then(|report| report.get("cover_results"))
+                .and_then(serde_json::Value::as_array)
+            {
+                ctx.error_cover_results
+                    .insert(name.to_string(), results.clone());
+            }
             let feedback = structured_feedback_for_error(
                 report.as_ref(),
                 &atom.span,
@@ -1614,6 +1912,12 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                 let _ = std::fs::write(ctx.output_dir.join("report.json"), report.to_string());
                 if let Some(details) = report["skipped_clause_details"].as_array() {
                     ctx.skipped_clause_details.extend(details.iter().cloned());
+                }
+                if ctx.verifier_resource_limit.is_some()
+                    && definite_rejection
+                    && report["status"] == "failed"
+                {
+                    *ctx.prior_rejection_report = Some(report);
                 }
             }
             if ctx.emit_structured_feedback || ctx.json_output {
@@ -1827,6 +2131,13 @@ fn apply_escalation_cert_to_proof_certificate(
                         atom.z3_check_result == "unsat" && atom.status == "verified";
                     atom.z3_check_result = backend.verdict_marker.to_string();
                     atom.status = "verified".to_string();
+                    atom.reused_from_store = false;
+                    atom.verification_reuse = None;
+                    atom.acceptance_path = Some(if !atom.assumed_clauses.is_empty() {
+                        proof_cert::AcceptancePath::Assumed
+                    } else {
+                        proof_cert::AcceptancePath::FreshLean
+                    });
                     atom.translator_version = candidate.translator_version.clone();
                     atom.bridge_lemma_hash = candidate.bridge_lemma_hash.clone();
                     stats.lean_verified += 1;
@@ -2018,14 +2329,1407 @@ fn create_private_staging_dir() -> Option<PathBuf> {
     None
 }
 
+struct RuntimeBuildFacts<'a> {
+    solver_timeout: Option<u64>,
+    verifier_resource_limit: Option<NonZeroU32>,
+    effective_timeout_ms: u64,
+    cache_scope: &'a str,
+    proof_store_flag: bool,
+    proof_store_active: bool,
+    proof_cfg: &'a manifest::ProofConfig,
+    escalate_lean: bool,
+    allow_lean_verified: bool,
+    bitvec_i64: bool,
+    ieee754_f64: bool,
+    check_i64_overflow: bool,
+    enable_vacuity_check: bool,
+    detect_loops: bool,
+    strict_imports: bool,
+    property_based_test: bool,
+    property_based_test_count: usize,
+    property_based_test_seed: Option<u64>,
+    property_based_test_max_shrink_steps: usize,
+    observations: &'a std::collections::HashMap<String, AtomRuntimeObservation>,
+}
+
+fn runtime_env<'a>(capture: &'a RuntimeVerifyCapture, key: &str) -> Option<&'a str> {
+    capture
+        .input_capture
+        .process_env
+        .get(key)
+        .map(String::as_str)
+}
+
+fn runtime_closed_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" => Some(true),
+        "0" | "false" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn runtime_orchestration_active(capture: &RuntimeVerifyCapture) -> bool {
+    runtime_env(capture, "MUMEI_ORCHESTRATION_ACTIVE").and_then(runtime_closed_bool) == Some(true)
+}
+
+fn runtime_u64_value(raw: Option<&str>) -> (serde_json::Value, &'static str) {
+    raw.and_then(|value| value.parse::<u64>().ok())
+        .map_or_else(mumei_core::runtime_config::tagged_absent, |value| {
+            if value == 0 {
+                mumei_core::runtime_config::tagged_absent()
+            } else {
+                mumei_core::runtime_config::tagged_integer(value)
+            }
+        })
+        .pipe(|value| {
+            if value.get("kind").and_then(serde_json::Value::as_str) == Some("absent") {
+                (value, "unknown")
+            } else {
+                (value, "resolved")
+            }
+        })
+}
+
+trait Pipe: Sized {
+    fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
+
+#[allow(clippy::too_many_arguments)]
+fn runtime_surface_input(
+    canonical_id: &str,
+    surface_kind: &str,
+    spelling: &str,
+    value: serde_json::Value,
+    provenance_kind: &str,
+    capture_point: &str,
+    resolution_state: &str,
+    applicability_state: &str,
+    source_detail: &str,
+) -> serde_json::Value {
+    json!({
+        "canonical_id": canonical_id,
+        "surface_kind": surface_kind,
+        "spelling": spelling,
+        "value": value,
+        "provenance_kind": provenance_kind,
+        "capture_point": capture_point,
+        "resolution_state": resolution_state,
+        "applicability_state": applicability_state,
+        "secret_value_policy": "not_sensitive",
+        "source_detail": source_detail,
+    })
+}
+
+fn runtime_cli_provenance(
+    capture: &RuntimeVerifyCapture,
+    key: &str,
+) -> (&'static str, &'static str) {
+    match capture
+        .input_capture
+        .verify_value_sources
+        .get(key)
+        .map(String::as_str)
+    {
+        Some("command_line") => ("explicit_cli", "resolved"),
+        Some("default_value") => ("default", "defaulted"),
+        _ => ("unknown", "unknown"),
+    }
+}
+
+fn runtime_cli_bool_input(
+    capture: &RuntimeVerifyCapture,
+    key: &str,
+    canonical_id: &str,
+    spelling: &str,
+    explicit_or_default_value: bool,
+) -> serde_json::Value {
+    let (provenance, mut resolution) = runtime_cli_provenance(capture, key);
+    if capture
+        .input_capture
+        .verify_value_sources
+        .get(key)
+        .map(String::as_str)
+        == Some("command_line")
+    {
+        resolution = "resolved";
+    }
+    runtime_surface_input(
+        canonical_id,
+        "cli_option",
+        spelling,
+        mumei_core::runtime_config::tagged_bool(explicit_or_default_value),
+        provenance,
+        "argv_pre_profile",
+        resolution,
+        "applicable",
+        "clap_value_source",
+    )
+}
+
+fn raw_manifest_value(
+    manifest_config: &Option<(PathBuf, manifest::Manifest)>,
+    section: &str,
+    key: &str,
+) -> Option<toml::Value> {
+    let (directory, _) = manifest_config.as_ref()?;
+    let text = std::fs::read_to_string(directory.join("mumei.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
+    value.get(section)?.get(key).cloned()
+}
+
+fn runtime_manifest_input(
+    manifest_config: &Option<(PathBuf, manifest::Manifest)>,
+    section: &str,
+    key: &str,
+    canonical_id: &str,
+    spelling: &str,
+) -> serde_json::Value {
+    let raw = raw_manifest_value(manifest_config, section, key);
+    let (value, resolution) = match &raw {
+        Some(toml::Value::Boolean(value)) => {
+            (mumei_core::runtime_config::tagged_bool(*value), "resolved")
+        }
+        Some(toml::Value::Integer(value)) if *value >= 0 => (
+            mumei_core::runtime_config::tagged_integer(*value as u64),
+            "resolved",
+        ),
+        Some(toml::Value::String(value)) => {
+            (mumei_core::runtime_config::tagged_string(value), "resolved")
+        }
+        Some(_) => (mumei_core::runtime_config::tagged_absent(), "unknown"),
+        None => (mumei_core::runtime_config::tagged_absent(), "absent"),
+    };
+    runtime_surface_input(
+        canonical_id,
+        "config_key",
+        spelling,
+        value,
+        if raw.is_some() {
+            "config_file"
+        } else {
+            "default"
+        },
+        "manifest_parse",
+        resolution,
+        "applicable",
+        "raw_manifest_key_presence",
+    )
+}
+
+fn runtime_env_input(
+    _capture: &RuntimeVerifyCapture,
+    key: &str,
+    value: serde_json::Value,
+    provenance_kind: &str,
+    resolution_state: &str,
+    applicability_state: &str,
+    source_detail: &str,
+) -> serde_json::Value {
+    runtime_surface_input(
+        &format!("mumei.env.{key}"),
+        "environment_variable",
+        key,
+        value,
+        provenance_kind,
+        "process_start",
+        resolution_state,
+        applicability_state,
+        source_detail,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn runtime_effective_setting(
+    facet_id: &str,
+    value: serde_json::Value,
+    input_refs: &[&str],
+    resolution_state: &str,
+    provenance_kind: &str,
+    applicability_state: &str,
+    execution_state: &str,
+    detail: &str,
+) -> serde_json::Value {
+    json!({
+        "facet_id": facet_id,
+        "value": value,
+        "input_refs": input_refs,
+        "resolution_state": resolution_state,
+        "provenance_kind": provenance_kind,
+        "applicability_state": applicability_state,
+        "execution_state": execution_state,
+        "detail": detail,
+    })
+}
+
+fn runtime_lane_json(lane: &LaneRuntimeObservation) -> serde_json::Value {
+    json!({
+        "applicability_state": lane.applicability_state,
+        "execution_state": lane.execution_state,
+        "outcome": lane.outcome,
+        "detail": lane.detail,
+    })
+}
+
+fn runtime_atom_semantic_dimension(
+    facet_id: &str,
+    value: &str,
+    input_refs: &[&str],
+    provenance_kind: &str,
+    crosscheck: &str,
+) -> serde_json::Value {
+    json!({
+        "facet_id": facet_id,
+        "value": mumei_core::runtime_config::tagged_string(value),
+        "input_refs": input_refs,
+        "resolution_state": "resolved",
+        "provenance_kind": provenance_kind,
+        "crosscheck": crosscheck,
+    })
+}
+
+fn build_runtime_effective_configuration(
+    cert: &proof_cert::ProofCertificate,
+    capture: &RuntimeVerifyCapture,
+    manifest_config: &Option<(PathBuf, manifest::Manifest)>,
+    facts: RuntimeBuildFacts<'_>,
+) -> serde_json::Value {
+    use mumei_core::runtime_config as rc;
+    let orchestration_active = runtime_orchestration_active(capture);
+    let bounded_verification = facts.verifier_resource_limit.is_some();
+    let query_cache_active = !bounded_verification && verification::query_cache::enabled();
+    let mut surface_inputs = Vec::new();
+
+    let (mut cli_timeout_provenance, cli_timeout_resolution) =
+        runtime_cli_provenance(capture, "solver_timeout");
+    let (cli_timeout_value, cli_timeout_resolution) = match facts.solver_timeout {
+        Some(value) => (rc::tagged_integer(value), "resolved"),
+        None if cli_timeout_resolution == "defaulted" => (rc::tagged_absent(), "absent"),
+        None => {
+            cli_timeout_provenance = "default";
+            (rc::tagged_absent(), "absent")
+        }
+    };
+    surface_inputs.push(runtime_surface_input(
+        "mumei.cli.verify.solver_timeout",
+        "cli_option",
+        "--solver-timeout",
+        cli_timeout_value,
+        cli_timeout_provenance,
+        "argv_pre_profile",
+        cli_timeout_resolution,
+        "applicable",
+        "clap_value_source",
+    ));
+    if let Some(limit) = facts.verifier_resource_limit {
+        let (provenance, resolution) = runtime_cli_provenance(capture, "verifier_resource_limit");
+        surface_inputs.push(runtime_surface_input(
+            "mumei.cli.verify.verifier_resource_limit",
+            "cli_option",
+            "--verifier-resource-limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            provenance,
+            "argv_pre_profile",
+            resolution,
+            "applicable",
+            "clap_value_source",
+        ));
+    }
+    surface_inputs.push(runtime_manifest_input(
+        manifest_config,
+        "proof",
+        "timeout_ms",
+        "mumei.config.proof.timeout_ms",
+        "proof.timeout_ms",
+    ));
+    surface_inputs.push(runtime_manifest_input(
+        manifest_config,
+        "proof",
+        "cache",
+        "mumei.config.proof.cache",
+        "proof.cache",
+    ));
+    surface_inputs.push(runtime_manifest_input(
+        manifest_config,
+        "proof",
+        "store",
+        "mumei.config.proof.store",
+        "proof.store",
+    ));
+    surface_inputs.push(runtime_manifest_input(
+        manifest_config,
+        "verify",
+        "profile",
+        "mumei.config.verify.profile",
+        "verify.profile",
+    ));
+
+    let verification_timeout_raw = runtime_env(capture, "MUMEI_VERIFICATION_TIMEOUT_MS");
+    let orchestration_solver_raw = runtime_env(capture, "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS");
+    let (verification_timeout_value, mut verification_timeout_resolution) =
+        runtime_u64_value(verification_timeout_raw);
+    if verification_timeout_raw.is_none() {
+        verification_timeout_resolution = "absent";
+    }
+    let orchestration_timeout_matches = orchestration_solver_raw
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|value| {
+            Some(value.to_string()) == verification_timeout_raw.map(str::to_string)
+        });
+    let verification_timeout_provenance = if verification_timeout_raw.is_none() {
+        "default"
+    } else if orchestration_active && orchestration_timeout_matches {
+        "integration_injection"
+    } else {
+        "environment"
+    };
+    surface_inputs.push(runtime_env_input(
+        capture,
+        "MUMEI_VERIFICATION_TIMEOUT_MS",
+        verification_timeout_value,
+        verification_timeout_provenance,
+        verification_timeout_resolution,
+        "applicable",
+        "process_start_whitelist",
+    ));
+    surface_inputs.push(runtime_surface_input(
+        "mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS",
+        "environment_variable",
+        "MUMEI_VERIFICATION_TIMEOUT_MS",
+        rc::tagged_integer(facts.effective_timeout_ms),
+        "internal_propagation",
+        "pre_internal_propagation",
+        "resolved",
+        "applicable",
+        "verify_set_var_propagation",
+    ));
+
+    let query_cache_raw = runtime_env(capture, "MUMEI_QUERY_CACHE");
+    let query_cache_value = query_cache_raw
+        .and_then(runtime_closed_bool)
+        .map_or_else(rc::tagged_absent, rc::tagged_bool);
+    surface_inputs.push(runtime_env_input(
+        capture,
+        "MUMEI_QUERY_CACHE",
+        query_cache_value,
+        if query_cache_raw.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        if query_cache_raw.is_some() {
+            "resolved"
+        } else {
+            "absent"
+        },
+        "applicable",
+        "process_start_whitelist",
+    ));
+
+    let vacuity_env_raw = runtime_env(capture, "MUMEI_ENABLE_VACUITY_CHECK");
+    let vacuity_env_value = vacuity_env_raw
+        .and_then(runtime_closed_bool)
+        .map_or_else(rc::tagged_absent, rc::tagged_bool);
+    surface_inputs.push(runtime_env_input(
+        capture,
+        "MUMEI_ENABLE_VACUITY_CHECK",
+        vacuity_env_value,
+        if vacuity_env_raw.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        if vacuity_env_raw.is_some() {
+            "resolved"
+        } else {
+            "absent"
+        },
+        "not_applicable",
+        "verify_lane_non_applicable",
+    ));
+
+    let worker_stack_raw = runtime_env(capture, "MUMEI_WORKER_STACK_SIZE");
+    let (worker_stack_value, mut worker_stack_resolution) = runtime_u64_value(worker_stack_raw);
+    if worker_stack_raw.is_none() {
+        worker_stack_resolution = "absent";
+    }
+    surface_inputs.push(runtime_env_input(
+        capture,
+        "MUMEI_WORKER_STACK_SIZE",
+        worker_stack_value,
+        if worker_stack_raw.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        worker_stack_resolution,
+        "applicable",
+        "process_start_whitelist",
+    ));
+
+    for key in [
+        "MUMEI_ORCHESTRATION_ACTIVE",
+        "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+        "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+        "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+        "MUMEI_ORCHESTRATION_CACHE_POLICY",
+        "MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+    ] {
+        let raw = runtime_env(capture, key);
+        let (value, resolution) = match key {
+            "MUMEI_ORCHESTRATION_ACTIVE" => raw
+                .and_then(runtime_closed_bool)
+                .map_or((rc::tagged_absent(), "unknown"), |value| {
+                    (rc::tagged_bool(value), "resolved")
+                }),
+            "MUMEI_ORCHESTRATION_CACHE_POLICY" => raw
+                .and_then(|value| match value {
+                    "disabled" | "miss" => Some(value),
+                    _ => None,
+                })
+                .map_or((rc::tagged_absent(), "unknown"), |value| {
+                    (rc::tagged_string(value), "resolved")
+                }),
+            "MUMEI_ORCHESTRATION_TASK_ID_SOURCE" => raw
+                .and_then(|value| match value {
+                    "caller_supplied" | "generated" => Some(value),
+                    _ => None,
+                })
+                .map_or((rc::tagged_absent(), "unknown"), |value| {
+                    (rc::tagged_string(value), "resolved")
+                }),
+            _ => runtime_u64_value(raw),
+        };
+        let resolution = if raw.is_none() { "absent" } else { resolution };
+        surface_inputs.push(runtime_env_input(
+            capture,
+            key,
+            value,
+            if raw.is_some() && orchestration_active {
+                "integration_injection"
+            } else if raw.is_some() {
+                "environment"
+            } else {
+                "default"
+            },
+            resolution,
+            "applicable",
+            "explicit_orchestration_handoff",
+        ));
+    }
+
+    if orchestration_active {
+        let (solver_timeout_value, _) = runtime_u64_value(orchestration_solver_raw);
+        surface_inputs.push(runtime_surface_input(
+            "mumei.mcp.verify_with_orchestration.timeout_ms",
+            "mcp_parameter",
+            "timeout_ms",
+            solver_timeout_value,
+            "integration_injection",
+            "mcp_tool_input",
+            "resolved",
+            "applicable",
+            "explicit_orchestration_handoff",
+        ));
+        let cache_policy = runtime_env(capture, "MUMEI_ORCHESTRATION_CACHE_POLICY");
+        let cache_value = match cache_policy {
+            Some("disabled") => rc::tagged_bool(false),
+            Some("miss") => rc::tagged_bool(true),
+            _ => rc::tagged_absent(),
+        };
+        surface_inputs.push(runtime_surface_input(
+            "mumei.mcp.verify_with_orchestration.enable_cache",
+            "mcp_parameter",
+            "enable_cache",
+            cache_value,
+            "integration_injection",
+            "mcp_tool_input",
+            if matches!(cache_policy, Some("disabled" | "miss")) {
+                "resolved"
+            } else {
+                "unknown"
+            },
+            "applicable",
+            "explicit_orchestration_handoff",
+        ));
+        let task_source = runtime_env(capture, "MUMEI_ORCHESTRATION_TASK_ID_SOURCE");
+        let task_value = match task_source {
+            Some("caller_supplied") => rc::tagged_string("caller_supplied"),
+            Some("generated") | None => rc::tagged_string("generated"),
+            Some(_) => rc::tagged_absent(),
+        };
+        surface_inputs.push(runtime_surface_input(
+            "mumei.mcp.verify_with_orchestration.task_id",
+            "mcp_parameter",
+            "task_id",
+            task_value,
+            "integration_injection",
+            "mcp_tool_input",
+            if matches!(task_source, Some("caller_supplied" | "generated") | None) {
+                "resolved"
+            } else {
+                "unknown"
+            },
+            "applicable",
+            "closed_task_identity_provenance",
+        ));
+    }
+
+    let (cache_scope_provenance, cache_scope_resolution) =
+        runtime_cli_provenance(capture, "cache_scope");
+    surface_inputs.push(runtime_surface_input(
+        "mumei.cli.verify.cache_scope",
+        "cli_option",
+        "--cache-scope",
+        rc::tagged_string(facts.cache_scope),
+        cache_scope_provenance,
+        "argv_pre_profile",
+        cache_scope_resolution,
+        "applicable",
+        "clap_value_source",
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "proof_store",
+        "mumei.cli.verify.proof_store",
+        "--proof-store",
+        facts.proof_store_flag,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "escalate_lean",
+        "mumei.cli.verify.escalate_lean",
+        "--escalate-lean",
+        facts.escalate_lean,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "allow_lean_verified",
+        "mumei.cli.verify.allow_lean_verified",
+        "--allow-lean-verified",
+        capture
+            .input_capture
+            .verify_value_sources
+            .get("allow_lean_verified")
+            .map(String::as_str)
+            == Some("command_line"),
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "bitvec_i64",
+        "mumei.cli.verify.bitvec_i64",
+        "--bitvec-i64",
+        facts.bitvec_i64,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "ieee754_f64",
+        "mumei.cli.verify.ieee754_f64",
+        "--ieee754-f64",
+        facts.ieee754_f64,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "check_i64_overflow",
+        "mumei.cli.verify.check_i64_overflow",
+        "--check-i64-overflow",
+        facts.check_i64_overflow,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "enable_vacuity_check",
+        "mumei.cli.verify.enable_vacuity_check",
+        "--enable-vacuity-check",
+        capture.pre_profile_flags.enable_vacuity_check,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "detect_loops",
+        "mumei.cli.verify.detect_loops",
+        "--detect-loops",
+        capture.pre_profile_flags.detect_loops,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "strict_imports",
+        "mumei.cli.verify.strict_imports",
+        "--strict-imports",
+        capture.pre_profile_flags.strict_imports,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "strict_array_types",
+        "mumei.cli.verify.strict_array_types",
+        "--strict-array-types",
+        capture.pre_profile_flags.strict_array_types,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "warn_fragment",
+        "mumei.cli.verify.warn_fragment",
+        "--warn-fragment",
+        capture.pre_profile_flags.warn_fragment,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "warn_untyped_arrays",
+        "mumei.cli.verify.warn_untyped_arrays",
+        "--warn-untyped-arrays",
+        capture.pre_profile_flags.warn_untyped_arrays,
+    ));
+    surface_inputs.push(runtime_cli_bool_input(
+        capture,
+        "property_based_test",
+        "mumei.cli.verify.property_based_test",
+        "--property-based-test",
+        facts.property_based_test,
+    ));
+
+    for (key, canonical, spelling, value) in [
+        (
+            "property_based_test_count",
+            "mumei.cli.verify.property_based_test_count",
+            "--property-based-test-count",
+            rc::tagged_integer(facts.property_based_test_count as u64),
+        ),
+        (
+            "property_based_test_max_shrink_steps",
+            "mumei.cli.verify.property_based_test_max_shrink_steps",
+            "--property-based-test-max-shrink-steps",
+            rc::tagged_integer(facts.property_based_test_max_shrink_steps as u64),
+        ),
+    ] {
+        let (provenance, resolution) = runtime_cli_provenance(capture, key);
+        surface_inputs.push(runtime_surface_input(
+            canonical,
+            "cli_option",
+            spelling,
+            value,
+            provenance,
+            "argv_pre_profile",
+            resolution,
+            "applicable",
+            "clap_value_source",
+        ));
+    }
+    let (seed_provenance, _) = runtime_cli_provenance(capture, "property_based_test_seed");
+    surface_inputs.push(runtime_surface_input(
+        "mumei.cli.verify.property_based_test_seed",
+        "cli_option",
+        "--property-based-test-seed",
+        facts
+            .property_based_test_seed
+            .map_or_else(rc::tagged_absent, rc::tagged_integer),
+        seed_provenance,
+        "argv_pre_profile",
+        if facts.property_based_test_seed.is_some() {
+            "resolved"
+        } else {
+            "absent"
+        },
+        "applicable",
+        "clap_value_source",
+    ));
+    let (profile_provenance, _) = runtime_cli_provenance(capture, "profile");
+    let cli_profile_present = capture
+        .resolved_profile
+        .is_some_and(|(_, source)| source == ProfileSource::Cli);
+    surface_inputs.push(runtime_surface_input(
+        "mumei.cli.verify.profile",
+        "cli_option",
+        "--profile",
+        capture
+            .resolved_profile
+            .and_then(|(profile, source)| {
+                (source == ProfileSource::Cli).then(|| rc::tagged_string(profile.name()))
+            })
+            .unwrap_or_else(rc::tagged_absent),
+        if cli_profile_present {
+            profile_provenance
+        } else {
+            "default"
+        },
+        "argv_pre_profile",
+        if cli_profile_present {
+            "resolved"
+        } else {
+            "absent"
+        },
+        "applicable",
+        "clap_value_source",
+    ));
+
+    let timeout_provenance = if facts.solver_timeout.is_some() {
+        "explicit_cli"
+    } else if orchestration_active
+        && runtime_env(capture, "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS")
+            .and_then(|value| value.parse::<u64>().ok())
+            == Some(facts.effective_timeout_ms)
+    {
+        "integration_injection"
+    } else if raw_manifest_value(manifest_config, "proof", "timeout_ms").is_some() {
+        "config_file"
+    } else {
+        "default"
+    };
+    let timeout_resolution = if timeout_provenance == "default" {
+        "defaulted"
+    } else {
+        "resolved"
+    };
+    let mut effective_settings = vec![
+        runtime_effective_setting(
+            "solver_resource.timeout",
+            rc::tagged_integer(facts.effective_timeout_ms),
+            &[
+                "mumei.cli.verify.solver_timeout",
+                "mumei.config.proof.timeout_ms",
+                "mumei.env.MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+                "mumei.env.MUMEI_VERIFICATION_TIMEOUT_MS",
+            ],
+            timeout_resolution,
+            timeout_provenance,
+            "applicable",
+            "resolved",
+            "solver_base_timeout_ms",
+        ),
+        runtime_effective_setting(
+            "cache_reuse.proof_cache",
+            rc::tagged_bool(facts.proof_cfg.cache),
+            &["mumei.config.proof.cache"],
+            if raw_manifest_value(manifest_config, "proof", "cache").is_some() {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if raw_manifest_value(manifest_config, "proof", "cache").is_some() {
+                "config_file"
+            } else {
+                "default"
+            },
+            "not_applicable",
+            "not_applicable",
+            "verify_lane_does_not_consult_proof_cache_key",
+        ),
+        runtime_effective_setting(
+            "cache_reuse.verification_cache_scope",
+            rc::tagged_string(facts.cache_scope),
+            &["mumei.cli.verify.cache_scope"],
+            cache_scope_resolution,
+            cache_scope_provenance,
+            "applicable",
+            if bounded_verification {
+                "feature_not_executed"
+            } else {
+                "resolved"
+            },
+            if bounded_verification {
+                "verifier_resource_limit"
+            } else {
+                "project_cache_scope_selection"
+            },
+        ),
+        runtime_effective_setting(
+            "cache_reuse.proof_store",
+            rc::tagged_bool(facts.proof_store_active),
+            &["mumei.cli.verify.proof_store", "mumei.config.proof.store"],
+            if facts.proof_store_flag || facts.proof_cfg.store {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.proof_store_flag {
+                "explicit_cli"
+            } else if facts.proof_cfg.store {
+                "config_file"
+            } else {
+                "default"
+            },
+            "applicable",
+            if facts.proof_store_active {
+                "resolved"
+            } else {
+                "feature_not_executed"
+            },
+            "proof_store_lane_enablement",
+        ),
+        runtime_effective_setting(
+            "cache_reuse.query_cache",
+            rc::tagged_bool(query_cache_active),
+            &["mumei.env.MUMEI_QUERY_CACHE"],
+            if runtime_env(capture, "MUMEI_QUERY_CACHE").is_some() {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if runtime_env(capture, "MUMEI_QUERY_CACHE").is_some() {
+                "environment"
+            } else {
+                "default"
+            },
+            "applicable",
+            if query_cache_active {
+                "resolved"
+            } else {
+                "feature_not_executed"
+            },
+            "query_cache_lane_enablement",
+        ),
+        runtime_effective_setting(
+            "semantic_model.integer_encoding",
+            rc::tagged_string(if facts.bitvec_i64 { "bv64" } else { "int" }),
+            &["mumei.cli.verify.bitvec_i64"],
+            if facts.bitvec_i64 {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.bitvec_i64 {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "whole_run_integer_encoding_opt_in",
+        ),
+        runtime_effective_setting(
+            "semantic_model.f64_model",
+            rc::tagged_string(if facts.ieee754_f64 {
+                "ieee754"
+            } else {
+                "exact_rational"
+            }),
+            &["mumei.cli.verify.ieee754_f64"],
+            if facts.ieee754_f64 {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.ieee754_f64 {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "whole_run_f64_model_selection",
+        ),
+        runtime_effective_setting(
+            "additional_assurance.fixed_width_overflow_check",
+            rc::tagged_bool(facts.check_i64_overflow),
+            &["mumei.cli.verify.check_i64_overflow"],
+            if facts.check_i64_overflow {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.check_i64_overflow {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "fixed_width_overflow_check_enablement",
+        ),
+        runtime_effective_setting(
+            "additional_assurance.vacuity_check",
+            rc::tagged_bool(facts.enable_vacuity_check),
+            &[
+                "mumei.cli.verify.enable_vacuity_check",
+                "mumei.cli.verify.profile",
+                "mumei.config.verify.profile",
+            ],
+            if facts.enable_vacuity_check {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if capture.pre_profile_flags.enable_vacuity_check {
+                "explicit_cli"
+            } else if facts.enable_vacuity_check && capture.resolved_profile.is_some() {
+                "profile_expansion"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "vacuity_check_enablement",
+        ),
+        runtime_effective_setting(
+            "additional_assurance.loop_detection",
+            rc::tagged_bool(facts.detect_loops),
+            &[
+                "mumei.cli.verify.detect_loops",
+                "mumei.cli.verify.profile",
+                "mumei.config.verify.profile",
+            ],
+            if facts.detect_loops {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if capture.pre_profile_flags.detect_loops {
+                "explicit_cli"
+            } else if facts.detect_loops && capture.resolved_profile.is_some() {
+                "profile_expansion"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "loop_detection_enablement",
+        ),
+        runtime_effective_setting(
+            "trust_admission.strict_imports",
+            rc::tagged_bool(facts.strict_imports),
+            &[
+                "mumei.cli.verify.strict_imports",
+                "mumei.cli.verify.profile",
+                "mumei.config.verify.profile",
+            ],
+            if facts.strict_imports {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if capture.pre_profile_flags.strict_imports {
+                "explicit_cli"
+            } else if facts.strict_imports && capture.resolved_profile.is_some() {
+                "profile_expansion"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "strict_imports_enablement",
+        ),
+        runtime_effective_setting(
+            "trust_admission.lean_verified_acceptance",
+            rc::tagged_bool(facts.allow_lean_verified),
+            &[
+                "mumei.cli.verify.allow_lean_verified",
+                "mumei.cli.verify.escalate_lean",
+            ],
+            if facts.allow_lean_verified {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.allow_lean_verified {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            "resolved",
+            "lean_verified_acceptance_enablement",
+        ),
+        runtime_effective_setting(
+            "trust_admission.external_proof_bridge",
+            rc::tagged_bool(facts.escalate_lean),
+            &["mumei.cli.verify.escalate_lean"],
+            if facts.escalate_lean {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.escalate_lean {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            if facts.escalate_lean {
+                "resolved"
+            } else {
+                "feature_not_executed"
+            },
+            "external_proof_bridge_enablement",
+        ),
+        runtime_effective_setting(
+            "solver_resource.property_test_budget",
+            json!({"kind":"absent"}),
+            &[
+                "mumei.cli.verify.property_based_test",
+                "mumei.cli.verify.property_based_test_count",
+                "mumei.cli.verify.property_based_test_seed",
+                "mumei.cli.verify.property_based_test_max_shrink_steps",
+            ],
+            if facts.property_based_test {
+                "resolved"
+            } else {
+                "defaulted"
+            },
+            if facts.property_based_test {
+                "explicit_cli"
+            } else {
+                "default"
+            },
+            "applicable",
+            if facts.property_based_test {
+                "resolved"
+            } else {
+                "feature_not_executed"
+            },
+            "property_test_budget_enablement",
+        ),
+    ];
+
+    if let Some(limit) = facts.verifier_resource_limit {
+        effective_settings.push(runtime_effective_setting(
+            "solver_resource.resource_limit",
+            rc::tagged_integer(u64::from(limit.get())),
+            &["mumei.cli.verify.verifier_resource_limit"],
+            "resolved",
+            "explicit_cli",
+            "applicable",
+            "resolved",
+            "verifier_per_query_rlimit",
+        ));
+    }
+
+    let wall_clock_raw = runtime_env(capture, "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS");
+    let (wall_clock_value, wall_clock_resolution) = runtime_u64_value(wall_clock_raw);
+    effective_settings.push(runtime_effective_setting(
+        "solver_resource.external_tool_timeout",
+        wall_clock_value,
+        &["mumei.env.MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS"],
+        if wall_clock_raw.is_some() {
+            wall_clock_resolution
+        } else {
+            "absent"
+        },
+        if wall_clock_raw.is_some() && orchestration_active {
+            "integration_injection"
+        } else if wall_clock_raw.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        if orchestration_active {
+            "applicable"
+        } else {
+            "not_applicable"
+        },
+        if orchestration_active {
+            "resolved"
+        } else {
+            "not_applicable"
+        },
+        "parent_wall_clock_cancellation_timeout",
+    ));
+    let memory_raw = runtime_env(capture, "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB");
+    let (memory_value, memory_resolution) = runtime_u64_value(memory_raw);
+    effective_settings.push(runtime_effective_setting(
+        "solver_resource.worker_memory",
+        memory_value,
+        &["mumei.env.MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB"],
+        if memory_raw.is_some() {
+            memory_resolution
+        } else {
+            "absent"
+        },
+        if memory_raw.is_some() && orchestration_active {
+            "integration_injection"
+        } else if memory_raw.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        if orchestration_active {
+            "applicable"
+        } else {
+            "not_applicable"
+        },
+        if orchestration_active {
+            "resolved"
+        } else {
+            "not_applicable"
+        },
+        "parent_worker_memory_limit",
+    ));
+    let cache_policy = runtime_env(capture, "MUMEI_ORCHESTRATION_CACHE_POLICY");
+    effective_settings.push(runtime_effective_setting(
+        "cache_reuse.orchestration_result_cache",
+        match cache_policy {
+            Some("disabled") => rc::tagged_string("disabled"),
+            Some("miss") => rc::tagged_string("miss"),
+            _ => rc::tagged_absent(),
+        },
+        &[
+            "mumei.env.MUMEI_ORCHESTRATION_CACHE_POLICY",
+            "mumei.mcp.verify_with_orchestration.enable_cache",
+        ],
+        if matches!(cache_policy, Some("disabled" | "miss")) {
+            "resolved"
+        } else {
+            "absent"
+        },
+        if cache_policy.is_some() && orchestration_active {
+            "integration_injection"
+        } else if cache_policy.is_some() {
+            "environment"
+        } else {
+            "default"
+        },
+        if orchestration_active {
+            "applicable"
+        } else {
+            "not_applicable"
+        },
+        if orchestration_active {
+            "resolved"
+        } else {
+            "not_applicable"
+        },
+        "parent_cache_lookup_outcome",
+    ));
+
+    let mut atoms = Vec::new();
+    let mut crosschecks = Vec::new();
+    for (atom_index, cert_atom) in cert.atoms.iter().enumerate() {
+        let default_observation;
+        let observation = if let Some(observation) = facts.observations.get(&cert_atom.name) {
+            observation
+        } else {
+            default_observation = AtomRuntimeObservation::new(query_cache_active);
+            &default_observation
+        };
+        let evidence = cert_atom.evidence_generation.as_ref();
+        let integer_encoding = cert_atom.encoding.as_str();
+        let f64_model = evidence.map_or(
+            if facts.ieee754_f64 {
+                "ieee754"
+            } else {
+                "exact_rational"
+            },
+            |metadata| metadata.semantic_model.f64_model.as_str(),
+        );
+        let integer_crosscheck = evidence.map_or("not_evaluated", |metadata| {
+            if metadata.semantic_model.integer_encoding.as_str() == integer_encoding {
+                "consistent"
+            } else {
+                "contradictory"
+            }
+        });
+        let f64_crosscheck = evidence.map_or("not_evaluated", |metadata| {
+            if metadata.semantic_model.f64_model.as_str() == f64_model {
+                "consistent"
+            } else {
+                "contradictory"
+            }
+        });
+        let integer_provenance = if facts.bitvec_i64 {
+            "explicit_cli"
+        } else if integer_encoding == "bv64" {
+            "derived"
+        } else {
+            "default"
+        };
+        let timeout = observation.solver_timeout.as_ref();
+        let multiplier_reasons = timeout.map_or_else(Vec::new, |record| {
+            let mut reasons = Vec::new();
+            if record.string_constraints {
+                reasons.push("string_constraints");
+            }
+            if record.array_forall {
+                reasons.push("array_forall");
+            }
+            reasons
+        });
+        atoms.push(json!({
+            "atom_index": atom_index,
+            "semantic_model": {
+                "integer_encoding": runtime_atom_semantic_dimension(
+                    "semantic_model.integer_encoding",
+                    integer_encoding,
+                    &["mumei.cli.verify.bitvec_i64"],
+                    integer_provenance,
+                    integer_crosscheck,
+                ),
+                "f64_model": runtime_atom_semantic_dimension(
+                    "semantic_model.f64_model",
+                    f64_model,
+                    &["mumei.cli.verify.ieee754_f64"],
+                    if facts.ieee754_f64 { "explicit_cli" } else { "default" },
+                    f64_crosscheck,
+                ),
+            },
+            "solver_timeout": {
+                "base_ms": timeout.map_or(facts.effective_timeout_ms, |record| record.base_ms),
+                "multiplier": timeout.map_or(1, |record| record.multiplier),
+                "multiplier_reasons": multiplier_reasons,
+                "effective_ms": timeout.map_or(facts.effective_timeout_ms, |record| record.effective_ms),
+                "resolution_state": if timeout.is_some() { "resolved" } else { "unknown" },
+            },
+            "solver_execution": {
+                "execution_state": observation.execution_state,
+                "fresh_solver_invocation": observation.fresh_solver_invocation,
+                "reuse_kind": observation.reuse_kind,
+                "detail": observation.solver_detail,
+            },
+            "cache_reuse": {
+                "project_cache": runtime_lane_json(&observation.project_cache),
+                "proof_store": runtime_lane_json(&observation.proof_store),
+                "query_cache": runtime_lane_json(&observation.query_cache),
+                "import_reuse": runtime_lane_json(&observation.import_reuse),
+            },
+            "property_based_test": {
+                "configured": facts.property_based_test,
+                "count": rc::tagged_integer(facts.property_based_test_count as u64),
+                "seed": facts.property_based_test_seed.map_or_else(
+                    || {
+                        if facts.property_based_test {
+                            rc::tagged_integer(verification::PropertyBasedTestConfig::default().seed)
+                        } else {
+                            rc::tagged_absent()
+                        }
+                    },
+                    rc::tagged_integer,
+                ),
+                "max_shrink_steps": rc::tagged_integer(facts.property_based_test_max_shrink_steps as u64),
+                "execution_state": observation.property_execution_state,
+            },
+            "assurance_checks": {
+                "vacuity_check": rc::tagged_bool(facts.enable_vacuity_check),
+                "fixed_width_overflow_check": rc::tagged_bool(facts.check_i64_overflow),
+                "loop_detection": rc::tagged_bool(facts.detect_loops),
+            },
+        }));
+        for (dimension, state) in [
+            ("integer_encoding", integer_crosscheck),
+            ("f64_model", f64_crosscheck),
+        ] {
+            crosschecks.push(json!({
+                "atom_index": atom_index,
+                "dimension": dimension,
+                "state": state,
+            }));
+        }
+    }
+    let crosscheck_state = if crosschecks.iter().any(|check| {
+        check.get("state").and_then(serde_json::Value::as_str) == Some("contradictory")
+    }) {
+        "contradictory"
+    } else if crosschecks.iter().all(|check| {
+        check.get("state").and_then(serde_json::Value::as_str) == Some("not_evaluated")
+    }) {
+        "not_evaluated"
+    } else {
+        "consistent"
+    };
+
+    json!({
+        "schema": rc::RUNTIME_SCHEMA,
+        "taxonomy": rc::taxonomy_reference(),
+        "static_mapping": rc::static_mapping_reference(),
+        "producer": {
+            "name": "mumei",
+            "version": env!("CARGO_PKG_VERSION"),
+            "producer_schema_revision": rc::PRODUCER_SCHEMA_REVISION,
+        },
+        "lane_binding": {
+            "capability_id": "verify_contract",
+            "execution_lane_instance_id": "verify-main",
+            "invocation_surface": "mumei.cli.verify",
+        },
+        "surface_inputs": surface_inputs,
+        "effective_settings": effective_settings,
+        "lanes": [
+            {
+                "execution_lane_instance_id": "verify-main",
+                "capability_id": "verify_contract",
+                "execution_state": "resolved",
+                "applicability_state": "applicable",
+                "detail": "primary_verify_lane",
+            },
+            {
+                "execution_lane_instance_id": "verify-project-cache",
+                "capability_id": "verify_contract",
+                "execution_state": if bounded_verification { "feature_not_executed" } else { "resolved" },
+                "applicability_state": "applicable",
+                "detail": if bounded_verification { "verifier_resource_limit" } else { "project_cache_lane_executed" },
+            },
+            {
+                "execution_lane_instance_id": "verify-proof-store",
+                "capability_id": "verify_contract",
+                "execution_state": if facts.proof_store_active { "resolved" } else { "feature_not_executed" },
+                "applicability_state": "applicable",
+                "detail": if facts.proof_store_active { "proof_store_lane_executed" } else { "proof_store_lane_not_executed" },
+            },
+            {
+                "execution_lane_instance_id": "verify-query-cache",
+                "capability_id": "verify_contract",
+                "execution_state": if query_cache_active
+                    && atoms.iter().any(|atom| {
+                        atom["solver_execution"]["fresh_solver_invocation"]
+                            .as_bool()
+                            .unwrap_or(false)
+                    })
+                {
+                    "resolved"
+                } else {
+                    "feature_not_executed"
+                },
+                "applicability_state": "applicable",
+                "detail": if query_cache_active
+                    && atoms.iter().any(|atom| {
+                        atom["solver_execution"]["fresh_solver_invocation"]
+                            .as_bool()
+                            .unwrap_or(false)
+                    })
+                {
+                    "query_cache_lane_executed"
+                } else {
+                    "query_cache_lane_not_executed"
+                },
+            },
+            {
+                "execution_lane_instance_id": "verify-import-reuse",
+                "capability_id": "verify_contract",
+                "execution_state": if cert.atoms.iter().any(|atom| atom.verification_reuse == Some(proof_cert::VerificationReuse::Import)) { "resolved" } else { "feature_not_executed" },
+                "applicability_state": "applicable",
+                "detail": "import_reuse_lane_observation",
+            },
+            {
+                "execution_lane_instance_id": "mcp-orchestration-parent",
+                "capability_id": "verify_contract",
+                "execution_state": if orchestration_active { "resolved" } else { "not_applicable" },
+                "applicability_state": if orchestration_active { "applicable" } else { "not_applicable" },
+                "detail": if orchestration_active { "explicit_orchestration_handoff" } else { "orchestration_handoff_absent" },
+            },
+        ],
+        "atoms": atoms,
+        "coverage": {
+            "complete_for_slice": true,
+            "unmapped_evidence_affecting_surfaces": [],
+            "notes": [
+                "solver_cache_scope_dead_write",
+                "runtime_facts_producer_declared",
+                "mcp_compatibility_env_not_inferred",
+            ],
+        },
+        "semantic_crosscheck": {
+            "state": crosscheck_state,
+            "checks": crosschecks,
+        },
+    })
+}
+
 pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let VerifyOptions {
         input,
         manifest_config,
+        runtime_capture,
         proof_store: proof_store_flag,
         disable_execution_log,
         task_id,
         solver_timeout,
+        verifier_resource_limit,
         cache_scope,
         generate_proof_cert,
         escalate_lean,
@@ -2106,7 +3810,8 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             manifest::ProofConfig::default(),
         )
     };
-    let proof_store = if proof_store_flag || proof_cfg.store {
+    let proof_store = if verifier_resource_limit.is_none() && (proof_store_flag || proof_cfg.store)
+    {
         match resolver::ProofStore::open(None) {
             Ok(store) => Some(store),
             Err(error) => {
@@ -2120,7 +3825,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     let enable_cross_spec_verification = enable_cross_spec_verification
         || proof_cfg.cross_spec_verify
         || !cross_spec_files.is_empty();
-    let effective_timeout_ms = solver_timeout.unwrap_or(proof_cfg.timeout_ms);
+    let orchestration_solver_timeout_ms = (runtime_orchestration_active(&runtime_capture))
+        .then(|| runtime_env(&runtime_capture, "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS"))
+        .flatten()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0);
+    let effective_timeout_ms = solver_timeout
+        .or(orchestration_solver_timeout_ms)
+        .unwrap_or(proof_cfg.timeout_ms);
     let property_based_config =
         property_based_test.then(|| verification::PropertyBasedTestConfig {
             test_count: property_based_test_count,
@@ -2205,6 +3917,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         bitvec_i64,
         check_i64_overflow,
         property_based_test: property_based_config,
+        ignore_ambient_verification_timeout: false,
     };
     let input_path = Path::new(input);
     let base_dir = input_path.parent().unwrap_or(Path::new("."));
@@ -2247,6 +3960,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         std::collections::HashMap::new();
     let mut reused_from_store = std::collections::HashSet::new();
     let mut verification_reuse = std::collections::HashMap::new();
+    let mut runtime_observations = std::collections::HashMap::new();
     let mut lean_escalation_metrics_json: Option<serde_json::Value> = None;
     let mut proof_graph_cross_spec: Option<cross_spec::CrossSpecResult> = None;
     let mut session_analysis_skips = Vec::new();
@@ -2341,8 +4055,16 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     // Feature 2: Migrate old cache and load enhanced verification cache
-    resolver::migrate_old_cache(cache_base_dir);
-    let mut verification_cache = resolver::load_verification_cache(cache_base_dir);
+    let mut verification_cache = if verifier_resource_limit.is_some() {
+        Default::default()
+    } else {
+        resolver::migrate_old_cache(cache_base_dir);
+        resolver::load_verification_cache(cache_base_dir)
+    };
+    let mut law_resource_observations = std::collections::BTreeMap::new();
+    let mut prior_rejection_report: Option<serde_json::Value> = None;
+    let mut error_cover_results: std::collections::HashMap<String, Vec<serde_json::Value>> =
+        std::collections::HashMap::new();
 
     for item in &items {
         match item {
@@ -2355,13 +4077,28 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 }
                 let label = format!("impl {} for {}", impl_def.trait_name, impl_def.target_type);
                 let started_at = std::time::SystemTime::now();
-                match verification::verify_impl_with_options(
-                    impl_def,
-                    &module_env,
-                    atom_report_dir,
-                    verification_config.ieee754_f64,
-                    verification_config.bitvec_i64,
-                ) {
+                let ((result, resource), captured_report) =
+                    verification::with_visualizer_report_capture(
+                        verifier_resource_limit.is_some(),
+                        || {
+                            verification::with_verifier_resource_limit(
+                                verifier_resource_limit,
+                                || {
+                                    verification::verify_impl_with_options(
+                                        impl_def,
+                                        &module_env,
+                                        atom_report_dir,
+                                        verification_config.ieee754_f64,
+                                        verification_config.bitvec_i64,
+                                    )
+                                },
+                            )
+                        },
+                    );
+                if let Some(resource) = resource {
+                    law_resource_observations.insert(label.clone(), resource);
+                }
+                match result {
                     Ok(_) => {
                         if !quiet_output {
                             println!("    ✅ Laws verified");
@@ -2376,7 +4113,12 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                         if z3_result.is_some_and(is_solver_inconclusive) {
                             solver_inconclusive += 1;
                         }
-                        let report = read_fresh_impl_report(atom_report_dir, &label, started_at);
+                        let report = if verifier_resource_limit.is_some() {
+                            captured_report
+                                .filter(|report| report["atom"].as_str() == Some(label.as_str()))
+                        } else {
+                            read_fresh_impl_report(atom_report_dir, &label, started_at)
+                        };
                         if let Some(sarif) = sarif {
                             sarif.borrow_mut().push_trait_law_failure(
                                 &label,
@@ -2397,6 +4139,22 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                                 .into(),
                             );
                         }
+                        if z3_result == Some("resource_limit") {
+                            if let Some(prior) = &prior_rejection_report {
+                                let _ = std::fs::write(
+                                    atom_report_dir.join("report.json"),
+                                    prior.to_string(),
+                                );
+                            }
+                        } else if verifier_resource_limit.is_some()
+                            && !z3_result.is_some_and(is_solver_inconclusive)
+                        {
+                            if let Some(report) =
+                                report.filter(|report| report["status"] == "failed")
+                            {
+                                prior_rejection_report = Some(report);
+                            }
+                        }
                         if !quiet_output {
                             let resolved = resolve_source_for_span(&source, &impl_def.span);
                             let e = e.with_source(&resolved, &impl_def.span);
@@ -2408,11 +4166,15 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
             Item::Atom(atom) => {
                 let mut ctx = VerifyContext {
+                    verifier_resource_limit,
+                    prior_rejection_report: &mut prior_rejection_report,
                     module_env: &mut module_env,
                     verification_cache: &mut verification_cache,
+                    error_cover_results: &mut error_cover_results,
                     proof_store: proof_store.as_ref(),
                     reused_atoms: &mut reused_from_store,
                     verification_reuse: &mut verification_reuse,
+                    runtime_observations: &mut runtime_observations,
                     verification_config: &verification_config,
                     output_dir: atom_report_dir,
                     source: &source,
@@ -2449,11 +4211,15 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                     let mut qualified_method = method.clone();
                     qualified_method.name = qualified_name.clone();
                     let mut ctx = VerifyContext {
+                        verifier_resource_limit,
+                        prior_rejection_report: &mut prior_rejection_report,
                         module_env: &mut module_env,
                         verification_cache: &mut verification_cache,
+                        error_cover_results: &mut error_cover_results,
                         proof_store: proof_store.as_ref(),
                         reused_atoms: &mut reused_from_store,
                         verification_reuse: &mut verification_reuse,
+                        runtime_observations: &mut runtime_observations,
                         verification_config: &verification_config,
                         output_dir: atom_report_dir,
                         source: &source,
@@ -2494,7 +4260,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     // already includes callee signatures (requires/ensures) in the hash.
     // If a callee's contract changes, all callers will have different proof hashes
     // and be re-verified automatically.
-    resolver::save_verification_cache(cache_base_dir, &verification_cache);
+    if verifier_resource_limit.is_none() {
+        resolver::save_verification_cache(cache_base_dir, &verification_cache);
+    }
 
     if emit_decidable_metrics {
         let metrics_path = cert_output
@@ -2597,6 +4365,7 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         }
     }
 
+    let mut certificate_spec_resource = None;
     // Plan 11B: Generate proof certificate if requested
     if generate_proof_cert
         || escalate_lean
@@ -2628,21 +4397,50 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         for qm in &qualified_methods {
             atom_refs.push(qm);
         }
-        let mut cert = proof_cert::generate_certificate_with_reconstruction_losses(
-            input,
-            &atom_refs,
-            &cert_results,
-            &module_env,
-            None,
-            None,
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: harness_contract.clone(),
-                intent_fidelity: intent_fidelity.clone(),
-                artifact_paths: artifact_paths.clone(),
-                budget_policy_fingerprint: budget_policy_fingerprint.clone(),
-            }),
-            Some(&reconstruction_losses),
-        );
+        let reuse_policy =
+            proof_cert::ReusePolicy::new(true, proof_store.is_some(), true, allow_lean_verified);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(atom_refs.len());
+        for atom in &atom_refs {
+            let (z3_result, status) = cert_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                reused_from_store.contains(&atom.name),
+                verification_reuse.get(&atom.name).copied(),
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: invalid verification acceptance permit: {err}")
+            });
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let (certificate, resource) =
+            verification::with_verifier_resource_limit(verifier_resource_limit, || {
+                mint_authority.mint_certificate(
+                    input,
+                    &atom_refs,
+                    &acceptance_permits,
+                    &module_env,
+                    None,
+                    None,
+                    Some(proof_cert::HarnessCertificateMetadata {
+                        harness_contract: harness_contract.clone(),
+                        intent_fidelity: intent_fidelity.clone(),
+                        artifact_paths: artifact_paths.clone(),
+                        budget_policy_fingerprint: budget_policy_fingerprint.clone(),
+                    }),
+                    Some(&reconstruction_losses),
+                )
+            });
+        certificate_spec_resource = resource;
+        let mut cert = certificate.unwrap_or_else(|err| {
+            panic!("internal error: certificate minting rejected by authority: {err}")
+        });
         // `--bitvec-i64` is a whole-run opt-in: every obligation was encoded
         // as BV(64) even when the atom itself does not require bitvector
         // semantics, so the certificate must say so. Generation-time encoding
@@ -2651,6 +4449,22 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         if verification_config.bitvec_i64 {
             for atom in &mut cert.atoms {
                 atom.encoding = proof_cert::ProofEncoding::Bv64;
+            }
+        }
+        proof_cert::apply_evidence_generation_metadata(
+            &mut cert,
+            verification_config.ieee754_f64,
+            verification_config.check_i64_overflow,
+            verification_config.enable_vacuity_check,
+        );
+        // Import reuse contract-trusts evidence produced by another certificate.
+        // That certificate's generation metadata is not yet propagated through
+        // ModuleEnv, so this run must not relabel it with its own solver modes.
+        // Project-cache and proof-store reuse are safe to label because their
+        // proof-cache keys include the effective semantic/checking-mode flags.
+        for atom in &mut cert.atoms {
+            if verification_reuse.get(&atom.name) == Some(&proof_cert::VerificationReuse::Import) {
+                atom.evidence_generation = None;
             }
         }
         let mut details_by_atom = std::collections::HashMap::<_, Vec<_>>::new();
@@ -2671,6 +4485,33 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 .remove(atom.name.as_str())
                 .unwrap_or_default();
         }
+        cert.runtime_effective_configuration = Some(build_runtime_effective_configuration(
+            &cert,
+            &runtime_capture,
+            &manifest_config,
+            RuntimeBuildFacts {
+                solver_timeout,
+                verifier_resource_limit,
+                effective_timeout_ms,
+                cache_scope,
+                proof_store_flag,
+                proof_store_active: proof_store.is_some(),
+                proof_cfg: &proof_cfg,
+                escalate_lean,
+                allow_lean_verified,
+                bitvec_i64,
+                ieee754_f64,
+                check_i64_overflow,
+                enable_vacuity_check,
+                detect_loops,
+                strict_imports,
+                property_based_test,
+                property_based_test_count,
+                property_based_test_seed,
+                property_based_test_max_shrink_steps,
+                observations: &runtime_observations,
+            },
+        ));
         super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);
         let cert_path = proof_certificate_path(input, cert_output);
@@ -2802,6 +4643,20 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 print_escalation_bundle_summary(&bundle);
             }
         }
+
+        refresh_assurance_classification(
+            &mut cert,
+            AssuranceRefreshInputs {
+                atom_refs: &atom_refs,
+                module_env: &module_env,
+                verification_cache: &verification_cache,
+                error_cover_results: &error_cover_results,
+                diagnostics: &diagnostics,
+                failure_diagnostics: &failure_diagnostics,
+                vacuity_check_enabled: verification_config.enable_vacuity_check,
+            },
+        );
+        proof_cert::refresh_certificate_integrity(&mut cert);
 
         if generate_proof_cert {
             match proof_cert::save_certificate(&cert, &cert_path) {
@@ -3033,7 +4888,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
         );
     }
     if json_output {
-        let query_cache_metrics = verification::query_cache::enabled().then(|| {
+        let query_cache_metrics = (verifier_resource_limit.is_none()
+            && verification::query_cache::enabled())
+        .then(|| {
             let stats = verification::query_cache::stats();
             serde_json::json!({
                 "hits": stats.hits,
@@ -3041,6 +4898,29 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                 "stores": stats.stores,
                 "bypassed": stats.bypassed,
             })
+        });
+        let resource_summary = verifier_resource_limit.map(|limit| {
+            let checks: std::collections::BTreeMap<_, _> = runtime_observations
+                .iter()
+                .filter_map(|(atom, observation)| {
+                    observation.verifier_resource.map(|report| (atom, report))
+                })
+                .chain(
+                    law_resource_observations
+                        .iter()
+                        .map(|(name, report)| (name, *report)),
+                )
+                .collect();
+            let mut summary = json!({
+                "limit": limit,
+                "unknown_retry_fired": checks.values().any(|report| report.unknown_retry_fired),
+                "exhausted": checks.values().any(|report| report.exhausted),
+                "checks": checks,
+            });
+            if let Some(resource) = certificate_spec_resource {
+                summary["certificate_spec_validation"] = json!(resource);
+            }
+            summary
         });
         let report_path = atom_report_dir.join("report.json");
         // report.json only reflects the last atom. Keep the legacy JSON shape
@@ -3080,8 +4960,14 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             && report
                 .as_ref()
                 .and_then(|report| report["atom"].as_str())
-                .and_then(|atom| cert_results.get(atom))
-                .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result));
+                .is_some_and(|name| {
+                    cert_results
+                        .get(name)
+                        .is_some_and(|(z3_result, _)| is_solver_inconclusive(z3_result))
+                        || law_resource_observations
+                            .get(name)
+                            .is_some_and(|report| report.exhausted)
+                });
         if report_content.is_none() || last_report_is_inconclusive {
             let mut payload = serde_json::json!({
                 "status": run_status,
@@ -3112,6 +4998,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
             }
             if let Some(metrics) = &query_cache_metrics {
                 payload["query_cache"] = metrics.clone();
+            }
+            if let Some(resource) = &resource_summary {
+                payload["verifier_resource"] = resource.clone();
             }
             if let Some(failure_type) =
                 common_failed_diagnostic_field(&failure_diagnostics, outcome, |diagnostic| {
@@ -3207,6 +5096,9 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
                             .unwrap_or_default());
                         if let Some(metrics) = &query_cache_metrics {
                             payload["query_cache"] = metrics.clone();
+                        }
+                        if let Some(resource) = &resource_summary {
+                            payload["verifier_resource"] = resource.clone();
                         }
                         if skipped_clauses > 0 {
                             payload["partial"] = serde_json::json!(true);
@@ -3787,6 +5679,7 @@ impl S {
             verifier_policy_version: 0,
             core_build_identity: None,
             std_tree_digest: None,
+            runtime_effective_configuration: None,
         }
     }
 

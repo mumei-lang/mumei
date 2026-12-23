@@ -1,3 +1,5 @@
+use super::authority::AcceptancePath;
+use super::evidence::{deserialize_optional_evidence_generation, EvidenceGenerationMetadata};
 use crate::reconstruction_loss::ReconstructionLoss;
 use crate::verification::{
     self, EscalationReason, LogicFragment, SymbolProvenance, TranslatorIRMetadata,
@@ -69,6 +71,24 @@ pub struct ProofCertificate {
     /// Observed SHA-256 digest of the source certificate's standard-library tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub std_tree_digest: Option<String>,
+    /// Producer-declared runtime effective configuration and provenance metadata.
+    /// This is operational provenance, not consumer acceptance evidence.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_runtime_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub runtime_effective_configuration: Option<serde_json::Value>,
+}
+
+fn deserialize_present_runtime_value<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(Some(value))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,12 +157,19 @@ pub struct AtomCertificate {
     /// Why this run did not repeat an otherwise available proof.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_reuse: Option<VerificationReuse>,
+    /// Typed acceptance path describing how this atom was accepted in this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_path: Option<AcceptancePath>,
     /// Clause diagnostics from the verifier's `skipped_clause_details` report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_clause_details: Vec<String>,
     /// Pre-proof specification validation and traceability result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_validation_result: Option<verification::SpecValidationResult>,
+    /// Conservative machine-readable classification of progress, vacuity,
+    /// reachability, and out-of-model resource/panic claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assurance_classification: Option<crate::assurance::AssuranceClassification>,
     /// Dependency-aware proof hash including transitive callee signatures (P5-A)
     #[serde(default)]
     pub proof_hash: String,
@@ -183,6 +210,15 @@ pub struct AtomCertificate {
     /// SMT encoding this obligation was verified under; see [`ProofEncoding`].
     #[serde(default)]
     pub encoding: ProofEncoding,
+    /// Structured evidence-generation metadata for semantic-model and
+    /// checking-mode dimensions. Absent on legacy certificates means
+    /// unknown-generation evidence, never default-mode evidence.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_evidence_generation"
+    )]
+    pub evidence_generation: Option<EvidenceGenerationMetadata>,
     /// Reason this atom should be escalated to Lean, when applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation_reason: Option<EscalationReason>,

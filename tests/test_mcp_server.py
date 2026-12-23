@@ -728,6 +728,12 @@ class TestVerifyWithOrchestration:
         assert env["MUMEI_TASK_ID"] == payload["task_id"]
         assert env["MUMEI_SOLVER_CACHE_KEY"] == payload["cache_key"]
         assert env["MUMEI_VERIFICATION_TIMEOUT_MS"] == "1234"
+        assert env["MUMEI_ORCHESTRATION_ACTIVE"] == "1"
+        assert env["MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS"] == "1234"
+        assert env["MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS"] == "1234"
+        assert int(env["MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB"]) > 0
+        assert env["MUMEI_ORCHESTRATION_CACHE_POLICY"] == "disabled"
+        assert env["MUMEI_ORCHESTRATION_TASK_ID_SOURCE"] == "generated"
         assert env["MUMEI_HARNESS_CONTRACT"] == "contracts/harness.json"
         assert env["MUMEI_INTENT_PROMPT_HASH"] == "sha256:prompt"
         assert env["MUMEI_SPEC_TRACEABILITY_SCORE"] == "0.97"
@@ -735,6 +741,66 @@ class TestVerifyWithOrchestration:
         assert env["MUMEI_MANUAL_REVIEW_REQUIRED"] == "true"
         assert env["MUMEI_ARTIFACT_PATHS"] == "reports/a.json,out/b.json"
         assert env["MUMEI_BUDGET_POLICY_FINGERPRINT"] == "sha256:budget"
+
+    def test_orchestration_handoff_cache_outcome_and_task_id_source(self) -> None:
+        from mcp_server import verify_with_orchestration, _task_registry
+
+        popen_envs: list[dict[str, str]] = []
+
+        def fake_popen(args: list[str], **kwargs) -> _FakeCompletedProcess:
+            popen_envs.append(dict(kwargs["env"]))
+            output_path = Path(args[args.index("--output") + 1])
+            output_path.write_text(json.dumps({"atoms": []}), encoding="utf-8")
+            report_dir = Path(args[args.index("--report-dir") + 1])
+            (report_dir / "report.json").write_text(
+                json.dumps({"status": "ok"}), encoding="utf-8"
+            )
+            return _FakeCompletedProcess()
+
+        _task_registry._tasks.clear()
+        _task_registry._cache.clear()
+
+        code = "atom f_handoff() ensures: result == 7; body: 7;"
+        with patch("mcp_server.subprocess.Popen", side_effect=fake_popen):
+            miss_payload = json.loads(
+                verify_with_orchestration(
+                    code,
+                    timeout_ms=2222,
+                    enable_cache=True,
+                )
+            )
+            hit_payload = json.loads(
+                verify_with_orchestration(
+                    code,
+                    timeout_ms=2222,
+                    enable_cache=True,
+                )
+            )
+            pending_task_id = _task_registry.register_task(
+                _task_registry.get_task(miss_payload["task_id"]).source_hash,
+                miss_payload["cache_key"],
+            )
+            resumed_payload = json.loads(
+                verify_with_orchestration(
+                    code,
+                    timeout_ms=2222,
+                    enable_cache=False,
+                    task_id=pending_task_id,
+                )
+            )
+
+        assert miss_payload["status"] == "passed"
+        assert hit_payload["cache_hit"] is True
+        assert resumed_payload["status"] == "passed"
+        # Cache hit must not spawn a child verification process.
+        assert len(popen_envs) == 2
+        assert popen_envs[0]["MUMEI_ORCHESTRATION_ACTIVE"] == "1"
+        assert popen_envs[0]["MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS"] == "2222"
+        assert popen_envs[0]["MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS"] == "2222"
+        assert popen_envs[0]["MUMEI_ORCHESTRATION_CACHE_POLICY"] == "miss"
+        assert popen_envs[0]["MUMEI_ORCHESTRATION_TASK_ID_SOURCE"] == "generated"
+        assert popen_envs[1]["MUMEI_ORCHESTRATION_CACHE_POLICY"] == "disabled"
+        assert popen_envs[1]["MUMEI_ORCHESTRATION_TASK_ID_SOURCE"] == "caller_supplied"
 
     def test_parallel_requests_keep_task_ids_and_cache_keys_isolated(self) -> None:
         from mcp_server import verify_with_orchestration, _task_registry

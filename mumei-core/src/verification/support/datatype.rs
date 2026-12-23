@@ -787,11 +787,10 @@ pub(crate) fn payload_leaf_range(
     None
 }
 
-/// `lo <= v <= hi` for the widened integer leaf kinds `field_is_scalar`
-/// admits beyond `i64`: `u64`, `u32` and `i32` (`usize`/`isize` already
-/// resolved to `u64`/`i64`). `i64`/`f64`/`Str`/`bool` leaves return `None`
-/// — `Int` is unbounded by design and the non-integer sorts carry their
-/// own domain.
+/// `lo <= v <= hi` for the integer leaf kinds whose declared width is
+/// narrower than Z3's unbounded `Int` or needs unsigned bounds. `i64`,
+/// `f64`, `Str` and `bool` leaves return `None` — `Int` is unbounded by
+/// design and the non-integer sorts carry their own domain.
 fn int_leaf_bound<'a>(ctx: &'a Context, base: &str, v: &Int<'a>) -> Option<Bool<'a>> {
     let (lo, hi) = match base {
         "u64" => (Int::from_u64(ctx, 0), Int::from_u64(ctx, u64::MAX)),
@@ -799,9 +798,25 @@ fn int_leaf_bound<'a>(ctx: &'a Context, base: &str, v: &Int<'a>) -> Option<Bool<
             Int::from_u64(ctx, 0),
             Int::from_u64(ctx, u64::from(u32::MAX)),
         ),
+        "u16" => (
+            Int::from_u64(ctx, 0),
+            Int::from_u64(ctx, u64::from(u16::MAX)),
+        ),
+        "u8" => (
+            Int::from_u64(ctx, 0),
+            Int::from_u64(ctx, u64::from(u8::MAX)),
+        ),
         "i32" => (
             Int::from_i64(ctx, i64::from(i32::MIN)),
             Int::from_i64(ctx, i64::from(i32::MAX)),
+        ),
+        "i16" => (
+            Int::from_i64(ctx, i64::from(i16::MIN)),
+            Int::from_i64(ctx, i64::from(i16::MAX)),
+        ),
+        "i8" => (
+            Int::from_i64(ctx, i64::from(i8::MIN)),
+            Int::from_i64(ctx, i64::from(i8::MAX)),
         ),
         _ => return None,
     };
@@ -811,9 +826,16 @@ fn int_leaf_bound<'a>(ctx: &'a Context, base: &str, v: &Int<'a>) -> Option<Bool<
 fn bitvec_leaf_bound<'a>(ctx: &'a Context, base: &str, v: &BV<'a>) -> Option<Bool<'a>> {
     match base {
         "u32" => Some(v.bvule(&BV::from_u64(ctx, u64::from(u32::MAX), 64))),
-        "i32" => {
-            let lo = BV::from_i64(ctx, i64::from(i32::MIN), 64);
-            let hi = BV::from_i64(ctx, i64::from(i32::MAX), 64);
+        "u16" => Some(v.bvule(&BV::from_u64(ctx, u64::from(u16::MAX), 64))),
+        "u8" => Some(v.bvule(&BV::from_u64(ctx, u64::from(u8::MAX), 64))),
+        "i32" | "i16" | "i8" => {
+            let (lo, hi) = match base {
+                "i32" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                "i16" => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                _ => (i64::from(i8::MIN), i64::from(i8::MAX)),
+            };
+            let lo = BV::from_i64(ctx, lo, 64);
+            let hi = BV::from_i64(ctx, hi, 64);
             Some(Bool::and(ctx, &[&v.bvsge(&lo), &v.bvsle(&hi)]))
         }
         _ => None,

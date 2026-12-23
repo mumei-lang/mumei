@@ -10,7 +10,7 @@ use super::translator::{
 };
 use super::types::Env;
 use super::SpecContradiction;
-use super::{Atom, Bool, Config, Context, HashMap, SatResult, Solver};
+use super::{Atom, Bool, Context, HashMap, SatResult, Solver};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,6 +25,8 @@ pub struct SpecValidationResult {
     pub is_satisfiable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contradiction_details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contradiction_kind: Option<String>,
     pub trace_id: Option<String>,
     pub spec_metadata: HashMap<String, String>,
     pub traceability_hash: String,
@@ -62,6 +64,7 @@ impl SpecValidationResult {
             status: "unsatisfiable".to_string(),
             is_satisfiable: false,
             contradiction_details: Some(contradiction_details.clone()),
+            contradiction_kind: Some(contradiction.kind.clone()),
             trace_id: trace_id.clone(),
             spec_metadata: spec_metadata.clone(),
             traceability_hash: calculate_traceability_hash(atom),
@@ -240,20 +243,20 @@ pub(crate) fn check_with_deadline<'ctx>(
     timeout_ms: u64,
 ) -> SatResult {
     let assertions = solver.get_assertions();
-    let result = check_with_deadline_once(solver, ctx, timeout_ms);
+    let result = check_with_deadline_once(solver, ctx, timeout_ms, None);
     if result != SatResult::Unknown {
         return result;
     }
 
     let retry_budget_ms =
         crate::verification::unknown_fallback::unknown_fallback_budget_ms(timeout_ms);
-    let retry_solver = crate::verification::unknown_fallback::smt_tactic_solver(
+    let (retry_solver, limit) = crate::verification::unknown_fallback::smt_tactic_solver(
         ctx,
         &assertions,
         tracked,
         retry_budget_ms,
     );
-    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms);
+    let retry_result = check_with_deadline_once(&retry_solver, ctx, retry_budget_ms, Some(limit));
     accept_retry_result(result, retry_result)
 }
 
@@ -264,7 +267,12 @@ fn accept_retry_result(original: SatResult, retry: SatResult) -> SatResult {
     }
 }
 
-fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64) -> SatResult {
+fn check_with_deadline_once(
+    solver: &Solver<'_>,
+    ctx: &Context,
+    timeout_ms: u64,
+    retry_limit: Option<u32>,
+) -> SatResult {
     let query = crate::verification::phase_artifacts::capture(solver);
     let handle = ctx.handle();
     let done = Mutex::new(false);
@@ -292,7 +300,10 @@ fn check_with_deadline_once(solver: &Solver<'_>, ctx: &Context, timeout_ms: u64)
                 }
             }
         });
-        let result = solver.check();
+        let result = match retry_limit {
+            Some(limit) => super::resource_limit::check_retry(solver, limit),
+            None => super::resource_limit::check(solver),
+        };
         *done.lock().expect("solver watchdog mutex poisoned") = true;
         wake.notify_one();
         result
@@ -509,7 +520,7 @@ pub fn check_spec_satisfiability_with_timeout(
     let logic_fragment_tags = super::detect_logic_fragment_tags(atom, module_env);
     let nlsat_first = super::fragment::is_nlsat_first_candidate(&logic_fragment_tags);
 
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(timeout_ms);
     let ctx = super::Context::new(&cfg);
     let solver = new_spec_solver(&ctx, nlsat_first);
@@ -570,6 +581,7 @@ pub fn check_spec_satisfiability_with_timeout(
             status: "unknown_fragment".to_string(),
             is_satisfiable: true,
             contradiction_details: None,
+            contradiction_kind: None,
             trace_id: trace_id.clone(),
             spec_metadata: spec_metadata.clone(),
             traceability_hash: calculate_traceability_hash(atom),
@@ -840,6 +852,7 @@ pub fn check_spec_satisfiability_with_timeout(
         },
         is_satisfiable: true,
         contradiction_details: None,
+        contradiction_kind: None,
         trace_id: trace_id.clone(),
         spec_metadata: spec_metadata.clone(),
         traceability_hash: calculate_traceability_hash(atom),
@@ -877,6 +890,7 @@ pub(crate) fn validation_ctx<'a>(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -889,6 +903,8 @@ pub(crate) fn validation_ctx<'a>(
         bv_div_obligations: std::cell::RefCell::new(Vec::new()),
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+        call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1372,7 +1388,7 @@ fn check_standalone_refinements(
     let mut checked = 0usize;
     for refined in module_env.types.values() {
         checked += 1;
-        let mut cfg = Config::new();
+        let mut cfg = super::resource_limit::config();
         cfg.set_timeout_msec(timeout_ms);
         let ctx = super::Context::new(&cfg);
         let solver = Solver::new(&ctx);
@@ -1504,8 +1520,15 @@ fn effective_trace_id(atom: &Atom) -> Option<String> {
 }
 
 fn effective_spec_metadata(atom: &Atom) -> HashMap<String, String> {
-    if !atom.spec_metadata.is_empty() {
-        return atom.spec_metadata.clone();
+    // A written clause is inspection provenance, not a traceability override.
+    let metadata: HashMap<_, _> = atom
+        .spec_metadata
+        .iter()
+        .filter(|(key, _)| !Atom::is_clause_provenance_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !metadata.is_empty() {
+        return metadata;
     }
 
     std::env::var("MUMEI_SPEC_METADATA")
@@ -2047,7 +2070,7 @@ atom unbounded_product(a: i64, b: i64) -> i64
     fn interrupted_solver_context_remains_usable() {
         use z3::ast::Ast;
 
-        let cfg = Config::new();
+        let cfg = z3::Config::new();
         let ctx = Context::new(&cfg);
         let solver = Solver::new(&ctx);
         let a = Int::new_const(&ctx, "interrupt_a");

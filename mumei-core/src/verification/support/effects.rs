@@ -10,7 +10,6 @@ use crate::parser::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 use z3::ast::{Bool, String as Z3String};
 use z3::{Config, Context, SatResult, Solver};
@@ -104,6 +103,53 @@ impl SecurityPolicy {
     }
 }
 
+/// Extract and decode the final quoted string literal in a source-form
+/// constraint. Constraint clauses are stored as re-escaped source text, so a
+/// plain slice between quotes would treat `\r`/`\0` as two characters.
+fn extract_string_arg(c: &str) -> Option<String> {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    let mut last_literal = None;
+    for (idx, ch) in c.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '"' => {
+                    in_string = false;
+                    last_literal = Some((start, idx + ch.len_utf8()));
+                }
+                _ => {}
+            }
+        } else if ch == '"' {
+            in_string = true;
+            escaped = false;
+            start = idx;
+        }
+    }
+    let (start, end) = last_literal?;
+    crate::parser::lexer::decode_string_literal_source(&c[start..end]).ok()
+}
+
+/// Evaluate containment predicates whose pattern is outside the NUL-free
+/// `Str` domain. Positive predicates are exact falsehoods; the negative guard
+/// is exact true. Regex matching is excluded because optional regex syntax can
+/// match without ever requiring the NUL byte.
+fn nul_domain_constraint_value(name: &str, pattern: &str) -> Option<bool> {
+    if !pattern.contains('\0') {
+        return None;
+    }
+    match name {
+        "starts_with" | "ends_with" | "contains" => Some(false),
+        "not_contains" => Some(true),
+        _ => None,
+    }
+}
+
 /// Evaluate a string constraint expression against a concrete value.
 /// Supports: starts_with(param, "prefix"), ends_with(param, "suffix"), contains(param, "substr")
 #[allow(dead_code)]
@@ -128,9 +174,14 @@ pub(crate) fn evaluate_string_constraint(
     // starts_with(param, "prefix")
     if let Some(inner) = trimmed.strip_prefix("starts_with(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let prefix = rest.trim().trim_matches('"');
-                return value.starts_with(prefix);
+            if inner.split_once(',').is_some() {
+                let Some(prefix) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                if let Some(result) = nul_domain_constraint_value("starts_with", &prefix) {
+                    return result;
+                }
+                return value.starts_with(&prefix);
             }
         }
     }
@@ -138,9 +189,14 @@ pub(crate) fn evaluate_string_constraint(
     // ends_with(param, "suffix")
     if let Some(inner) = trimmed.strip_prefix("ends_with(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let suffix = rest.trim().trim_matches('"');
-                return value.ends_with(suffix);
+            if inner.split_once(',').is_some() {
+                let Some(suffix) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                if let Some(result) = nul_domain_constraint_value("ends_with", &suffix) {
+                    return result;
+                }
+                return value.ends_with(&suffix);
             }
         }
     }
@@ -148,9 +204,14 @@ pub(crate) fn evaluate_string_constraint(
     // not_contains(param, "substr")
     if let Some(inner) = trimmed.strip_prefix("not_contains(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let substr = rest.trim().trim_matches('"');
-                return !value.contains(substr);
+            if inner.split_once(',').is_some() {
+                let Some(substr) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                if let Some(result) = nul_domain_constraint_value("not_contains", &substr) {
+                    return result;
+                }
+                return !value.contains(&substr);
             }
         }
     }
@@ -158,24 +219,24 @@ pub(crate) fn evaluate_string_constraint(
     // contains(param, "substr")
     if let Some(inner) = trimmed.strip_prefix("contains(") {
         if let Some(inner) = inner.strip_suffix(')') {
-            if let Some((_p, rest)) = inner.split_once(',') {
-                let substr = rest.trim().trim_matches('"');
-                return value.contains(substr);
+            if inner.split_once(',').is_some() {
+                let Some(substr) = extract_string_arg(trimmed) else {
+                    return false;
+                };
+                if let Some(result) = nul_domain_constraint_value("contains", &substr) {
+                    return result;
+                }
+                return value.contains(&substr);
             }
         }
     }
 
     // matches(param, "regex") — use Rust regex crate for evaluation
     if let Some(inner) = trimmed.strip_prefix("matches(") {
-        if let Some(inner) = inner.strip_suffix(')') {
-            // Extract the regex pattern (last quoted string)
-            if let Some(last_quote_end) = inner.rfind('"') {
-                let before = &inner[..last_quote_end];
-                if let Some(last_quote_start) = before.rfind('"') {
-                    let pattern = &inner[last_quote_start + 1..last_quote_end];
-                    if let Ok(re) = regex::Regex::new(pattern) {
-                        return re.is_match(value);
-                    }
+        if inner.strip_suffix(')').is_some() {
+            if let Some(pattern) = extract_string_arg(trimmed) {
+                if let Ok(re) = regex::Regex::new(&pattern) {
+                    return re.is_match(value);
                 }
             }
         }
@@ -207,8 +268,8 @@ pub(crate) fn evaluate_string_constraint(
 /// Supports:
 /// - `starts_with(param, "prefix")` → Z3: `str.prefixof("prefix", param_z3)`
 /// - `ends_with(param, "suffix")`   → Z3: `str.suffixof("suffix", param_z3)`
-/// - `contains(param, "substr")`    → Z3: `str.contains(param_z3, "substr")`
-/// - `not_contains(param, "substr")`→ Z3: `NOT str.contains(param_z3, "substr")`
+/// - `contains(param, "substr")`    → native substring containment (regex lemmas available below)
+/// - `not_contains(param, "substr")`→ negated native containment (regex lemmas available below)
 ///
 /// Returns `None` if the constraint cannot be parsed.
 pub(crate) fn parse_constraint_to_z3_string<'ctx>(
@@ -216,6 +277,20 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     constraint: &str,
     param_z3: &Z3String<'ctx>,
 ) -> Option<Bool<'ctx>> {
+    parse_constraint_to_z3_string_with_lemmas(ctx, constraint, param_z3)
+        .map(|(constraint_bool, _)| constraint_bool)
+}
+
+/// Parse an effect string constraint into its native primary constraint plus
+/// tautological exact-regex lemmas for literal containment. Keeping native
+/// `str.contains` as the primary atom preserves Z3's fast propositional and
+/// duplicated-constraint behavior, while the lemma exposes the same fact in
+/// regex/concat form for substring propagation proofs.
+pub(crate) fn parse_constraint_to_z3_string_with_lemmas<'ctx>(
+    ctx: &'ctx Context,
+    constraint: &str,
+    param_z3: &Z3String<'ctx>,
+) -> Option<(Bool<'ctx>, Vec<Bool<'ctx>>)> {
     let trimmed = constraint.trim();
 
     // Compound constraint: "constraint1 && constraint2"
@@ -227,33 +302,28 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.contains("&&") {
         let parts: Vec<&str> = trimmed.split("&&").collect();
         let mut bools: Vec<Bool<'ctx>> = Vec::new();
+        let mut lemmas: Vec<Bool<'ctx>> = Vec::new();
         for part in &parts {
-            let b = parse_constraint_to_z3_string(ctx, part.trim(), param_z3)?;
+            let (b, mut part_lemmas) =
+                parse_constraint_to_z3_string_with_lemmas(ctx, part.trim(), param_z3)?;
             bools.push(b);
+            lemmas.append(&mut part_lemmas);
         }
         if !bools.is_empty() {
             let refs: Vec<&Bool> = bools.iter().collect();
-            return Some(Bool::and(ctx, &refs));
+            return Some((Bool::and(ctx, &refs), lemmas));
         }
     }
-
-    // Extract the string literal argument from the constraint
-    let extract_string_arg = |c: &str| -> Option<std::string::String> {
-        if let Some(last_quote_end) = c.rfind('"') {
-            let before = &c[..last_quote_end];
-            if let Some(last_quote_start) = before.rfind('"') {
-                return Some(c[last_quote_start + 1..last_quote_end].to_string());
-            }
-        }
-        None
-    };
 
     // starts_with(param, "prefix") → Z3: prefix.prefix(param)
     // Z3 semantics: prefix.prefix(s) means "prefix is a prefix of s"
     if trimmed.starts_with("starts_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
             let prefix_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(prefix_z3.prefix(param_z3));
+            return Some((prefix_z3.prefix(param_z3), Vec::new()));
         }
     }
 
@@ -261,24 +331,45 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     // Z3 semantics: suffix.suffix(s) means "suffix is a suffix of s"
     if trimmed.starts_with("ends_with(") {
         if let Some(arg) = extract_string_arg(trimmed) {
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
             let suffix_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(suffix_z3.suffix(param_z3));
+            return Some((suffix_z3.suffix(param_z3), Vec::new()));
         }
     }
 
-    // contains(param, "substr") → Z3: param.contains(substr)
+    // contains/not_contains keep native `str.contains` as the primary atom
+    // and emit its exact substring-regex equivalence as a solver lemma.
     if trimmed.starts_with("contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
-            let substr_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(param_z3.contains(&substr_z3));
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, false), Vec::new()));
+            }
+            let needle = Z3String::from_str(ctx, &arg).ok()?;
+            let native = param_z3.contains(&needle);
+            let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
+            let regex = param_z3.regex_matches(&re);
+            let lemma = native._eq(&regex);
+            return Some((native, vec![lemma]));
         }
     }
 
-    // not_contains(param, "substr") → Z3: NOT param.contains(substr)
     if trimmed.starts_with("not_contains(") {
         if let Some(arg) = extract_string_arg(trimmed) {
-            let substr_z3 = Z3String::from_str(ctx, &arg).ok()?;
-            return Some(param_z3.contains(&substr_z3).not());
+            // Interior NUL is outside the NUL-terminated `Str` domain, so this
+            // negative guard is exact even though Z3 cannot embed a NUL
+            // literal. Positive NUL patterns are exact falsehoods, which makes
+            // the effect constraint unsatisfiable and therefore rejects the atom.
+            if arg.contains('\0') {
+                return Some((Bool::from_bool(ctx, true), Vec::new()));
+            }
+            let needle = Z3String::from_str(ctx, &arg).ok()?;
+            let native = param_z3.contains(&needle);
+            let re = crate::verification::support::reglan::literal_search(ctx, &arg)?;
+            let regex = param_z3.regex_matches(&re);
+            let lemma = native._eq(&regex);
+            return Some((native.not(), vec![lemma]));
         }
     }
 
@@ -294,7 +385,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
     if trimmed.starts_with("matches(") {
         if let Some(pattern) = extract_string_arg(trimmed) {
             if let Some(re) = super::reglan::compile_search(ctx, &pattern) {
-                return Some(param_z3.regex_matches(&re));
+                return Some((param_z3.regex_matches(&re), Vec::new()));
             }
             // Try to approximate the regex pattern with Z3 String constraints
             let stripped = pattern.as_str();
@@ -318,7 +409,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let prefix = &stripped[1..stripped.len() - 2];
                 if is_literal(prefix) {
                     let prefix_z3 = Z3String::from_str(ctx, prefix).ok()?;
-                    return Some(prefix_z3.prefix(param_z3));
+                    return Some((prefix_z3.prefix(param_z3), Vec::new()));
                 }
             }
             // .*suffix$ → ends_with(param, suffix)
@@ -326,7 +417,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let suffix = &stripped[2..stripped.len() - 1];
                 if is_literal(suffix) {
                     let suffix_z3 = Z3String::from_str(ctx, suffix).ok()?;
-                    return Some(suffix_z3.suffix(param_z3));
+                    return Some((suffix_z3.suffix(param_z3), Vec::new()));
                 }
             }
             // .*substr.* → contains(param, substr)
@@ -334,7 +425,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let substr = &stripped[2..stripped.len() - 2];
                 if is_literal(substr) {
                     let substr_z3 = Z3String::from_str(ctx, substr).ok()?;
-                    return Some(param_z3.contains(&substr_z3));
+                    return Some((param_z3.contains(&substr_z3), Vec::new()));
                 }
             }
             // Plan 23: Exact match — ^literal$ (no metacharacters) → eq(param, "literal")
@@ -342,7 +433,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                 let literal = &stripped[1..stripped.len() - 1];
                 if is_literal(literal) {
                     let literal_z3 = Z3String::from_str(ctx, literal).ok()?;
-                    return Some(param_z3._eq(&literal_z3));
+                    return Some((param_z3._eq(&literal_z3), Vec::new()));
                 }
             }
             // Plan 23: Prefix + suffix — ^prefix.*suffix$ → starts_with && ends_with
@@ -356,7 +447,7 @@ pub(crate) fn parse_constraint_to_z3_string<'ctx>(
                         let suffix_z3 = Z3String::from_str(ctx, suffix).ok()?;
                         let prefix_check = prefix_z3.prefix(param_z3);
                         let suffix_check = suffix_z3.suffix(param_z3);
-                        return Some(Bool::and(ctx, &[&prefix_check, &suffix_check]));
+                        return Some((Bool::and(ctx, &[&prefix_check, &suffix_check]), Vec::new()));
                     }
                 }
             }
@@ -409,6 +500,11 @@ impl EffectCtx {
     #[allow(dead_code)]
     pub(crate) fn has_violations(&self) -> bool {
         !self.violations.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn uses_effect(&self, effect_name: &str) -> bool {
+        self.used_effects.contains(effect_name)
     }
 }
 
@@ -626,11 +722,7 @@ pub(crate) fn save_effect_violation_report(
             atom_name, declared_effects, source_operation, required_effect)
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
     report
 }
 
@@ -675,11 +767,7 @@ pub(crate) fn save_effect_propagation_report(
             caller_name, callee_name, callee_effects, caller_name, caller_effects)
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
 }
 
 /// Save an effect polymorphism violation report to report.json for self-healing integration.
@@ -754,11 +842,7 @@ pub(crate) fn save_effect_polymorphism_report(
         )
     });
     crate::structured_feedback::StructuredFeedback::attach_to_report(&mut report);
-    let _ = fs::create_dir_all(output_dir);
-    let _ = fs::write(
-        output_dir.join("report.json"),
-        serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-    );
+    write_visualizer_report(output_dir, &report, true);
 }
 
 pub(crate) fn verify_effect_consistency(atom: &Atom, module_env: &ModuleEnv) -> MumeiResult<()> {
@@ -796,65 +880,70 @@ pub(crate) fn verify_effect_consistency(atom: &Atom, module_env: &ModuleEnv) -> 
 
 /// 定数制約チェック（Constant Folding）。
 /// 定数パスに対する制約を Rust 側で直接検証する。
-pub(crate) fn check_constant_constraint(value: &str, constraint: &str) -> bool {
-    // Compound constraint: split on && and check all sub-constraints
-    // NOTE: This naive split does not respect && inside quoted strings
-    // (e.g., not_contains(path, "a&&b") would be incorrectly split).
-    // This is an acceptable limitation since constraint string arguments
-    // are path patterns that should never contain "&&".
-    if constraint.contains("&&") {
-        return constraint
-            .split("&&")
-            .all(|part| check_constant_constraint(value, part.trim()));
-    }
+pub(crate) fn check_constant_constraint(
+    value: &str,
+    constraint: &str,
+    formal_names: &[&str],
+) -> bool {
+    let bindings: Vec<_> = formal_names.iter().map(|name| (*name, value)).collect();
+    check_constant_constraint_with_bindings(&bindings, constraint)
+}
 
-    // パーサーは "starts_with(path, \"/tmp/\")" のように2引数形式で制約を出力する。
-    // 文字列引数（最後のクォートされた値）を抽出して検証する。
-    let extract_string_arg = |c: &str| -> Option<String> {
-        // 最後の "..." を抽出する
-        if let Some(last_quote_end) = c.rfind('"') {
-            let before = &c[..last_quote_end];
-            if let Some(last_quote_start) = before.rfind('"') {
-                return Some(c[last_quote_start + 1..last_quote_end].to_string());
-            }
-        }
-        None
+fn check_constant_constraint_with_bindings(bindings: &[(&str, &str)], constraint: &str) -> bool {
+    let Ok(ast) = parse_expression_checked(constraint) else {
+        return false;
     };
+    let mut parts = Vec::new();
+    flatten_effect_constraint_conjunction(&ast, &mut parts);
+    parts
+        .into_iter()
+        .all(|part| evaluate_constant_constraint(part, bindings) == Some(true))
+}
 
-    // starts_with 制約（1引数 or 2引数形式）
-    if constraint.starts_with("starts_with(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.starts_with(&arg);
+pub(crate) fn flatten_effect_constraint_conjunction<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
+    match expr {
+        Expr::BinaryOp(left, Op::And, right) => {
+            flatten_effect_constraint_conjunction(left, parts);
+            flatten_effect_constraint_conjunction(right, parts);
         }
+        Expr::Paren(inner) => flatten_effect_constraint_conjunction(inner, parts),
+        _ => parts.push(expr),
     }
-    // contains 制約
-    if constraint.starts_with("contains(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.contains(&arg);
+}
+
+fn evaluate_constant_constraint(expr: &Expr, bindings: &[(&str, &str)]) -> Option<bool> {
+    match expr {
+        Expr::Paren(inner) => evaluate_constant_constraint(inner, bindings),
+        Expr::BinaryOp(left, op @ (Op::And | Op::Or), right) => {
+            let left = evaluate_constant_constraint(left, bindings)?;
+            let right = evaluate_constant_constraint(right, bindings)?;
+            Some(if *op == Op::And {
+                left && right
+            } else {
+                left || right
+            })
         }
-    }
-    // ends_with 制約
-    if constraint.starts_with("ends_with(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return value.ends_with(&arg);
-        }
-    }
-    // not_contains 制約
-    if constraint.starts_with("not_contains(") {
-        if let Some(arg) = extract_string_arg(constraint) {
-            return !value.contains(&arg);
-        }
-    }
-    // Plan 10: matches() 制約 — Rust regex crate による定数パスの正規表現マッチング
-    if constraint.starts_with("matches(") {
-        if let Some(pattern) = extract_string_arg(constraint) {
-            if let Ok(re) = regex::Regex::new(&pattern) {
-                return re.is_match(value);
+        Expr::Call(name, args) => {
+            let [Expr::Variable(param), Expr::StringLit(arg)] = args.as_slice() else {
+                return None;
+            };
+            let value = bindings
+                .iter()
+                .find_map(|(formal, value)| (*formal == param).then_some(*value))?;
+            if let Some(result) = nul_domain_constraint_value(name, arg) {
+                return Some(result);
+            }
+            match name.as_str() {
+                "starts_with" => Some(value.starts_with(arg)),
+                "contains" => Some(value.contains(arg)),
+                "ends_with" => Some(value.ends_with(arg)),
+                "not_contains" => Some(!value.contains(arg)),
+                "matches" => Some(regex::Regex::new(arg).ok()?.is_match(value)),
+                _ => None,
             }
         }
+        _ => None,
     }
-    // 不明な制約は false を返す（安全側に倒す — 検証できない場合は拒否）
-    false
 }
 
 /// エフェクトパラメータの検証。
@@ -868,26 +957,49 @@ pub(crate) fn verify_effect_params(atom: &Atom, module_env: &ModuleEnv) -> Mumei
             .get(&effect.name)
             .or_else(|| module_env.effects.get(&effect.name));
         if let Some(def) = effect_def {
+            if let Some(ref constraint) = def.constraint {
+                let constant_bindings: Vec<_> = def
+                    .params
+                    .iter()
+                    .zip(effect.params.iter())
+                    .filter_map(|(formal, actual)| {
+                        actual
+                            .is_constant
+                            .then_some((formal.name.as_str(), actual.value.as_str()))
+                    })
+                    .collect();
+                if def.params.len() == effect.params.len()
+                    && constant_bindings.len() == def.params.len()
+                {
+                    let valid = if let [formal] = def.params.as_slice() {
+                        check_constant_constraint(
+                            &effect.params[0].value,
+                            constraint,
+                            &[formal.name.as_str()],
+                        )
+                    } else {
+                        check_constant_constraint_with_bindings(&constant_bindings, constraint)
+                    };
+                    if !valid {
+                        return Err(MumeiError::verification_at(
+                            format!(
+                                "Effect '{}' constant parameter assignment violates constraint: {}",
+                                effect.name, constraint
+                            ),
+                            effect.span.clone(),
+                        ));
+                    }
+                }
+            }
             for param in &effect.params {
                 if param.is_constant {
-                    // Constant Folding: 定数パスは Rust 側で直接チェック (fast path)
-                    if let Some(ref constraint) = def.constraint {
-                        if !check_constant_constraint(&param.value, constraint) {
-                            return Err(MumeiError::verification_at(
-                                format!(
-                                    "Effect '{}' parameter '{}' violates constraint: {}",
-                                    effect.name, param.value, constraint
-                                ),
-                                effect.span.clone(),
-                            ));
-                        }
-                    }
+                    // Constants are checked once above with positional bindings.
                 } else {
                     // Plan 5: Variable path — verify with Z3 String Sort.
                     // Create a fresh Z3 context and solver to check the constraint
                     // is satisfiable for the symbolic parameter.
                     if let Some(ref constraint) = def.constraint {
-                        let z3_cfg = z3::Config::new();
+                        let z3_cfg = crate::verification::resource_limit::config();
                         let z3_ctx = z3::Context::new(&z3_cfg);
                         let solver = z3::Solver::new(&z3_ctx);
                         // Timeout: 500ms for string constraints

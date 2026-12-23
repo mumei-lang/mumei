@@ -6,7 +6,9 @@
 // Each certificate contains per-atom Z3 check results and content hashes,
 // enabling offline verification that proofs are still valid.
 
+pub mod authority;
 mod bundle_io;
+mod evidence;
 mod generation;
 mod models;
 mod review;
@@ -18,13 +20,24 @@ mod validation;
 pub const REPRODUCIBLE_CERTIFICATE_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
 
 pub use crate::verification::{EscalationReason, LogicFragment};
+pub use authority::{
+    validate_certificate_authority, AcceptancePath, AcceptancePermit, AuthorityError,
+    CertificateMintAuthority, ReusePolicy,
+};
 
 pub(crate) use bundle_io::load_certificate_unvalidated;
 pub use bundle_io::{
-    load_bundle, load_certificate, lookup_bundle_certificate, module_key_from_source,
-    save_certificate, save_escalation_bundle, save_human_review_queue,
+    compare_loaded_certificate, compare_loaded_escalation_bundle, load_bundle, load_certificate,
+    lookup_bundle_certificate, module_key_from_source, save_certificate, save_escalation_bundle,
+    save_human_review_queue,
 };
 
+pub(crate) use evidence::validate_current_evidence_generation;
+pub use evidence::{
+    apply_evidence_generation_metadata, AdditionalCheckEvidence, AssuranceCheckEvidence,
+    EvidenceGenerationMetadata, EvidencePin, EvidencePinMismatch, ExecutionEnvelopeEvidence,
+    F64ModelEvidence, SemanticModelEvidence, EVIDENCE_GENERATION_SCHEMA, EVIDENCE_PIN_SCHEMA,
+};
 pub use generation::{
     artifact_paths_from_env, budget_policy_fingerprint_from_env, compute_atom_content_hash,
     compute_atom_content_hash_for_version, compute_atom_content_hash_v2, compute_sha256,
@@ -217,6 +230,15 @@ mod tests {
             &status::VERIFICATION_STATUSES,
             verification_status_values.as_slice()
         );
+
+        let acceptance_path_enum = schema["$defs"]["acceptancePath"]["enum"]
+            .as_array()
+            .expect("acceptancePath enum");
+        let acceptance_path_values: Vec<&str> = acceptance_path_enum
+            .iter()
+            .map(|value| value.as_str().expect("string enum entry"))
+            .collect();
+        assert_eq!(&status::ACCEPTANCE_PATHS, acceptance_path_values.as_slice());
     }
 
     #[test]
@@ -776,7 +798,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "648798e583ba457573070b0ffff01b0894a4d775170816c35644998312ec62e6"
+            "f786f4b69547ea7f36a835158ff853cedc517452fcf967eed74a5de7cfa6fddb"
         );
     }
 

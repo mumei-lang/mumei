@@ -7,7 +7,7 @@ use crate::hir::HirAtom;
 use crate::parser::*;
 use std::collections::{HashMap, HashSet};
 use z3::ast::{Bool, Dynamic, Float, Int, Real, String as Z3String};
-use z3::{Config, Context, SatResult, Solver};
+use z3::{Context, SatResult, Solver};
 
 // =============================================================================
 // Atom レベル Invariant の帰納的検証 (Inductive Invariant Verification)
@@ -38,7 +38,7 @@ pub(crate) fn verify_atom_invariant(
     ieee754_f64: bool,
     bitvec_i64: bool,
 ) -> MumeiResult<()> {
-    let mut cfg = Config::new();
+    let mut cfg = crate::verification::resource_limit::config();
     cfg.set_timeout_msec(5000);
     let ctx = Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -59,6 +59,7 @@ pub(crate) fn verify_atom_invariant(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -71,6 +72,8 @@ pub(crate) fn verify_atom_invariant(
         bv_div_obligations: std::cell::RefCell::new(Vec::new()),
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+        call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),

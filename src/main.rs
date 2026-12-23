@@ -16,7 +16,7 @@ mod pipeline;
 mod setup;
 mod telemetry;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use cli::{Cli, Command};
 
 /// Verification and compilation recurse deeply over nested expressions on
@@ -66,7 +66,10 @@ fn main() {
 
     telemetry::init_telemetry();
 
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let runtime_capture =
+        cli::RuntimeInputCapture::capture_process_env().with_verify_matches(&matches);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
     // Whether the caller expects a machine-readable verdict on stdout —
     // a spawn failure must still produce one there (docs/CLI.md contract),
@@ -77,7 +80,7 @@ fn main() {
     let worker = match std::thread::Builder::new()
         .name("mumei-worker".into())
         .stack_size(stack_size)
-        .spawn(move || run(cli))
+        .spawn(move || run(cli, runtime_capture))
     {
         Ok(worker) => worker,
         Err(error) => {
@@ -123,12 +126,14 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) {
+fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
     match cli.command {
         Some(Command::Evidence { command }) => commands::evidence::run(command),
         Some(Command::NativeBundle { command }) => commands::native_bundle::run(command),
         Some(command @ Command::Build { .. }) => commands::build::cmd_build_command(command),
-        Some(command @ Command::Verify { .. }) => commands::verify::cmd_verify_command(command),
+        Some(command @ Command::Verify { .. }) => {
+            commands::verify::cmd_verify_command(command, runtime_capture)
+        }
         Some(Command::Config { json, all }) => commands::config::cmd_config(json, all),
         Some(Command::Check { input }) => commands::check::cmd_check(&input),
         Some(Command::Erosion {
@@ -156,6 +161,12 @@ fn run(cli: Cli) {
             } else {
                 commands::inspect::cmd_inspect();
             }
+        }
+        Some(Command::InspectContract { input, format }) => {
+            commands::inspect_contract::cmd_inspect_contract(&input, &format);
+        }
+        Some(Command::InspectSourceHir { input, format }) => {
+            commands::inspect_source_hir::cmd_inspect_source_hir(&input, &format);
         }
         Some(Command::Setup { force }) => setup::run(force),
         Some(Command::Add {
@@ -204,6 +215,8 @@ fn run(cli: Cli) {
             strict,
             require_z3_match,
             toolchain_pin,
+            evidence_pin,
+            runtime_policy,
             json,
         }) => commands::verify_cert::cmd_verify_cert(
             &cert,
@@ -211,7 +224,11 @@ fn run(cli: Cli) {
             allow_lean_verified,
             strict,
             require_z3_match,
-            toolchain_pin.as_deref(),
+            commands::verify_cert::VerifyCertPins {
+                toolchain_pin: toolchain_pin.as_deref(),
+                evidence_pin: evidence_pin.as_deref(),
+                runtime_policy: runtime_policy.as_deref(),
+            },
             json,
         ),
         Some(Command::ProofStore { command }) => commands::proof_store::cmd_proof_store(command),
@@ -229,6 +246,8 @@ fn run(cli: Cli) {
             trust_approvals,
             observations,
             chain_coverage,
+            external_check_claim,
+            require_dual_checker,
             controls,
             max_mutants,
             require_discriminating,
@@ -247,6 +266,8 @@ fn run(cli: Cli) {
                 trust_approvals: trust_approvals.as_deref(),
                 observations: observations.as_deref(),
                 chain_coverage: &chain_coverage,
+                external_check_claim: &external_check_claim,
+                require_dual_checker: &require_dual_checker,
                 controls_enabled: controls,
                 max_mutants,
                 require_discriminating,

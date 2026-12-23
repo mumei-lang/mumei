@@ -12,6 +12,46 @@ use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
 
+fn check_callback_arguments<'a>(vc: &VCtx<'a>, callee: &Atom, args: &[Expr]) -> MumeiResult<()> {
+    for (index, arg) in args.iter().enumerate() {
+        let Some((transfer, target)) = higher_order::transfer(vc.module_env, callee, index, arg)
+        else {
+            continue;
+        };
+        let param = &callee.params[index];
+        if let Some(reason) = transfer.reason {
+            return Err(MumeiError::verification(format!(
+                "Callback contract coherence for {}.{}: {reason}",
+                callee.name, param.name
+            ))
+            .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+        let target = target.expect("a coherent transfer has a resolved target");
+        let _subsumption = vc
+            .enter_callback_subsumption(&callee.name, index, &target.name)
+            .ok_or_else(|| {
+                MumeiError::verification(format!(
+                    "Recursive callback contract subsumption for {}.{} is not supported",
+                    callee.name, param.name
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive)
+            })?;
+        // Callback subsumption is independent of the caller's path and local bindings.
+        let callback_solver = Solver::new(vc.ctx);
+        check_contract_subsumption(
+            vc,
+            target,
+            param.fn_contract_ensures.as_deref().unwrap_or("true"),
+            param.fn_contract_requires.as_deref(),
+            &callee.name,
+            &param.name,
+            &callback_solver,
+            vc.ctx,
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct MatchArrayResult<'a> {
     len: z3::ast::Dynamic<'a>,
@@ -97,7 +137,7 @@ fn match_arm_array_result<'a>(
     let Some(array) = body_value.as_array() else {
         return Ok(None);
     };
-    let tail = array_value_tail_expr(body);
+    let tail = stmt_value_tail_expr(body);
     let len = tail
         .map(|tail| {
             super::z3_types::array_len_for_expr(vc, env, Some(tail), body_value, solver_opt)
@@ -229,10 +269,10 @@ fn field_access_chain_text(expr: &Expr) -> Option<String> {
     }
 }
 
-fn array_value_tail_expr(stmt: &Stmt) -> Option<&Expr> {
+fn stmt_value_tail_expr(stmt: &Stmt) -> Option<&Expr> {
     match stmt {
         Stmt::Expr(expr, _) => Some(expr),
-        Stmt::Block(stmts, _) => stmts.last().and_then(array_value_tail_expr),
+        Stmt::Block(stmts, _) => stmts.last().and_then(stmt_value_tail_expr),
         _ => None,
     }
 }
@@ -248,7 +288,7 @@ fn collect_array_value_sources(expr: &Expr, sources: &mut std::collections::Hash
             }
         }
         Expr::Block(stmt) => {
-            if let Some(tail) = array_value_tail_expr(stmt) {
+            if let Some(tail) = stmt_value_tail_expr(stmt) {
                 collect_array_value_sources(tail, sources);
             }
         }
@@ -258,14 +298,14 @@ fn collect_array_value_sources(expr: &Expr, sources: &mut std::collections::Hash
             ..
         } => {
             for branch in [then_branch, else_branch] {
-                if let Some(tail) = array_value_tail_expr(branch) {
+                if let Some(tail) = stmt_value_tail_expr(branch) {
                     collect_array_value_sources(tail, sources);
                 }
             }
         }
         Expr::Match { arms, .. } => {
             for arm in arms {
-                if let Some(tail) = array_value_tail_expr(&arm.body) {
+                if let Some(tail) = stmt_value_tail_expr(&arm.body) {
                     collect_array_value_sources(tail, sources);
                 }
             }
@@ -1171,7 +1211,7 @@ fn unfold_constant_calls<'a>(
                 continue;
             };
             let nested_calls = sink_guard.take_frontier();
-            solver.assert(&antecedent.implies(&ens_bool));
+            solver.assert(&vc.call_fact_for_current_path(&antecedent.implies(&ens_bool)));
             asserted_instances += 1;
             next_frontier.extend(nested_calls);
         }
@@ -1306,6 +1346,9 @@ fn termination_obligation_at_call<'a>(
     env: &Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     if !scc_internal_call(vc, callee) {
         return Ok(());
     }
@@ -1347,7 +1390,7 @@ fn termination_obligation_at_call<'a>(
             solver.assert(cond);
         }
         solver.assert(&obligation.not());
-        let check = solver.check();
+        let check = crate::verification::resource_limit::check(solver);
         let err = match check {
             SatResult::Sat => Some(termination_violation_error(
                 vc,
@@ -1380,15 +1423,13 @@ fn termination_obligation_at_call<'a>(
 }
 
 /// `ante => ens` antecedent for a congruent recursive call's ensures
-/// assumption: the callee's `CallerRequires` (or `true`), conjoined with the
-/// path conditions for SCC-internal calls (the induction hypothesis only
-/// holds where the decrease was proved).
+/// assumption: the callee's `CallerRequires` (or `true`) and parameter domains.
+/// The call-site path also restricts where the induction hypothesis holds.
 fn congruent_ensures_antecedent<'a>(
     vc: &VCtx<'a>,
     callee: &Atom,
     caller_requires: &str,
     call_env: &mut Env<'a>,
-    scc_internal: bool,
 ) -> MumeiResult<Bool<'a>> {
     let ctx = vc.ctx;
     let req = if caller_requires.trim() == "true" {
@@ -1402,21 +1443,10 @@ fn congruent_ensures_antecedent<'a>(
         .unwrap_or_else(|| Bool::from_bool(ctx, true))
     };
     let domain_facts = param_domain_facts(vc, callee, call_env)?;
-    let has_domain_facts = domain_facts.simplify().as_bool() != Some(true);
-    if scc_internal {
-        let mut conds: Vec<Bool<'a>> = vc.path_cond_stack.borrow().clone();
-        conds.push(req);
-        if has_domain_facts {
-            conds.push(domain_facts);
-        }
-        let refs: Vec<&Bool<'a>> = conds.iter().collect();
-        Ok(Bool::and(ctx, &refs))
+    if domain_facts.simplify().as_bool() == Some(true) {
+        Ok(req)
     } else {
-        if has_domain_facts {
-            Ok(Bool::and(ctx, &[&req, &domain_facts]))
-        } else {
-            Ok(req)
-        }
+        Ok(Bool::and(ctx, &[&req, &domain_facts]))
     }
 }
 
@@ -1527,7 +1557,7 @@ pub(crate) fn shift_range_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> Shif
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&bv_shift_out_of_range(vc.ctx, &amount));
-        let result = crate::verification::phase_artifacts::check(solver);
+        let result = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match result {
             SatResult::Sat => return ShiftRangeStatus::OutOfRange,
@@ -1569,7 +1599,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&divisor_is_zero);
-        let divides_by_zero = crate::verification::phase_artifacts::check(solver);
+        let divides_by_zero = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match divides_by_zero {
             SatResult::Sat => return DivSafetyStatus::DivisionByZero,
@@ -1581,7 +1611,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&rb._eq(&zero));
-        let divides_by_zero = crate::verification::phase_artifacts::check(solver);
+        let divides_by_zero = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match divides_by_zero {
             SatResult::Sat => return DivSafetyStatus::DivisionByZero,
@@ -1596,7 +1626,7 @@ pub(crate) fn div_safety_status<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> DivSa
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&Bool::and(ctx, &[&lb._eq(&min), &rb._eq(&minus_one)]));
-        let overflows = crate::verification::phase_artifacts::check(solver);
+        let overflows = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match overflows {
             SatResult::Sat => return DivSafetyStatus::Overflow,
@@ -1707,6 +1737,48 @@ pub(crate) fn fixed_width_int(type_name: &str) -> Option<(&'static str, i128, i1
     })
 }
 
+fn wider_int_type(left: Option<&'static str>, right: Option<&'static str>) -> Option<&'static str> {
+    match (
+        left.and_then(fixed_width_int),
+        right.and_then(fixed_width_int),
+    ) {
+        (Some((_, lmin, lmax)), Some((_, rmin, rmax))) if rmax - rmin > lmax - lmin => right,
+        _ => left.or(right),
+    }
+}
+
+fn constant_int_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Number(n) => Some(*n),
+        Expr::Paren(inner) => constant_int_value(inner),
+        Expr::BinaryOp(l, Op::Add, r) => constant_int_value(l)?.checked_add(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Sub, r) => constant_int_value(l)?.checked_sub(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Mul, r) => constant_int_value(l)?.checked_mul(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Div, r) => constant_int_value(l)?.checked_div(constant_int_value(r)?),
+        Expr::BinaryOp(l, Op::Rem, r) => constant_int_value(l)?.checked_rem(constant_int_value(r)?),
+        _ => None,
+    }
+}
+
+fn overflow_binary_int_type(
+    left: &Expr,
+    right: &Expr,
+    lt: Option<&'static str>,
+    rt: Option<&'static str>,
+) -> Option<&'static str> {
+    let adaptive_width = |expr: &Expr, ty| {
+        let n = i128::from(constant_int_value(expr)?);
+        let (ty, min, max) = fixed_width_int(ty)?;
+        Some(if (min..=max).contains(&n) { ty } else { "i64" })
+    };
+    match (lt, rt) {
+        (Some(_), Some(_)) => merge_int_types(lt, rt),
+        (Some(ty), None) => merge_int_types(lt, adaptive_width(right, ty)),
+        (None, Some(ty)) => merge_int_types(adaptive_width(left, ty), rt),
+        (None, None) => None,
+    }
+}
+
 /// The declared fixed-width integer type of a name bound inside an atom's
 /// contract vocabulary: `result` is the return value, every other name is
 /// a parameter. `None` for anything else.
@@ -1781,26 +1853,64 @@ fn expr_struct_type(vc: &VCtx, expr: &Expr) -> Option<String> {
 
 /// The declared fixed-width integer type of a body expression, taken from
 /// the parameter or local it reads. `None` when nothing declares one
-/// (literals, calls, lengths), which the overflow check treats as `i64`.
+/// (such as literals and lengths). The overflow check defaults to `i64`
+/// when neither operand declares a type.
 pub(crate) fn fixed_width_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    infer_int_type(vc, expr, false)
+}
+
+pub(crate) fn overflow_operand_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    infer_int_type(vc, expr, true)
+}
+
+pub(crate) fn overflow_binding_int_type(vc: &VCtx, expr: &Expr) -> Option<&'static str> {
+    overflow_operand_int_type(vc, expr)
+        .or_else(|| constant_int_value(expr).is_some().then_some("i64"))
+}
+
+fn infer_int_type(vc: &VCtx, expr: &Expr, for_overflow: bool) -> Option<&'static str> {
+    let local_lambdas = for_overflow.then(|| vc.local_lambdas.borrow());
     fixed_width_int_type_in_scope(
         vc,
         expr,
         &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
+        local_lambdas.as_deref().unwrap_or(&LambdaScope::new()),
+        for_overflow,
+        false,
     )
 }
 
-fn fixed_width_int_type_in_scope(
-    vc: &VCtx,
+type LambdaScope<'a> = std::collections::HashMap<String, std::rc::Rc<LocalLambda<'a>>>;
+
+fn fixed_width_int_type_in_scope<'a>(
+    vc: &VCtx<'a>,
     expr: &Expr,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    local_lambdas: &LambdaScope<'a>,
+    for_overflow: bool,
+    in_lambda: bool,
 ) -> Option<&'static str> {
+    let default = (for_overflow && !in_lambda).then_some("i64");
+    let infer = |expr: &Expr| {
+        fixed_width_int_type_in_scope(
+            vc,
+            expr,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+            in_lambda,
+        )
+    };
     match expr {
         Expr::Variable(name) => {
             if let Some(ty) = local_types.get(name) {
                 return *ty;
+            }
+            if in_lambda {
+                return None;
             }
             if let Some((_, ty)) = vc
                 .refined_operand_types
@@ -1818,33 +1928,60 @@ fn fixed_width_int_type_in_scope(
             // happens to hold a same-named local of a different type. The
             // innermost instantiation names that atom.
             let instantiated = vc.contracts_in_instantiation.borrow().last().cloned();
-            let atom = instantiated
+            let Some(atom) = instantiated
                 .as_deref()
                 .and_then(|name| vc.module_env.get_atom(name))
-                .or(vc.current_atom)?;
+                .or(vc.current_atom)
+            else {
+                return default;
+            };
             if instantiated.is_some() {
                 if let Some(ty) = contract_name_int_type(vc, atom, name) {
                     return Some(ty);
                 }
             }
             if let Some(ty) = vc.local_int_types.borrow().get(name) {
-                return Some(ty);
+                return *ty;
             }
-            contract_name_int_type(vc, atom, name)
+            contract_name_int_type(vc, atom, name).or(default)
         }
-        Expr::Call(name, _) => {
+        Expr::Call(name, args) => {
             // A call's declared return type fixes its signedness: `f()`
             // returning `i64` in a `u64` operand context must still be
             // caught as a mixed pair rather than adapting.
-            let atom = vc.module_env.get_atom(name)?;
-            let base = vc
+            if for_overflow && !local_types.contains_key(name) {
+                if let Some(lambda) = local_lambdas.get(name) {
+                    return lambda_return_int_type(vc, lambda, args, &infer);
+                }
+            }
+            if in_lambda && local_types.contains_key(name) {
+                return None;
+            }
+            vc.module_env
+                .get_atom(name)
+                .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
+                .or(default)
+        }
+        Expr::CallRef { callee, args, .. } if for_overflow => match callee.as_ref() {
+            Expr::Lambda { .. } => {
+                lambda_expr_return_int_type(vc, callee, local_types, local_lambdas, args, &infer)
+            }
+            Expr::Variable(name) if !local_types.contains_key(name) => local_lambdas
+                .get(name)
+                .and_then(|lambda| lambda_return_int_type(vc, lambda, args, &infer)),
+            Expr::AtomRef { name } => vc
                 .module_env
-                .resolve_base_type(atom.return_type.as_deref()?);
-            fixed_width_int(&base).map(|(ty, _, _)| ty)
+                .get_atom(name)
+                .and_then(|atom| int_type_from_annotation(vc, atom.return_type.as_deref()))
+                .or(default),
+            _ => None,
+        },
+        Expr::BinaryOp(_, op, _) if for_overflow && !matches!(op, Op::Add | Op::Sub | Op::Mul) => {
+            None
         }
         Expr::BinaryOp(
             l,
-            Op::Add
+            op @ (Op::Add
             | Op::Sub
             | Op::Mul
             | Op::Div
@@ -1853,17 +1990,117 @@ fn fixed_width_int_type_in_scope(
             | Op::BitOr
             | Op::BitXor
             | Op::Shl
-            | Op::Shr,
+            | Op::Shr),
             r,
-        ) => fixed_width_int_type_in_scope(vc, l, local_types, local_struct_types)
-            .or_else(|| fixed_width_int_type_in_scope(vc, r, local_types, local_struct_types)),
+        ) => {
+            let lt = infer(l);
+            if for_overflow {
+                overflow_binary_int_type(l, r, lt, infer(r))
+            } else if matches!(op, Op::Add | Op::Sub | Op::Mul) {
+                wider_int_type(lt, infer(r))
+            } else {
+                lt.or_else(|| infer(r))
+            }
+        }
         Expr::IfThenElse {
+            cond,
             then_branch,
             else_branch,
-            ..
-        } => stmt_tail_int_type(vc, then_branch, local_types, local_struct_types)
-            .or_else(|| stmt_tail_int_type(vc, else_branch, local_types, local_struct_types)),
-        Expr::Block(stmt) => stmt_tail_int_type(vc, stmt, local_types, local_struct_types),
+        } => {
+            if in_lambda && local_types.keys().any(|name| cond.rebinds_name(name)) {
+                return None;
+            }
+            let then_ty = stmt_tail_int_type(
+                vc,
+                then_branch,
+                local_types,
+                local_struct_types,
+                local_lambdas,
+                for_overflow,
+                in_lambda,
+            );
+            let else_ty = || {
+                stmt_tail_int_type(
+                    vc,
+                    else_branch,
+                    local_types,
+                    local_struct_types,
+                    local_lambdas,
+                    for_overflow,
+                    in_lambda,
+                )
+            };
+            if for_overflow {
+                let else_ty = else_ty();
+                let literal_fits = |branch: &Stmt, ty: Option<&'static str>| {
+                    stmt_value_tail_expr(branch)
+                        .and_then(constant_int_value)
+                        .zip(ty.and_then(fixed_width_int))
+                        .is_some_and(|(value, (_, min, max))| {
+                            (min..=max).contains(&i128::from(value))
+                        })
+                };
+                if literal_fits(then_branch, else_ty) {
+                    else_ty
+                } else if literal_fits(else_branch, then_ty) {
+                    then_ty
+                } else {
+                    merge_int_types(then_ty, else_ty)
+                }
+            } else {
+                then_ty.or_else(else_ty)
+            }
+        }
+        Expr::Block(stmt) => stmt_tail_int_type(
+            vc,
+            stmt,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+            in_lambda,
+        ),
+        Expr::Match { target, arms } if for_overflow => arms
+            .iter()
+            .map(|arm| {
+                let mut scoped = local_types.clone();
+                if let Pattern::Variable(name) = &arm.pattern {
+                    scoped.insert(name.clone(), infer(target));
+                } else {
+                    let target_enum = (!in_lambda)
+                        .then(|| datatype::infer_expr_enum_name(vc, target))
+                        .flatten();
+                    bind_pattern_int_types(vc, &arm.pattern, target_enum.as_deref(), &mut scoped);
+                }
+                if in_lambda
+                    && local_types.keys().any(|name| {
+                        target.rebinds_name(name)
+                            || arm
+                                .guard
+                                .as_ref()
+                                .is_some_and(|guard| guard.rebinds_name(name))
+                    })
+                {
+                    return None;
+                }
+                stmt_tail_int_type(
+                    vc,
+                    &arm.body,
+                    &scoped,
+                    local_struct_types,
+                    local_lambdas,
+                    for_overflow,
+                    in_lambda,
+                )
+            })
+            .reduce(merge_int_types)
+            .flatten(),
+        Expr::ArrayAccess(..) | Expr::FieldAccess(..) if in_lambda => None,
+        Expr::ArrayAccess(name, _) if for_overflow => {
+            let ty = super::z3_types::array_element_type_name(name, vc);
+            int_type_from_annotation(vc, Some(&ty)).or(default)
+        }
+        Expr::Paren(inner) => infer(inner),
         Expr::FieldAccess(inner, field) => {
             // Preserve the declared width through nested structs and named
             // enum payloads, not only fields whose receiver is a struct.
@@ -1890,33 +2127,244 @@ fn fixed_width_int_type_in_scope(
                         .iter()
                         .find(|candidate| candidate.name == *field)
                         .map(|candidate| candidate.type_name.clone())
-                })?;
-            let base = vc.module_env.resolve_base_type(&declared);
-            fixed_width_int(&base).map(|(ty, _, _)| ty)
+                });
+            int_type_from_annotation(vc, declared.as_deref()).or(default)
         }
-        _ => None,
+        Expr::Number(_) => None,
+        _ => default,
     }
 }
 
-fn stmt_tail_int_type(
+fn merge_int_types(
+    left: Option<&'static str>,
+    right: Option<&'static str>,
+) -> Option<&'static str> {
+    let (_, lmin, lmax) = fixed_width_int(left?)?;
+    let (_, rmin, rmax) = fixed_width_int(right?)?;
+    if lmin <= rmin && rmax <= lmax {
+        left
+    } else if rmin <= lmin && lmax <= rmax {
+        right
+    } else {
+        ["i16", "i32", "i64"].into_iter().find(|ty| {
+            fixed_width_int(ty)
+                .is_some_and(|(_, min, max)| min <= lmin.min(rmin) && lmax.max(rmax) <= max)
+        })
+    }
+}
+
+fn int_type_from_annotation(vc: &VCtx, ty: Option<&str>) -> Option<&'static str> {
+    fixed_width_int(&vc.module_env.resolve_base_type(ty?)).map(|(ty, _, _)| ty)
+}
+
+/// Representation-level domains that predate the fixed-width overflow check.
+/// Narrower `u16`/`u8`/`i16`/`i8` domains are boundary facts (parameters,
+/// call arguments and results), not assumptions to make about every mutable
+/// intermediate array cell.
+fn representation_scalar_int_leaf_domain<'a>(
+    vc: &VCtx<'a>,
+    type_name: &str,
+    value: &Dynamic<'a>,
+) -> Option<Bool<'a>> {
+    let resolved = vc.module_env.resolve_base_type(type_name);
+    if !matches!(resolved.as_str(), "u64" | "u32" | "i32") {
+        return None;
+    }
+    datatype::scalar_int_leaf_domain(vc, &resolved, value)
+}
+
+fn assert_or_defer_domain_fact<'a>(vc: &VCtx<'a>, solver_opt: Option<&Solver<'a>>, fact: Bool<'a>) {
+    if vc.in_match_guard_coverage.get() && solver_opt.is_none() {
+        return;
+    }
+    match solver_opt {
+        Some(solver) => solver.assert(&vc.call_fact_for_current_path(&fact)),
+        None => vc
+            .call_result_domain_facts
+            .borrow_mut()
+            .push((vc.path_cond_conj(), fact)),
+    }
+}
+
+fn assume_fixed_width_result_domain<'a>(
+    vc: &VCtx<'a>,
+    solver_opt: Option<&Solver<'a>>,
+    result_type: Option<&str>,
+    result: &Dynamic<'a>,
+) {
+    if !vc.check_i64_overflow.get() {
+        return;
+    }
+    let Some(type_name) = result_type else {
+        return;
+    };
+    let resolved = vc.module_env.resolve_base_type(type_name);
+    let Some(bound) = datatype::scalar_int_leaf_domain(vc, &resolved, result) else {
+        return;
+    };
+    assert_or_defer_domain_fact(vc, solver_opt, bound);
+}
+
+fn function_type_of_param(
     vc: &VCtx,
+    param: &crate::parser::ast::Param,
+) -> Option<crate::ast::TypeRef> {
+    param
+        .type_ref
+        .as_ref()
+        .filter(|ty| ty.is_fn_type())
+        .cloned()
+        .or_else(|| {
+            param.type_name.as_deref().and_then(|name| {
+                let resolved = vc.module_env.resolve_base_type(name);
+                let parsed = crate::parser::parse_type_ref(&resolved);
+                parsed.is_fn_type().then_some(parsed)
+            })
+        })
+}
+
+fn bind_pattern_int_types(
+    vc: &VCtx,
+    pattern: &Pattern,
+    declared_type: Option<&str>,
+    scope: &mut std::collections::HashMap<String, Option<&'static str>>,
+) {
+    match pattern {
+        Pattern::Variable(name) => {
+            scope.insert(name.clone(), int_type_from_annotation(vc, declared_type));
+        }
+        Pattern::Variant {
+            variant_name,
+            fields,
+        } => {
+            let owner_hint = declared_type.map(|ty| vc.module_env.resolve_base_type(ty));
+            let variant = vc
+                .module_env
+                .resolve_variant_owner_by_hint(variant_name, owner_hint.as_deref())
+                .ok()
+                .flatten()
+                .and_then(|owner| {
+                    owner
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == datatype::variant_leaf(variant_name))
+                });
+            for (index, field) in fields.iter().enumerate() {
+                let ty = variant
+                    .and_then(|v| v.field_types.get(index))
+                    .map(|ty| ty.display_name());
+                bind_pattern_int_types(vc, field, ty.as_deref(), scope);
+            }
+        }
+        Pattern::Literal(_) | Pattern::Wildcard => {}
+    }
+}
+
+fn lambda_return_int_type<'a>(
+    vc: &VCtx<'a>,
+    lambda: &LocalLambda<'a>,
+    args: &[Expr],
+    infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
+) -> Option<&'static str> {
+    match lambda {
+        LocalLambda::Closure { expr, captured } => lambda_expr_return_int_type(
+            vc,
+            expr,
+            &std::collections::HashMap::new(),
+            captured,
+            args,
+            infer_arg,
+        ),
+        LocalLambda::Ite {
+            then_lam, else_lam, ..
+        } => merge_int_types(
+            lambda_return_int_type(vc, then_lam, args, infer_arg),
+            lambda_return_int_type(vc, else_lam, args, infer_arg),
+        ),
+        LocalLambda::Opaque => None,
+    }
+}
+
+fn lambda_expr_return_int_type<'a>(
+    vc: &VCtx<'a>,
+    expr: &Expr,
+    outer_types: &std::collections::HashMap<String, Option<&'static str>>,
+    captured: &LambdaScope<'a>,
+    args: &[Expr],
+    infer_arg: &dyn Fn(&Expr) -> Option<&'static str>,
+) -> Option<&'static str> {
+    let Expr::Lambda {
+        params,
+        return_type,
+        body,
+    } = expr
+    else {
+        return None;
+    };
+    if let Some(ty) = return_type.as_deref() {
+        return int_type_from_annotation(vc, Some(ty));
+    }
+    let mut param_types = outer_types.clone();
+    for (index, param) in params.iter().enumerate() {
+        let ty = match &param.type_ref {
+            Some(annotation) => int_type_from_annotation(vc, Some(&annotation.name)),
+            None => args.get(index).and_then(infer_arg),
+        };
+        param_types.insert(param.name.clone(), ty);
+    }
+    stmt_tail_int_type(
+        vc,
+        body,
+        &param_types,
+        &std::collections::HashMap::new(),
+        captured,
+        true,
+        true,
+    )
+}
+
+fn stmt_tail_int_type<'a>(
+    vc: &VCtx<'a>,
     stmt: &Stmt,
     local_types: &std::collections::HashMap<String, Option<&'static str>>,
     local_struct_types: &std::collections::HashMap<String, String>,
+    local_lambdas: &LambdaScope<'a>,
+    for_overflow: bool,
+    in_lambda: bool,
 ) -> Option<&'static str> {
     match stmt {
-        Stmt::Expr(e, _) => fixed_width_int_type_in_scope(vc, e, local_types, local_struct_types),
+        Stmt::Expr(e, _) => fixed_width_int_type_in_scope(
+            vc,
+            e,
+            local_types,
+            local_struct_types,
+            local_lambdas,
+            for_overflow,
+            in_lambda,
+        )
+        .or_else(|| (for_overflow && constant_int_value(e).is_some()).then_some("i64")),
         Stmt::Block(stmts, _) => {
             let (tail, preceding) = stmts.split_last()?;
             let mut scoped_types = local_types.clone();
             let mut scoped_struct_types = local_struct_types.clone();
             for stmt in preceding {
+                if for_overflow {
+                    for (name, ty) in &mut scoped_types {
+                        if stmt.rebinds_name(name) {
+                            *ty = None;
+                            scoped_struct_types.remove(name);
+                        }
+                    }
+                }
                 if let Stmt::Let { var, value, .. } = stmt {
                     let ty = fixed_width_int_type_in_scope(
                         vc,
                         value,
                         &scoped_types,
                         &scoped_struct_types,
+                        local_lambdas,
+                        for_overflow,
+                        in_lambda,
                     );
                     scoped_types.insert(var.clone(), ty);
                     let struct_type = match value.as_ref() {
@@ -1930,32 +2378,55 @@ fn stmt_tail_int_type(
                     }
                 }
             }
-            stmt_tail_int_type(vc, tail, &scoped_types, &scoped_struct_types)
+            stmt_tail_int_type(
+                vc,
+                tail,
+                &scoped_types,
+                &scoped_struct_types,
+                local_lambdas,
+                for_overflow,
+                in_lambda,
+            )
         }
         _ => None,
     }
 }
 
-/// `--check-i64-overflow`: the operands of a body `+`, `-` or `*` fit in
-/// their integer type `ty` but the unbounded result does not. The compiled
-/// code wraps (or panics in a checked build) there, so a proof in the `Int`
-/// encoding would not describe it.
+fn outside_int_range<'a>(vc: &VCtx<'a>, value: &Int<'a>, lo: i128, hi: i128) -> Bool<'a> {
+    let ctx = vc.ctx;
+    let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
+    let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
+    Bool::or(ctx, &[&value.lt(&min), &value.gt(&max)])
+}
+
 fn i64_overflow_condition<'a>(
     vc: &VCtx<'a>,
-    left: &Int<'a>,
-    right: &Int<'a>,
+    env: &Env<'a>,
     result: &Int<'a>,
     ty: &str,
 ) -> Bool<'a> {
-    let ctx = vc.ctx;
     let (_, lo, hi) = fixed_width_int(ty).unwrap_or(("i64", i64::MIN.into(), i64::MAX.into()));
-    let min = Int::from_str(ctx, &lo.to_string()).expect("integer literal");
-    let max = Int::from_str(ctx, &hi.to_string()).expect("integer literal");
-    let in_range = |v: &Int<'a>| Bool::and(ctx, &[&v.ge(&min), &v.le(&max)]);
-    Bool::and(
-        ctx,
-        &[&in_range(left), &in_range(right), &in_range(result).not()],
-    )
+    let locals = vc.local_int_types.borrow();
+    let mut facts = vec![outside_int_range(vc, result, lo, hi)];
+    for param in vc.current_atom.into_iter().flat_map(|atom| &atom.params) {
+        if locals.contains_key(&param.name) {
+            continue;
+        }
+        let Some((_, lo, hi)) =
+            int_type_from_annotation(vc, param.type_name.as_deref()).and_then(fixed_width_int)
+        else {
+            continue;
+        };
+        let Some(value) = env.get(&param.name).and_then(Dynamic::as_int) else {
+            continue;
+        };
+        // Atom-entry Int parameters are seeded under their source names.
+        // A merged or rebound value may have the same name but not that symbol.
+        if value == Int::new_const(vc.ctx, param.name.as_str()) {
+            facts.push(outside_int_range(vc, &value, lo, hi).not());
+        }
+    }
+    Bool::and(vc.ctx, &facts.iter().collect::<Vec<_>>())
 }
 
 fn i64_overflow_error(outcome: SatResult, ty: &str) -> MumeiResult<()> {
@@ -1989,7 +2460,7 @@ fn check_i64_range<'a>(
         solver.assert(cond);
     }
     solver.assert(overflows);
-    let outcome = crate::verification::phase_artifacts::check(solver);
+    let outcome = super::context::check_with_literal_lemmas(vc, solver);
     solver.pop(1);
     i64_overflow_error(outcome, ty)
 }
@@ -2015,12 +2486,17 @@ fn discharge_i64_overflow_obligations_from<'a>(
         .borrow_mut()
         .drain(start..)
         .collect();
+    let domain_facts: Vec<(Bool<'a>, Bool<'a>)> =
+        vc.call_result_domain_facts.borrow_mut().drain(..).collect();
+    for (path_cond, fact) in &domain_facts {
+        solver.assert(&path_cond.implies(fact));
+    }
     let mut undecided = None;
     for (path_cond, overflows, ty) in obligations {
         solver.push();
         solver.assert(&path_cond);
         solver.assert(&overflows);
-        let outcome = crate::verification::phase_artifacts::check(solver);
+        let outcome = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         match outcome {
             SatResult::Sat => return i64_overflow_error(outcome, ty),
@@ -2059,7 +2535,7 @@ fn bv_binary_op<'a>(
                     solver.assert(cond);
                 }
                 solver.assert(&bv_shift_out_of_range(ctx, &rb));
-                let result = crate::verification::phase_artifacts::check(solver);
+                let result = super::context::check_with_literal_lemmas(vc, solver);
                 solver.pop(1);
                 match result {
                     SatResult::Sat => {
@@ -2086,10 +2562,13 @@ fn bv_binary_op<'a>(
             // Contract clauses and invariants are lowered without a solver;
             // remember the amount so the range is still discharged once the
             // atom's solver carries the preconditions.
-            None => vc
-                .bv_shift_obligations
-                .borrow_mut()
-                .push((vc.path_cond_conj(), rb.clone())),
+            None => {
+                if !vc.in_match_guard_coverage.get() {
+                    vc.bv_shift_obligations
+                        .borrow_mut()
+                        .push((vc.path_cond_conj(), rb.clone()));
+                }
+            }
         }
     }
 
@@ -2216,12 +2695,14 @@ fn bv_binary_op<'a>(
                 // division-safety checks like the shift-range obligations
                 // above so `divisor != 0` and the MIN/-1 pair are still
                 // discharged under the atom's preconditions.
-                vc.bv_div_obligations.borrow_mut().push((
-                    vc.path_cond_conj(),
-                    lb.clone(),
-                    rb.clone(),
-                    unsigned,
-                ));
+                if !vc.in_match_guard_coverage.get() {
+                    vc.bv_div_obligations.borrow_mut().push((
+                        vc.path_cond_conj(),
+                        lb.clone(),
+                        rb.clone(),
+                        unsigned,
+                    ));
+                }
             }
             if unsigned {
                 // `bvudiv`/`bvurem` like the emitted `udiv`/`urem`: the
@@ -2364,6 +2845,9 @@ fn collect_expr_local_lets(expr: &Expr, local: &mut std::collections::HashSet<St
 }
 
 fn record_cover_obligation<'a>(vc: &VCtx<'a>, obligation: Bool<'a>) {
+    if vc.in_match_guard_coverage.get() {
+        return;
+    }
     let Some(obligations) = vc.cover_obligations.as_ref() else {
         return;
     };
@@ -2449,7 +2933,7 @@ fn check_call_argument_domain<'a>(
             }
         } else if matches!(
             vc.module_env.resolve_base_type(element_type).as_str(),
-            "u64" | "u32" | "i32"
+            "u64" | "u32" | "u16" | "u8" | "i32" | "i16" | "i8"
         ) {
             return Err(MumeiError::verification(format!(
                 "Call to '{callee_name}' argument '{param_name}' may be outside the '{}' domain",
@@ -2533,7 +3017,7 @@ fn check_call_argument_domain<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&domain.not());
-        let result = crate::verification::phase_artifacts::check(solver);
+        let result = super::context::check_with_literal_lemmas(vc, solver);
         solver.pop(1);
         if result != SatResult::Unsat {
             return Err(MumeiError::verification(format!(
@@ -2554,6 +3038,9 @@ fn check_call_argument_domains<'a>(
     values: &[Dynamic<'a>],
     call_env: &mut Env<'a>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     for (param, value) in params.iter().zip(values) {
         let Some(type_name) = param.type_name.as_deref() else {
             continue;
@@ -3549,7 +4036,7 @@ fn enum_payload_field_read<'a>(
         solver.push();
         solver.assert(&vc.path_cond_conj());
         solver.assert(&is_variant.not());
-        let tag_proven = crate::verification::phase_artifacts::check(solver) == SatResult::Unsat;
+        let tag_proven = super::context::check_with_literal_lemmas(vc, solver) == SatResult::Unsat;
         solver.pop(1);
         if !tag_proven {
             return Ok(None);
@@ -3567,7 +4054,7 @@ fn enum_payload_field_read<'a>(
     solver.push();
     solver.assert(&vc.path_cond_conj());
     solver.assert(&is_variant.not());
-    let tag_proven = crate::verification::phase_artifacts::check(solver) == SatResult::Unsat;
+    let tag_proven = super::context::check_with_literal_lemmas(vc, solver) == SatResult::Unsat;
     solver.pop(1);
     if !tag_proven {
         return Ok(None);
@@ -3771,7 +4258,7 @@ fn bind_struct_array_fields<'a>(
                 super::z3_types::struct_array_leaf_array(vc, array_name, &path, &field_type, env);
             let selected = leaf_array.select(index);
             let bound = datatype::enum_value_leaf_domain(vc, &selected)
-                .or_else(|| datatype::scalar_int_leaf_domain(vc, &field_type, &selected));
+                .or_else(|| representation_scalar_int_leaf_domain(vc, &field_type, &selected));
             if let (Some(solver), Some(bound)) = (solver_opt, bound) {
                 solver.assert(&bound);
             }
@@ -3927,7 +4414,7 @@ fn read_struct_array_field<'a>(
         super::z3_types::struct_array_leaf_array(vc, array_name, &path, &leaf_type, env);
     let selected = leaf_array.select(&index);
     let bound = datatype::enum_value_leaf_domain(vc, &selected)
-        .or_else(|| datatype::scalar_int_leaf_domain(vc, &leaf_type, &selected));
+        .or_else(|| representation_scalar_int_leaf_domain(vc, &leaf_type, &selected));
     if let (Some(solver), Some(bound)) = (solver_opt, bound) {
         solver.assert(&bound);
     }
@@ -4388,6 +4875,538 @@ mod refined_predicate_rebinding_tests {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EffectConstraintType {
+    Integer,
+    Float,
+    Str,
+    Bool,
+    Array,
+    Other(String),
+}
+
+impl EffectConstraintType {
+    fn numeric(&self) -> bool {
+        matches!(self, Self::Integer | Self::Float)
+    }
+}
+
+fn effect_constraint_type_is_integer(type_name: &str) -> bool {
+    fixed_width_int(type_name).is_some()
+        || matches!(type_name, "usize" | "isize" | "Int" | "int" | "Nat" | "Pos")
+}
+
+fn effect_constraint_declared_type(vc: &VCtx<'_>, type_name: &str) -> EffectConstraintType {
+    let base = vc.module_env.resolve_base_type(type_name);
+    if effect_constraint_type_is_integer(&base) {
+        return EffectConstraintType::Integer;
+    }
+    match base.as_str() {
+        "f64" | "f32" | "Float" | "float" => EffectConstraintType::Float,
+        "bool" | "Bool" => EffectConstraintType::Bool,
+        "Str" | "String" => EffectConstraintType::Str,
+        _ => match lower(&base) {
+            LoweredType::Array(_) => EffectConstraintType::Array,
+            LoweredType::Other(name) => EffectConstraintType::Other(name),
+            _ => EffectConstraintType::Other(base),
+        },
+    }
+}
+
+fn effect_constraint_types_compatible(
+    left: &EffectConstraintType,
+    right: &EffectConstraintType,
+) -> bool {
+    left == right
+        || (left.numeric() && right.numeric())
+        || matches!(
+            (left, right),
+            (EffectConstraintType::Array, EffectConstraintType::Array)
+        )
+}
+
+fn validate_effect_constraint_expr(
+    expr: &Expr,
+    formal_types: &std::collections::HashMap<&str, EffectConstraintType>,
+) -> Result<EffectConstraintType, String> {
+    match expr {
+        Expr::Number(_) => Ok(EffectConstraintType::Integer),
+        Expr::Float(_) => Ok(EffectConstraintType::Float),
+        Expr::StringLit(_) => Ok(EffectConstraintType::Str),
+        Expr::Variable(name) => {
+            if name == "true" || name == "false" {
+                return Ok(EffectConstraintType::Bool);
+            }
+            formal_types.get(name.as_str()).cloned().ok_or_else(|| {
+                format!(
+                    "unknown effect parameter '{name}'; constraints may only reference declared effect parameters"
+                )
+            })
+        }
+        Expr::Paren(inner) => validate_effect_constraint_expr(inner, formal_types),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } if matches!(
+            (&**then_branch, &**else_branch),
+            (
+                Stmt::Expr(Expr::Variable(t), _),
+                Stmt::Expr(Expr::Variable(e), _)
+            ) if t == "false" && e == "true"
+        ) =>
+        {
+            // The parser desugars unary `!` into exactly this shape.
+            let cond_ty = validate_effect_constraint_expr(cond, formal_types)?;
+            if cond_ty != EffectConstraintType::Bool {
+                return Err("unary `!` requires a bool operand".to_string());
+            }
+            Ok(EffectConstraintType::Bool)
+        }
+        Expr::BinaryOp(left, op, right) => {
+            if !matches!(
+                op,
+                Op::Add
+                    | Op::Sub
+                    | Op::Mul
+                    | Op::Eq
+                    | Op::Neq
+                    | Op::Gt
+                    | Op::Lt
+                    | Op::Ge
+                    | Op::Le
+                    | Op::And
+                    | Op::Or
+                    | Op::Implies
+            ) {
+                return Err(format!(
+                    "operator {op:?} is outside the supported pure effect-constraint fragment"
+                ));
+            }
+            let left_ty = validate_effect_constraint_expr(left, formal_types)?;
+            let right_ty = validate_effect_constraint_expr(right, formal_types)?;
+            match op {
+                Op::And | Op::Or | Op::Implies => {
+                    if left_ty != EffectConstraintType::Bool
+                        || right_ty != EffectConstraintType::Bool
+                    {
+                        return Err(format!(
+                            "operator {op:?} requires bool operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Eq | Op::Neq => {
+                    if !effect_constraint_types_compatible(&left_ty, &right_ty) {
+                        return Err(format!(
+                            "operator {op:?} cannot compare {left_ty:?} with {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Gt | Op::Lt | Op::Ge | Op::Le => {
+                    if !left_ty.numeric() || !right_ty.numeric() {
+                        return Err(format!(
+                            "operator {op:?} requires numeric operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(EffectConstraintType::Bool)
+                }
+                Op::Add => {
+                    if left_ty == EffectConstraintType::Str && right_ty == EffectConstraintType::Str
+                    {
+                        return Ok(EffectConstraintType::Str);
+                    }
+                    if left_ty.numeric() && right_ty.numeric() {
+                        return Ok(
+                            if left_ty == EffectConstraintType::Float
+                                || right_ty == EffectConstraintType::Float
+                            {
+                                EffectConstraintType::Float
+                            } else {
+                                EffectConstraintType::Integer
+                            },
+                        );
+                    }
+                    Err(format!(
+                        "operator Add requires numeric or string operands of the same shape, got {left_ty:?} and {right_ty:?}"
+                    ))
+                }
+                Op::Sub | Op::Mul => {
+                    if !left_ty.numeric() || !right_ty.numeric() {
+                        return Err(format!(
+                            "operator {op:?} requires numeric operands, got {left_ty:?} and {right_ty:?}"
+                        ));
+                    }
+                    Ok(
+                        if left_ty == EffectConstraintType::Float
+                            || right_ty == EffectConstraintType::Float
+                        {
+                            EffectConstraintType::Float
+                        } else {
+                            EffectConstraintType::Integer
+                        },
+                    )
+                }
+                _ => unreachable!("operators outside the fragment return before lowering"),
+            }
+        }
+        Expr::Call(name, args)
+            if matches!(
+                name.as_str(),
+                "starts_with"
+                    | "ends_with"
+                    | "contains"
+                    | "not_contains"
+                    | "matches"
+                    | "match_regex"
+                    | "re_match"
+            ) =>
+        {
+            if args.len() != 2 {
+                return Err(format!("call '{name}' requires exactly two arguments"));
+            }
+            for arg in args {
+                let arg_ty = validate_effect_constraint_expr(arg, formal_types)?;
+                if arg_ty != EffectConstraintType::Str {
+                    return Err(format!(
+                        "call '{name}' requires string arguments, got {arg_ty:?}"
+                    ));
+                }
+            }
+            Ok(EffectConstraintType::Bool)
+        }
+        Expr::Call(name, args) if name == "len" => {
+            if args.len() != 1 {
+                return Err("call 'len' requires exactly one argument".to_string());
+            }
+            let arg_ty = validate_effect_constraint_expr(&args[0], formal_types)?;
+            if arg_ty != EffectConstraintType::Str {
+                // Array lengths are tied to source-level array names by the
+                // general translator. Effect formals are substituted after
+                // parsing, so there is no reliable source name from which to
+                // recover the actual argument's tracked length.
+                return Err(format!(
+                    "call 'len' requires a string argument in effect constraints, got {arg_ty:?}"
+                ));
+            }
+            Ok(EffectConstraintType::Integer)
+        }
+        Expr::Call(name, _) => Err(format!(
+            "call '{name}' is outside the pure built-in fragment allowed in effect constraints"
+        )),
+        _ => Err(
+            "effect constraints must be pure arithmetic, boolean, or supported string expressions"
+                .to_string(),
+        ),
+    }
+}
+
+fn effect_param_value_matches_type<'a>(
+    vc: &VCtx<'a>,
+    value: &Dynamic<'a>,
+    type_name: &str,
+) -> bool {
+    let base = vc.module_env.resolve_base_type(type_name);
+    if effect_constraint_type_is_integer(&base) {
+        // Integer literals stay `Int` even in `--bitvec-i64`, while declared
+        // integer parameters may be `BV` there. Both encodings represent the
+        // same source-level integer type and are bridged by arithmetic.
+        return value.as_int().is_some() || value.as_bv().is_some();
+    }
+    let expected =
+        datatype::param_z3_value_for_vc(vc, "__effect_param_type_probe", Some(type_name));
+    value.get_sort() == expected.get_sort()
+}
+
+fn validate_effect_formal_parameter_names(
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+) -> MumeiResult<()> {
+    let mut seen = std::collections::HashSet::new();
+    for param in formal_params {
+        if !seen.insert(param.name.as_str()) {
+            return Err(MumeiError::verification(format!(
+                "Effect '{effect}.{operation}' has duplicate formal parameter name '{}'",
+                param.name
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive));
+        }
+    }
+    Ok(())
+}
+
+fn validate_effect_perform_arguments<'a>(
+    vc: &VCtx<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    // Parameterless effects are markers: their operations may carry payload
+    // arguments (for example `perform FileRead.read(path)`), and those payloads
+    // are not effect instantiation formals. Once formals are declared, the
+    // perform arguments are the evidence for those formals and must match exactly.
+    if formal_params.is_empty() {
+        return Ok(());
+    }
+    if formal_params.len() != arg_z3_values.len() {
+        return Err(MumeiError::verification(format!(
+            "Effect '{effect}.{operation}' expects {} argument(s), but perform supplies {}",
+            formal_params.len(),
+            arg_z3_values.len()
+        ))
+        .with_verdict(crate::verification::VerdictKind::Rejected));
+    }
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        if !effect_param_value_matches_type(vc, value, &param.type_name) {
+            return Err(MumeiError::type_error(format!(
+                "Effect '{effect}.{operation}' parameter '{}' expects type '{}' but the perform argument has a different Z3 sort",
+                param.name, param.type_name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_effect_perform_argument_domains<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        let resolved_type = vc.module_env.resolve_base_type(&param.type_name);
+        let Some(domain) = datatype::scalar_int_leaf_domain(vc, &resolved_type, value) else {
+            continue;
+        };
+        solver.push();
+        solver.assert(&vc.path_cond_conj());
+        solver.assert(&domain.not());
+        let message = format!(
+            "Effect '{effect}.{operation}' parameter '{}' may be outside the '{}' domain",
+            param.name, resolved_type
+        );
+        let result = super::context::check_body_obligation(vc, solver, &message);
+        solver.pop(1);
+        if result? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+    }
+    Ok(())
+}
+
+fn lower_effect_constraint_part<'a>(
+    vc: &VCtx<'a>,
+    constraint_ast: &Expr,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+    solver_opt: Option<&Solver<'a>>,
+) -> MumeiResult<Bool<'a>> {
+    let constraint_part = crate::verification::invariant_inference::expr_to_string(constraint_ast);
+    let formal_types: std::collections::HashMap<&str, EffectConstraintType> = formal_params
+        .iter()
+        .map(|param| {
+            (
+                param.name.as_str(),
+                effect_constraint_declared_type(vc, &param.type_name),
+            )
+        })
+        .collect();
+    let constraint_type =
+        validate_effect_constraint_expr(constraint_ast, &formal_types).map_err(|reason| {
+            MumeiError::verification(format!(
+                "Effect constraint '{constraint_part}' cannot be enforced symbolically: {reason}"
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        })?;
+    if constraint_type != EffectConstraintType::Bool {
+        return Err(MumeiError::type_error(format!(
+            "Effect constraint '{constraint_part}' must evaluate to bool, got {constraint_type:?}"
+        )));
+    }
+
+    let mut constraint_env = Env::new();
+    for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+        constraint_env.insert(param.name.clone(), value.clone());
+    }
+    let int_types_before = vc.local_int_types.borrow().clone();
+    for param in formal_params {
+        let ty = int_type_from_annotation(vc, Some(&param.type_name));
+        vc.local_int_types
+            .borrow_mut()
+            .insert(param.name.clone(), ty);
+    }
+    let lowered = expr_to_z3(vc, constraint_ast, &mut constraint_env, solver_opt);
+    *vc.local_int_types.borrow_mut() = int_types_before;
+    let lowered = lowered.map_err(|err| {
+        MumeiError::verification(format!(
+            "Effect constraint '{constraint_part}' could not be lowered: {err}"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive)
+    })?;
+    lowered.as_bool().ok_or_else(|| {
+        MumeiError::type_error(format!(
+            "Effect constraint '{constraint_part}' must evaluate to bool"
+        ))
+    })
+}
+
+fn validate_effect_perform_signature_and_domains<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
+    validate_effect_formal_parameter_names(effect, operation, formal_params)?;
+    validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+    validate_effect_perform_argument_domains(
+        vc,
+        solver,
+        effect,
+        operation,
+        formal_params,
+        arg_z3_values,
+    )
+}
+
+fn validate_effect_perform_without_solver<'a>(
+    vc: &VCtx<'a>,
+    effect: &str,
+    operation: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    validate_effect_formal_parameter_names(effect, operation, formal_params)?;
+    validate_effect_perform_arguments(vc, effect, operation, formal_params, arg_z3_values)?;
+    if formal_params
+        .iter()
+        .zip(arg_z3_values.iter())
+        .any(|(param, value)| {
+            datatype::scalar_int_leaf_domain(
+                vc,
+                &vc.module_env.resolve_base_type(&param.type_name),
+                value,
+            )
+            .is_some()
+        })
+    {
+        return Err(MumeiError::verification(format!(
+            "Effect parameter domain for perform '{effect}.{operation}' requires solver-backed verification"
+        ))
+        .with_verdict(crate::verification::VerdictKind::Inconclusive));
+    }
+    Ok(())
+}
+
+fn enforce_effect_constraint_at_perform<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
+    effect: &str,
+    operation: &str,
+    constraint: &str,
+    formal_params: &[crate::parser::EffectDefParam],
+    arg_z3_values: &[Dynamic<'a>],
+) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
+
+    let constraint_ast =
+        crate::parser::parse_expression_checked(constraint).map_err(|failures| {
+            MumeiError::verification(format!(
+                "Effect constraint '{constraint}' cannot be parsed completely: {}",
+                failures.join("; ")
+            ))
+            .with_verdict(crate::verification::VerdictKind::Inconclusive)
+        })?;
+    let mut constraint_parts = Vec::new();
+    flatten_effect_constraint_conjunction(&constraint_ast, &mut constraint_parts);
+    for (part_index, constraint_ast) in constraint_parts.into_iter().enumerate() {
+        let constraint_part =
+            crate::verification::invariant_inference::expr_to_string(constraint_ast);
+        let constraint_bool = lower_effect_constraint_part(
+            vc,
+            constraint_ast,
+            formal_params,
+            arg_z3_values,
+            Some(solver),
+        )?;
+        if let Some(count) = vc.constraint_count {
+            let current = count.get();
+            if current >= vc.constraint_budget {
+                return Err(MumeiError::verification(format!(
+                    "Constraint budget exceeded for effect '{effect}' string constraint: {current} constraints (limit: {})",
+                    vc.constraint_budget
+                ))
+                .with_verdict(crate::verification::VerdictKind::Inconclusive));
+            }
+            count.set(current + 1);
+        }
+
+        solver.push();
+        for cond in vc.path_cond_stack.borrow().iter() {
+            solver.assert(cond);
+        }
+        solver.assert(&constraint_bool.not());
+        let message = format!(
+            "Effect constraint not satisfied at perform site: '{constraint_part}' for effect '{effect}.{operation}'"
+        );
+        let constraint_check = super::context::check_body_obligation(vc, solver, &message);
+        let counterexample = if matches!(&constraint_check, Ok(SatResult::Sat)) {
+            solver.get_model().map(|model| {
+                let mut object = serde_json::Map::new();
+                for (param, value) in formal_params.iter().zip(arg_z3_values.iter()) {
+                    if let Some(evaluated) = model.eval(value, true) {
+                        object.insert(
+                            param.name.clone(),
+                            serde_json::Value::String(evaluated.to_string()),
+                        );
+                    }
+                }
+                serde_json::Value::Object(object)
+            })
+        } else {
+            None
+        };
+        solver.pop(1);
+        if constraint_check? == SatResult::Sat {
+            return Err(MumeiError::verification(message)
+                .with_help(
+                    "Prove the effect parameter constraint before perform using requires or branch conditions.",
+                )
+                .with_counterexample(counterexample)
+                .with_verdict(crate::verification::VerdictKind::Rejected));
+        }
+
+        let track_label = format!(
+            "track_effect_constraint_{}_{}_{}_{}",
+            effect,
+            operation,
+            part_index,
+            vc.tracked_literals.borrow().len()
+        );
+        let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
+        let execution_window = vc.path_cond_conj();
+        vc.assert_and_track(
+            solver,
+            &execution_window.implies(&constraint_bool),
+            &track_bool,
+        );
+        profile_solver_assertion(vc, &track_label, None);
+    }
+    Ok(())
+}
+
 pub(crate) fn expr_to_z3<'a>(
     vc: &VCtx<'a>,
     expr: &Expr,
@@ -4419,16 +5438,25 @@ pub(crate) fn expr_to_z3<'a>(
             }
         }
         // Plan 9: String literal to Z3 String Sort
-        Expr::StringLit(s) => Ok(Z3String::from_str(ctx, s).unwrap().into()),
+        Expr::StringLit(s) => {
+            let value = Z3String::from_str(ctx, s).map_err(|_| {
+                MumeiError::verification(
+                    "String literals containing NUL cannot be represented in Z3 strings",
+                )
+            })?;
+            Ok(value.into())
+        }
         Expr::Variable(name) => {
             // Wire check_alive() into variable access: if the variable has been
             // consumed, report a use-after-consume error.
-            if let Some(lctx_cell) = vc.linearity_ctx {
-                if let Err(e) = lctx_cell.borrow_mut().check_alive(name) {
-                    return Err(MumeiError::verification(format!(
-                        "Linearity violation: {}",
-                        e
-                    )));
+            if !vc.in_match_guard_coverage.get() {
+                if let Some(lctx_cell) = vc.linearity_ctx {
+                    if let Err(e) = lctx_cell.borrow_mut().check_alive(name) {
+                        return Err(MumeiError::verification(format!(
+                            "Linearity violation: {}",
+                            e
+                        )));
+                    }
                 }
             }
             // The parser represents `true` / `false` boolean literals as
@@ -4467,6 +5495,9 @@ pub(crate) fn expr_to_z3<'a>(
                 return temporal_witness_call_to_z3(vc, name, args, env, solver_opt);
             }
             match name.as_str() {
+                crate::hir::TASK_EXIT => {
+                    Err(MumeiError::verification(crate::hir::TASK_EXIT_PLACEMENT))
+                }
                 // =============================================================
                 // ensures / invariant 内の forall/exists 量化子サポート
                 // =============================================================
@@ -4904,6 +5935,22 @@ pub(crate) fn expr_to_z3<'a>(
                         )));
                     }
                     let str_val = expr_to_z3(vc, &args[0], env, solver_opt)?;
+
+                    // Mumei `Str` values are NUL-terminated UTF-8 at the FFI/LLVM
+                    // boundary, so interior NUL is outside the string domain and
+                    // the negative guard `not_contains` is exact true. Positive
+                    // NUL patterns still fail closed when the literal is lowered:
+                    // accepting them as ordinary falsehoods would silently bless a
+                    // contract shape the verifier cannot represent generally.
+                    if name == "not_contains" {
+                        if let Expr::StringLit(literal) = &args[1] {
+                            if literal.contains('\0') && str_val.as_string().is_some() {
+                                mark_string_constraints(vc);
+                                return Ok(Bool::from_bool(ctx, true).into());
+                            }
+                        }
+                    }
+
                     let pattern_val = expr_to_z3(vc, &args[1], env, solver_opt)?;
 
                     // Both arguments must be Z3 String Sort
@@ -4914,8 +5961,27 @@ pub(crate) fn expr_to_z3<'a>(
                         let result: Bool = match name.as_str() {
                             "starts_with" => pat_z3.prefix(&str_z3),
                             "ends_with" => pat_z3.suffix(&str_z3),
-                            "contains" => str_z3.contains(&pat_z3),
-                            "not_contains" => str_z3.contains(&pat_z3).not(),
+                            "contains" | "not_contains" => {
+                                let contains_result = str_z3.contains(&pat_z3);
+                                if let Expr::StringLit(literal) = &args[1] {
+                                    if let Some(re) =
+                                        crate::verification::support::reglan::literal_search(
+                                            ctx, literal,
+                                        )
+                                    {
+                                        let regex_result = str_z3.regex_matches(&re);
+                                        vc.record_literal_contains_lemma(
+                                            solver_opt,
+                                            contains_result._eq(&regex_result),
+                                        );
+                                    }
+                                }
+                                if name == "not_contains" {
+                                    contains_result.not()
+                                } else {
+                                    contains_result
+                                }
+                            }
                             _ => unreachable!(),
                         };
                         Ok(result.into())
@@ -5061,6 +6127,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 args.len()
                             )));
                         }
+                        check_callback_arguments(vc, &callee, args)?;
                         // 引数を評価
                         let mut arg_vals = Vec::new();
                         let mut arg_leaf_snapshots = Vec::new();
@@ -5094,7 +6161,6 @@ pub(crate) fn expr_to_z3<'a>(
                             env,
                         )?;
                         let cong = vc.callee_congruent(&callee);
-                        let scc_internal = cong && scc_internal_call(vc, &callee);
 
                         // 仮引数名と実引数値の対応を構築
                         let mut call_env = env.clone();
@@ -5150,32 +6216,34 @@ pub(crate) fn expr_to_z3<'a>(
                         // For each callee parameter, if it is `ref`/`ref mut`, call borrow().
                         // If the callee has `consumed_params`, call consume() for the
                         // corresponding argument variable.
-                        if let Some(lctx_cell) = vc.linearity_ctx {
-                            // Handle ref/ref mut parameters → borrow
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.is_ref || param.is_ref_mut {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(i) {
-                                        let _ = lctx_cell.borrow_mut().borrow(arg_name, name);
+                        if !vc.in_match_guard_coverage.get() {
+                            if let Some(lctx_cell) = vc.linearity_ctx {
+                                // Handle ref/ref mut parameters → borrow
+                                for (i, param) in callee.params.iter().enumerate() {
+                                    if param.is_ref || param.is_ref_mut {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(i) {
+                                            let _ = lctx_cell.borrow_mut().borrow(arg_name, name);
+                                        }
                                     }
                                 }
-                            }
-                            // Handle consumed params (either spelling) → consume
-                            for consumed_name in &callee.consumed_names() {
-                                if let Some(idx) =
-                                    callee.params.iter().position(|p| p.name == *consumed_name)
-                                {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(idx) {
-                                        if let Err(e) = lctx_cell.borrow_mut().consume(arg_name) {
-                                            return Err(MumeiError::verification(format!(
-                                                "Linearity violation at call to '{}': {}",
-                                                name, e
-                                            )));
+                                // Handle consumed params (either spelling) → consume
+                                for consumed_name in &callee.consumed_names() {
+                                    if let Some(idx) =
+                                        callee.params.iter().position(|p| p.name == *consumed_name)
+                                    {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(idx) {
+                                            if let Err(e) = lctx_cell.borrow_mut().consume(arg_name)
+                                            {
+                                                return Err(MumeiError::verification(format!(
+                                                    "Linearity violation at call to '{}': {}",
+                                                    name, e
+                                                )));
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-
                         // Termination obligation for SCC-internal calls,
                         // checked before the callee requires check and before
                         // any ensures assumption is asserted.
@@ -5431,7 +6499,7 @@ pub(crate) fn expr_to_z3<'a>(
                                         }
                                         solver.assert(&pred_bool.not());
                                         let refined_check =
-                                            crate::verification::phase_artifacts::check(solver);
+                                            super::context::check_with_literal_lemmas(vc, solver);
                                         solver.pop(1);
                                         if refined_check == SatResult::Sat {
                                             return Err(MumeiError::verification(
@@ -5615,15 +6683,13 @@ pub(crate) fn expr_to_z3<'a>(
                             datatype::param_z3_value_for_vc(vc, result_name.as_str(), result_type)
                         };
 
-                        // A widened-integer enum payload leaf
-                        // (`u64`/`u32`/`i32`) keeps its declared width on a
-                        // call result too — the result const is minted
-                        // fresh here, so the param-time domain asserts
+                        // Scalar and enum payload leaves keep their declared
+                        // widths on a call result too — the result const is
+                        // minted fresh here, so the param-time domain asserts
                         // cannot reach it.
-                        if let (Some(solver), Some(bound)) =
-                            (solver_opt, datatype::enum_value_leaf_domain(vc, &result_z3))
-                        {
-                            solver.assert(&bound);
+                        assume_fixed_width_result_domain(vc, solver_opt, result_type, &result_z3);
+                        if let Some(bound) = datatype::enum_value_leaf_domain(vc, &result_z3) {
+                            assert_or_defer_domain_fact(vc, solver_opt, bound);
                         }
 
                         // Array results: mint the result's `len` symbol up
@@ -5670,7 +6736,7 @@ pub(crate) fn expr_to_z3<'a>(
                             if let (Some(solver), Some(nn)) =
                                 (solver_opt, nonneg_constraint(ctx, &len_sym))
                             {
-                                solver.assert(&nn);
+                                solver.assert(&vc.call_fact_for_current_path(&nn));
                             }
                             if rec_signature.is_none() {
                                 env.insert(array_root_len_key(&result_name), len_sym.clone());
@@ -5858,11 +6924,14 @@ pub(crate) fn expr_to_z3<'a>(
                                                     &callee,
                                                     &caller_requires,
                                                     &mut call_env,
-                                                    scc_internal,
                                                 )?;
-                                                solver.assert(&ante.implies(&pred_bool));
+                                                solver.assert(&vc.call_fact_for_current_path(
+                                                    &ante.implies(&pred_bool),
+                                                ));
                                             } else {
-                                                solver.assert(&pred_bool);
+                                                solver.assert(
+                                                    &vc.call_fact_for_current_path(&pred_bool),
+                                                );
                                             }
                                         }
                                     }
@@ -5914,9 +6983,8 @@ pub(crate) fn expr_to_z3<'a>(
                                     unfold_key.as_ref().map(|_| UnfoldSinkGuard::new(vc));
                                 // Congruent recursive call: assume the callee's
                                 // ensures as the induction hypothesis
-                                // `CallerRequires => CallerEnsures`. SCC-internal
-                                // calls additionally conjoin the path conditions
-                                // under which the decrease was proved.
+                                // `CallerRequires => CallerEnsures`, restricted
+                                // to the call path where any decrease was proved.
                                 let ens_z3 = super::z3_types::with_array_shared_markers_restored(
                                     &mut call_env,
                                     |env| {
@@ -5931,9 +6999,10 @@ pub(crate) fn expr_to_z3<'a>(
                                         &callee,
                                         &caller_requires,
                                         &mut pre_havoc_env,
-                                        scc_internal,
                                     )?;
-                                    solver.assert(&ante.implies(&ens_bool));
+                                    solver.assert(
+                                        &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),
+                                    );
                                     if let (Some(unfold_key), Some(unfold_guard)) =
                                         (unfold_key.as_ref(), unfold_guard.as_ref())
                                     {
@@ -5956,7 +7025,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 )?;
                                 if let Some(ens_bool) = ens_z3.as_bool() {
                                     if let Some(solver) = solver_opt {
-                                        solver.assert(&ens_bool);
+                                        solver.assert(&vc.call_fact_for_current_path(&ens_bool));
                                     }
                                 }
 
@@ -6027,49 +7096,12 @@ pub(crate) fn expr_to_z3<'a>(
                         // Release borrows after call returns.
                         // Once the callee has finished, ref/ref mut borrows are released
                         // so the owner can be consumed or re-borrowed.
-                        if let Some(lctx_cell) = vc.linearity_ctx {
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.is_ref || param.is_ref_mut {
-                                    if let Some(Expr::Variable(arg_name)) = args.get(i) {
-                                        lctx_cell.borrow_mut().release_borrow(arg_name, name);
-                                    }
-                                }
-                            }
-                        }
-
-                        // =============================================================
-                        // Subsumption Check: atom_ref argument vs contract ensures
-                        // =============================================================
-                        // When a callee parameter has either callback contract
-                        // clause and the corresponding argument is
-                        // atom_ref(concrete_name), verify both subsumption
-                        // directions. Fail closed when either implication cannot
-                        // be established.
-                        if let Some(solver) = solver_opt {
-                            for (i, param) in callee.params.iter().enumerate() {
-                                if param.fn_contract_ensures.is_some()
-                                    || param.fn_contract_requires.is_some()
-                                {
-                                    if let Some(Expr::AtomRef {
-                                        name: ref concrete_name,
-                                    }) = args.get(i)
-                                    {
-                                        if let Some(concrete_atom) =
-                                            vc.module_env.get_atom(concrete_name).cloned()
-                                        {
-                                            check_contract_subsumption(
-                                                vc,
-                                                &concrete_atom,
-                                                param
-                                                    .fn_contract_ensures
-                                                    .as_deref()
-                                                    .unwrap_or("true"),
-                                                param.fn_contract_requires.as_deref(),
-                                                name,
-                                                &param.name,
-                                                solver,
-                                                ctx,
-                                            )?;
+                        if !vc.in_match_guard_coverage.get() {
+                            if let Some(lctx_cell) = vc.linearity_ctx {
+                                for (i, param) in callee.params.iter().enumerate() {
+                                    if param.is_ref || param.is_ref_mut {
+                                        if let Some(Expr::Variable(arg_name)) = args.get(i) {
+                                            lctx_cell.borrow_mut().release_borrow(arg_name, name);
                                         }
                                     }
                                 }
@@ -6218,7 +7250,7 @@ pub(crate) fn expr_to_z3<'a>(
                                         }
                                         solver.assert(&pred_bool.not());
                                         let refined_check =
-                                            crate::verification::phase_artifacts::check(solver);
+                                            super::context::check_with_literal_lemmas(vc, solver);
                                         solver.pop(1);
                                         if refined_check == SatResult::Sat {
                                             return Err(MumeiError::verification(
@@ -6580,8 +7612,9 @@ pub(crate) fn expr_to_z3<'a>(
             }
             let selected = array.select(&idx);
             if let Some(solver) = solver_opt {
-                let bound = datatype::enum_value_leaf_domain(vc, &selected)
-                    .or_else(|| datatype::scalar_int_leaf_domain(vc, &element_type, &selected));
+                let bound = datatype::enum_value_leaf_domain(vc, &selected).or_else(|| {
+                    representation_scalar_int_leaf_domain(vc, &element_type, &selected)
+                });
                 if let Some(bound) = bound {
                     solver.assert(&bound);
                 }
@@ -6784,7 +7817,8 @@ pub(crate) fn expr_to_z3<'a>(
                                 solver.assert(cond);
                             }
                             solver.assert(&rr._eq(&Real::from_real(ctx, 0, 1)));
-                            let zero_divisor = crate::verification::phase_artifacts::check(solver);
+                            let zero_divisor =
+                                super::context::check_with_literal_lemmas(vc, solver);
                             solver.pop(1);
                             match zero_divisor {
                                 SatResult::Sat => {
@@ -6807,9 +7841,12 @@ pub(crate) fn expr_to_z3<'a>(
                                 SatResult::Unsat => {}
                             }
                         } else {
-                            vc.div_zero_obligations
-                                .borrow_mut()
-                                .push((vc.path_cond_conj(), rr._eq(&Real::from_real(ctx, 0, 1))));
+                            if !vc.in_match_guard_coverage.get() {
+                                vc.div_zero_obligations.borrow_mut().push((
+                                    vc.path_cond_conj(),
+                                    rr._eq(&Real::from_real(ctx, 0, 1)),
+                                ));
+                            }
                         }
                         Ok(lr.div(&rr).into())
                     }
@@ -6907,10 +7944,10 @@ pub(crate) fn expr_to_z3<'a>(
                             && vc.recursion.lambda_bind_depth.get() == 0
                             && vc.contracts_in_instantiation.borrow().is_empty()
                         {
-                            let ty = fixed_width_int_type(vc, left)
-                                .or_else(|| fixed_width_int_type(vc, right))
-                                .unwrap_or("i64");
-                            let overflows = i64_overflow_condition(vc, &li, &ri, &result, ty);
+                            let lt = overflow_operand_int_type(vc, left);
+                            let rt = overflow_operand_int_type(vc, right);
+                            let ty = overflow_binary_int_type(left, right, lt, rt).unwrap_or("i64");
+                            let overflows = i64_overflow_condition(vc, env, &result, ty);
                             match solver_opt {
                                 Some(solver) => check_i64_range(vc, solver, &overflows, ty)?,
                                 // Loop conditions and match guards are lowered
@@ -7009,9 +8046,11 @@ pub(crate) fn expr_to_z3<'a>(
                             solver.pop(1);
                             check?;
                         } else {
-                            vc.div_zero_obligations
-                                .borrow_mut()
-                                .push((vc.path_cond_conj(), ri._eq(&Int::from_i64(ctx, 0))));
+                            if !vc.in_match_guard_coverage.get() {
+                                vc.div_zero_obligations
+                                    .borrow_mut()
+                                    .push((vc.path_cond_conj(), ri._eq(&Int::from_i64(ctx, 0))));
+                            }
                         }
                         if matches!(op, Op::Rem) {
                             Ok(truncated_rem(ctx, &li, &ri).into())
@@ -7056,19 +8095,13 @@ pub(crate) fn expr_to_z3<'a>(
             let c = expr_to_z3(vc, cond, env, solver_opt)?
                 .as_bool()
                 .ok_or(MumeiError::type_error("If condition must be boolean"))?;
-            // Track the path condition for sub-statements that need it
-            // (currently only the loop-invariant base case inside the
-            // branch), without touching the solver's persistent assertion
-            // stack. This lets, e.g., `if n <= 1 { n } else { let i = 1;
-            // while i < n invariant: i >= 1 && i <= n … }` verify because
-            // the inner invariant base case can rely on `n > 1` from the
-            // surrounding else-guard, while still keeping `let left =
-            // merge_sort(mid)` ensures-asserts (`left == mid`) live for the
-            // outer postcondition check.
+            // Use branch conditions for local obligations and keep imported
+            // call facts available after the merge, but only on their branch.
             // Binding types are scoped like the value env: each branch runs
-            // on a fresh snapshot, and afterwards only entries the two
-            // branches agree on survive (an if-local `let` must not leak its
-            // inferred type onto an outer binding).
+            // on a fresh snapshot. Afterwards entries keep a type only when
+            // both branches agree; entries rebindable on either side survive
+            // with an unknown type so they cannot fall back to a shadowed
+            // parameter's width.
             let types_before = vc.local_enum_types.borrow().clone();
             let struct_types_before = vc.local_struct_types.borrow().clone();
             let lambdas_before = vc.local_lambdas.borrow().clone();
@@ -7116,17 +8149,17 @@ pub(crate) fn expr_to_z3<'a>(
                 }
             }
             *vc.local_struct_types.borrow_mut() = merged_struct;
-            // A local keeps its integer type only when both branches agree;
-            // otherwise the checker falls back to the declared parameter or i64.
+            // Keep a binding even when the branches disagree on its type,
+            // so a shadowed parameter cannot supply the wrong width.
             let else_int_types = vc.local_int_types.borrow().clone();
-            let mut merged_int = int_types_before;
-            merged_int.retain(|k, v| {
-                then_int_types.get(k) == Some(v) && else_int_types.get(k) == Some(v)
-            });
-            for (k, v) in then_int_types.iter() {
-                if else_int_types.get(k) == Some(v) {
-                    merged_int.insert(k.clone(), v);
+            let mut merged_int = then_int_types;
+            for (name, ty) in &mut merged_int {
+                if else_int_types.get(name) != Some(ty) {
+                    *ty = None;
                 }
+            }
+            for (name, _) in else_int_types {
+                merged_int.entry(name).or_insert(None);
             }
             *vc.local_int_types.borrow_mut() = merged_int;
             // Same merge rule as the value env: a binding only on one
@@ -7222,7 +8255,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 solver.push();
                                 solver.assert(&vc.path_cond_conj());
                                 solver.assert(&predicate.not());
-                                let verdict = crate::verification::phase_artifacts::check(solver);
+                                let verdict = super::context::check_with_literal_lemmas(vc, solver);
                                 solver.pop(1);
                                 if verdict != SatResult::Unsat {
                                     return Err(MumeiError::verification(format!(
@@ -7408,7 +8441,7 @@ pub(crate) fn expr_to_z3<'a>(
                             decl_hint.as_deref(),
                             &mut check_bound,
                         );
-                        // The arm pass below checks the guard's arithmetic.
+                        // The arm pass below is authoritative for the guard's contracts and arithmetic.
                         let check_i64 = vc.check_i64_overflow.replace(false);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
@@ -7417,7 +8450,9 @@ pub(crate) fn expr_to_z3<'a>(
                             }
                             stack.push(cond.clone());
                         }
-                        let guard_z3 = expr_to_z3(vc, guard, &mut check_env, None);
+                        let coverage_mode = vc.in_match_guard_coverage.replace(true);
+                        let guard_z3 = expr_to_z3(vc, guard, &mut check_env, Some(check_solver));
+                        vc.in_match_guard_coverage.set(coverage_mode);
                         {
                             let mut stack = vc.path_cond_stack.borrow_mut();
                             for _ in 0..=coverage_negations.len() {
@@ -7447,18 +8482,23 @@ pub(crate) fn expr_to_z3<'a>(
                 // 網羅性: ¬(P_1 ∨ ... ∨ P_n) が Unsat か？
                 let arm_refs: Vec<&Bool> = arm_conditions.iter().collect();
                 let coverage = Bool::or(ctx, &arm_refs);
+                vc.assert_literal_contains_lemmas(check_solver);
+                let enclosing_path = vc.path_cond_conj();
                 check_solver.push();
+                check_solver.assert(&enclosing_path);
                 check_solver.assert(&coverage.not());
                 let exhaustive =
-                    crate::verification::phase_artifacts::check(check_solver) == SatResult::Unsat;
+                    super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Unsat;
                 check_solver.pop(1);
 
                 if !exhaustive {
                     // 反例（Counter-example）の取得と表示
                     // solver はまだ Sat 状態なので、再度チェックして model を取得
                     check_solver.push();
+                    check_solver.assert(&enclosing_path);
                     check_solver.assert(&coverage.not());
-                    if crate::verification::phase_artifacts::check(check_solver) == SatResult::Sat {
+                    if super::context::check_with_literal_lemmas(vc, check_solver) == SatResult::Sat
+                    {
                         let (counterexample, counterexample_provenance) =
                             if let Some(model) = check_solver.get_model() {
                                 // ターゲット変数の具体的な値を取得
@@ -7533,7 +8573,11 @@ pub(crate) fn expr_to_z3<'a>(
                 let int_types_before_arm = vc.local_int_types.borrow().clone();
                 let array_elem_types_before_arm = vc.local_array_elem_types.borrow().clone();
                 if let Pattern::Variable(name) = &arm.pattern {
-                    let ty = fixed_width_int_type(vc, target).unwrap_or("i64");
+                    let ty = if vc.check_i64_overflow.get() {
+                        overflow_binding_int_type(vc, target)
+                    } else {
+                        Some(fixed_width_int_type(vc, target).unwrap_or("i64"))
+                    };
                     vc.local_int_types.borrow_mut().insert(name.clone(), ty);
                 }
 
@@ -7628,11 +8672,23 @@ pub(crate) fn expr_to_z3<'a>(
                     }
                 }
                 let full_cond = if let Some(guard) = &arm.guard {
-                    // The guard only runs when the arm's pattern matches.
-                    vc.path_cond_stack.borrow_mut().push(arm_cond.clone());
+                    // The guard only runs when prior arms did not match and
+                    // this arm's pattern matches.
+                    {
+                        let mut stack = vc.path_cond_stack.borrow_mut();
+                        for neg in &accumulated_negations {
+                            stack.push(neg.clone());
+                        }
+                        stack.push(arm_cond.clone());
+                    }
                     let pending = vc.i64_overflow_obligations.borrow().len();
-                    let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, None);
-                    vc.path_cond_stack.borrow_mut().pop();
+                    let guard_z3 = expr_to_z3(vc, guard, &mut arm_env, solver_opt);
+                    {
+                        let mut stack = vc.path_cond_stack.borrow_mut();
+                        for _ in 0..=accumulated_negations.len() {
+                            stack.pop();
+                        }
+                    }
                     // Check now, under the solver's assumptions (a loop body's
                     // invariant), rather than after the body without them.
                     if let Some(solver) = solver_opt {
@@ -7736,54 +8792,60 @@ pub(crate) fn expr_to_z3<'a>(
             operation,
             args: perform_args,
         } => {
-            // Effect system: record effect usage and verify against allowed set
-            // Record that this effect was used
-            let used_name = format!("__effect_used_{}", effect);
-            let used_bool = Bool::from_bool(ctx, true);
-            env.insert(used_name.clone(), used_bool.into());
+            // The coverage pass lowers each guard a second time only to build
+            // its coverage condition. The arm pass remains authoritative for
+            // effect admission and obligations, so coverage must not record
+            // duplicate effect state or emit duplicate diagnostics.
+            let coverage_mode = vc.in_match_guard_coverage.get();
+            if !coverage_mode {
+                // Effect system: record effect usage and verify against allowed set.
+                let used_name = format!("__effect_used_{}", effect);
+                let used_bool = Bool::from_bool(ctx, true);
+                env.insert(used_name.clone(), used_bool.into());
 
-            // Wire EffectCtx: track the performed effect
-            if let Some(ectx_cell) = vc.effect_ctx {
-                let mut ectx = ectx_cell.borrow_mut();
-                // Record usage; violations are warnings here (Z3 check below is authoritative)
-                let _ = ectx.perform_effect(effect);
-            }
+                // Wire EffectCtx: track the performed effect.
+                if let Some(ectx_cell) = vc.effect_ctx {
+                    let mut ectx = ectx_cell.borrow_mut();
+                    // Record usage; violations are warnings here (Z3 check below is authoritative)
+                    let _ = ectx.perform_effect(effect);
+                }
 
-            // Check SecurityPolicy parameter constraints if available.
-            // Currently only checks constant arguments (Number-based path IDs);
-            // symbolic arguments are validated via Z3 constraints in verify_effect_params.
-            if let Some(ref policy) = vc.module_env.security_policy {
-                if !policy.is_effect_allowed(effect) {
+                // Check SecurityPolicy parameter constraints if available.
+                // Currently only checks constant arguments (Number-based path IDs);
+                // symbolic arguments are validated via Z3 constraints in verify_effect_params.
+                if let Some(ref policy) = vc.module_env.security_policy {
+                    if !policy.is_effect_allowed(effect) {
+                        return Err(MumeiError::verification(format!(
+                            "Security policy violation: effect '{}' is not permitted by the \
+                             current security policy",
+                            effect
+                        )));
+                    }
+                }
+
+                // Check against allowed effects via Z3 environment
+                let allowed_name = format!("__effect_allowed_{}", effect);
+                if env.get(&allowed_name).is_none() {
+                    // Effect not in allowed set — immediate violation
                     return Err(MumeiError::verification(format!(
-                        "Security policy violation: effect '{}' is not permitted by the \
-                         current security policy",
-                        effect
+                        "Effect violation: 'perform {}.{}' requires [{}] effect, \
+                             but it is not declared in the current atom's effects set.",
+                        effect, operation, effect
+                    ))
+                    .with_help(format!(
+                        "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
+                             Fix option 2: Remove the call to 'perform {}.{}'.",
+                        effect, effect, effect, operation
                     )));
                 }
-            }
 
-            // Check against allowed effects via Z3 environment
-            let allowed_name = format!("__effect_allowed_{}", effect);
-            if env.get(&allowed_name).is_none() {
-                // Effect not in allowed set — immediate violation
-                return Err(MumeiError::verification(format!(
-                    "Effect violation: 'perform {}.{}' requires [{}] effect, \
-                         but it is not declared in the current atom's effects set.",
-                    effect, operation, effect
-                ))
-                .with_help(format!(
-                    "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
-                         Fix option 2: Remove the call to 'perform {}.{}'.",
-                    effect, effect, effect, operation
-                )));
-            }
-
-            // If solver is available, assert the Z3 containment constraint
-            if let Some(solver) = solver_opt {
-                let used_z3 = Bool::from_bool(ctx, true);
-                let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
-                                                             // Assert: used → allowed (trivially true when allowed)
-                solver.assert(&used_z3.implies(&allowed_z3));
+                // If solver is available, assert the Z3 containment constraint
+                if let Some(solver) = solver_opt {
+                    let used_z3 = Bool::from_bool(ctx, true);
+                    let allowed_z3 = Bool::from_bool(ctx, true); // already proven allowed
+                                                                 // Assert: used → allowed (trivially true when allowed)
+                    solver.assert(&used_z3.implies(&allowed_z3));
+                }
             }
 
             // Process arguments and collect Z3 values
@@ -7797,155 +8859,129 @@ pub(crate) fn expr_to_z3<'a>(
                 &arg_z3_values,
             )?;
 
-            // Z3 String Sort: verify symbolic parameter constraints
-            // Look up the EffectDef to get constraint and param definitions
+            // Effect parameter constraints are proof obligations at this
+            // perform's execution window. Only a proven constraint becomes a
+            // path-aware fact for subsequent verification.
             let effect_def = vc
                 .module_env
                 .effect_defs
                 .get(effect.as_str())
                 .or_else(|| vc.module_env.effects.get(effect.as_str()))
                 .cloned();
-            // capability 型パラメータの静的型から constraint を引く。
-            // `perform cap.op(x)` はパーサで裏側のエフェクトに解決されているので、
-            // 同じエフェクトを指す capability 宣言の制約をエフェクト制約と並べて検証する。
-            let capability_constraints: Vec<String> = vc
+            // `perform cap.op(x)` is parsed as the backing effect, so collect
+            // the declarations of capability-typed parameters that resolve to
+            // the same effect. Their formal parameters, not the backing
+            // effect's, are used for substitution.
+            let capability_defs: Vec<crate::parser::CapabilityDef> = vc
                 .current_atom
                 .map(|current| {
                     current
                         .params
                         .iter()
-                        .filter_map(|param| {
-                            param
-                                .type_ref
+                        .filter_map(|param| param.type_ref.as_ref())
+                        .filter(|ty| {
+                            ty.capability
                                 .as_ref()
-                                .and_then(|ty| ty.capability.as_ref())
+                                .is_some_and(|capability| capability.effect == *effect)
                         })
-                        .filter(|capability| capability.effect == *effect)
-                        .filter_map(|capability| capability.constraint.clone())
+                        .filter_map(|ty| vc.module_env.get_capability(ty.name.as_str()).cloned())
                         .collect()
                 })
                 .unwrap_or_default();
 
+            let is_nondeterministic_source = nondeterministic_root(vc.module_env, effect).is_some();
             if let Some(def) = effect_def {
-                let constraints: Vec<&str> = def
-                    .constraint
-                    .as_deref()
-                    .into_iter()
-                    .chain(capability_constraints.iter().map(String::as_str))
-                    .collect();
-                for constraint in constraints {
-                    // For each argument, check if it's a symbolic (non-constant) value
-                    // that needs Z3 String constraint verification.
-                    // NOTE: Currently def.constraint is a single string (e.g., "starts_with(path, \"/tmp/\")")
-                    // that is applied to ALL non-constant args. This is correct for single-parameter
-                    // effects (the only kind currently supported by the parser), but would incorrectly
-                    // apply a path-specific constraint to unrelated parameters if multi-parameter
-                    // effects like FileOp(path: Str, mode: Str) are added. When that happens,
-                    // extract the parameter name from the constraint string, find its index in
-                    // def.params, and only apply the constraint when `i` matches that index.
-                    for (i, arg) in perform_args.iter().enumerate() {
-                        // Number/Float literals are constants already checked
-                        // by verify_effect_params (Phase 1g). Skip Z3 String here.
-                        // Variables and other expressions need symbolic verification.
-                        let is_constant = matches!(arg, Expr::Number(_) | Expr::Float(_));
-                        if is_constant {
-                            // Constant args are already checked by check_constant_constraint
-                            // in verify_effect_params (Phase 1g). Skip Z3 String here.
-                            continue;
+                // Replayable non-deterministic sources accept witness-threading
+                // arguments independently of the marker effect's formal arity.
+                if !is_nondeterministic_source && !vc.in_match_guard_coverage.get() {
+                    let mut validated_capabilities = std::collections::HashSet::new();
+                    let capability_params = capability_defs
+                        .iter()
+                        .filter(|capability| {
+                            validated_capabilities.insert(capability.name.as_str())
+                        })
+                        .map(|capability| capability.params.as_slice());
+                    if let Some(solver) = solver_opt {
+                        validate_effect_perform_signature_and_domains(
+                            vc,
+                            solver,
+                            effect,
+                            operation,
+                            &def.params,
+                            &arg_z3_values,
+                        )?;
+                        for formal_params in capability_params {
+                            validate_effect_perform_signature_and_domains(
+                                vc,
+                                solver,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
                         }
-                        // Symbolic argument: verify constraint using Z3 String Sort
-                        if let Some(solver) = solver_opt {
-                            let param_name =
-                                def.params.get(i).map(|p| p.name.as_str()).unwrap_or("arg");
-                            // Use a unique counter to distinguish different perform call sites.
-                            // Without this, Z3 reuses the same constant for the same name,
-                            // incorrectly merging constraints from distinct call sites.
-                            static EFFECT_STR_COUNTER: std::sync::atomic::AtomicUsize =
-                                std::sync::atomic::AtomicUsize::new(0);
-                            let unique_id = EFFECT_STR_COUNTER
-                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            let z3_str_name = format!(
-                                "__effect_str_{}_{}_{}_{}",
-                                effect, operation, param_name, unique_id
-                            );
-
-                            // Plan 10: Use arg_z3_values[i] directly when it has Z3 String Sort.
-                            // This enables dynamically constructed strings (e.g., "/tmp/" + var + "/file.txt")
-                            // to be directly checked against constraints like starts_with(path, "/tmp/").
-                            let param_z3_str = if i < arg_z3_values.len() {
-                                if let Some(existing_str) = arg_z3_values[i].as_string() {
-                                    // The argument was already evaluated to a Z3 String by expr_to_z3.
-                                    // Use it directly — this preserves concat/variable relationships.
-                                    existing_str
-                                } else {
-                                    // Non-string Z3 value: create a fresh Z3 String variable
-                                    // and try to connect it to any known string variable in env.
-                                    let fresh = Z3String::new_const(ctx, z3_str_name.as_str());
-                                    if let Expr::Variable(var_name) = arg {
-                                        let str_env_key = format!("__str_{}", var_name);
-                                        let found_str = env
-                                            .get(&str_env_key)
-                                            .and_then(|v| v.as_string())
-                                            .or_else(|| {
-                                                env.get(var_name).and_then(|v| v.as_string())
-                                            });
-                                        if let Some(existing_s) = found_str {
-                                            solver.assert(&fresh._eq(&existing_s));
-                                        }
-                                    }
-                                    fresh
-                                }
-                            } else {
-                                // Fallback: create a fresh Z3 String variable
-                                let fresh = Z3String::new_const(ctx, z3_str_name.as_str());
-                                if let Expr::Variable(var_name) = arg {
-                                    let str_env_key = format!("__str_{}", var_name);
-                                    let found_str = env
-                                        .get(&str_env_key)
-                                        .and_then(|v| v.as_string())
-                                        .or_else(|| env.get(var_name).and_then(|v| v.as_string()));
-                                    if let Some(existing_s) = found_str {
-                                        solver.assert(&fresh._eq(&existing_s));
-                                    }
-                                }
-                                fresh
-                            };
-
-                            // Parse the constraint and assert it
-                            if let Some(constraint_bool) =
-                                parse_constraint_to_z3_string(ctx, constraint, &param_z3_str)
-                            {
-                                // Set has_string_constraints flag for sort-aware timeout
-                                if let Some(flag) = vc.has_string_constraints {
-                                    flag.set(true);
-                                }
-                                // Check constraint budget
-                                if let Some(count) = vc.constraint_count {
-                                    let current = count.get();
-                                    if current >= vc.constraint_budget {
-                                        return Err(MumeiError::verification(format!(
-                                            "Constraint budget exceeded for effect '{}' \
-                                             string constraint: {} constraints (limit: {})",
-                                            effect, current, vc.constraint_budget
-                                        ))
-                                        .with_verdict(
-                                            crate::verification::VerdictKind::Inconclusive,
-                                        ));
-                                    }
-                                    count.set(current + 1);
-                                }
-                                let track_label = format!(
-                                    "track_effect_str_{}_{}_{}_{}",
-                                    effect, operation, param_name, unique_id
-                                );
-                                let track_bool = Bool::new_const(ctx, track_label.as_str());
-                                vc.assert_and_track(solver, &constraint_bool, &track_bool);
-                                profile_solver_assertion(vc, &track_label, None);
-                            }
-
-                            // Store the Z3 String variable in env for downstream use
-                            env.insert(z3_str_name, param_z3_str.into());
+                    } else {
+                        validate_effect_perform_without_solver(
+                            vc,
+                            effect,
+                            operation,
+                            &def.params,
+                            &arg_z3_values,
+                        )?;
+                        for formal_params in capability_params {
+                            validate_effect_perform_without_solver(
+                                vc,
+                                effect,
+                                operation,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
                         }
+                    }
+                }
+
+                let mut constraint_sources: Vec<(String, Vec<crate::parser::EffectDefParam>)> =
+                    Vec::new();
+                if let Some(constraint) = def.constraint.as_deref() {
+                    constraint_sources.push((constraint.to_string(), def.params.clone()));
+                }
+                for capability in &capability_defs {
+                    if let Some(constraint) = capability.constraint.as_deref() {
+                        constraint_sources
+                            .push((constraint.to_string(), capability.params.clone()));
+                    }
+                }
+
+                let mut seen_constraints = std::collections::HashSet::new();
+                constraint_sources.retain(|(constraint, formal_params)| {
+                    let signature = (
+                        constraint.clone(),
+                        formal_params
+                            .iter()
+                            .map(|param| (param.name.clone(), param.type_name.clone()))
+                            .collect::<Vec<_>>(),
+                    );
+                    seen_constraints.insert(signature)
+                });
+
+                if !constraint_sources.is_empty() {
+                    if let Some(solver) = solver_opt {
+                        for (constraint, formal_params) in &constraint_sources {
+                            enforce_effect_constraint_at_perform(
+                                vc,
+                                solver,
+                                effect,
+                                operation,
+                                constraint,
+                                formal_params,
+                                &arg_z3_values,
+                            )?;
+                        }
+                    } else if !vc.in_match_guard_coverage.get() {
+                        return Err(MumeiError::verification(format!(
+                            "Effect constraint for perform '{effect}.{operation}' requires solver-backed verification"
+                        ))
+                        .with_verdict(crate::verification::VerdictKind::Inconclusive));
                     }
                 }
             }
@@ -7972,7 +9008,7 @@ pub(crate) fn expr_to_z3<'a>(
             // (e.g., `let x = perform HttpGet.request(url); x + 1`) would get
             // a Z3 Sort mismatch error.
             let result_name = format!("__perform_{}_{}", effect, operation);
-            if nondeterministic_root(vc.module_env, effect).is_some() {
+            if is_nondeterministic_source {
                 let result = nondeterministic_perform_result(
                     ctx,
                     &result_name,
@@ -8039,7 +9075,7 @@ pub(crate) fn expr_to_z3<'a>(
                             solver.push();
                             // held が true であることを仮定し、矛盾がなければ保持中
                             solver.assert(&held_bool);
-                            if crate::verification::phase_artifacts::check(solver)
+                            if super::context::check_with_literal_lemmas(vc, solver)
                                 != SatResult::Unsat
                             {
                                 solver.pop(1);
@@ -8078,7 +9114,8 @@ pub(crate) fn expr_to_z3<'a>(
                             // __alive_ が false（消費済み）であることを Z3 で確認
                             solver.push();
                             solver.assert(&alive_bool.not()); // alive = false を仮定
-                            if crate::verification::phase_artifacts::check(solver) == SatResult::Sat
+                            if super::context::check_with_literal_lemmas(vc, solver)
+                                == SatResult::Sat
                             {
                                 // 消費済み変数が存在する → await 後のアクセスは use-after-free
                                 // await ポイントでの状態をマーク（後続の検証で参照）
@@ -8167,6 +9204,7 @@ pub(crate) fn expr_to_z3<'a>(
                             args.len()
                         )));
                     }
+                    check_callback_arguments(vc, &callee_atom, args)?;
                     // 引数を Z3 で評価
                     let mut arg_vals = Vec::new();
                     let mut arg_leaf_snapshots = Vec::new();
@@ -8199,7 +9237,6 @@ pub(crate) fn expr_to_z3<'a>(
                         env,
                     )?;
                     let cong = vc.callee_congruent(&callee_atom);
-                    let scc_internal = cong && scc_internal_call(vc, &callee_atom);
 
                     // 呼び出し先のパラメータ名に引数をマッピング
                     let mut call_env = env.clone();
@@ -8266,6 +9303,9 @@ pub(crate) fn expr_to_z3<'a>(
                         if let Some(req_bool) = req_z3.as_bool() {
                             if let Some(solver) = solver_opt {
                                 solver.push();
+                                for cond in vc.path_cond_stack.borrow().iter() {
+                                    solver.assert(cond);
+                                }
                                 solver.assert(&req_bool.not());
                                 let precondition_check =
                                     super::context::check_body_obligation(
@@ -8330,7 +9370,7 @@ pub(crate) fn expr_to_z3<'a>(
                                     }
                                     solver.assert(&pred_bool.not());
                                     let refined_check =
-                                        crate::verification::phase_artifacts::check(solver);
+                                        super::context::check_with_literal_lemmas(vc, solver);
                                     solver.pop(1);
                                     if refined_check == SatResult::Sat {
                                         return Err(MumeiError::verification(
@@ -8398,15 +9438,13 @@ pub(crate) fn expr_to_z3<'a>(
                         datatype::param_z3_value_for_vc(vc, result_name.as_str(), result_type)
                     };
 
-                    // A widened-integer enum payload leaf
-                    // (`u64`/`u32`/`i32`) keeps its declared width on a
-                    // call result too — the result const is minted fresh
-                    // here, so the param-time domain asserts cannot reach
-                    // it.
-                    if let (Some(solver), Some(bound)) =
-                        (solver_opt, datatype::enum_value_leaf_domain(vc, &result_z3))
-                    {
-                        solver.assert(&bound);
+                    // Scalar and enum payload leaves keep their declared
+                    // widths on a call result too — the result const is
+                    // minted fresh here, so the param-time domain asserts
+                    // cannot reach it.
+                    assume_fixed_width_result_domain(vc, solver_opt, result_type, &result_z3);
+                    if let Some(bound) = datatype::enum_value_leaf_domain(vc, &result_z3) {
+                        assert_or_defer_domain_fact(vc, solver_opt, bound);
                     }
 
                     // Array results on the congruent path mint their `len`
@@ -8439,7 +9477,7 @@ pub(crate) fn expr_to_z3<'a>(
                                 if let (Some(solver), Some(nn)) =
                                     (solver_opt, nonneg_constraint(ctx, &len_sym))
                                 {
-                                    solver.assert(&nn);
+                                    solver.assert(&vc.call_fact_for_current_path(&nn));
                                 }
                                 len_sym
                             })
@@ -8582,11 +9620,13 @@ pub(crate) fn expr_to_z3<'a>(
                                                 &callee_atom,
                                                 &caller_requires,
                                                 &mut call_env,
-                                                scc_internal,
                                             )?;
-                                            solver.assert(&ante.implies(&pred_bool));
+                                            solver.assert(&vc.call_fact_for_current_path(
+                                                &ante.implies(&pred_bool),
+                                            ));
                                         } else {
-                                            solver.assert(&pred_bool);
+                                            solver
+                                                .assert(&vc.call_fact_for_current_path(&pred_bool));
                                         }
                                     }
                                 }
@@ -8642,9 +9682,10 @@ pub(crate) fn expr_to_z3<'a>(
                                     &callee_atom,
                                     &caller_requires,
                                     &mut pre_havoc_env,
-                                    scc_internal,
                                 )?;
-                                solver.assert(&ante.implies(&ens_bool));
+                                solver.assert(
+                                    &vc.call_fact_for_current_path(&ante.implies(&ens_bool)),
+                                );
                                 if let (Some(unfold_key), Some(unfold_guard)) =
                                     (unfold_key.as_ref(), unfold_guard.as_ref())
                                 {
@@ -8661,7 +9702,7 @@ pub(crate) fn expr_to_z3<'a>(
                             )?;
                             if let Some(ens_bool) = ens_z3.as_bool() {
                                 if let Some(solver) = solver_opt {
-                                    solver.assert(&ens_bool);
+                                    solver.assert(&vc.call_fact_for_current_path(&ens_bool));
                                 }
                             }
 
@@ -8679,7 +9720,9 @@ pub(crate) fn expr_to_z3<'a>(
                                                 if let (Some(res_int), Some(rhs_int)) =
                                                     (result_z3.as_int(), rhs_val.as_int())
                                                 {
-                                                    solver.assert(&res_int._eq(&rhs_int));
+                                                    solver.assert(&vc.call_fact_for_current_path(
+                                                        &res_int._eq(&rhs_int),
+                                                    ));
                                                 }
                                             }
                                         }
@@ -8743,6 +9786,15 @@ pub(crate) fn expr_to_z3<'a>(
                         .iter()
                         .find(|p| p.name == *callee_var_name)
                     {
+                        let return_type_name = function_type_of_param(vc, param)
+                            .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
+                        assume_fixed_width_result_domain(
+                            vc,
+                            solver_opt,
+                            return_type_name.as_deref(),
+                            &result,
+                        );
+
                         // Check either clause when a callback contract is declared.
                         if param.fn_contract_ensures.is_some()
                             || param.fn_contract_requires.is_some()
@@ -8788,9 +9840,14 @@ pub(crate) fn expr_to_z3<'a>(
                                     if let Some(req_bool) = req_z3.as_bool() {
                                         if let Some(solver) = solver_opt {
                                             solver.push();
+                                            for cond in vc.path_cond_stack.borrow().iter() {
+                                                solver.assert(cond);
+                                            }
                                             solver.assert(&req_bool.not());
                                             let sat_result =
-                                                crate::verification::phase_artifacts::check(solver);
+                                                super::context::check_with_literal_lemmas(
+                                                    vc, solver,
+                                                );
                                             solver.pop(1);
                                             if sat_result == SatResult::Sat {
                                                 return Err(MumeiError::verification(format!(
@@ -8833,7 +9890,8 @@ pub(crate) fn expr_to_z3<'a>(
                                     )))?;
                                     if let Some(ens_bool) = ens_z3.as_bool() {
                                         if let Some(solver) = solver_opt {
-                                            solver.assert(&ens_bool);
+                                            solver
+                                                .assert(&vc.call_fact_for_current_path(&ens_bool));
                                             profile_solver_assertion(
                                                 vc,
                                                 &format!(
@@ -9195,18 +10253,7 @@ fn check_function_param_call_domains<'a>(
     }) else {
         return Ok(());
     };
-    let function_type = param
-        .type_ref
-        .as_ref()
-        .filter(|ty| ty.is_fn_type())
-        .cloned()
-        .or_else(|| {
-            param.type_name.as_deref().and_then(|name| {
-                let resolved = vc.module_env.resolve_base_type(name);
-                let parsed = crate::parser::parse_type_ref(&resolved);
-                parsed.is_fn_type().then_some(parsed)
-            })
-        });
+    let function_type = function_type_of_param(vc, param);
     let Some(function_type) = function_type else {
         return Err(MumeiError::verification(format!(
             "Call through function parameter '{callee_var_name}' has no typed signature to check argument domains"
@@ -9298,7 +10345,7 @@ fn lambda_expr_to_z3<'a>(
         {
             vc.local_int_types
                 .borrow_mut()
-                .insert(p.name.clone(), int_type);
+                .insert(p.name.clone(), Some(int_type));
         }
         if let Some(element_type) = type_ref.array_element_type() {
             let length = super::z3_types::array_root_len_value(
@@ -9567,6 +10614,9 @@ fn check_lambda_call_argument_domain<'a>(
     value: &Dynamic<'a>,
     call_env: &mut Env<'a>,
 ) -> MumeiResult<()> {
+    if vc.in_match_guard_coverage.get() {
+        return Ok(());
+    }
     check_call_argument_domain(
         vc,
         solver_opt,
@@ -9729,16 +10779,24 @@ fn apply_local_lambda<'a>(
         }
     }
     let int_types_before = vc.local_int_types.borrow().clone();
-    let param_int_types: Vec<&'static str> = params
+    let param_int_types: Vec<Option<&'static str>> = params
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            p.type_ref
-                .as_ref()
-                .and_then(|t| fixed_width_int(&vc.module_env.resolve_base_type(&t.name)))
-                .map(|(ty, _, _)| ty)
-                .or_else(|| args.get(i).and_then(|a| fixed_width_int_type(vc, a)))
-                .unwrap_or("i64")
+            if vc.check_i64_overflow.get() {
+                match &p.type_ref {
+                    Some(annotation) => int_type_from_annotation(vc, Some(&annotation.name)),
+                    None => args.get(i).and_then(|a| overflow_binding_int_type(vc, a)),
+                }
+            } else {
+                Some(
+                    p.type_ref
+                        .as_ref()
+                        .and_then(|t| int_type_from_annotation(vc, Some(&t.name)))
+                        .or_else(|| args.get(i).and_then(|a| fixed_width_int_type(vc, a)))
+                        .unwrap_or("i64"),
+                )
+            }
         })
         .collect();
     for (p, ty) in params.iter().zip(param_int_types) {
@@ -10023,6 +11081,111 @@ mod rec_fn_args_tests {
     #[test]
     fn array_length_is_a_recursive_uf_argument_in_bitvec_mode() {
         assert_length_is_part_of_the_domain(true);
+    }
+}
+
+#[cfg(test)]
+mod perform_coverage_suppression_tests {
+    use super::*;
+    use crate::verification::ModuleEnv;
+    use std::collections::{HashMap, HashSet};
+    use z3::{Config, Context, Solver};
+
+    #[test]
+    fn only_arm_translation_records_effect_state_and_assertions() {
+        let ctx = Context::new(&Config::new());
+        let solver = Solver::new(&ctx);
+        let module_env = ModuleEnv::new();
+        let effect_ctx_cell = std::cell::RefCell::new(EffectCtx::new(HashSet::from([
+            "Console".to_string(),
+            "CoverageOnly".to_string(),
+        ])));
+        let vc = VCtx {
+            ctx: &ctx,
+            module_env: &module_env,
+            current_atom: None,
+            linearity_ctx: None,
+            inferred_invariants: None,
+            cover_obligations: None,
+            spec_domain_obligations: Default::default(),
+            tracked_literals: Default::default(),
+            effect_ctx: Some(&effect_ctx_cell),
+            constraint_count: None,
+            constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
+            has_string_constraints: None,
+            path_cond_stack: std::cell::RefCell::new(Vec::new()),
+            in_match_guard_coverage: std::cell::Cell::new(false),
+            body_obligation_failures: std::cell::RefCell::new(Vec::new()),
+            suppress_obligation_assume: std::cell::Cell::new(false),
+            held_resources: std::cell::RefCell::new(HashMap::new()),
+            acquire_counter: std::cell::RefCell::new(0),
+            loop_counter: std::cell::RefCell::new(0),
+            profiler: None,
+            ieee754_f64: false,
+            bitvec_i64: false,
+            bitvec_i64_global: false,
+            check_i64_overflow: std::cell::Cell::new(false),
+            bv_shift_obligations: std::cell::RefCell::new(Vec::new()),
+            bv_div_obligations: std::cell::RefCell::new(Vec::new()),
+            div_zero_obligations: std::cell::RefCell::new(Vec::new()),
+            i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+            call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+            literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
+            local_int_types: Default::default(),
+            refined_operand_types: Default::default(),
+            clause_context: std::cell::RefCell::new(Vec::new()),
+            enum_sorts: std::cell::RefCell::new(HashMap::new()),
+            local_enum_types: std::cell::RefCell::new(HashMap::new()),
+            local_struct_types: std::cell::RefCell::new(HashMap::new()),
+            local_array_elem_types: std::cell::RefCell::new(HashMap::new()),
+            local_lambdas: std::cell::RefCell::new(HashMap::new()),
+            call_result_lens: std::cell::RefCell::new(HashMap::new()),
+            call_result_fields: Default::default(),
+            contracts_in_instantiation: std::cell::RefCell::new(Vec::new()),
+            instantiation_params: std::cell::RefCell::new(Vec::new()),
+            recursion: Default::default(),
+            fold_functions: Default::default(),
+            quantifier_binders: Default::default(),
+            call_result_symbols: Default::default(),
+        };
+        let perform = |effect: &str| Expr::Perform {
+            effect: effect.to_string(),
+            operation: "write".to_string(),
+            args: Vec::new(),
+        };
+        let mut env = HashMap::new();
+        env.insert(
+            "__effect_allowed_Console".to_string(),
+            Bool::from_bool(&ctx, true).into(),
+        );
+
+        let arm_result = expr_to_z3(&vc, &perform("Console"), &mut env, Some(&solver));
+        assert!(arm_result.is_ok(), "arm translation failed: {arm_result:?}");
+        assert!(env.contains_key("__effect_used_Console"));
+        assert!(effect_ctx_cell.borrow().uses_effect("Console"));
+        assert_eq!(solver.get_assertions().len(), 1);
+
+        vc.in_match_guard_coverage.set(true);
+        let mut coverage_env = HashMap::new();
+        let coverage_result = expr_to_z3(
+            &vc,
+            &perform("CoverageOnly"),
+            &mut coverage_env,
+            Some(&solver),
+        );
+
+        assert!(
+            coverage_result.is_ok(),
+            "coverage translation failed: {coverage_result:?}"
+        );
+        assert!(!coverage_env.contains_key("__effect_used_CoverageOnly"));
+        assert!(!effect_ctx_cell.borrow().uses_effect("CoverageOnly"));
+        assert_eq!(
+            solver.get_assertions().len(),
+            1,
+            "coverage pass must not add effect assertions: {:?}",
+            solver.get_assertions()
+        );
     }
 }
 

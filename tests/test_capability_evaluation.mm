@@ -4,12 +4,12 @@
 // Stress-tests the parameterized effect system for capability-based security.
 
 // Test 1: Simple path constraint (should pass)
-// Effect with parameterized constraint on file path.
+// The filename is a string whose `/tmp/` prefix is constrained.
 effect FileRead(path: Str) where starts_with(path, "/tmp/");
 
-atom read_tmp(filename: i64)
+atom read_tmp(filename: Str)
     effects: [FileRead];
-    requires: filename >= 0;
+    requires: starts_with(filename, "/tmp/");
     ensures: result >= 0;
     body: {
         perform FileRead.read(filename);
@@ -18,9 +18,9 @@ atom read_tmp(filename: i64)
 
 // Test 2: Path delegation through call chain
 // Caller delegates FileRead capability to callee with narrower constraint.
-atom delegated_read(filename: i64)
+atom delegated_read(filename: Str)
     effects: [FileRead];
-    requires: filename >= 0;
+    requires: starts_with(filename, "/tmp/");
     ensures: result >= 0;
     body: read_tmp(filename);
 
@@ -34,9 +34,9 @@ atom pure_transform(x: i64)
 // Test 4: Multiple effects with containment
 effect Log;
 
-atom read_and_log(filename: i64)
+atom read_and_log(filename: Str)
     effects: [FileRead, Log];
-    requires: filename >= 0;
+    requires: starts_with(filename, "/tmp/");
     ensures: result >= 0;
     body: {
         perform FileRead.read(filename);

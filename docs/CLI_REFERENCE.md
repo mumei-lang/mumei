@@ -20,6 +20,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence check-readonly-slice` | 0 | Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM |
 | `mumei evidence sign` | 5 | Detachably sign a bounded record's raw bytes with a declared ed25519 key into a producer-signature envelope; binds the declared key id only |
 | `mumei evidence keygen` | 1 | Generate a fresh ed25519 producer keypair; writes the 64-char hex secret to a new file and prints only the public key |
+| `mumei evidence check-effect-trace` | 2 | Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed. |
 | `mumei evidence check` | 3 | Validate one Evidence v1 JSON record's representation, not its truth, identity, freshness or authenticity |
 | `mumei evidence check-schedule` | 2 | Core checks only the static representation and schedule consistency. A `selected` outcome names only a manifest-declared-success exit, never acceptance. `reported_outcome` is the adapter's manifest-declared self-report, never result polarity or a verdict. The optional `enforcement` object, when present, must have exactly `environment`, `network`, `filesystem_write`, `filesystem_read`, `process_spawn`, and `memory_bound_mb` keys. It is the agent's self-reported effective dispatch boundary and is checked for shape only; it is not Evidence or a resource-enforcement attestation. Manifest-declared argv, stdin and memory bounds are not attested by this record; embedded evidence_acceptance is carried, not re-judged. No adapter is executed and no grade is promoted. |
 | `mumei evidence check-adapter` | 2 | Core checks only the static representation and manifest consistency. Manifest-declared argv and stdin remain inert unless host policy opts in through allow_manifest_attempt_argv and allow_manifest_attempt_stdin; a host argv map takes precedence. Verdict markers describe an adapter self-report vocabulary, never a verdict. max_memory_mb is the adapter's declared ceiling: planning uses the smaller of it and the policy memory bound; a scheduled attempt uses it only when the host declares no memory bound. Core does not enforce it. No adapter is executed and no grade is promoted. |
@@ -34,8 +35,10 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-evidence` | 2 | Evaluate a saved native consumer Evidence report against fresh pinned source/LLVM checks into a bounded acceptance descriptor |
 | `mumei native-bundle accept-artifact` | 2 | Evaluate pinned artifact reproduction under the recorded toolchain into a bounded acceptance descriptor |
 | `mumei native-bundle accept-object` | 7 | Evaluate reproduced object machine code against the verified source within the machine-code TV profile into a bounded acceptance descriptor |
+| `mumei native-bundle accept-link` | 1 | Report bounded semantic closure for a pinned multifile native link |
 | `mumei native-bundle recheck-evidence` | 2 | Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance |
 | `mumei native-bundle recheck-object-acceptance` | 15 | Replay a saved accept-object descriptor against a fresh object acceptance, optionally pinning its detached producer signature |
+| `mumei native-bundle recheck-abi` | 4 | Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics |
 | `mumei native-bundle recheck-llvm` | 3 | Recheck the C03 source and pinned native LLVM body/wrapper snapshot, not object or binary semantics |
 | `mumei native-bundle recheck-source` | 2 | Check pinned snapshots and freshly recheck the C03 source postcondition, not LLVM or binary semantics |
 | `mumei native-bundle build` | 3 | Freshly verify and build a pure-i64 main on Linux/x86_64 with fixed settings |
@@ -54,7 +57,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei native-bundle accept-observations` | 2 | Accept the artifact chain plus one invocation of the reproduced executable matching every runtime-observation pin; no runtime/ABI semantics |
 | `mumei native-bundle verify` | 1 | Compose every declared layer recheck from one verification manifest into a single bounded acceptance verdict |
 | `mumei build` | 6 | Verify + compile to LLVM IR (default) |
-| `mumei verify` | 40 | Z3 formal verification only (no codegen) |
+| `mumei verify` | 41 | Z3 formal verification only (no codegen) |
 | `mumei config` | 2 | Show effective settings and where each value comes from. The CLI `--profile` is per-invocation; `mumei config` only reports the manifest source. |
 | `mumei proof-store` | 0 | Inspect or prune the local proof store |
 | `mumei proof-store stats` | 2 | Show local proof-store entry counts and size |
@@ -65,6 +68,8 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei erosion` | 4 | Compare candidate contracts with a baseline file |
 | `mumei init` | 0 | Generate a new Mumei project template |
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
+| `mumei inspect-contract` | 1 | Inspect canonical elaborated contracts without running the solver |
+| `mumei inspect-source-hir` | 1 | Check bounded source-to-HIR representation correspondence without running the solver |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
 | `mumei add` | 4 | Add a dependency to mumei.toml, or install an emitter plugin |
 | `mumei publish` | 2 | Publish package to local registry (~/.mumei/packages/) |
@@ -74,8 +79,8 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei doc` | 2 | Generate documentation from source comments |
 | `mumei infer-effects` | 0 | Infer required effects for all atoms (JSON output, for MCP integration) |
 | `mumei infer-contracts` | 0 | Infer contracts (requires/ensures) for all atoms (JSON output, Plan 13) |
-| `mumei verify-cert` | 5 | Verify a proof certificate against current source |
-| `mumei claims` | 15 | Summarize atom evidence and its freshness in a Claim Book |
+| `mumei verify-cert` | 7 | Verify a proof certificate against current source |
+| `mumei claims` | 17 | Summarize atom evidence and its freshness in a Claim Book |
 | `mumei controls` | 3 | Check whether atom contracts reject deterministic implementation mutations |
 | `mumei observe` | 2 | Check harvested examples, relations, rejections, and property tests against atom contracts |
 | `mumei charter` | 0 | Lock or check human-owned charter contracts |
@@ -325,6 +330,29 @@ Usage: mumei evidence keygen --secret-file <SECRET_FILE>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--secret-file <SECRET_FILE>` | — | — | New regular file receiving the 64-char lowercase-hex ed25519 secret key; must not already exist |
+
+## `mumei evidence check-effect-trace`
+
+Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed.
+
+Usage:
+
+```text
+Usage: mumei evidence check-effect-trace [OPTIONS] --profile <PROFILE> <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Regular mumei.effect-trace/v1 JSON file (at most 65,536 bytes) |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--profile <PROFILE>` | — | — | Regular mumei.effect-trace-profile/v1 JSON file (at most 65,536 bytes) |
+| `--json` | false | — | Print the static mumei.effect-trace-check/v1 diagnostic, not Evidence or a certificate |
 
 ## `mumei evidence check`
 
@@ -681,6 +709,29 @@ Usage: mumei native-bundle accept-object [OPTIONS] --expected-build-id <EXPECTED
 | `--produced-at <PRODUCED_AT>` | — | — | Optional declared production timestamp stamped into the signature envelope (RFC 3339, excluding leap seconds); unsigned like the key id |
 | `--signature-output <SIGNATURE_OUTPUT>` | — | — | Write a detached signature envelope for the exact JSON output without replacing a file |
 
+## `mumei native-bundle accept-link`
+
+Report bounded semantic closure for a pinned multifile native link
+
+Usage:
+
+```text
+Usage: mumei native-bundle accept-link --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE> <SOURCE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `BUNDLE` | Yes | — |
+| `SOURCE` | Yes | Root source in the current dependency tree |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+
 ## `mumei native-bundle recheck-evidence`
 
 Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance
@@ -743,6 +794,31 @@ Usage: mumei native-bundle recheck-object-acceptance [OPTIONS] --expected-build-
 | `--revocation-key <REVOCATION_KEY>` | — | — | 64-char lowercase-hex ed25519 revocation root public key |
 | `--min-revocation-version <MIN_REVOCATION_VERSION>` | — | — | Minimum acceptable v2 version; checks not_after and requires a root-signed list and reference time |
 | `--json` | false | — | Emit a machine-readable recheck report instead of text |
+
+## `mumei native-bundle recheck-abi`
+
+Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics
+
+Usage:
+
+```text
+Usage: mumei native-bundle recheck-abi [OPTIONS] --expected-build-id <EXPECTED_BUILD_ID> <BUNDLE>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `BUNDLE` | Yes | — |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--expected-build-id <EXPECTED_BUILD_ID>` | — | — | SHA-256 of native-bundle.json obtained through a separately trusted channel |
+| `--descriptor <DESCRIPTOR>` | — | — | Compare a saved ABI assumption descriptor against fresh checks |
+| `--expected-target <EXPECTED_TARGET>` | — | — | Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target |
+| `--json` | false | — | Emit a machine-readable ABI recheck report instead of text |
 
 ## `mumei native-bundle recheck-llvm`
 
@@ -1202,14 +1278,15 @@ Usage: mumei verify [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--solver-timeout <SOLVER_TIMEOUT>` | — | — | Override Z3 solver timeout in milliseconds |
+| `--verifier-resource-limit <VERIFIER_RESOURCE_LIMIT>` | — | — | Limit Z3 resource units per normal verification query, including spec checks and retries |
 | `--cache-scope <CACHE_SCOPE>` | module | module, global | Verification cache scope: module (input directory) or global (current workspace) |
 | `--proof-store` | false | — | Reuse Z3-verified proofs from the opt-in local proof store |
 | `--escalate-lean` | false | — | Escalate Z3 unknown obligations to Lean 4 via mumei-lean bridge |
 | `--allow-lean-verified` | false | — | PR 2: Accept mumei-lean-emitted certificates (`z3_check_result == "lean_verified"`) as proven during import resolution. Off by default for backwards compatibility |
-| `--proof-cert` | false | — | Generate Z3 proof certificate (.proof.json) |
+| `--proof-cert` | false | — | Generate Z3 proof certificate (.proof.json) with assurance-classification/v2 metadata; positive termination uses only mumei.structural-termination/loop-free-static-dag/v1 |
 | `--ieee754-f64` | false | — | Opt-in IEEE 754 (binary64) verification for `f64`: encode `f64` as Z3 `Float(11,53)` with round-nearest-even FP arithmetic instead of the default exact-rational `Real` encoding. Models rounding so e.g. `0.1 + 0.2 != 0.3` holds. Default off (keeps `Real` semantics) |
 | `--bitvec-i64` | false | — | Opt-in bit-vector verification for `i64`: encode `i64` as Z3 `BV(64)` so `&`, `\|`, `^`, `<<`, `>>` have real bit semantics and `+`, `-`, `*` wrap in two's complement like machine arithmetic, instead of the default unbounded `Int` encoding. Default off (keeps `Int` semantics and existing proof certificates) |
-| `--check-i64-overflow` | false | — | Opt-in fixed-width check under the default `Int` encoding: reject a body `+`, `-` or `*` whose `i64` operands give a result outside the `i64` range, where compiled code would wrap or panic. Contracts keep unbounded arithmetic. Default off |
+| `--check-i64-overflow` | false | — | Opt-in fixed-width integer check: reject a body `+`, `-` or `*` whose operands give a result outside the target fixed-width integer range, where compiled code would wrap or panic. The legacy flag name mentions `i64`, but the check also covers narrower fixed-width types such as `u8`. Contracts keep unbounded arithmetic. Default off |
 
 #### Diagnostics
 
@@ -1429,6 +1506,50 @@ Usage: mumei inspect [OPTIONS] [INPUT]
 | `--ai` | false | — | Output as structured JSON for AI agents |
 | `--format <FORMAT>` | text | — | Output format: json or text (default: text) |
 
+## `mumei inspect-contract`
+
+Inspect canonical elaborated contracts without running the solver
+
+Usage:
+
+```text
+Usage: mumei inspect-contract [OPTIONS] <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Input .mm file |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+
+## `mumei inspect-source-hir`
+
+Check bounded source-to-HIR representation correspondence without running the solver
+
+Usage:
+
+```text
+Usage: mumei inspect-source-hir [OPTIONS] <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Input .mm file |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+
 ## `mumei setup`
 
 Download and configure Z3 + LLVM toolchain into ~/.mumei/
@@ -1603,6 +1724,8 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 |---|---|---|---|
 | `--require-z3-match` | false | — | Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime |
 | `--toolchain-pin <PATH>` | — | — | Require recorded toolchain values to match the expected pins in PATH |
+| `--evidence-pin <PATH>` | — | — | Require semantic/checking-mode evidence to match the pin in PATH |
+| `--runtime-policy <PATH>` | — | — | Require additive runtime provenance facts to match the closed exact-match policy in PATH |
 
 ## `mumei claims`
 
@@ -1633,6 +1756,8 @@ Usage: mumei claims [OPTIONS] <INPUT>
 | `--trust-approvals <PATH>` | — | — | Approval records for added trust boundaries (requires --trust-baseline) |
 | `--observations <OBSERVATIONS>` | — | — | Attach observations from a mumei.test-harvest/v1 file |
 | `--chain-coverage <PATH>` | — | — | Reference a native chain coverage matrix pinned by its SHA-256 |
+| `--external-check-claim <CLAIM>` | — | — | Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check |
+| `--require-dual-checker <LEAN_CERT>` | — | — | Require both checkers to discharge every atom, using a trusted Lean bridge output and its expected SHA-256 |
 | `--controls` | false | — | Attach negative-control results to claims |
 | `--max-mutants <MAX_MUTANTS>` | 32 | — | Maximum mutants to test per atom (requires --controls) |
 | `--require-discriminating` | false | — | Fail if any checked claim has weak or inconclusive controls |

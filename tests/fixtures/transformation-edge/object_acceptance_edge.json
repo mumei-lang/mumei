@@ -1,0 +1,61 @@
+{
+  "schema_version": "mumei.transformation-edge/v1",
+  "edge_id": "native_object_acceptance:llvm_ir->object_code:llc_instruction_selection_register_allocation",
+  "from": {
+    "node": "llvm_ir",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+    "identity": null
+  },
+  "to": {
+    "node": "object_code",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+    "identity": null
+  },
+  "relation_kind": "refinement",
+  "status": "checked",
+  "bounded_profile": "native_bundle_object_translation_correspondence",
+  "input_domain": "unconstrained_64_bit_bitvectors",
+  "evidence": null,
+  "excluded_behavior": [
+    "producer_authenticity",
+    "descriptor_authenticity",
+    "historical_execution",
+    "raw_link_argument_vector_reproduction",
+    "register_convention_validation",
+    "optimizer_semantics",
+    "abi_runtime_semantics",
+    "os_exit_status_observation",
+    "os_stdout_observation",
+    "os_stderr_observation",
+    "runtime_observation_semantics",
+    "grade_promotion",
+    "lean_kernel_checks"
+  ],
+  "assumptions": [
+    "register_convention_assumed:sysv_x86_64_integer_args_rdi_rsi_rdx_rcx_r8_r9_result_rax",
+    "producer_authenticity_unverified",
+    "descriptor_authenticity_unverified"
+  ],
+  "backend": {
+    "toolchain": "mumei-native-object-acceptance",
+    "compiler_version": null,
+    "llvm_version": null,
+    "z3_version": "4.14.1.0",
+    "target_triple": null
+  },
+  "consumer_recheck": {
+    "state": "available",
+    "procedure": "mumei native-bundle recheck-object-acceptance <bundle> <source> <descriptor> --expected-build-id <trusted-id> --json",
+    "reason": "rechecks the bounded object acceptance route; it does not validate ABI, runtime, OS, loader or all machine code"
+  },
+  "projection": {
+    "surface": "native_object_acceptance",
+    "surface_schema_version": "mumei.native-evidence-acceptance/v2",
+    "legacy": {
+      "relation": "llc_instruction_selection_register_allocation",
+      "validation": "checked_llvm_ir_object_model_correspondence",
+      "result": "checked_correspondence"
+    }
+  },
+  "boundary": "transformation-edge projection metadata only: it reclassifies producer-disclosed edges without rerunning or upgrading verification, establishing semantic equivalence, validating all machine code, authenticating producers, or promoting certificates, acceptance or grades."
+}

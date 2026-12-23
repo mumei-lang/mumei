@@ -1,5 +1,88 @@
 use clap::{Parser, Subcommand, ValueEnum};
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RuntimeInputCapture {
+    pub(crate) process_env: std::collections::BTreeMap<String, String>,
+    pub(crate) verify_value_sources: std::collections::BTreeMap<String, String>,
+}
+
+impl RuntimeInputCapture {
+    pub(crate) fn capture_process_env() -> Self {
+        const RUNTIME_ENV_KEYS: &[&str] = &[
+            "MUMEI_VERIFICATION_TIMEOUT_MS",
+            "MUMEI_QUERY_CACHE",
+            "MUMEI_ENABLE_VACUITY_CHECK",
+            "MUMEI_WORKER_STACK_SIZE",
+            "MUMEI_ENABLE_BOUNDED_AGGREGATES",
+            "MUMEI_ORCHESTRATION_ACTIVE",
+            "MUMEI_ORCHESTRATION_SOLVER_TIMEOUT_MS",
+            "MUMEI_ORCHESTRATION_WALL_CLOCK_TIMEOUT_MS",
+            "MUMEI_ORCHESTRATION_MEMORY_LIMIT_MB",
+            "MUMEI_ORCHESTRATION_CACHE_POLICY",
+            "MUMEI_ORCHESTRATION_TASK_ID_SOURCE",
+            "MUMEI_TASK_ID",
+            "MUMEI_GENERATION_ID",
+            "MUMEI_SOLVER_CONFIG_FINGERPRINT",
+            "MUMEI_SOLVER_CACHE_KEY",
+            "MUMEI_SOLVER_PROCESS_START_TIME",
+        ];
+        let process_env = RUNTIME_ENV_KEYS
+            .iter()
+            .filter_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .map(|value| ((*key).to_string(), value))
+            })
+            .collect();
+        Self {
+            process_env,
+            verify_value_sources: Default::default(),
+        }
+    }
+
+    pub(crate) fn with_verify_matches(mut self, matches: &clap::ArgMatches) -> Self {
+        const VERIFY_VALUE_KEYS: &[&str] = &[
+            "solver_timeout",
+            "verifier_resource_limit",
+            "cache_scope",
+            "proof_store",
+            "escalate_lean",
+            "allow_lean_verified",
+            "bitvec_i64",
+            "ieee754_f64",
+            "check_i64_overflow",
+            "enable_vacuity_check",
+            "detect_loops",
+            "strict_imports",
+            "strict_array_types",
+            "warn_fragment",
+            "warn_untyped_arrays",
+            "property_based_test",
+            "property_based_test_count",
+            "property_based_test_seed",
+            "property_based_test_max_shrink_steps",
+            "profile",
+        ];
+        if let Some(verify) = matches.subcommand_matches("verify") {
+            for key in VERIFY_VALUE_KEYS {
+                if let Some(source) = verify.value_source(key) {
+                    self.verify_value_sources.insert(
+                        (*key).to_string(),
+                        match source {
+                            clap::parser::ValueSource::CommandLine => "command_line",
+                            clap::parser::ValueSource::EnvVariable => "env_variable",
+                            clap::parser::ValueSource::DefaultValue => "default_value",
+                            _ => "unknown",
+                        }
+                        .to_string(),
+                    );
+                }
+            }
+        }
+        self
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "mumei",
@@ -99,6 +182,9 @@ pub(crate) enum Command {
         /// Override Z3 solver timeout in milliseconds
         #[arg(long, help_heading = "Solver and proof")]
         solver_timeout: Option<u64>,
+        /// Limit Z3 resource units per normal verification query, including spec checks and retries
+        #[arg(long, help_heading = "Solver and proof")]
+        verifier_resource_limit: Option<std::num::NonZeroU32>,
         /// Verification cache scope: module (input directory) or global (current workspace)
         #[arg(
             long,
@@ -118,7 +204,7 @@ pub(crate) enum Command {
         /// resolution. Off by default for backwards compatibility.
         #[arg(long, help_heading = "Solver and proof")]
         allow_lean_verified: bool,
-        /// Generate Z3 proof certificate (.proof.json)
+        /// Generate Z3 proof certificate (.proof.json) with assurance-classification/v2 metadata; positive termination uses only mumei.structural-termination/loop-free-static-dag/v1
         #[arg(long, help_heading = "Solver and proof")]
         proof_cert: bool,
         /// Opt-in IEEE 754 (binary64) verification for `f64`: encode `f64` as
@@ -134,9 +220,11 @@ pub(crate) enum Command {
         /// (keeps `Int` semantics and existing proof certificates).
         #[arg(long, help_heading = "Solver and proof")]
         bitvec_i64: bool,
-        /// Opt-in fixed-width check under the default `Int` encoding: reject a
-        /// body `+`, `-` or `*` whose `i64` operands give a result outside the
-        /// `i64` range, where compiled code would wrap or panic. Contracts keep
+        /// Opt-in fixed-width integer check: reject a body `+`, `-` or `*`
+        /// whose operands give a result outside the target fixed-width integer
+        /// range, where compiled code would wrap or panic. The legacy flag
+        /// name mentions `i64`, but the check
+        /// also covers narrower fixed-width types such as `u8`. Contracts keep
         /// unbounded arithmetic. Default off.
         #[arg(long, help_heading = "Solver and proof")]
         check_i64_overflow: bool,
@@ -289,6 +377,22 @@ pub(crate) enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
+    /// Inspect canonical elaborated contracts without running the solver
+    InspectContract {
+        /// Input .mm file
+        input: String,
+        /// Output format: text or json (default: text)
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+    },
+    /// Check bounded source-to-HIR representation correspondence without running the solver
+    InspectSourceHir {
+        /// Input .mm file
+        input: String,
+        /// Output format: text or json (default: text)
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+    },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {
         /// Force re-download even if already installed
@@ -374,6 +478,12 @@ pub(crate) enum Command {
         /// Require recorded toolchain values to match the expected pins in PATH
         #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
         toolchain_pin: Option<std::path::PathBuf>,
+        /// Require semantic/checking-mode evidence to match the pin in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        evidence_pin: Option<std::path::PathBuf>,
+        /// Require additive runtime provenance facts to match the closed exact-match policy in PATH
+        #[arg(long, value_name = "PATH", help_heading = "Certificate verification")]
+        runtime_policy: Option<std::path::PathBuf>,
         /// Print the recorded toolchain and pin verification result as JSON
         #[arg(long)]
         json: bool,
@@ -409,6 +519,12 @@ pub(crate) enum Command {
         /// Reference a native chain coverage matrix pinned by its SHA-256
         #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
         chain_coverage: Vec<String>,
+        /// Compare a recorded external check claim to current files (ARTIFACT, TOOLCHAIN, OPTIONS, PROFILE, in that order) without rerunning the check
+        #[arg(long, action = clap::ArgAction::Set, num_args = 5, value_names = ["CLAIM", "ARTIFACT", "TOOLCHAIN", "OPTIONS", "PROFILE"])]
+        external_check_claim: Vec<std::path::PathBuf>,
+        /// Require both checkers to discharge every atom, using a trusted Lean bridge output and its expected SHA-256
+        #[arg(long, action = clap::ArgAction::Set, num_args = 2, value_names = ["LEAN_CERT", "SHA256"])]
+        require_dual_checker: Vec<String>,
         /// Attach negative-control results to claims
         #[arg(long)]
         controls: bool,
@@ -614,6 +730,20 @@ pub(crate) enum EvidenceCommand {
         /// New regular file receiving the 64-char lowercase-hex ed25519 secret key; must not already exist
         #[arg(long)]
         secret_file: String,
+    },
+    /// Check one finite effect-event trace against a narrow schema-versioned profile; no deductive proof or promotion
+    #[command(
+        long_about = "Core deterministically checks only the supplied finite effect-event trace against the supplied narrow schema-versioned profile. `checked` means this observed finite trace satisfied the profile; it is not a deductive proof, certificate, acceptance decision, producer authentication, or claim about unobserved executions. Runtime observation absent or incomplete never promotes to checked. No artifact or OS runtime is executed."
+    )]
+    CheckEffectTrace {
+        /// Regular mumei.effect-trace/v1 JSON file (at most 65,536 bytes)
+        input: String,
+        /// Regular mumei.effect-trace-profile/v1 JSON file (at most 65,536 bytes)
+        #[arg(long)]
+        profile: String,
+        /// Print the static mumei.effect-trace-check/v1 diagnostic, not Evidence or a certificate
+        #[arg(long)]
+        json: bool,
     },
     /// Validate one Evidence v1 JSON record's representation, not its truth, identity, freshness or authenticity
     Check {
@@ -903,6 +1033,15 @@ pub(crate) enum NativeBundleCommand {
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
+    /// Report bounded semantic closure for a pinned multifile native link
+    AcceptLink {
+        bundle: String,
+        /// Root source in the current dependency tree
+        source: String,
+        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        #[arg(long)]
+        expected_build_id: String,
+    },
     /// Replay a saved native consumer Evidence report against fresh pinned source/LLVM checks, without proof acceptance
     RecheckEvidence {
         bundle: String,
@@ -929,6 +1068,22 @@ pub(crate) enum NativeBundleCommand {
         #[command(flatten)]
         signature: Box<SignatureArgs>,
         /// Emit a machine-readable recheck report instead of text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Recheck a pinned pure-i64 main bundle's static ABI prerequisites, not machine or runtime semantics
+    RecheckAbi {
+        bundle: String,
+        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        #[arg(long)]
+        expected_build_id: String,
+        /// Compare a saved ABI assumption descriptor against fresh checks
+        #[arg(long)]
+        descriptor: Option<String>,
+        /// Consumer target triple; defaults to x86_64-pc-linux-gnu, the bounded native bundle target
+        #[arg(long)]
+        expected_target: Option<String>,
+        /// Emit a machine-readable ABI recheck report instead of text
         #[arg(long)]
         json: bool,
     },

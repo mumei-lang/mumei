@@ -1,0 +1,155 @@
+{
+  "schema_version": "mumei.extern-memory-footprint/v1",
+  "unannotated_policy": "conservative",
+  "functions": [
+    {
+      "name": "copy_disjoint",
+      "parameters": [
+        {
+          "name": "dst",
+          "access": "write",
+          "count": {"kind": "param", "param": "length", "unit": "bytes"},
+          "nullability": "non_null",
+          "overlap": "disjoint",
+          "partial_write": {"kind": "none"}
+        },
+        {
+          "name": "src",
+          "access": "read",
+          "count": {"kind": "param", "param": "length", "unit": "bytes"},
+          "nullability": "non_null",
+          "overlap": "disjoint",
+          "partial_write": {"kind": "none"}
+        },
+        {
+          "name": "length",
+          "access": "unknown",
+          "count": {"kind": "unknown"},
+          "nullability": "unknown",
+          "overlap": "unknown",
+          "partial_write": {"kind": "unknown"}
+        }
+      ],
+      "return_borrow": {"kind": "none"},
+      "overlap_pairs": [{"left": "dst", "right": "src", "relation": "disjoint"}]
+    },
+    {
+      "name": "move_bytes",
+      "parameters": [
+        {
+          "name": "dst",
+          "access": "write",
+          "count": {"kind": "param", "param": "length", "unit": "bytes"},
+          "nullability": "non_null",
+          "overlap": "may_alias",
+          "partial_write": {"kind": "none"}
+        },
+        {
+          "name": "src",
+          "access": "read",
+          "count": {"kind": "param", "param": "length", "unit": "bytes"},
+          "nullability": "non_null",
+          "overlap": "may_alias",
+          "partial_write": {"kind": "none"}
+        },
+        {
+          "name": "length",
+          "access": "unknown",
+          "count": {"kind": "unknown"},
+          "nullability": "unknown",
+          "overlap": "unknown",
+          "partial_write": {"kind": "unknown"}
+        }
+      ],
+      "return_borrow": {"kind": "none"},
+      "overlap_pairs": [{"left": "dst", "right": "src", "relation": "may_alias"}]
+    },
+    {
+      "name": "read_into",
+      "parameters": [
+        {
+          "name": "buffer",
+          "access": "write",
+          "count": {"kind": "bounded_by_param", "param": "capacity", "unit": "bytes"},
+          "nullability": "non_null",
+          "overlap": "unknown",
+          "partial_write": {"kind": "prefix_by_return"}
+        },
+        {
+          "name": "capacity",
+          "access": "unknown",
+          "count": {"kind": "unknown"},
+          "nullability": "unknown",
+          "overlap": "unknown",
+          "partial_write": {"kind": "unknown"}
+        }
+      ],
+      "return_borrow": {"kind": "none"}
+    },
+    {
+      "name": "fill_with_count",
+      "parameters": [
+        {
+          "name": "buffer",
+          "access": "write",
+          "count": {"kind": "fixed", "value": 16, "unit": "elements"},
+          "nullability": "non_null",
+          "overlap": "disjoint",
+          "partial_write": {"kind": "prefix_by_out_param", "out_param": "written"}
+        },
+        {
+          "name": "written",
+          "access": "write",
+          "count": {"kind": "fixed", "value": 1, "unit": "elements"},
+          "nullability": "non_null",
+          "overlap": "disjoint",
+          "partial_write": {"kind": "none"}
+        }
+      ],
+      "return_borrow": {"kind": "none"}
+    },
+    {
+      "name": "register_callback_ctx",
+      "parameters": [
+        {
+          "name": "context",
+          "access": "retain",
+          "count": {"kind": "unknown"},
+          "nullability": "nullable",
+          "overlap": "unknown",
+          "partial_write": {"kind": "unknown"}
+        }
+      ],
+      "return_borrow": {"kind": "none"},
+      "notes": "The callback parameter has no memory annotation."
+    },
+    {
+      "name": "slice_view",
+      "parameters": [
+        {
+          "name": "source",
+          "access": "read",
+          "count": {"kind": "fixed", "value": 8, "unit": "elements"},
+          "nullability": "non_null",
+          "overlap": "unknown",
+          "partial_write": {"kind": "none"}
+        }
+      ],
+      "return_borrow": {"kind": "borrows_param", "source_param": "source", "lifetime": "within the source lifetime"}
+    },
+    {
+      "name": "unknown_extern",
+      "parameters": [
+        {
+          "name": "opaque",
+          "access": "unknown",
+          "count": {"kind": "unknown"},
+          "nullability": "unknown",
+          "overlap": "unknown",
+          "partial_write": {"kind": "unknown"}
+        }
+      ],
+      "return_borrow": {"kind": "unknown"}
+    }
+  ]
+}

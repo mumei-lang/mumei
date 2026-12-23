@@ -56,6 +56,7 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 BUNDLE_VERSION = "1.1"
@@ -152,7 +153,30 @@ def _lean_provenance(modules: dict) -> list[dict]:
     return provenance
 
 
-def build_bundle(certs_dir: Path, mumei_version: str) -> dict:
+def read_identity_object(path: Path) -> dict:
+    def unique_object(pairs: list[tuple[str, object]]) -> dict:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(_value: str) -> None:
+        raise ValueError("non-JSON number")
+
+    value = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=unique_object,
+        parse_float=Decimal,
+        parse_constant=reject_constant,
+    )
+    if not isinstance(value, dict):
+        raise ValueError("expected JSON object")
+    return value
+
+
+def build_bundle(certs_dir: Path, mumei_version: str, *, strict: bool = False) -> dict:
     """Collect every ``*.proof.json`` under ``certs_dir`` into a bundle dict."""
     if not certs_dir.exists():
         raise FileNotFoundError(f"certs dir not found: {certs_dir}")
@@ -161,8 +185,14 @@ def build_bundle(certs_dir: Path, mumei_version: str) -> dict:
     artifact_paths: list[str] = []
     for cert_path in sorted(certs_dir.rglob("*.proof.json")):
         try:
-            cert = json.loads(cert_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            cert = (
+                read_identity_object(cert_path)
+                if strict
+                else json.loads(cert_path.read_text(encoding="utf-8"))
+            )
+        except (OSError, ValueError) as exc:
+            if strict:
+                raise
             print(
                 f"warning: failed to read {cert_path}: {exc}",
                 file=sys.stderr,

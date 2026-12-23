@@ -61,6 +61,40 @@ def test_unknown_top_level_field_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
+    ("freshness", "effects", "reason", "module_verified"),
+    [
+        ("inconsistent", "unchecked", "stale_dependency", False),
+        ("checked", "inconsistent", "unprovided_effect", True),
+    ],
+)
+def test_link_closure_mismatch_has_consistent_outcome(
+    freshness: str, effects: str, reason: str, module_verified: bool
+) -> None:
+    schema = json.loads(
+        (ROOT / "schema/native-link-closure.schema.json").read_text(encoding="utf-8")
+    )
+    validator = jsonschema.Draft202012Validator(schema)
+    validator.check_schema(schema)
+    report = {
+        "schema_version": "mumei.native-link-closure/v1",
+        "profile": "mumei.native-multifile-no-external-effects/v1",
+        "build_id": "0" * 64,
+        "outcome": "rejected",
+        "module_verified": module_verified,
+        "linked_verified": False,
+        "dependency_freshness": freshness,
+        "effect_closure": effects,
+        "contract_coherence": "unchecked",
+        "runtime_region_isolation": "unchecked",
+        "reason": reason,
+    }
+    validator.validate(report)
+    assert not validator.is_valid(dict(report, outcome="inconclusive"))
+    assert not validator.is_valid(dict(report, reason="other"))
+    assert not validator.is_valid(dict(report, linked_verified=True))
+
+
+@pytest.mark.parametrize(
     ("mutator",),
     [
         (lambda d: d.__setitem__("schema_version", "mumei.native-evidence-acceptance/v1"),),

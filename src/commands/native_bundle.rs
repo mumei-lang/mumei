@@ -26,8 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
+mod link_closure;
 mod loan_acceptance;
 mod object_acceptance;
 
@@ -1613,6 +1615,14 @@ pub(crate) fn verify_bundle(manifest_path: &Path, json: bool) -> Result<(), Bund
 
 pub(crate) fn run(command: NativeBundleCommand) {
     let result = match command {
+        NativeBundleCommand::RecheckAbi { bundle, expected_build_id, descriptor, expected_target, json } =>
+            abi_recheck::run(
+                Path::new(&bundle),
+                &expected_build_id,
+                descriptor.as_deref().map(Path::new),
+                expected_target.as_deref(),
+                json,
+            ),
         NativeBundleCommand::ChainCoverage(ChainCoverageArgs {
             bundle, source, expected_build_id, llvm_evidence, machine_evidence,
             acceptance_evidence, enable_bounded_aggregates, caller_memory_store_lift,
@@ -1908,6 +1918,8 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 independent_semantics_mode(&independent_semantics),
             ),
         },
+        NativeBundleCommand::AcceptLink { bundle, source, expected_build_id } =>
+            link_closure::run(Path::new(&bundle), Path::new(&source), &expected_build_id),
         NativeBundleCommand::AcceptObject {
             bundle, source, expected_build_id, output, caller_memory_store_lift: true,
         } => loan_acceptance::accept(
@@ -3133,19 +3145,37 @@ fn build_single(
         &lowered,
         proof_work.path(),
         &env,
-        &verification::VerificationConfig::default(),
+        &verification::VerificationConfig {
+            timeout_ms: BuildSettings::default().solver_timeout_ms,
+            ignore_ambient_verification_timeout: true,
+            ..Default::default()
+        },
     )
     .map_err(|_| BundleError("source verification failed"))?;
     env.mark_verified(&atom.name);
-    let results = HashMap::from([(
-        "main".to_owned(),
-        (
-            proof_cert::status::Z3_UNSAT.to_owned(),
-            proof_cert::status::VERIFIED.to_owned(),
-        ),
-    )]);
-    let mut cert =
-        proof_cert::generate_certificate(SOURCE_LABEL, &[&atom], &results, &env, None, None, None);
+    let reuse_policy = proof_cert::ReusePolicy::no_reuse();
+    let permit = proof_cert::AcceptancePermit::fresh_z3(
+        "main",
+        proof_cert::status::Z3_UNSAT,
+        proof_cert::status::VERIFIED,
+    )
+    .map_err(|_| BundleError("native bundle acceptance permit rejected"))?;
+    let permits = HashMap::from([("main".to_owned(), permit)]);
+    let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+    let mut cert = mint_authority
+        .mint_certificate(
+            SOURCE_LABEL,
+            &[&atom],
+            &permits,
+            &env,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| BundleError("native bundle certificate minting rejected"))?;
+    normalize_native_bundle_solver_process_metadata(&mut cert);
+    proof_cert::apply_evidence_generation_metadata(&mut cert, false, false, false);
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
         &stage.path().join(BundleFile::Certificate.file_name()),
@@ -3216,6 +3246,52 @@ type EmittedModule = (
     String,
 );
 
+fn normalize_native_bundle_solver_process_metadata(cert: &mut proof_cert::ProofCertificate) {
+    let pinned_timeout_ms = BuildSettings::default().solver_timeout_ms;
+    let explicit_fingerprint = std::env::var("MUMEI_SOLVER_CONFIG_FINGERPRINT")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let explicit_cache_key = std::env::var("MUMEI_SOLVER_CACHE_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    for atom_cert in &mut cert.atoms {
+        if let Some(meta) = atom_cert.solver_process_metadata.as_mut() {
+            let has_non_timeout_metadata = meta.task_id.is_some()
+                || !meta.generation_id.is_empty()
+                || meta.cancel_reason.is_some()
+                || !meta.process_start_time.is_empty()
+                || explicit_fingerprint.is_some()
+                || explicit_cache_key.is_some();
+            if !has_non_timeout_metadata {
+                atom_cert.solver_process_metadata = None;
+            } else {
+                // The generated wall-clock time is not part of a reproducible bundle.
+                meta.process_end_time.clear();
+                meta.timeout_ms = pinned_timeout_ms;
+                if explicit_fingerprint.is_none() {
+                    meta.solver_config_fingerprint =
+                        verification::compute_solver_config_fingerprint(
+                            pinned_timeout_ms,
+                            true,
+                            false,
+                            false,
+                            true,
+                        );
+                }
+                if explicit_cache_key.is_none() {
+                    meta.cache_key = sha256(
+                        format!(
+                            "{}:{}",
+                            atom_cert.content_hash, meta.solver_config_fingerprint
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Verify every admitted atom, emit the shared IR/object/executable into
 /// `stage` and return the component snapshot plus toolchain
 /// observations — the pipeline the module and multifile records both pin.
@@ -3281,6 +3357,8 @@ fn emit_module_artifacts(
             proof_work,
             &env,
             &verification::VerificationConfig {
+                timeout_ms: BuildSettings::default().solver_timeout_ms,
+                ignore_ambient_verification_timeout: true,
                 // Composite v19 admits the IEEE 754 `f64` operators in
                 // source contracts, so the contract must verify in the
                 // same encoding — the default exact-rational `Real`
@@ -3307,14 +3385,43 @@ fn emit_module_artifacts(
         })
         .collect();
     let atom_refs: Vec<&parser::Atom> = atoms.iter().collect();
-    let mut cert = proof_cert::generate_certificate(
-        SOURCE_LABEL,
-        &atom_refs,
-        &results,
-        &env,
-        None,
-        None,
-        None,
+    let reuse_policy = proof_cert::ReusePolicy::no_reuse();
+    let mut permits = std::collections::HashMap::with_capacity(atom_refs.len());
+    for atom in &atom_refs {
+        let (z3_result, status) = results
+            .get(&atom.name)
+            .map(|(z, s)| (z.as_str(), s.as_str()))
+            .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+        let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+            atom,
+            z3_result,
+            status,
+            false,
+            None,
+            &reuse_policy,
+        )
+        .map_err(|_| BundleError("native bundle acceptance permit rejected"))?;
+        permits.insert(atom.name.clone(), permit);
+    }
+    let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+    let mut cert = mint_authority
+        .mint_certificate(
+            SOURCE_LABEL,
+            &atom_refs,
+            &permits,
+            &env,
+            None,
+            None,
+            None,
+            None,
+        )
+        .map_err(|_| BundleError("native bundle certificate minting rejected"))?;
+    normalize_native_bundle_solver_process_metadata(&mut cert);
+    proof_cert::apply_evidence_generation_metadata(
+        &mut cert,
+        admission.admits_f64_arithmetic(),
+        false,
+        false,
     );
     let build_time = proof_cert::pin_reproducible_timestamp(&mut cert);
     write(
@@ -5567,6 +5674,13 @@ fn recheck_object_pipeline(
     allow_uncheckable_object_link: bool,
 ) -> Result<ObjectRecheckPipeline, BundleError> {
     let recheck = recheck_artifact(bundle, source, expected_id)?;
+    recheck_object_artifacts(recheck, allow_uncheckable_object_link)
+}
+
+fn recheck_object_artifacts(
+    recheck: ArtifactRecheckResult,
+    allow_uncheckable_object_link: bool,
+) -> Result<ObjectRecheckPipeline, BundleError> {
     let ArtifactRecheckResult {
         result,
         family,
@@ -6783,12 +6897,25 @@ fn independent_semantics_json(
             for instruction in &report.checked {
                 *checked_forms.entry(instruction.family.as_str()).or_default() += 1;
             }
+            let exact = report.exact_step_observation();
             let value = serde_json::json!({
                 "status": report.status(),
                 "checked_instruction_count": report.checked.len(),
                 "unchecked_instruction_count": report.unchecked.len(),
                 "mismatch_count": report.mismatches.len(),
                 "checked_forms": checked_forms,
+                "exact_step_observation": {
+                    "profile": {
+                        "target_profile": exact.profile.target_profile,
+                        "observation_granularity": exact.profile.observation_granularity,
+                    },
+                    "replay": { "status": exact.replay.status, "steps": exact.replay.steps },
+                    "reachability": { "status": exact.reachability.status, "steps": exact.reachability.steps },
+                    "hardware_observation": exact.hardware_observation,
+                    "exact_steps": exact.exact_steps,
+                    "unsupported_steps": exact.unsupported_steps,
+                    "is_exact": exact.is_exact,
+                },
                 "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
                     "offset": unchecked.offset,
                     "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
@@ -8789,6 +8916,10 @@ fn evaluate_object_acceptance(
         }
         ObjectRecheckPipeline::Rechecked(data) => *data,
     };
+    evaluate_rechecked_object(data)
+}
+
+fn evaluate_rechecked_object(data: ObjectRecheckData) -> Result<ObjectAcceptance, BundleError> {
     let evaluation =
         match evaluate_machine_tv(&data, machine_tv::IndependentSemanticsMode::Disabled) {
             Ok(evaluation) => evaluation,
@@ -10277,6 +10408,26 @@ entry:
         assert_eq!(descriptor["mismatch_count"], 0);
         assert_eq!(descriptor["unchecked_reasons"], serde_json::json!([]));
         assert_eq!(descriptor["functions"]["diff"]["status"], "checked_all");
+        let exact = &descriptor["functions"]["add"]["exact_step_observation"];
+        assert_eq!(
+            exact["profile"]["target_profile"],
+            "x86_64_finite_simple_v1"
+        );
+        assert_eq!(
+            exact["profile"]["observation_granularity"],
+            "symbolic_registers_modeled_flags_and_step_location"
+        );
+        assert_eq!(
+            exact["replay"],
+            serde_json::json!({"status": "not_performed", "steps": 0})
+        );
+        assert_eq!(
+            exact["reachability"],
+            serde_json::json!({"status": "not_performed", "steps": 0})
+        );
+        assert_eq!(exact["hardware_observation"], "not_observed");
+        assert_eq!(exact["is_exact"], false);
+        assert!(exact["unsupported_steps"].as_u64().unwrap() > 0);
 
         // Required: signed and unsigned division, `add` and `diff` all stay
         // proved once the unsigned wide division boundary is covered.

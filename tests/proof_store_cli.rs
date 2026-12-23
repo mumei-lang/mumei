@@ -1,3 +1,4 @@
+use mumei_core::resolver::{ProofStore, VerificationCacheEntry};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -102,6 +103,44 @@ fn json_files(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn independently_regenerated_proof_store_entry_matches() {
+    let scratch = Scratch::new("identity");
+    let source = basic_module("result == a + b");
+    for name in ["loaded", "fresh"] {
+        let project = scratch.project(name, &source);
+        let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+            .current_dir(&project)
+            .env("MUMEI_PROOF_STORE", project.join("store"))
+            .env("MUMEI_QUERY_CACHE", "off")
+            .args(["verify", "--proof-store", "--proof-cert", "main.mm"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let cert: Value =
+            serde_json::from_slice(&fs::read(project.join("main.proof.json")).unwrap()).unwrap();
+        assert_eq!(
+            cert["runtime_effective_configuration"]["atoms"][0]["solver_execution"]
+                ["fresh_solver_invocation"],
+            true,
+        );
+    }
+    let mut fresh_files = json_files(&scratch.0.join("fresh/store"));
+    assert_eq!(fresh_files.len(), 1);
+    let fresh: Value =
+        serde_json::from_slice(&fs::read(fresh_files.pop().unwrap()).unwrap()).unwrap();
+    let entry: VerificationCacheEntry = serde_json::from_value(fresh["entry"].clone()).unwrap();
+    let store = ProofStore::open(Some(&scratch.0.join("loaded/store"))).unwrap();
+    store
+        .compare_fresh_entry(
+            "add",
+            &entry.proof_hash,
+            fresh["key_inputs"]["z3_version"].as_str().unwrap(),
+            &entry,
+        )
+        .unwrap();
+}
+
+#[test]
 fn identical_modules_reuse_proof_and_certificate_provenance() {
     let scratch = Scratch::new("reuse");
     let store = scratch.0.join("store");
@@ -142,6 +181,81 @@ fn identical_modules_reuse_proof_and_certificate_provenance() {
         "{}",
         text(&project_hit)
     );
+}
+
+#[test]
+fn certificate_observations_distinguish_reuse_from_a_fresh_check() {
+    let scratch = Scratch::new("acceptance-paths");
+    fs::write(
+        scratch.0.join("mumei.toml"),
+        "[package]\nname = \"acceptance-paths\"\nversion = \"0.1.0\"\n[proof]\nstore = false\n",
+    )
+    .unwrap();
+    let store = scratch.0.join("store");
+    let source = basic_module("result == a + b");
+    let producer = scratch.project("producer", &source);
+    let consumer = scratch.project("consumer", &source);
+    let changed = scratch.project("changed", &basic_module("result == a + b + 0"));
+    let isolated = scratch.project("isolated", &source);
+
+    // Only the second consumer run starts with a populated project cache.
+    for (index, (project, enable_store, expected_reuse, expected_store_outcome)) in [
+        (&producer, true, "none", "miss"),
+        (&consumer, true, "proof_store", "reused"),
+        (&consumer, true, "project_cache", "unknown"),
+        (&changed, true, "none", "miss"),
+        (&isolated, false, "none", "disabled"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cert_path = project.join(format!("run-{index}.proof.json"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
+        command
+            .args(["verify", "--proof-cert", "--cache-scope", "module"])
+            .arg("--output")
+            .arg(&cert_path)
+            .current_dir(project)
+            .env("MUMEI_PROOF_STORE", &store)
+            .env("MUMEI_QUERY_CACHE", "off");
+        if enable_store {
+            command.arg("--proof-store");
+        }
+        let output = command.arg("main.mm").output().unwrap();
+        assert!(output.status.success(), "{project:?}: {}", text(&output));
+
+        let cert: Value = serde_json::from_slice(&fs::read(cert_path).unwrap()).unwrap();
+        let atom = &cert["atoms"][0];
+        let observation = &cert["runtime_effective_configuration"]["atoms"][0];
+        assert_eq!(atom["status"], "verified");
+        assert_eq!(atom["z3_check_result"], "unsat");
+        if expected_reuse == "proof_store" {
+            assert_eq!(atom["reused_from_store"], true);
+        } else {
+            assert!(atom.get("reused_from_store").is_none());
+        }
+        if expected_reuse == "project_cache" {
+            assert_eq!(atom["verification_reuse"], "project_cache");
+        } else {
+            assert!(atom.get("verification_reuse").is_none());
+        }
+        assert_eq!(
+            observation["solver_execution"]["reuse_kind"],
+            expected_reuse
+        );
+        assert_eq!(
+            observation["solver_execution"]["fresh_solver_invocation"],
+            expected_reuse == "none"
+        );
+        assert_eq!(
+            observation["cache_reuse"]["proof_store"]["outcome"],
+            expected_store_outcome
+        );
+        assert_eq!(
+            observation["cache_reuse"]["query_cache"]["outcome"],
+            "disabled"
+        );
+    }
 }
 
 #[test]

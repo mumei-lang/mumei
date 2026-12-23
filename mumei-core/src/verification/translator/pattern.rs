@@ -849,7 +849,9 @@ pub(crate) fn pattern_bind_variables<'a>(
                                             )
                                         })
                                     {
-                                        vc.local_int_types.borrow_mut().insert(fname.clone(), ty);
+                                        vc.local_int_types
+                                            .borrow_mut()
+                                            .insert(fname.clone(), Some(ty));
                                     }
                                 }
                                 Pattern::Variant { .. } => {
@@ -921,7 +923,9 @@ pub(crate) fn pattern_bind_variables<'a>(
                                         )
                                     })
                                 {
-                                    vc.local_int_types.borrow_mut().insert(fname.clone(), ty);
+                                    vc.local_int_types
+                                        .borrow_mut()
+                                        .insert(fname.clone(), Some(ty));
                                 }
                             }
                             Pattern::Variant { .. } => {

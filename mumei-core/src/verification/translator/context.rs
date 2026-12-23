@@ -21,12 +21,22 @@ pub(crate) struct CallResultArray<'a> {
     pub(crate) struct_element_type: Option<String>,
 }
 
-pub(crate) fn check_body_obligation(
-    vc: &VCtx<'_>,
-    solver: &Solver<'_>,
+/// Run a solver query after supplying every retained literal-containment
+/// lemma missing from the solver's current scope. Contract predicates are
+/// often lowered without a solver, so direct obligation checks must go
+/// through this helper rather than calling the raw solver check.
+#[track_caller]
+pub(crate) fn check_with_literal_lemmas<'a>(vc: &VCtx<'a>, solver: &Solver<'a>) -> SatResult {
+    vc.assert_literal_contains_lemmas(solver);
+    crate::verification::phase_artifacts::check(solver)
+}
+
+pub(crate) fn check_body_obligation<'a>(
+    vc: &VCtx<'a>,
+    solver: &Solver<'a>,
     label: &str,
 ) -> Result<SatResult, MumeiError> {
-    let result = crate::verification::phase_artifacts::check(solver);
+    let result = check_with_literal_lemmas(vc, solver);
     let unknown_reason =
         (result == SatResult::Unknown).then(|| solver.get_reason_unknown().unwrap_or_default());
     let result = if result == SatResult::Unknown {
@@ -221,6 +231,11 @@ pub(crate) struct VCtx<'a> {
     /// implied by being in the `else` of `if n <= 1`) participate in the
     /// satisfiability query without leaking into sibling branches.
     pub(crate) path_cond_stack: std::cell::RefCell<Vec<Bool<'a>>>,
+    /// While building the coverage query's duplicate guard translation, the arm
+    /// pass performs the authoritative validation. This pass must not record
+    /// obligations or mutate linear state merely because the guard was lowered
+    /// a second time.
+    pub(crate) in_match_guard_coverage: std::cell::Cell<bool>,
     /// P3-S2: body-obligation failures recorded under assert-then-assume
     /// continuation. Translation records each failure here instead of
     /// aborting, assumes the obligation goal, and continues so later
@@ -286,10 +301,22 @@ pub(crate) struct VCtx<'a> {
     /// `(path condition, overflows, integer type)`. Checked after the body.
     pub(crate) i64_overflow_obligations:
         std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>, &'static str)>>,
+    /// Result domains for calls lowered without a solver, as
+    /// `(path condition, domain)`. Unlike overflow obligations these are
+    /// facts, so discharging asserts their path-conditioned implications.
+    pub(crate) call_result_domain_facts: std::cell::RefCell<Vec<(Bool<'a>, Bool<'a>)>>,
+    /// Exact literal-containment equivalences recorded while translating
+    /// contracts. Native `str.contains` remains the primary expression;
+    /// these tautological regex lemmas expose the same fact in the
+    /// regex/concat form Z3 needs for substring propagation. They are valid
+    /// for every string, and are retained as context-level knowledge so a
+    /// transient solver scope cannot consume them before later queries.
+    pub(crate) literal_contains_lemmas: std::cell::RefCell<Vec<Bool<'a>>>,
     /// Fixed-width integer type (`"u64"`, `"i32"`, ...) of `let`/assign
     /// bound locals, so `--check-i64-overflow` checks arithmetic on them
     /// against their own range rather than `i64`.
-    pub(crate) local_int_types: std::cell::RefCell<std::collections::HashMap<String, &'static str>>,
+    pub(crate) local_int_types:
+        std::cell::RefCell<std::collections::HashMap<String, Option<&'static str>>>,
     pub(crate) refined_operand_types: std::cell::RefCell<Vec<(String, &'static str)>>,
     /// Clause booleans asserted so far during spec validation, in source
     /// order. Deferred obligations are conditioned on the clauses already in
@@ -384,8 +411,46 @@ impl<'a> VCtx<'a> {
         formula: &Bool<'a>,
         label: &Bool<'a>,
     ) {
+        self.assert_literal_contains_lemmas(solver);
         solver.assert_and_track(formula, label);
         self.tracked_literals.borrow_mut().push(label.clone());
+    }
+
+    /// Record the equivalence between native literal containment and exact
+    /// regex membership. Contract clauses are often lowered before a solver
+    /// is available, so lemmas are retained independently of any one solver
+    /// and asserted into each solver that needs them.
+    pub(crate) fn record_literal_contains_lemma(
+        &self,
+        solver_opt: Option<&Solver<'a>>,
+        lemma: Bool<'a>,
+    ) {
+        {
+            let mut lemmas = self.literal_contains_lemmas.borrow_mut();
+            if !lemmas.contains(&lemma) {
+                lemmas.push(lemma);
+            }
+        }
+        if let Some(solver) = solver_opt {
+            self.assert_literal_contains_lemmas(solver);
+        }
+    }
+
+    /// Assert every retained literal-containment lemma that is not already
+    /// present in this solver. Lemmas may previously have been asserted in a
+    /// solver scope that was popped, so presence is checked against the
+    /// solver's current assertions rather than a one-shot drain.
+    pub(crate) fn assert_literal_contains_lemmas(&self, solver: &Solver<'a>) {
+        let lemmas = self.literal_contains_lemmas.borrow();
+        if lemmas.is_empty() {
+            return;
+        }
+        let assertions = solver.get_assertions();
+        for lemma in lemmas.iter() {
+            if !assertions.contains(lemma) {
+                solver.assert(lemma);
+            }
+        }
     }
 
     pub(crate) fn begin_spec_domain_clause(&self) {
@@ -461,6 +526,15 @@ impl<'a> VCtx<'a> {
         } else {
             let refs: Vec<&Bool<'a>> = stack.iter().collect();
             Bool::and(self.ctx, &refs)
+        }
+    }
+
+    /// A fact imported from a call holds only on the path that evaluates it.
+    pub(crate) fn call_fact_for_current_path(&self, fact: &Bool<'a>) -> Bool<'a> {
+        if self.path_cond_stack.borrow().is_empty() {
+            fact.clone()
+        } else {
+            self.path_cond_conj().implies(fact)
         }
     }
 
@@ -550,6 +624,25 @@ impl<'a> VCtx<'a> {
             .borrow()
             .iter()
             .any(|entry| entry == atom)
+    }
+
+    pub(crate) fn enter_callback_subsumption(
+        &self,
+        callee: &str,
+        index: usize,
+        target: &str,
+    ) -> Option<ContractInstantiationGuard<'_, 'a>> {
+        // Separate transfer keys from atom names without changing type bindings.
+        let key = format!("#callback:{index}:{callee}({target})");
+        if self.is_instantiating_contract(&key) {
+            return None;
+        }
+        self.contracts_in_instantiation.borrow_mut().push(key);
+        Some(ContractInstantiationGuard {
+            vc: self,
+            saved: Vec::new(),
+            params_pushed: 0,
+        })
     }
 
     pub(crate) fn enter_contract_instantiation(

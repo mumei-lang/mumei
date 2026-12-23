@@ -5,9 +5,7 @@ use super::translator::{
     VCtx, DEFAULT_CONSTRAINT_BUDGET, I64_BITS,
 };
 use super::types::Env;
-use super::{
-    parse_body_expr, parse_expression, Atom, Bool, Config, Dynamic, Int, SatResult, Solver,
-};
+use super::{parse_body_expr, parse_expression, Atom, Bool, Dynamic, Int, SatResult, Solver};
 use crate::parser::{Expr, Op, Param, Stmt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -834,7 +832,7 @@ fn assignment_satisfies_preconditions(
     assignment: &HashMap<String, GeneratedValue>,
     bitvec_i64: bool,
 ) -> bool {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -859,7 +857,7 @@ fn assignment_satisfies_ensures(
     result: &GeneratedValue,
     bitvec_i64: bool,
 ) -> bool {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -880,7 +878,7 @@ fn evaluate_body(
     assignment: &HashMap<String, GeneratedValue>,
     bitvec_i64: bool,
 ) -> Option<GeneratedValue> {
-    let mut cfg = Config::new();
+    let mut cfg = super::resource_limit::config();
     cfg.set_timeout_msec(1000);
     let ctx = super::Context::new(&cfg);
     let solver = Solver::new(&ctx);
@@ -1145,6 +1143,7 @@ fn validation_ctx<'a>(
         constraint_budget: DEFAULT_CONSTRAINT_BUDGET,
         has_string_constraints: None,
         path_cond_stack: std::cell::RefCell::new(Vec::new()),
+        in_match_guard_coverage: std::cell::Cell::new(false),
         body_obligation_failures: std::cell::RefCell::new(Vec::new()),
         suppress_obligation_assume: std::cell::Cell::new(false),
         held_resources: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1158,6 +1157,8 @@ fn validation_ctx<'a>(
         bv_div_obligations: std::cell::RefCell::new(Vec::new()),
         div_zero_obligations: std::cell::RefCell::new(Vec::new()),
         i64_overflow_obligations: std::cell::RefCell::new(Vec::new()),
+        call_result_domain_facts: std::cell::RefCell::new(Vec::new()),
+        literal_contains_lemmas: std::cell::RefCell::new(Vec::new()),
         clause_context: std::cell::RefCell::new(Vec::new()),
         enum_sorts: std::cell::RefCell::new(std::collections::HashMap::new()),
         local_enum_types: std::cell::RefCell::new(std::collections::HashMap::new()),

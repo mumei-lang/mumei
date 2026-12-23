@@ -1,0 +1,420 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/option-surface-mapping.schema.json",
+  "title": "Repo-local static option surface mapping",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "mapping_revision",
+    "producer_repo",
+    "taxonomy_ref",
+    "capability_contract_ref",
+    "canonical_id_compatibility",
+    "generated_by",
+    "generation_inputs",
+    "surfaces"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.option-surface-mapping/v1"
+    },
+    "mapping_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "producer_repo": {
+      "const": "mumei-lang/mumei"
+    },
+    "taxonomy_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "taxonomy_revision",
+        "path"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "mumei.option-taxonomy/v1"
+        },
+        "taxonomy_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "capability_contract_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "contract_revision",
+        "path"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "mumei.capability-contract/v1"
+        },
+        "contract_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "generated_by": {
+      "const": "scripts/generate_option_surface_mapping.py"
+    },
+    "generation_inputs": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "path"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "surfaces": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "surface_id",
+          "canonical_id",
+          "surface_kind",
+          "spelling",
+          "surface_spellings",
+          "aliases",
+          "lifecycle_state",
+          "stability_state",
+          "inventory_state",
+          "capabilities",
+          "effect_facets",
+          "evidence_identity_roles",
+          "applicability",
+          "provenance_kinds",
+          "secret_value_policy",
+          "source"
+        ],
+        "properties": {
+          "surface_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "canonical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "surface_kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "spelling": {
+            "type": "string",
+            "minLength": 1
+          },
+          "surface_spellings": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "lifecycle_state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stability_state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inventory_state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "effect_facets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "evidence_identity_roles": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "applicability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "condition",
+              "applicable_capabilities",
+              "not_applicable_capabilities"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "minLength": 1
+              },
+              "condition": {
+                "type": "string",
+                "minLength": 1
+              },
+              "applicable_capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "not_applicable_capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "applicable_surface_refs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "not_applicable_surface_refs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            }
+          },
+          "provenance_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "secret_value_policy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "detail"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "command_path": {
+            "type": "string"
+          },
+          "value_shape": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "env_registry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category",
+              "default",
+              "sensitive",
+              "description"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": {
+                "type": "string"
+              },
+              "sensitive": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          },
+          "exclusion_reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile_expansions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "canonical_id_compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aliases",
+        "deprecated_ids",
+        "withdrawn_ids"
+      ],
+      "properties": {
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "canonical_id",
+              "canonical_spelling",
+              "alias_spellings"
+            ],
+            "properties": {
+              "canonical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "canonical_spelling": {
+                "type": "string",
+                "minLength": 1
+              },
+              "alias_spellings": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "deprecated_ids": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "canonical_id",
+              "reason"
+            ],
+            "properties": {
+              "canonical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "replacement_canonical_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "withdrawn_ids": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "canonical_id",
+              "reason"
+            ],
+            "properties": {
+              "canonical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "replacement_canonical_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

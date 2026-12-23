@@ -107,7 +107,7 @@ fn lookup_proof_store(
     let z3_version = proof_cert::get_z3_version();
     let key = resolver::ProofStore::key(proof_hash, &z3_version);
     match store.lookup(&key, proof_hash, &z3_version) {
-        resolver::StoreLookup::Hit(entry) => Some(entry),
+        resolver::StoreLookup::Hit(entry) => Some(*entry),
         resolver::StoreLookup::Invalid(reason) => {
             eprintln!("proof store entry for '{}' ignored: {reason}", atom.name);
             None
@@ -286,10 +286,13 @@ pub(crate) fn cmd_build(
         bitvec_i64: false,
         check_i64_overflow: false,
         property_based_test: None,
+        ignore_ambient_verification_timeout: false,
     };
     let mut escalation_cert_results: std::collections::HashMap<String, (String, String)> =
         std::collections::HashMap::new();
     let mut reused_store_atoms = std::collections::HashSet::new();
+    let mut import_reused_atoms = std::collections::HashSet::new();
+    let mut project_cache_reused_atoms = std::collections::HashSet::new();
 
     let mut atom_count = 0;
     let mut artifacts_journal = ArtifactJournal::default();
@@ -514,6 +517,7 @@ pub(crate) fn cmd_build(
                         module_env.mark_verified(&qualified_name);
                     } else if module_env.is_verified(&qualified_name) {
                         println!("  ⚖️  [2/3] Verification: Skipped (imported, contract-trusted).");
+                        import_reused_atoms.insert(qualified_name.clone());
                     } else {
                         let proof_flags =
                             build_proof_flags(&qualified_method, &module_env, &verification_config);
@@ -526,6 +530,9 @@ pub(crate) fn cmd_build(
                         let project_cache_hit = verification_cache
                             .get(&qualified_name)
                             .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                        if project_cache_hit {
+                            project_cache_reused_atoms.insert(qualified_name.clone());
+                        }
                         let store_entry = if project_cache_hit {
                             None
                         } else {
@@ -558,7 +565,7 @@ pub(crate) fn cmd_build(
                                 &module_env,
                                 &verification_config,
                             ) {
-                                Ok((_, cover_results)) => {
+                                Ok((_, cover_results, assurance_metadata)) => {
                                     println!(
                                         "  ⚖️  [2/3] Verification: Passed. Logic verified with Z3."
                                     );
@@ -595,6 +602,7 @@ pub(crate) fn cmd_build(
                                             skipped_clauses: 0,
                                             inferred_invariants: Vec::new(),
                                             cover_results,
+                                            assurance: Some(assurance_metadata),
                                         },
                                     );
                                     if !matches!(
@@ -775,6 +783,7 @@ pub(crate) fn cmd_build(
                 } else if module_env.is_verified(&atom.name) {
                     // インポートされた atom は検証済み（契約のみ信頼）なのでスキップ
                     println!("  ⚖️  [2/3] Verification: Skipped (imported, contract-trusted).");
+                    import_reused_atoms.insert(atom.name.clone());
                 } else {
                     // Feature 2: Use compute_proof_hash with dependency-aware hashing
                     let proof_flags = build_proof_flags(atom, &module_env, &verification_config);
@@ -784,6 +793,9 @@ pub(crate) fn cmd_build(
                     let project_cache_hit = verification_cache
                         .get(&atom.name)
                         .is_some_and(|entry| entry.reusable_for(&proof_hash));
+                    if project_cache_hit {
+                        project_cache_reused_atoms.insert(atom.name.clone());
+                    }
                     let store_entry = if project_cache_hit {
                         None
                     } else {
@@ -811,7 +823,7 @@ pub(crate) fn cmd_build(
                             &module_env,
                             &verification_config,
                         ) {
-                            Ok((_, cover_results)) => {
+                            Ok((_, cover_results, assurance_metadata)) => {
                                 println!(
                                     "  ⚖️  [2/3] Verification: Passed. Logic verified with Z3."
                                 );
@@ -847,6 +859,7 @@ pub(crate) fn cmd_build(
                                         skipped_clauses: 0,
                                         inferred_invariants: Vec::new(),
                                         cover_results,
+                                        assurance: Some(assurance_metadata),
                                     },
                                 );
                                 if !matches!(
@@ -1126,6 +1139,15 @@ pub(crate) fn cmd_build(
                             proof_cert::status::TRUSTED.to_string(),
                         ),
                     );
+                } else if skip_verify {
+                    cert_results
+                        .entry(atom_ref.name.clone())
+                        .or_insert_with(|| {
+                            (
+                                proof_cert::status::Z3_SKIPPED.to_string(),
+                                proof_cert::status::SKIPPED.to_string(),
+                            )
+                        });
                 } else {
                     cert_results
                         .entry(atom_ref.name.clone())
@@ -1148,22 +1170,67 @@ pub(crate) fn cmd_build(
             (None, None)
         };
 
-        let mut cert = proof_cert::generate_certificate(
-            input,
-            &cert_atoms,
-            &cert_results,
-            &module_env,
-            pkg_name,
-            pkg_version,
-            Some(proof_cert::HarnessCertificateMetadata {
-                harness_contract: proof_cert::harness_contract_from_env(),
-                intent_fidelity: proof_cert::intent_fidelity_from_env(),
-                artifact_paths: proof_cert::artifact_paths_from_env(),
-                budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
-            }),
-        );
+        let reuse_policy =
+            proof_cert::ReusePolicy::new(proof_cfg.cache, proof_store.is_some(), true, true);
+        let mut acceptance_permits = std::collections::HashMap::with_capacity(cert_atoms.len());
+        for atom in &cert_atoms {
+            let (z3_result, status) = cert_results
+                .get(&atom.name)
+                .map(|(z, s)| (z.as_str(), s.as_str()))
+                .unwrap_or((proof_cert::status::Z3_SKIPPED, proof_cert::status::SKIPPED));
+            let reuse = if import_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::Import)
+            } else if project_cache_reused_atoms.contains(&atom.name) {
+                Some(proof_cert::VerificationReuse::ProjectCache)
+            } else {
+                None
+            };
+            let permit = proof_cert::AcceptancePermit::from_verification_outcome(
+                atom,
+                z3_result,
+                status,
+                reused_store_atoms.contains(&atom.name),
+                reuse,
+                &reuse_policy,
+            )
+            .unwrap_or_else(|err| panic!("internal error: invalid build acceptance permit: {err}"));
+            acceptance_permits.insert(atom.name.clone(), permit);
+        }
+        let mint_authority = proof_cert::CertificateMintAuthority::for_policy(reuse_policy);
+        let mut cert = mint_authority
+            .mint_certificate(
+                input,
+                &cert_atoms,
+                &acceptance_permits,
+                &module_env,
+                pkg_name,
+                pkg_version,
+                Some(proof_cert::HarnessCertificateMetadata {
+                    harness_contract: proof_cert::harness_contract_from_env(),
+                    intent_fidelity: proof_cert::intent_fidelity_from_env(),
+                    artifact_paths: proof_cert::artifact_paths_from_env(),
+                    budget_policy_fingerprint: proof_cert::budget_policy_fingerprint_from_env(),
+                }),
+                None,
+            )
+            .unwrap_or_else(|err| {
+                panic!("internal error: build certificate minting rejected by authority: {err}")
+            });
+        if !skip_verify {
+            proof_cert::apply_evidence_generation_metadata(
+                &mut cert,
+                verification_config.ieee754_f64,
+                verification_config.check_i64_overflow,
+                verification_config.enable_vacuity_check,
+            );
+        }
+        // Import reuse contract-trusts evidence produced by another certificate.
+        // That certificate's generation metadata is not propagated through
+        // ModuleEnv, so this run must not relabel it with its own solver modes.
         for atom in &mut cert.atoms {
-            atom.reused_from_store = reused_store_atoms.contains(&atom.name);
+            if import_reused_atoms.contains(&atom.name) {
+                atom.evidence_generation = None;
+            }
         }
         super::source_cert_identity::record(&mut cert, input);
         proof_cert::refresh_certificate_integrity(&mut cert);

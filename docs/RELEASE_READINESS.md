@@ -1,11 +1,10 @@
-# v0.7.6 release-readiness checklist
+# v0.7.7 release-readiness checklist
 
 This is a checklist for the release candidate, not a release decision. The
-[changelog](CHANGELOG.md#v076-release) records the candidate scope;
-[mumei#1768](https://github.com/mumei-lang/mumei/issues/1768) tracks the
-v0.7.6 roadmap. **Recommendation: no-go for tagging until the release
-prerequisites below are complete and a maintainer explicitly approves the
-release.** This checklist does not create a tag.
+[changelog](CHANGELOG.md#v077-release) records the candidate scope.
+**Recommendation: no-go for tagging until the release prerequisites below are
+complete and a maintainer explicitly approves the release.** This checklist
+does not create a tag.
 
 ## Required before tagging
 
@@ -17,28 +16,28 @@ release.** This checklist does not create a tag.
 - [ ] **Release candidate preparation.** Confirm the candidate scope before
   finalizing the changelog, bumping release versions (workspace, versioned
   members, lockfile and version-pinned examples/fixtures), and synchronizing
-  the candidate to `main` via reviewed PRs. The v0.7.5 version bump went to
-  `develop` in [#1765](https://github.com/mumei-lang/mumei/pull/1765) before
-  the `main` sync in [#1766](https://github.com/mumei-lang/mumei/pull/1766).
+  the candidate to `main` via reviewed PRs. The v0.7.6 version bump went to
+  `develop` in [#1813](https://github.com/mumei-lang/mumei/pull/1813) before
+  the `main` sync in [#1814](https://github.com/mumei-lang/mumei/pull/1814).
 - [ ] **Release candidate validation.** Confirm the candidate commit is on
-  `main`, reports version `0.7.6`, and passes the required CI checks. Run
+  `main`, reports version `0.7.7`, and passes the required CI checks. Run
   the release workflow in dry-run mode against the candidate to check the
   build matrix without uploading a GitHub Release. Dry-run does not
   exercise the tag signature or publication gates.
 - [ ] **Final go/no-go and tag.** Record the maintainer's decision and the
   exact commit approved for release. Use a decision packet and sheet pinned
-  to v0.7.6; do not reuse the v0.7.5 packet, whose fixed prerequisite
+  to v0.7.7; do not reuse the v0.7.6 packet, whose fixed prerequisite
   inventory differs. Record an explicit `accept` (proceed with the item
   unresolved) or `defer` and a reason for each unresolved item on the
   decision sheet, and an overall `go` or `defer` with a reason. Only after
   an explicit go should the maintainer create and push the annotated
-  SSH-signed `v0.7.6` tag for that commit. Follow the
+  SSH-signed `v0.7.7` tag for that commit. Follow the
   [release verification guide](RELEASE_VERIFICATION.md) to verify the
   published tag, archives, checksum manifest and attestations.
 
 ## Non-blocking deferrals
 
-Completion of these items is not required to publish v0.7.6 or subsequent
+Completion of these items is not required to publish v0.7.7 or subsequent
 version releases. They remain unresolved; this policy does not bypass the
 maintainer's go/no-go, the signing workflow, or the decision sheet's
 validation.

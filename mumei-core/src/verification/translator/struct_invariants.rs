@@ -372,6 +372,7 @@ pub(crate) fn assume_struct_contract<'a>(
             }
         };
         let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
+        let fact = vc.call_fact_for_current_path(&fact);
         vc.assert_and_track(solver, &fact, &track_bool);
         profile_solver_assertion(vc, &track_label, span.clone());
         Ok(())
@@ -392,6 +393,7 @@ pub(crate) fn assume_struct_invariants<'a>(
         let invariant = lower_struct_invariant(vc, sdef, invariant_raw, fields, env, Some(solver))?;
         let track_label = format!("track_struct_invariant_{}::{}", binding, index);
         let track_bool = Bool::new_const(vc.ctx, track_label.as_str());
+        let invariant = vc.call_fact_for_current_path(&invariant);
         vc.assert_and_track(solver, &invariant, &track_bool);
         profile_solver_assertion(vc, &track_label, span.clone());
     }

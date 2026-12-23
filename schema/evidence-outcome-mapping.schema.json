@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/evidence-outcome-mapping.schema.json",
+  "title": "Evidence outcome mapping registry",
+  "description": "Versioned representative mapping registry from producer-local states to the three-layer evidence outcome projection. Producer-local detail is preserved and not replaced.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "shared_taxonomy_version",
+    "mapping_revision",
+    "producer_tool_name",
+    "supported_producer_artifact_schema_versions",
+    "states"
+  ],
+  "properties": {
+    "schema_version": {
+      "enum": [
+        "mumei.evidence-outcome-mapping/v1",
+        "mumei.evidence-outcome-mapping/v1.1",
+        "mumei.evidence-outcome-mapping/v1.2",
+        "mumei.evidence-outcome-mapping/v1.3"
+      ]
+    },
+    "shared_taxonomy_version": {
+      "enum": [
+        "mumei.evidence-outcome-taxonomy/v1",
+        "mumei.evidence-outcome-taxonomy/v1.1",
+        "mumei.evidence-outcome-taxonomy/v1.2",
+        "mumei.evidence-outcome-taxonomy/v1.3"
+      ]
+    },
+    "mapping_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "producer_tool_name": {
+      "const": "mumei"
+    },
+    "supported_producer_artifact_schema_versions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "states": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command",
+          "state_kind",
+          "local_state",
+          "row_presence",
+          "notes"
+        ],
+        "properties": {
+          "command": {
+            "enum": [
+              "verify",
+              "verify-cert",
+              "audit",
+              "lean-bridge",
+              "demo-evidence-matrix"
+            ]
+          },
+          "state_kind": {
+            "enum": [
+              "exit_code",
+              "json_status",
+              "report_result",
+              "atom_status",
+              "certificate_status",
+              "audit_evidence_tier",
+              "migration_execution_state",
+              "lean_theorem_state",
+              "lean_bridge_state",
+              "demo_matrix_cell_state",
+              "demo_native_chain_coverage_state"
+            ]
+          },
+          "local_state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exit_code": {
+            "type": "integer"
+          },
+          "row_presence": {
+            "enum": [
+              "row_fact",
+              "no_row_fact"
+            ]
+          },
+          "projection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "row_role",
+              "claim_kind",
+              "claim_outcome",
+              "evidence_scope",
+              "production_mechanisms",
+              "production_causes",
+              "not_established_reasons"
+            ],
+            "properties": {
+              "row_role": {
+                "enum": [
+                  "claim",
+                  "positive_control",
+                  "negative_control",
+                  "evidence_link",
+                  "lane_summary"
+                ]
+              },
+              "claim_kind": {
+                "enum": [
+                  "correctness_proposition",
+                  "trust_declaration",
+                  "certificate_evidence",
+                  "operational_fact",
+                  "evidence_quality_fact"
+                ]
+              },
+              "claim_outcome": {
+                "enum": [
+                  "positive",
+                  "negative",
+                  "unsupported",
+                  "not_established",
+                  "out_of_scope",
+                  "not_checked",
+                  "trust_declared"
+                ]
+              },
+              "evidence_scope": {
+                "enum": [
+                  "universal_within_declared_model",
+                  "finite_witness",
+                  "finite_observation",
+                  "bounded",
+                  "partial",
+                  "none",
+                  "not_checked"
+                ]
+              },
+              "production_mechanisms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "solver_deduction",
+                    "solver_model_witness",
+                    "checker_adjudication",
+                    "external_proof_bridge",
+                    "certificate_recheck",
+                    "hash_equality",
+                    "finite_replay",
+                    "runtime_observation",
+                    "external_tool_exit_code",
+                    "producer_declaration",
+                    "static_analysis",
+                    "llm_influenced_extraction",
+                    "manual_review_package",
+                    "none",
+                    "known_witness_fallback",
+                    "independent_consumer_recheck",
+                    "finite_observation"
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "production_causes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "contract_satisfied",
+                    "contract_violated",
+                    "solver_unsat",
+                    "solver_sat_counterexample",
+                    "evidence_insufficient",
+                    "checker_inconclusive",
+                    "solver_unknown",
+                    "solver_timeout",
+                    "solver_resource_limit",
+                    "solver_spurious_candidate",
+                    "skipped_clause",
+                    "trust_boundary",
+                    "certificate_match",
+                    "certificate_mismatch",
+                    "dependency_changed",
+                    "dependency_unchecked",
+                    "stale_translator",
+                    "axiom_rejected",
+                    "missing_atom",
+                    "input_error",
+                    "internal_error",
+                    "artifact_missing",
+                    "malformed_bytes",
+                    "operational_failure",
+                    "extraction_failure",
+                    "unsupported_profile",
+                    "outside_declared_model",
+                    "not_checked",
+                    "not_applicable",
+                    "manual_work_required",
+                    "translation_incomplete",
+                    "known_witness_fallback",
+                    "independent_evidence_present",
+                    "finite_evidence_present",
+                    "producer_declared_evidence_present",
+                    "historical_reconstruction",
+                    "assumed_correspondence",
+                    "evidence_of_absence"
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "not_established_reasons": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "solver_inconclusive",
+                    "checker_inconclusive",
+                    "evidence_insufficient",
+                    "outside_declared_model",
+                    "not_checked",
+                    "missing_evidence",
+                    "stale_evidence",
+                    "trust_boundary",
+                    "artifact_missing",
+                    "malformed_artifact",
+                    "operational_failure",
+                    "input_error",
+                    "internal_error",
+                    "dependency_uncertain",
+                    "axiom_rejected",
+                    "unsupported_producer_detail",
+                    "unsupported_version",
+                    "not_applicable"
+                  ]
+                },
+                "uniqueItems": true
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "claim_outcome": {
+                      "enum": [
+                        "positive",
+                        "negative"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "claim_outcome"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "production_mechanisms": {
+                      "contains": {
+                        "enum": [
+                          "solver_deduction",
+                          "solver_model_witness",
+                          "checker_adjudication",
+                          "external_proof_bridge",
+                          "finite_replay",
+                          "runtime_observation",
+                          "static_analysis",
+                          "independent_consumer_recheck",
+                          "finite_observation"
+                        ]
+                      },
+                      "not": {
+                        "contains": {
+                          "const": "none"
+                        }
+                      },
+                      "minItems": 1
+                    },
+                    "production_causes": {
+                      "minItems": 1,
+                      "not": {
+                        "contains": {
+                          "const": "not_applicable"
+                        }
+                      }
+                    },
+                    "not_established_reasons": {
+                      "maxItems": 0
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "production_mechanisms": {
+                      "contains": {
+                        "const": "none"
+                      }
+                    }
+                  },
+                  "required": [
+                    "production_mechanisms"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "production_mechanisms": {
+                      "maxItems": 1
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "production_causes": {
+                      "contains": {
+                        "const": "not_applicable"
+                      }
+                    }
+                  },
+                  "required": [
+                    "production_causes"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "production_causes": {
+                      "maxItems": 1
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "not_established_reasons": {
+                      "contains": {
+                        "const": "not_applicable"
+                      }
+                    }
+                  },
+                  "required": [
+                    "not_established_reasons"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "not_established_reasons": {
+                      "maxItems": 1
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "lane_projection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "execution_state",
+              "failure_classes"
+            ],
+            "properties": {
+              "execution_state": {
+                "enum": [
+                  "completed",
+                  "partial",
+                  "operational_failure",
+                  "input_error",
+                  "usage_error",
+                  "blocked",
+                  "not_run"
+                ]
+              },
+              "failure_classes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "usage_error",
+                    "input_error",
+                    "internal_error",
+                    "artifact_missing",
+                    "malformed_bytes",
+                    "operational_failure",
+                    "extraction_failure",
+                    "dependency_missing",
+                    "environment",
+                    "timeout",
+                    "tool_error",
+                    "artifact_write_failure",
+                    "manual_routing",
+                    "operational_fallback",
+                    "none"
+                  ]
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              }
+            }
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1
+          },
+          "producer_artifact_schema_versions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Producer artifact schema versions whose row/local-state shape this entry may interpret. Detail from any other artifact identity must remain unmapped or fail closed."
+          },
+          "producer_tool_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional per-state producer tool override for registry entries that map states emitted by a tool other than the registry default."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state_kind": {
+                  "const": "exit_code"
+                }
+              },
+              "required": [
+                "state_kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "exit_code"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "row_presence": {
+                  "const": "row_fact"
+                }
+              },
+              "required": [
+                "row_presence"
+              ]
+            },
+            "then": {
+              "required": [
+                "projection"
+              ],
+              "not": {
+                "required": [
+                  "lane_projection"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "row_presence": {
+                  "const": "no_row_fact"
+                }
+              },
+              "required": [
+                "row_presence"
+              ]
+            },
+            "then": {
+              "required": [
+                "lane_projection"
+              ],
+              "not": {
+                "required": [
+                  "projection"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  }
+}

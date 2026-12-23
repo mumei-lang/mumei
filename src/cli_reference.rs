@@ -266,6 +266,108 @@ fn markdown_text(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+pub(crate) fn render_clap_inventory() -> String {
+    let mut command = Cli::command();
+    command.build();
+    let mut commands = Vec::new();
+    collect_command_inventory(&mut command, String::new(), &mut commands);
+    let inventory = serde_json::json!({
+        "schema_version": "mumei.clap-surface-inventory/v1",
+        "generated_by": "src/cli_reference.rs render_clap_inventory",
+        "commands": commands,
+    });
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&inventory).expect("serialize clap inventory")
+    )
+}
+
+fn collect_command_inventory(
+    command: &mut ClapCommand,
+    path: String,
+    rows: &mut Vec<serde_json::Value>,
+) {
+    if command.is_hide_set() || command.get_name() == "help" {
+        return;
+    }
+    let about = command
+        .get_long_about()
+        .or_else(|| command.get_about())
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let arguments = visible_arguments(command)
+        .map(argument_inventory)
+        .collect::<Vec<_>>();
+    rows.push(serde_json::json!({
+        "path": path,
+        "name": command.get_name(),
+        "about": about,
+        "arguments": arguments,
+    }));
+    let child_names = command
+        .get_subcommands()
+        .filter(|child| !child.is_hide_set() && child.get_name() != "help")
+        .map(|child| child.get_name().to_owned())
+        .collect::<Vec<_>>();
+    for name in child_names {
+        let child_path = if path.is_empty() {
+            name.clone()
+        } else {
+            format!("{path} {name}")
+        };
+        if let Some(child) = command.find_subcommand_mut(&name) {
+            collect_command_inventory(child, child_path, rows);
+        }
+    }
+}
+
+fn argument_inventory(arg: &Arg) -> serde_json::Value {
+    let takes_value = arg.get_action().takes_values();
+    let value_name = arg
+        .get_value_names()
+        .and_then(|names| names.first())
+        .map(ToString::to_string);
+    let possible_values = if takes_value {
+        arg.get_value_parser()
+            .possible_values()
+            .map(|values| {
+                values
+                    .filter(|value| !value.is_hide_set())
+                    .map(|value| value.get_name().to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let long_aliases = arg.get_all_aliases().unwrap_or_default();
+    let short_aliases = arg.get_all_short_aliases().unwrap_or_default();
+    serde_json::json!({
+        "id": arg.get_id().as_str(),
+        "kind": if arg.is_positional() { "positional" } else { "option" },
+        "short": arg.get_short().map(|short| short.to_string()),
+        "long": arg.get_long(),
+        "long_aliases": long_aliases,
+        "short_aliases": short_aliases.iter().map(|short| short.to_string()).collect::<Vec<_>>(),
+        "required": arg.is_required_set(),
+        "takes_value": takes_value,
+        "action": format!("{:?}", arg.get_action()),
+        "value_name": value_name,
+        "default_values": arg
+            .get_default_values()
+            .iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+        "possible_values": possible_values,
+        "help_heading": arg.get_help_heading(),
+        "help": arg
+            .get_long_help()
+            .or_else(|| arg.get_help())
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    })
+}
+
 pub(crate) fn render_env_reference() -> String {
     let mut output = String::from(
         "---\nlayout: default\ntitle: \"Environment Variable Reference — Mumei\"\ndescription: \"Generated reference for Mumei user configuration, integrations, installation, and build environment variables.\"\n---\n\n",
@@ -623,12 +725,48 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
+    // Reference rendering is close to the test thread's default stack limit;
+    // use a larger worker stack so adding top-level commands does not make the
+    // documentation test depend on that limit.
+    fn with_large_stack<T, F>(name: &str, work: F) -> T
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(work)
+            .expect("spawn CLI reference worker")
+            .join()
+            .expect("CLI reference worker completes")
+    }
+
+    fn render_cli_reference_with_large_stack() -> String {
+        with_large_stack("cli-reference-renderer", render_cli_reference)
+    }
+
+    fn built_cli_command_with_large_stack() -> ClapCommand {
+        with_large_stack("cli-command-builder", || {
+            let mut command = Cli::command();
+            command.build();
+            command
+        })
+    }
+
     #[test]
     fn reference_docs_are_current_or_regenerated() {
         let root = root();
         let references = [
-            ("docs/CLI_REFERENCE.md", render_cli_reference()),
+            (
+                "docs/CLI_REFERENCE.md",
+                render_cli_reference_with_large_stack(),
+            ),
             ("docs/ENV_REFERENCE.md", render_env_reference()),
+            (
+                "inventory/mumei-clap-surfaces.json",
+                with_large_stack("clap-inventory-renderer", render_clap_inventory),
+            ),
         ];
         for (relative, rendered) in references {
             let path = root.join(relative);
@@ -932,9 +1070,8 @@ mod tests {
 
     #[test]
     fn every_visible_cli_subcommand_has_a_section_and_verify_lists_all_options() {
-        let rendered = render_cli_reference();
-        let mut command = Cli::command();
-        command.build();
+        let rendered = render_cli_reference_with_large_stack();
+        let mut command = built_cli_command_with_large_stack();
         let mut rows = Vec::new();
         collect_commands(&mut command, String::new(), &mut rows);
         for (path, _, _) in &rows {
@@ -974,8 +1111,7 @@ mod tests {
 
     #[test]
     fn every_visible_verify_option_has_a_heading_in_the_requested_order() {
-        let mut command = Cli::command();
-        command.build();
+        let mut command = built_cli_command_with_large_stack();
         let verify = command.find_subcommand_mut("verify").unwrap();
         let expected = [
             ("profile", "Profile and strictness"),
@@ -984,6 +1120,7 @@ mod tests {
             ("warn_fragment", "Profile and strictness"),
             ("warn_untyped_arrays", "Profile and strictness"),
             ("solver_timeout", "Solver and proof"),
+            ("verifier_resource_limit", "Solver and proof"),
             ("cache_scope", "Solver and proof"),
             ("proof_store", "Solver and proof"),
             ("escalate_lean", "Solver and proof"),
@@ -1039,8 +1176,8 @@ mod tests {
 
     #[test]
     fn output_is_deterministic_and_contains_no_terminal_ansi() {
-        let first = render_cli_reference();
-        assert_eq!(first, render_cli_reference());
+        let first = render_cli_reference_with_large_stack();
+        assert_eq!(first, render_cli_reference_with_large_stack());
         assert!(!first.contains('\u{1b}'));
     }
 }
