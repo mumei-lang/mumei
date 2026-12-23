@@ -225,11 +225,12 @@ Dependency freshness includes resolved effect definitions under
 
 The command exits 1 for a tampered certificate, `unproven`, `axiom_rejected`,
 or `missing`. With `--strict`, it also exits 1 for `changed`,
-`dependency_changed`, `dependency_unchecked`, or an absent
-`certificate_hash`. A missing, unparseable, or runtime-mismatched recorded Z3
-version is a warning by default; `--require-z3-match` makes either condition
-exit non-zero after the normal results are printed. This flag is independent
-of `--strict`. The command exits 0 otherwise.
+`dependency_changed`, `dependency_unchecked`, or certificate integrity that
+cannot be established because `certificate_hash` is absent or non-comparable
+across mumei versions. A missing, unparseable, or runtime-mismatched recorded
+Z3 version is a warning by default; `--require-z3-match` makes either
+condition exit non-zero after the normal results are printed. This flag is
+independent of `--strict`. The command exits 0 otherwise.
 
 Use `--toolchain-pin <PATH>` to require an exact match against expected
 values in a [toolchain pin file](PROOF_CERTIFICATE.md#toolchain-pins). Any
