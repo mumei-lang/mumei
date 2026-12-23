@@ -1715,7 +1715,7 @@ Usage: mumei verify-cert [OPTIONS] <CERT> <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--allow-lean-verified` | false | — | PR 2: Accept mumei-lean-emitted certificates (`z3_check_result == "lean_verified"`) as proven. Off by default — only Z3-discharged (`unsat`) atoms are accepted |
-| `--strict` | false | — | Treat drifted certificates as failures: exit non-zero when an atom is reported `changed` or when the certificate carries no `certificate_hash` to re-derive. Intended for CI gates that distribute certificates alongside sources |
+| `--strict` | false | — | Treat drifted or integrity-unestablished certificates as failures: exit non-zero when an atom is reported `changed` or when `certificate_hash` is absent or cannot be re-derived comparably. Intended for CI gates that distribute certificates alongside sources |
 | `--json` | false | — | Print the recorded toolchain and pin verification result as JSON |
 
 #### Certificate verification

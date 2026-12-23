@@ -41,7 +41,7 @@ The standard mumei-lean bridge path is live theorem generation for the current Z
 
 Consumers must read `z3_check_result`, not `lean_result_metadata.status`. The bridge-supplied metadata is attached to an atom before the promotion gate runs, so a *refused* atom keeps the metadata it was offered: it can read `lean_result_metadata.status == "lean_verified"` with a full `tactic_search` block while its own `z3_check_result` stays `unknown` and `status` stays `escalation_candidate`. Only `z3_check_result == "lean_verified"` (with `--allow-lean-verified`) means the obligation was accepted.
 
-`certificate_hash` covers every field above, including the provenance. `mumei verify-cert` re-derives it and fails when a certificate written by this mumei version no longer hashes to its stored value; for a certificate written by a different version the mismatch is reported as a warning, since serialization may legitimately differ across versions.
+`certificate_hash` covers every field above, including the provenance. `mumei verify-cert` re-derives it and fails when a certificate written by this mumei version no longer hashes to its stored value; for a certificate written by a different version the mismatch is reported as a warning, since serialization may legitimately differ across versions. Either an absent hash or such a non-comparable mismatch leaves certificate integrity unestablished: `All verified` is false even when the non-strict exit status remains successful, and `--strict` exits non-zero.
 
 `verify-cert` also compares the certificate's parseable Z3 major, minor, and
 build version with the linked runtime. A mismatch, or a missing/unparseable
@@ -729,7 +729,7 @@ mumei verify-cert path/to/.proof-cert.json
    - **changed**: content hash differs — atom has been modified
    - **unproven**: atom exists in cert but could not be matched
    - **missing**: atom exists in source but not in cert
-6. Exit code 1 for a tampered certificate, `unproven`, `axiom_rejected`, or `missing`; with `--strict`, also for `changed`, `dependency_changed`, `dependency_unchecked`, or an absent `certificate_hash`; exit code 0 otherwise (see [CLI.md](CLI.md))
+6. Exit code 1 for a tampered certificate, `unproven`, `axiom_rejected`, or `missing`; with `--strict`, also for `changed`, `dependency_changed`, `dependency_unchecked`, or certificate integrity that cannot be established because `certificate_hash` is absent or non-comparable across mumei versions; exit code 0 otherwise (see [CLI.md](CLI.md))
 
 ## Import Verification (P5-C)
 

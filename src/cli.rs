@@ -466,10 +466,10 @@ pub(crate) enum Command {
         /// only Z3-discharged (`unsat`) atoms are accepted.
         #[arg(long)]
         allow_lean_verified: bool,
-        /// Treat drifted certificates as failures: exit non-zero when an atom
-        /// is reported `changed` or when the certificate carries no
-        /// `certificate_hash` to re-derive. Intended for CI gates that
-        /// distribute certificates alongside sources.
+        /// Treat drifted or integrity-unestablished certificates as failures:
+        /// exit non-zero when an atom is reported `changed` or when
+        /// `certificate_hash` is absent or cannot be re-derived comparably.
+        /// Intended for CI gates that distribute certificates alongside sources.
         #[arg(long)]
         strict: bool,
         /// Exit non-zero when the certificate's recorded Z3 version is absent, unparseable, or differs from the linked runtime

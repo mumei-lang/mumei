@@ -115,6 +115,12 @@
   build work, caches dependencies, and bounds the aggregate job with a
   timeout. (#1821, #2055, #2060, #2061, #2083, #2085, #2089, #2092, #2094,
   #2095, #2129, #2224, #2278)
+- **Certificate integrity rechecks**: `mumei verify-cert` no longer reports
+  `All verified: true` when artifact integrity cannot be established because
+  `certificate_hash` is absent or cannot be compared across mumei versions.
+  `--strict` exits non-zero for either integrity-unestablished case. Without
+  `--strict` those cases remain warnings, while a same-version hash mismatch
+  is still treated as tampering and exits non-zero.
 - **Verifier policy**: verifier policy 95 invalidates cached results produced
   under earlier policies.
 - **Version and installation examples**: aligned the released crates and
