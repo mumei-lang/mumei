@@ -27,7 +27,7 @@
   ],
   "backend": {
     "toolchain": "mumei-compiler",
-    "compiler_version": "0.7.6",
+    "compiler_version": "0.7.7",
     "llvm_version": null,
     "z3_version": null,
     "target_triple": null
