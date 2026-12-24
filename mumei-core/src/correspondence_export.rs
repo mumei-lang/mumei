@@ -476,7 +476,7 @@ fn strict_module_surface_shape(source: &str) -> bool {
             Some(Token::Semicolon) if parens == 0 && braces == 0 => {
                 return index > start && matches!(token_at(index + 1), Some(Token::Eof));
             }
-            Some(Token::Semicolon) if parens > 0 => return false,
+            Some(Token::Semicolon) if parens > 0 && braces == 0 => return false,
             Some(Token::Comma | Token::Colon) | Some(Token::Eof) | None => return false,
             Some(_) => index += 1,
         }
@@ -1100,6 +1100,18 @@ body: { if (if x < 0 { 0 } else { 1 }) < 2 { if x < 0 { 0 } else { x } } else { 
     }
 
     #[test]
+    fn parenthesized_conditional_allows_branch_terminators() {
+        let source = "atom parenthesized(x: i64) -> i64
+requires: true;
+ensures: result >= 0;
+body: { (if x < 0 { 0; } else { x; }) };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(ite (bvslt input_0 #x0000000000000000)"));
+    }
+
+    #[test]
     fn excessive_lexical_nesting_fails_before_parser_recursion() {
         let nested = format!("{}x{}", "(".repeat(80), ")".repeat(80));
         let source = format!(
@@ -1146,6 +1158,7 @@ body: { x };
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x garbage;\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x }\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { (x;) };\n",
             "atom f(x: i64) -> i64\nrequires: true;;\nensures: result == x;\nbody: { x };\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;;\nbody: { x };\n",
             "atom f(x: i64) -> i64\n;requires: true;\nensures: result == x;\nbody: { x };\n",
