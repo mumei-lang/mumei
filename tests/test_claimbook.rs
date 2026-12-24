@@ -4179,6 +4179,46 @@ fn require_evidence_consumer_trust_inputs_accepts_signed_single_evidence() {
 }
 
 #[test]
+fn require_evidence_consumer_trust_inputs_accepts_every_corresponding_triple() {
+    let dir = fresh_dir("consumer-trust-multi");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let (req, ev, acc, trust) = (
+        requirement_list.to_str().expect("UTF-8 path"),
+        record.to_str().expect("UTF-8 path"),
+        acceptance.to_str().expect("UTF-8 path"),
+        manifest.to_str().expect("UTF-8 path"),
+    );
+    let output = claims(
+        &dir,
+        &source,
+        &[
+            "--require-evidence-acceptance",
+            req,
+            ev,
+            acc,
+            "--require-evidence-acceptance",
+            req,
+            ev,
+            acc,
+            "--require-evidence-consumer-trust-inputs",
+            trust,
+            "--require-evidence-consumer-trust-inputs",
+            trust,
+            "--reference-time",
+            "2026-12-24T01:00:00Z",
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "consumer trust gate rejected two corresponding triples\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn require_evidence_consumer_trust_inputs_rejects_digest_mismatch() {
     let dir = fresh_dir("consumer-trust-digest");
     let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
