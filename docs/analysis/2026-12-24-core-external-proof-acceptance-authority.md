@@ -8,9 +8,9 @@
 
 - [mumei#2507](https://github.com/mumei-lang/mumei/pull/2507) で採用ゲートを定義した。[mumei#2508](https://github.com/mumei-lang/mumei/pull/2508) と [mumei#2509](https://github.com/mumei-lang/mumei/pull/2509) の consumer trust policy は Evidence 受理を絞る。署名、registry/revocation、鮮度の検査を適用しても、その判定は Core の atom 受理権限ではない。
 - [mumei#2510](https://github.com/mumei-lang/mumei/pull/2510) は [semantic-correspondence validation integration](2026-12-24-semantic-correspondence-validation-integration.md) の設計、[mumei#2511](https://github.com/mumei-lang/mumei/pull/2511) はその Slice 1。[`correspondence_export::export_source`](../../mumei-core/src/correspondence_export.rs) は `mumei.pure-i64-comparison-bitvector/v1` の canonical bundle を出す。transformation は `not_executed_by_exporter` であり、対応検査、証明検査、受理を行わない。元の設計の独立 validator、pilot artifact recheck、composite gate は、ここでの前提であって Core authority ではない。
-- [`proof_cert::authority`](../../mumei-core/src/proof_cert/authority.rs) の `AcceptancePath` は `fresh_z3` / `fresh_lean` / `project_cache` / `proof_store` / `import` / `trusted` / `assumed` / `not_accepted`。記録できる経路名と、private fields を持ち `Deserialize` を実装しない `AcceptancePermit` / `CertificateMintAuthority` は別物である。外部の成功文字列を `from_verification_outcome` と `mint_certificate` の既存経路に渡してはならない。読取側の `validate_certificate_authority` は legacy fields と明示経路の整合、reuse policy を確認するが、証明の再検査ではない。
+- [`proof_cert::authority`](../../mumei-core/src/proof_cert/authority.rs) の `AcceptancePath` は `fresh_z3` / `fresh_lean` / `project_cache` / `proof_store` / `import` / `trusted` / `assumed` / `not_accepted`。記録できる経路名と、private fields を持ち `Deserialize` を実装しない `AcceptancePermit` / `CertificateMintAuthority` は別物である。外部の成功文字列を `from_verification_outcome` と `mint_certificate` の既存経路に渡してはならない。読取側の `validate_certificate_authority` は結果と status の組合せ、reuse flag の排他性、明示経路と legacy 導出の一致、reuse policy を確認するが、証明の再検査ではない。
 - [`ProofCertificate` / `AtomCertificate`](../../mumei-core/src/proof_cert/models.rs) と [proof-cert schema](../../schema/proof-cert.schema.json) に、現行の Z3/Lean・reuse 用語彙がある。`z3_check_result`、`status`、`acceptance_path`、`verification_reuse`、`reused_from_store` を転用すると、明示経路を欠く legacy record が既存経路と解釈され得る。`certificate_hash` の整合は真正性、現在の適用可能性、証明の妥当性を示さない。
-- [`resolver::cache`](../../mumei-core/src/resolver/cache.rs) の `compute_proof_hash_with_flags` は `VERIFIER_POLICY_VERSION` を混ぜ、推移的な依存も proof hash に含める。`VerificationCacheEntry::reusable_for` は proof hash と linked Z3 version を照合する。[proof store](../../mumei-core/src/resolver/proof_store.rs) と [import](../../mumei-core/src/resolver/imports.rs) は既存の再利用経路であり、外部 checker の鮮度・許可を判定する入口ではない。
+- [`resolver::cache`](../../mumei-core/src/resolver/cache.rs) の `compute_proof_hash_with_flags` は `VERIFIER_POLICY_VERSION` を混ぜ、推移的な依存も proof hash に含める。`VerificationCacheEntry::reusable_for` は proof hash と linked Z3 version の一致、および `skipped_clauses == 0` を要求する。[proof store](../../mumei-core/src/resolver/proof_store.rs) の `ProofStore::key` は proof hash、Z3 version、Mumei package version を束縛する。これらも [import](../../mumei-core/src/resolver/imports.rs) も外部 checker の鮮度・許可を判定する入口ではない。
 - [Claim Book](../../mumei-core/src/claimbook.rs) の `own_grade` は既存 certificate の Z3/Lean 結果を読む。Z3 の verified/unsat は G4、許可された現行 Lean 証明と axiom audit の成功も G4、許可された Z3 + Lean dual check は G5 の経路となる。`compute_effective_grades` は鮮度、前提と依存で制限する。既存の [`ExternalCheckProjection`](../../mumei-core/src/claimbook/external_check.rs) は外部報告の鮮度を表示するもので、proof authority ではない。
 - [`TrustInventory`](../../mumei-core/src/claimbook/trust_inventory.rs) は `TrustKind`（trusted atom、assume、assumed clause、extern FFI、skip、Lean axiom）と `non_trust_skips`（`ReuseKind`）を分ける。外部 validator/checker/runtime の信頼前提は、既存の source 宣言や reuse skip と同義ではない。
 
@@ -35,6 +35,8 @@ validator/checker の同一性を確認するだけで、その実装や runtime
 | consumer Evidence acceptance / composite gate | 指定した requirement と信頼条件で同一 chain を consumer が受け入れた | Core の obligation coverage、certificate mint、reuse、grade |
 | 将来の Core typed acceptance | 採用済みの狭い経路で Core が現在の obligation を閉じた | Z3/Lean や native/runtime の証明、既定 routing、Seal Grade の自動昇格 |
 
+採用審査の承認と、その invocation での明示 opt-in の両方が必要である。
+片方でも欠ければ、候補を表示できても authority 経路は開かない。
 report の `validated`、artifact の `rechecked`、Evidence の `accepted`
 の積だけから Core permit を作らない。`assumed` correspondence は明示
 された別の trust boundary に留め、fresh proof としては拒否する。
@@ -59,23 +61,30 @@ wire schema を定めるものではない。
    `mumei.external-correspondence-contract/v1` を要求する。
    独立 validator を consumer pin で再実行し、method、canonicalization、
    実装・version・設定・bounds、report の subject と結果を照合する。
+   正規化 AST の digest と solver input の exact-byte digest は別であり、
+   AST が一致しても validator と checker の間で input を差し替えない。
    Core exporter の再実行だけでは独立対応検査にならない。
 3. 同じ solver input bytes から参照入力を導出し、pin 済み checker で
    offline recheck する。artifact bytes、proof format、backend/checker
    の identity・version・実装 digest・有効な設定を route policy と照合
-   する。solver の `unsat`、exit code 0、未検査 step を許した成功は
-   単独で十分ではない。`sat`、`unknown`、部分結果、矛盾、実行失敗、
+   する。実際に起動する validator/checker と、検査結果に影響する
+   rule set・runtime 依存も policy で固定し、version 表示だけでは
+   同一実装と見なさない。solver の `unsat`、exit code 0、未検査 step
+   を許した成功は単独で十分ではない。`sat`、`unknown`、部分結果、矛盾、実行失敗、
    時間・メモリ上限超過は受理しない。
-4. Evidence を伴う場合、consumer requirement と trust policy、subject /
-   specification / obligation と両 witness（artifact と validation report）
-   の pins を同じ chain に照合する。producer attestation に依存するなら
-   registry、署名、失効、鮮度、tool identity/configuration を現在の
-   policy で検査する。初期は attestation 単独での受理を認めない。
+4. 初期の pilot 由来経路では [composite gate の条件](2026-12-24-semantic-correspondence-validation-integration.md#composite-acceptance-invariant)
+   を前提とする。consumer requirement は `validated` を明示的に
+   許可し、Evidence の subject は元の `.mm`、specification は
+   正規化した source specification、obligation は contract へ束縛する。
+   proof artifact と validation report の witness は両方の type と digest
+   を pin する。producer attestation に依存するなら registry、署名、
+   失効、鮮度、tool identity/configuration を現在の policy で検査する。
+   初期は attestation 単独での受理を認めない。
 5. atom 受理に必要な obligation と coverage は Core が決める。この
    postcondition は別の spec validation・coverage・vacuity・effects・
-   termination・native obligation を閉じない。必須検査が残る場合は候補
-   のままとする。literal `true` 制限を緩めるには domain satisfiability
-   の別ゲートが必要である。
+   termination・native obligation を閉じない。必須検査が残る場合や、
+   照合する obligation が空の場合は候補のままとする。literal `true`
+   制限を緩めるには domain satisfiability の別ゲートが必要である。
 
 bounded reader で検査対象を immutable bytes として取得し、各段で
 同じ bytes を使う。symlink、extra member、duplicate key、未知の
@@ -91,7 +100,8 @@ secret を certificate / report / log に残さない。
 gate 前は proof certificate を変更しない。将来は Core 管理下で検査した
 結果を保持する非デシリアライズ型からのみ、その run の許可済み
 route/atom/obligation に結び付く permit を作る。別 atom、別 policy、
-別 run への転用を mint 時にも拒否する。JSON、dispatch adapter、
+別 run への転用を mint 時にも拒否し、検査後に policy の撤回や失効が
+確認された permit は記録しない。JSON、dispatch adapter、
 `fresh_z3` / `fresh_lean` constructor に外部検査を代行させない。
 
 採用後の certificate は、経路、obligation/coverage、証明 chain、
@@ -103,6 +113,12 @@ identity は policy が依存する場合に記録する。`z3_version`、
 外部成功を混ぜない。旧 reader が既存の proof として読めない versioned
 surface を必須にし、未知経路、typed record の欠落、矛盾は拒否する。
 同じ certificate を legacy fields で読み直して成功にしない。
+
+初期の単一 atom profile では混在 module を外部経路の対象にしない。
+将来混在を扱う場合も、各 atom の受理根拠を独立に検査・記録する。
+Z3/Lean で通った atom の permit で外部 atom を埋めず、一部の成功から
+module 全体の `all_verified` を立てない。外部 atom に依存する caller
+についても、外部の前提と鮮度を隠して既存の受理や grade を主張しない。
 
 ### 4. no-reuse を既定とし、過去の検査と現在の許可を分ける
 
@@ -133,9 +149,10 @@ miss または拒否。失効後の record は監査に残せても現行 author
 候補の TCB を表示しても、現在の判定がその TCB に依存したと主張しない。
 採用時に専用分類を inventory と関連する trust/監査 consumer へ追加する。
 
-候補は G0–G5 の own/effective grade や freshness に加点しない。
-外部成功は G1 の source trust、G2 の観測、G3 の範囲保証、G4 の
-既存機械証明、G5 の Z3 + Lean dual check の代用ではない。採用後の
+候補は G0 `open`、G1 `vouched`、G2 `observed`、G3 `range-sealed`、
+G4 `machine-sealed`、G5 `dual-sealed` の own/effective grade や
+freshness を変更しない。G3 は既存の語彙であり、現行の `own_grade` が
+付与する経路でも、外部証明のための空き枠でもない。採用後の
 初期 opt-in も grade 非昇格とし、grade policy の変更は別審査とする。
 依存・鮮度・trust による制限、Lean opt-in、translator freshness と
 axiom audit、native/runtime の境界を弱めない。既存経路で独立に得た
@@ -151,19 +168,23 @@ axiom audit、native/runtime の境界を弱めない。既存経路で独立に
 | 正常 correspondence と破損・欠落 artifact、部分証明、`sat`/`unknown`、tool failure | proof closure 不足で拒否 |
 | checker 設定、validator/solver version、Core/adoption policy の変更、期限切れ・失効・無効な署名 | 現行 scope/pin/policy と一致せず、過去の成功へ fallback しない |
 | opt-in 無し、no-reuse で過去の判定を使用、既存 cache/import に外部 record を混入 | 外部 permit や既存 cache hit を作らず、source trust の既存扱いは不変 |
+| 検査後・mint 前の失効、または lookup 時に旧 policy の record が残存 | 現行の受理も reuse hit も不可。過去の監査記録に限って保持可 |
+| 空の obligation 集合、混在 module の片方だけ成功、外部 atom に依存する caller | 空集合を成功とせず、別経路の成功で未受理 atom を埋めない。caller の判定・grade に未確立の前提を持ち込まない |
 | 未検査 obligation、Z3/Lean との矛盾、native/grade への昇格要求 | 不足や矛盾を上書きせず、既存 authority/grade に昇格しない |
 
 ## Implementation slices
 
-1. **前提検査を揃える**: 元の correspondence 設計の Slice 1（完了）を
-   維持し、同設計の Slice 2–4 を別 PR として検証する。完了条件は
+1. **前提検査を揃える（Agent / Demo）**: Core の canonical exporter
+   （元設計の Slice 1、完了）を維持し、元設計の Slice 2（独立 validator）、
+   Slice 3（two-stage pilot）、Slice 4（composite consumer gate）を
+   Core authority の変更と分けて検証する。完了条件は
    独立 validator、proof recheck、consumer acceptance の同一 chain と、
    対応・証明それぞれだけ壊した負例。Core 受理は変えない。
-2. **Core の非昇格候補を検査する**: bounded reader と現在の
+2. **非昇格候補を検査する（Core）**: bounded reader と現在の
    obligation/coverage 照合を synthetic fixtures で実装し、別の診断面で
    残域を示す。完了条件は候補の有無・成否で verdict、certificate、
    trust 判定、cache、grade が変わらないこと。
-3. **採用審査後に fresh 経路を個別 opt-in**: 審査済みの単一 profile /
+3. **採用審査後に fresh 経路を個別 opt-in（Core）**: 審査済みの単一 profile /
    checker / use case で typed permit、versioned certificate、reader、
    trust inventory を同じ境界で接続する。完了条件は必須 obligation の
    closure、既存 Z3/Lean/native の非回帰、旧 reader の誤受理防止、
@@ -177,7 +198,9 @@ axiom audit、native/runtime の境界を弱めない。既存経路で独立に
 - **versioned wire surface**: 初期は既存 certificate から独立した候補
   診断を推奨する。採用後の専用形式か明示的に拒否できる新 version かは、
   import、verify-cert、Claim Book、proof-store/native consumer の
-  互換性調査後に決める。
+  互換性調査後に決める。[Proof Certificate](../PROOF_CERTIFICATE.md) の
+  legacy 互換ルールと [Trusted Atoms](../TRUSTED_ATOMS.md#extern-axiom-inventory-and-counting-unit)
+  の source trust の分類は、候補表示によって変えない。
 - **checker / validator 採用**: 最初は固定版 offline checker に完全
   検査を要求する。calculus/実装の妥当性や組織的独立性は確立しない。
   use case ごとに保守、更新・失効、license/distribution/commercial
