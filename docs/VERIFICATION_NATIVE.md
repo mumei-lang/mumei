@@ -595,10 +595,11 @@ It pins the producer key id and public key, registry and revocation root
 public keys, maximum envelope age, minimum revocation-list version, and exact
 adapter/tool/configuration provenance. The consumer gate recomputes every
 digest pin and the Evidence fingerprint, verifies the detached signature and
-root-signed registry/revocation chain, requires the key to be pinned,
-in-window, unrevoked, fresh and rollback-free, requires the record and
-envelope `produced_at` strings to match, and compares every required
-provenance field exactly. Absent optional checks are failures, not passes.
+root-signed registry/revocation chain, requires envelope freshness,
+producer-key pinning, validity-window membership and non-revocation,
+revocation-list currency, and record/envelope `produced_at` string equality,
+and compares every required provenance field exactly. Absent optional checks
+are failures, not passes.
 
 This v1 gate accepts exactly one `mumei.verification-evidence/v1` record per
 triple; Evidence lists are rejected because no equivalent per-record

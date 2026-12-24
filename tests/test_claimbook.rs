@@ -4190,6 +4190,7 @@ fn require_evidence_consumer_trust_inputs_accepts_every_corresponding_triple() {
         acceptance.to_str().expect("UTF-8 path"),
         manifest.to_str().expect("UTF-8 path"),
     );
+    let relative_trust = "consumer-trust-inputs.json";
     let output = claims(
         &dir,
         &source,
@@ -4205,7 +4206,7 @@ fn require_evidence_consumer_trust_inputs_accepts_every_corresponding_triple() {
             "--require-evidence-consumer-trust-inputs",
             trust,
             "--require-evidence-consumer-trust-inputs",
-            trust,
+            relative_trust,
             "--reference-time",
             "2026-12-24T01:00:00Z",
         ],
@@ -4313,6 +4314,34 @@ fn require_evidence_consumer_trust_inputs_rejects_failed_trust_dimensions() {
     let stale = run_claims_with_consumer_trust(TrustFixtureSpec::default(), "2026-12-24T03:00:01Z");
     assert_eq!(stale.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(stderr.contains("envelope_fresh"), "stderr:\n{stderr}");
+}
+
+#[test]
+fn require_evidence_consumer_trust_inputs_rejects_future_envelope_time() {
+    let dir = fresh_dir("consumer-trust-future");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) =
+        acceptance_triple_with_produced_at(&dir, Some("2026-12-24T02:00:00Z"));
+    let manifest = write_consumer_trust_fixture(
+        &dir,
+        &record,
+        &TrustFixtureSpec {
+            envelope_produced_at: Some("2026-12-24T02:00:00Z".to_owned()),
+            ..Default::default()
+        },
+    );
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("envelope_fresh"), "stderr:\n{stderr}");
 }
 
@@ -4444,4 +4473,25 @@ fn consumer_trust_inputs_require_matching_triples_and_reference_time() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("--reference-time"), "stderr:\n{stderr}");
+
+    let output = claims(&dir, &source, &["--reference-time", "2026-12-24T01:00:00Z"]);
+    assert_eq!(output.status.code(), Some(2));
+
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "not-a-time",
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--reference-time must be an RFC 3339 timestamp"),
+        "stderr:\n{stderr}"
+    );
 }
