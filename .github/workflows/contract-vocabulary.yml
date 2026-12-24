@@ -41,6 +41,8 @@ on:
       - 'schema/toolchain-pin.schema.json'
       - 'schema/trust-approvals.schema.json'
       - 'schema/producer-signature.schema.json'
+      - 'schema/evidence-consumer-trust-policy.schema.json'
+      - 'schema/evidence-consumer-trust-inputs.schema.json'
       - 'schema/transformation-edge.schema.json'
       - 'schema/source-hir-correspondence.schema.json'
       - 'schema/effect-trace-profile.schema.json'
@@ -68,6 +70,7 @@ on:
       - 'tests/test_option_mapping_schema.py'
       - 'docs/EVIDENCE_OUTCOME_PROJECTION.md'
       - 'tests/test_producer_signature_schema.py'
+      - 'tests/test_evidence_consumer_trust_schema.py'
       - 'tests/test_transformation_edge_schema.py'
       - 'tests/test_source_hir_correspondence_schema.py'
       - 'tests/test_effect_trace_schema.py'
@@ -90,6 +93,7 @@ on:
       - 'mumei-core/src/proof_cert/**'
       - 'mumei-core/src/verification/types.rs'
       - 'mumei-core/src/verification_evidence.rs'
+      - 'mumei-core/src/evidence_consumer_trust.rs'
       - 'mumei-core/src/transformation_edge.rs'
       - 'mumei-core/src/transformation_edge/**'
       - 'mumei-core/src/source_hir_correspondence.rs'
@@ -147,6 +151,8 @@ on:
       - 'schema/toolchain-pin.schema.json'
       - 'schema/trust-approvals.schema.json'
       - 'schema/producer-signature.schema.json'
+      - 'schema/evidence-consumer-trust-policy.schema.json'
+      - 'schema/evidence-consumer-trust-inputs.schema.json'
       - 'schema/transformation-edge.schema.json'
       - 'schema/source-hir-correspondence.schema.json'
       - 'schema/effect-trace-profile.schema.json'
@@ -174,6 +180,7 @@ on:
       - 'tests/test_option_mapping_schema.py'
       - 'docs/EVIDENCE_OUTCOME_PROJECTION.md'
       - 'tests/test_producer_signature_schema.py'
+      - 'tests/test_evidence_consumer_trust_schema.py'
       - 'tests/test_transformation_edge_schema.py'
       - 'tests/test_source_hir_correspondence_schema.py'
       - 'tests/test_effect_trace_schema.py'
@@ -196,6 +203,7 @@ on:
       - 'mumei-core/src/proof_cert/**'
       - 'mumei-core/src/verification/types.rs'
       - 'mumei-core/src/verification_evidence.rs'
+      - 'mumei-core/src/evidence_consumer_trust.rs'
       - 'mumei-core/src/transformation_edge.rs'
       - 'mumei-core/src/transformation_edge/**'
       - 'mumei-core/src/source_hir_correspondence.rs'
@@ -242,4 +250,4 @@ jobs:
             python3 scripts/check_contract_vocabulary.py
             python3 scripts/check_mcp_tool_contract.py
             python3 -m pytest tests/test_extern_memory_footprint_schema.py -v
-            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_evidence_pin_schema.py tests/test_toolchain_pin_schema.py tests/test_trust_approvals_schema.py tests/test_producer_signature_schema.py tests/test_transformation_edge_schema.py tests/test_source_hir_correspondence_schema.py tests/test_effect_trace_schema.py tests/test_outcome_projection_schema.py tests/test_option_mapping_schema.py tests/test_runtime_effective_configuration_schema.py tests/test_option_mapping_end_to_end_consumer.py tests/test_environment_premise_ledger_schema.py -v
+            python3 -m pytest tests/test_check_contract_vocabulary.py tests/test_ci_workflow_timeouts.py tests/test_check_mcp_tool_contract.py tests/test_check_proof_bundle_drift.py tests/test_lsp_diagnostic_data_doc.py tests/test_verification_evidence_schema.py tests/test_native_object_acceptance_schema.py tests/test_native_sret_runtime_evidence_schema.py tests/test_native_sret_adapter_harness.py tests/test_proof_cert_schema.py tests/test_evidence_pin_schema.py tests/test_toolchain_pin_schema.py tests/test_trust_approvals_schema.py tests/test_producer_signature_schema.py tests/test_evidence_consumer_trust_schema.py tests/test_transformation_edge_schema.py tests/test_source_hir_correspondence_schema.py tests/test_effect_trace_schema.py tests/test_outcome_projection_schema.py tests/test_option_mapping_schema.py tests/test_runtime_effective_configuration_schema.py tests/test_option_mapping_end_to_end_consumer.py tests/test_environment_premise_ledger_schema.py -v

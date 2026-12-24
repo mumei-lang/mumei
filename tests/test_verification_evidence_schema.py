@@ -344,6 +344,10 @@ def test_evidence_gate_runs_when_only_schema_or_fixtures_change() -> None:
         "schema/proof-cert.schema.json",
         "schema/producer-signature.schema.json",
         "tests/test_producer_signature_schema.py",
+        "schema/evidence-consumer-trust-policy.schema.json",
+        "schema/evidence-consumer-trust-inputs.schema.json",
+        "tests/test_evidence_consumer_trust_schema.py",
+        "mumei-core/src/evidence_consumer_trust.rs",
         "tests/fixtures/proof-cert/**",
         "tests/test_proof_cert_schema.py",
     }
@@ -360,10 +364,12 @@ def test_evidence_gate_runs_when_only_schema_or_fixtures_change() -> None:
         inputs = composite_steps[0]["with"]
         assert "jsonschema" in inputs["install_command"]
         assert "tests/test_verification_evidence_schema.py" in inputs["check_command"]
+        assert "tests/test_evidence_consumer_trust_schema.py" in inputs["check_command"]
     else:
         runs = "\n".join(step.get("run", "") for step in steps)
         assert "jsonschema" in runs
         assert "tests/test_verification_evidence_schema.py" in runs
+        assert "tests/test_evidence_consumer_trust_schema.py" in runs
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ pub mod erosion;
 pub mod escalation;
 pub mod evidence_acceptance;
 pub mod evidence_check_acceptance;
+pub mod evidence_consumer_trust;
 pub mod execution_log;
 pub mod object_acceptance;
 // NOTE: ffi module contains HTTP/JSON/server FFI backends not yet wired into the public API

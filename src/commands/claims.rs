@@ -12,7 +12,10 @@ use mumei_core::claimbook::{
 };
 use mumei_core::native_bundle::{is_digest, sha256};
 use mumei_core::parser::Item;
-use mumei_core::{controls, observe, parser, proof_cert, verification::ModuleEnv};
+use mumei_core::{
+    controls, evidence_consumer_trust, observe, parser, producer_signature, proof_cert,
+    verification::ModuleEnv, verification_evidence,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -43,6 +46,8 @@ pub(crate) struct ClaimsOptions<'a> {
     pub(crate) require_complete: bool,
     pub(crate) require_grade: Option<&'a str>,
     pub(crate) require_evidence_acceptance: &'a [String],
+    pub(crate) require_evidence_consumer_trust_inputs: &'a [String],
+    pub(crate) reference_time: Option<&'a str>,
 }
 
 fn collect_trust_inventory(
@@ -160,6 +165,142 @@ fn load_dual_check_bridge(
     serde_json::from_slice(&bytes).map_err(|_| Blocker::BridgeInputInvalid)
 }
 
+fn read_pinned_trust_input(
+    base: &Path,
+    label: &str,
+    input: &evidence_consumer_trust::TrustInput,
+) -> Result<Vec<u8>, String> {
+    let path = base.join(&input.path);
+    let bytes = super::input::read_regular_no_symlinks(
+        &path,
+        evidence_consumer_trust::MAX_TRUST_DOCUMENT_BYTES as u64,
+    )
+    .map_err(|error| format!("could not read pinned input '{label}': {error}"))?;
+    if !input.digest_matches(&bytes) {
+        return Err(format!("digest mismatch for pinned input '{label}'"));
+    }
+    Ok(bytes)
+}
+
+/// Re-verify one signed single-record Evidence input against consumer-owned
+/// trust anchors. This gate is independent of requirement normalization: it
+/// checks the producer signature chain, revocation/freshness policy and exact
+/// provenance pins, but still does not execute tools or inspect artifacts.
+fn verify_consumer_trust(
+    manifest_path: &str,
+    evidence_bytes: &[u8],
+    reference_time: (i128, i128),
+) -> Result<(), String> {
+    let manifest_path = Path::new(manifest_path);
+    let manifest_bytes = super::input::read_regular_no_symlinks(
+        manifest_path,
+        evidence_consumer_trust::MAX_TRUST_DOCUMENT_BYTES as u64,
+    )
+    .map_err(|error| format!("could not read trust inputs manifest: {error}"))?;
+    let inputs = evidence_consumer_trust::decode_inputs(&manifest_bytes)
+        .map_err(|error| format!("invalid trust inputs manifest: {error}"))?;
+    let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let policy_bytes =
+        read_pinned_trust_input(base, "consumer trust policy", &inputs.consumer_trust_policy)?;
+    let signature_bytes =
+        read_pinned_trust_input(base, "producer signature", &inputs.producer_signature)?;
+    let registry_bytes = read_pinned_trust_input(base, "key registry", &inputs.key_registry)?;
+    let registry_signature_bytes =
+        read_pinned_trust_input(base, "registry signature", &inputs.registry_signature)?;
+    let revocation_bytes =
+        read_pinned_trust_input(base, "revocation list", &inputs.revocation_list)?;
+    let revocation_signature_bytes =
+        read_pinned_trust_input(base, "revocation signature", &inputs.revocation_signature)?;
+
+    let policy = evidence_consumer_trust::decode_policy(&policy_bytes)
+        .map_err(|error| format!("invalid consumer trust policy: {error}"))?;
+    let envelope = evidence_consumer_trust::decode_strict_json_value(&signature_bytes)
+        .map_err(|error| format!("invalid producer signature input: {error}"))?;
+    let registry_signature =
+        evidence_consumer_trust::decode_strict_json_value(&registry_signature_bytes)
+            .map_err(|error| format!("invalid registry signature input: {error}"))?;
+    let revocation_signature =
+        evidence_consumer_trust::decode_strict_json_value(&revocation_signature_bytes)
+            .map_err(|error| format!("invalid revocation signature input: {error}"))?;
+    let registry = producer_signature::parse_key_registry(&registry_bytes)
+        .map_err(|_| "invalid producer key registry".to_owned())?;
+    let revocation_list = producer_signature::parse_revocation_list(&revocation_bytes)
+        .map_err(|_| "invalid key revocation list".to_owned())?;
+    let record = verification_evidence::decode(evidence_bytes)
+        .map_err(|_| "evidence is not one closed v1 record".to_owned())?;
+
+    let evidence_fingerprint = producer_signature::subject_digest(evidence_bytes);
+    let registry_digest = inputs.key_registry.sha256.as_str();
+    let revocation_digest = inputs.revocation_list.sha256.as_str();
+    let binding = producer_signature::verify_binding(producer_signature::SignatureBindingInput {
+        envelope: &envelope,
+        evidence_fingerprint: &evidence_fingerprint,
+        producer_key_hex: &policy.producer_public_key,
+        expected_producer_key: Some(&policy.producer_key_id),
+        reference_time: Some(reference_time),
+        max_age_seconds: Some(policy.max_age_seconds),
+        signed_produced_at: Some(record.produced_at.as_deref()),
+        key_registry: Some(&registry),
+        registry_digest: Some(registry_digest),
+        registry_signature: Some(&registry_signature),
+        registry_key_hex: Some(&policy.registry_root_public_key),
+        revocation_list: Some(&revocation_list),
+        revocation_digest: Some(revocation_digest),
+        revocation_signature: Some(&revocation_signature),
+        revocation_key_hex: Some(&policy.revocation_root_public_key),
+        min_revocation_version: Some(policy.min_revocation_list_version),
+    });
+
+    let mut failed = Vec::new();
+    if !binding.envelope_match {
+        failed.push("envelope_match");
+    }
+    if !binding.signature_valid {
+        failed.push("signature_valid");
+    }
+    if !binding.subject_bound {
+        failed.push("subject_bound");
+    }
+    for (name, value) in [
+        ("key_pinned", binding.key_pinned),
+        ("key_not_revoked", binding.key_not_revoked),
+        ("key_authentic", binding.key_authentic),
+        ("envelope_fresh", binding.envelope_fresh),
+        ("produced_at_signed", binding.produced_at_signed),
+        ("registry_authentic", binding.registry_authentic),
+        (
+            "revocation_list_authentic",
+            binding.revocation_list_authentic,
+        ),
+        ("revocation_list_current", binding.revocation_list_current),
+    ] {
+        if value != Some(true) {
+            failed.push(name);
+        }
+    }
+
+    let provenance = &record.provenance;
+    let required = &policy.required_provenance;
+    if provenance.adapter.id != required.adapter_id
+        || provenance.adapter.version != required.adapter_version
+        || provenance.adapter.protocol_version != required.adapter_protocol_version
+        || provenance.tool.name != required.tool_name
+        || provenance.tool.version != required.tool_version
+        || provenance.configuration_fingerprint != required.configuration_fingerprint
+    {
+        failed.push("required_provenance");
+    }
+
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "consumer trust verification failed: {}",
+            failed.join(",")
+        ))
+    }
+}
+
 pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     let ClaimsOptions {
         cert_arg,
@@ -179,7 +320,30 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         require_complete,
         require_grade,
         require_evidence_acceptance,
+        require_evidence_consumer_trust_inputs,
+        reference_time,
     } = options;
+    if !require_evidence_consumer_trust_inputs.is_empty()
+        && require_evidence_consumer_trust_inputs.len() * 3 != require_evidence_acceptance.len()
+    {
+        eprintln!(
+            "❌ --require-evidence-consumer-trust-inputs must be supplied once per --require-evidence-acceptance triple"
+        );
+        std::process::exit(super::verify::EXIT_INPUT_ERROR);
+    }
+    let consumer_reference_time = if require_evidence_consumer_trust_inputs.is_empty() {
+        None
+    } else {
+        let Some(reference_time) = reference_time else {
+            eprintln!("❌ --require-evidence-consumer-trust-inputs requires --reference-time");
+            std::process::exit(super::verify::EXIT_INPUT_ERROR);
+        };
+        let Some(parsed) = verification_evidence::rfc3339_instant(reference_time) else {
+            eprintln!("❌ --reference-time must be an RFC 3339 timestamp");
+            std::process::exit(super::verify::EXIT_INPUT_ERROR);
+        };
+        Some(parsed)
+    };
     let output_dir = Path::new(out_dir);
     let write_json = matches!(format, "json" | "both");
     let write_markdown = matches!(format, "md" | "both");
@@ -570,7 +734,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         // a non-accepted verdict, unresolved conflicts) is a rejection,
         // never a silent pass. Every declared triple gates, not just
         // the first.
-        for triple in require_evidence_acceptance.chunks(3) {
+        for (triple_index, triple) in require_evidence_acceptance.chunks(3).enumerate() {
             let mut gate_inputs = Vec::new();
             for (label, path, bound) in [
                 (
@@ -607,6 +771,17 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
                 ) {
                     rejected = true;
                     eprintln!("--require-evidence-acceptance: {failure}");
+                }
+                if let (Some(manifest), Some(reference_time)) = (
+                    require_evidence_consumer_trust_inputs.get(triple_index),
+                    consumer_reference_time,
+                ) {
+                    if let Err(failure) =
+                        verify_consumer_trust(manifest, &gate_inputs[1], reference_time)
+                    {
+                        rejected = true;
+                        eprintln!("--require-evidence-consumer-trust-inputs: {failure}");
+                    }
                 }
             }
         }

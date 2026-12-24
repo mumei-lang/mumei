@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/evidence-consumer-trust-policy.schema.json",
+  "title": "Mumei Evidence Consumer Trust Policy v1",
+  "description": "Consumer-owned trust policy for signed Evidence. The schema pins representation shape only; consumers must additionally decode public keys as ed25519 keys. It does not establish claim truth, artifact semantics, producer real-world identity, clock authenticity or acceptance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "producer_key_id",
+    "producer_public_key",
+    "registry_root_public_key",
+    "revocation_root_public_key",
+    "max_age_seconds",
+    "min_revocation_list_version",
+    "required_provenance"
+  ],
+  "properties": {
+    "schema_version": {"const":"mumei.evidence-consumer-trust-policy/v1"},
+    "producer_key_id": {"type":"string","minLength":1},
+    "producer_public_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+    "registry_root_public_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+    "revocation_root_public_key": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},
+    "max_age_seconds": {"type":"integer","minimum":1},
+    "min_revocation_list_version": {"type":"integer","minimum":1},
+    "required_provenance": {
+      "type":"object",
+      "additionalProperties": false,
+      "required": [
+        "adapter_id",
+        "adapter_version",
+        "adapter_protocol_version",
+        "tool_name",
+        "tool_version",
+        "configuration_fingerprint"
+      ],
+      "properties": {
+        "adapter_id": {"type":"string","minLength":1},
+        "adapter_version": {"type":"string","minLength":1},
+        "adapter_protocol_version": {"type":"string","minLength":1},
+        "tool_name": {"type":"string","minLength":1},
+        "tool_version": {"type":"string","minLength":1},
+        "configuration_fingerprint": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}
