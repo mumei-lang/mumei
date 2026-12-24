@@ -22,9 +22,10 @@ lexer tokens (including EOF), lexical nesting deeper than 48, prefix-operator
 runs deeper than 48, expansion depth over 48 or more than 4,096 emitted AST
 nodes. Consumers must reject missing, extra, oversized, symlinked or
 non-regular members before interpreting them. On Unix the exporter writes
-members with mode `0600` before umask, hence no group or other permissions. Export-path checks are not a
-protection against a concurrent local writer replacing path components during
-the write; export only to a directory controlled by the producer.
+members with mode `0600` before umask, hence no group or other permissions.
+Export-path checks are not a protection against a concurrent local writer
+replacing path components during the write; export only to a directory
+controlled by the producer.
 
 ## Canonical JSON and identity digests
 
@@ -120,15 +121,15 @@ token stream then satisfies:
   substitution are integer literals, parameters, parenthesized forms or
   `result`; a direct integer `if` in `ensures` is outside v1 even though an
   `if` substituted from the implementation body is canonicalized;
-- integer literals are decimal ASCII digits in the positive `i64` range;
+- integer literals are decimal ASCII digits in the non-negative `i64` range;
   leading zeroes are accepted by the lexer but canonical token rendering is
   the decimal value without leading zeroes. A unary-minus character immediately
   before an integer literal, with no whitespace or comment between them, is
   folded into the literal in the parsed expression AST. Canonical clause and
   body text still render unary minus as a separate `-` token followed by one
   ASCII space; folding applies to the AST used for solver encoding. This means
-  the negative `i64` minimum is not representable in v1 because its positive
-  magnitude is out of lexer range;
+  the negative `i64` minimum is not representable in v1 because its
+  non-negative magnitude is out of lexer range;
 - only the token vocabulary needed for those forms is admitted: `atom`,
   `requires`, `ensures`, `body`, `if`, `else`, Boolean literals, integer
   literals, identifiers, comparison operators, `&&`, `||`, `=>`, unary `!`,
