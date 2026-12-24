@@ -349,6 +349,7 @@ mod tests {
                 json!("87347663fa54c9ffda8447b336e82908cf59cf37413c5d6c3c291b7be5b0026e"),
             ),
             ("max_age_seconds", json!(0)),
+            ("max_age_seconds", json!("7200")),
             ("min_revocation_list_version", json!(0)),
         ] {
             let mut changed = policy_json();

@@ -4220,6 +4220,48 @@ fn require_evidence_consumer_trust_inputs_accepts_every_corresponding_triple() {
 }
 
 #[test]
+fn require_evidence_consumer_trust_inputs_do_not_echo_input_bytes() {
+    let sentinel = "UNTRUSTED_INPUT_SENTINEL";
+    let dir = fresh_dir("consumer-trust-no-echo");
+    let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
+    let (requirement_list, record, acceptance) = acceptance_triple(&dir);
+    let manifest = write_consumer_trust_fixture(&dir, &record, &TrustFixtureSpec::default());
+    let policy_path = dir.join("trust/policy.json");
+    let mut policy: Value =
+        serde_json::from_slice(&std::fs::read(&policy_path).expect("read policy"))
+            .expect("parse policy");
+    policy["schema_version"] = json!(sentinel);
+    let policy_bytes = serde_json::to_vec_pretty(&policy).expect("encode invalid policy");
+    std::fs::write(&policy_path, &policy_bytes).expect("write invalid policy");
+    let mut inputs: Value =
+        serde_json::from_slice(&std::fs::read(&manifest).expect("read trust inputs"))
+            .expect("parse trust inputs");
+    inputs["consumer_trust_policy"]["sha256"] =
+        json!(mumei_core::native_bundle::sha256(&policy_bytes));
+    std::fs::write(
+        &manifest,
+        serde_json::to_vec_pretty(&inputs).expect("encode trust inputs"),
+    )
+    .expect("write trust inputs");
+    let output = claims_with_consumer_trust_paths(
+        &dir,
+        &source,
+        &requirement_list,
+        &record,
+        &acceptance,
+        &manifest,
+        "2026-12-24T01:00:00Z",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("invalid consumer trust policy"),
+        "stderr:\n{stderr}"
+    );
+    assert!(!stderr.contains(sentinel), "stderr:\n{stderr}");
+}
+
+#[test]
 fn require_evidence_consumer_trust_inputs_rejects_digest_mismatch() {
     let dir = fresh_dir("consumer-trust-digest");
     let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
