@@ -2887,6 +2887,141 @@
       }
     },
     {
+      "surface_id": "cli:evidence export-smt-correspondence",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence",
+      "surface_kind": "cli_command",
+      "spelling": "mumei evidence export-smt-correspondence",
+      "surface_spellings": [
+        "mumei evidence export-smt-correspondence"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "exports a canonical correspondence representation only; it performs no solver execution, semantic validation, Evidence acceptance or proof authority",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command evidence export-smt-correspondence"
+      },
+      "command_path": "evidence export-smt-correspondence"
+    },
+    {
+      "surface_id": "cli:evidence export-smt-correspondence:positional:input",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence.input",
+      "surface_kind": "cli_positional",
+      "spelling": "INPUT",
+      "surface_spellings": [
+        "INPUT"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the source read when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence export-smt-correspondence input"
+      },
+      "command_path": "evidence export-smt-correspondence",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:evidence export-smt-correspondence:option:output_dir",
+      "canonical_id": "mumei.cli.evidence.export_smt_correspondence.output_dir",
+      "surface_kind": "cli_option",
+      "spelling": "--output-dir",
+      "surface_spellings": [
+        "--output-dir"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "experimental",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the empty bundle output directory when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "evidence export-smt-correspondence output_dir"
+      },
+      "command_path": "evidence export-smt-correspondence",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:evidence check-readonly-slice",
       "canonical_id": "mumei.cli.evidence.check_readonly_slice",
       "surface_kind": "cli_command",

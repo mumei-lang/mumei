@@ -2397,6 +2397,70 @@
         "conformance_traceability"
       ]
     },
+    "mumei.cli.evidence.export_smt_correspondence": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "exports a canonical correspondence representation only; it performs no solver execution, semantic validation, Evidence acceptance or proof authority",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.evidence.export_smt_correspondence.input": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the source read when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.evidence.export_smt_correspondence.output_dir": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the empty bundle output directory when the export command executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
     "mumei.cli.evidence.sign": {
       "capabilities": [
         "conformance_traceability"

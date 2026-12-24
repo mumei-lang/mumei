@@ -1,0 +1,1005 @@
+use crate::parser::{
+    lexer::Lexer, parse_body_expr_checked, parse_expression_checked, parse_module_checked,
+    token::Token, Atom, Expr, Item, Op, Stmt, TrustLevel,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+pub const PROFILE: &str = "mumei.pure-i64-comparison-bitvector/v1";
+pub const MANIFEST_SCHEMA: &str = "mumei.semantic-correspondence-manifest/v1";
+pub const CONTRACT_SCHEMA: &str = "mumei.external-correspondence-contract/v1";
+pub const VALIDATION_METHOD: &str = "independent-structural-reencoding/v1";
+pub const CANONICALIZATION: &str = "smtlib2-structural-ast/v1";
+pub const SOLVER_LOGIC: &str = "QF_BV";
+pub const SOURCE_MEMBER: &str = "source.mm";
+pub const CONTRACT_MEMBER: &str = "semantic-contract.json";
+pub const SOLVER_INPUT_MEMBER: &str = "solver-input.smt2";
+pub const MANIFEST_MEMBER: &str = "correspondence-manifest.json";
+pub const MAX_SOURCE_BYTES: usize = 65_536;
+pub const MAX_SOLVER_INPUT_BYTES: usize = 65_536;
+pub const MAX_CONTRACT_BYTES: usize = 1_048_576;
+pub const MAX_MANIFEST_BYTES: usize = 65_536;
+pub const MAX_PARAMETERS: usize = 16;
+const MAX_ENCODE_DEPTH: usize = 48;
+pub const MAX_SOURCE_TOKENS: usize = 512;
+const MAX_LEXICAL_NESTING_DEPTH: usize = 48;
+const MAX_PREFIX_OPERATOR_RUN: usize = 48;
+const MAX_EMITTED_NODES: usize = 4_096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CorrespondenceExportError {
+    UnsupportedSource,
+    Encoding,
+}
+
+#[derive(Debug, Clone)]
+pub struct CorrespondenceBundle {
+    pub manifest: Vec<u8>,
+    pub source: Vec<u8>,
+    pub semantic_contract: Vec<u8>,
+    pub solver_input: Vec<u8>,
+}
+
+#[derive(Serialize)]
+struct SizedDigest {
+    sha256: String,
+    size_bytes: usize,
+}
+
+#[derive(Serialize)]
+struct ExporterIdentity {
+    tool: &'static str,
+    version: &'static str,
+    configuration_fingerprint: String,
+}
+
+#[derive(Serialize)]
+struct CorrespondenceManifest {
+    schema_version: &'static str,
+    source_profile: &'static str,
+    validation_method: &'static str,
+    atom: String,
+    obligation_id: String,
+    source: SizedDigest,
+    semantic_contract: SizedDigest,
+    solver_input: SizedDigest,
+    integer_model: &'static str,
+    solver_logic: &'static str,
+    canonicalization: &'static str,
+    exporter: ExporterIdentity,
+}
+
+#[derive(Serialize)]
+struct ExternalBinder {
+    name: String,
+    #[serde(rename = "type")]
+    type_name: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExternalSpecification {
+    binders: Vec<ExternalBinder>,
+    return_type: &'static str,
+    requires: String,
+    ensures: String,
+}
+
+#[derive(Serialize)]
+struct ExternalNumericSemantics {
+    source_integer: &'static str,
+    solver_integer: &'static str,
+    comparisons: &'static str,
+    arithmetic: &'static str,
+    division: &'static str,
+    shifts: &'static str,
+    bitwise: &'static str,
+    conversions: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExternalTransformation {
+    from: &'static str,
+    to: &'static str,
+    relation: &'static str,
+    output_identity: String,
+    validation: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExternalDigestAlgorithms {
+    canonical_json: &'static str,
+    specification_identity: &'static str,
+    implementation_identity: &'static str,
+}
+
+#[derive(Serialize)]
+struct ExternalCorrespondenceContract {
+    schema_version: &'static str,
+    profile: &'static str,
+    atom: String,
+    source_sha256: String,
+    specification_sha256: String,
+    implementation_sha256: String,
+    obligation_id: String,
+    specification: ExternalSpecification,
+    numeric_semantics: ExternalNumericSemantics,
+    transformation: ExternalTransformation,
+    digest_algorithms: ExternalDigestAlgorithms,
+    assumptions: Vec<&'static str>,
+    exclusions: Vec<&'static str>,
+}
+
+pub fn export_source(source: &str) -> Result<CorrespondenceBundle, CorrespondenceExportError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    if !lexical_surface_within_bounds(source) {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    let mut items =
+        parse_module_checked(source).map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    if items.len() != 1 {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    let Some(Item::Atom(atom)) = items.pop() else {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    };
+    validate_atom_surface(&atom)?;
+    if !explicit_contract_clauses(source) {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+
+    let source_sha256 = digest(source.as_bytes());
+    let specification_identity_bytes =
+        specification_identity_bytes(&atom).map_err(|_| CorrespondenceExportError::Encoding)?;
+    let specification_sha256 = digest(&specification_identity_bytes);
+    let implementation_sha256 = digest(atom.body_expr.as_bytes());
+    let obligation_id = format!("{}:postcondition:{}", atom.name, specification_sha256);
+    let solver_input = encode_solver_input(&atom)?;
+    let solver_input_sha256 = digest(solver_input.as_bytes());
+
+    let external_contract = ExternalCorrespondenceContract {
+        schema_version: CONTRACT_SCHEMA,
+        profile: PROFILE,
+        atom: atom.name.clone(),
+        source_sha256,
+        specification_sha256,
+        implementation_sha256,
+        obligation_id: obligation_id.clone(),
+        specification: ExternalSpecification {
+            binders: atom
+                .params
+                .iter()
+                .map(|param| ExternalBinder {
+                    name: param.name.clone(),
+                    type_name: "i64",
+                })
+                .collect(),
+            return_type: "i64",
+            requires: atom.requires.clone(),
+            ensures: atom.ensures.clone(),
+        },
+        numeric_semantics: ExternalNumericSemantics {
+            source_integer: "signed_i64",
+            solver_integer: "bitvector_64",
+            comparisons: "signed_bitvector_64",
+            arithmetic: "not_in_profile",
+            division: "not_in_profile",
+            shifts: "not_in_profile",
+            bitwise: "not_in_profile",
+            conversions: "not_in_profile",
+        },
+        transformation: ExternalTransformation {
+            from: "specification",
+            to: "canonical_smt_counterexample_input",
+            relation: "literal_true_requires_and_negated_postcondition_after_result_substitution",
+            output_identity: solver_input_sha256.clone(),
+            validation: "not_executed_by_exporter",
+        },
+        digest_algorithms: ExternalDigestAlgorithms {
+            canonical_json: "json-utf8-compact-sorted-object-keys/v1",
+            specification_identity: "mumei.pure-i64-specification-identity-json-sha256/v1",
+            implementation_identity: "mumei.body-expression-utf8-sha256/v1",
+        },
+        assumptions: vec![
+            "inputs_range_over_all_signed_bitvector_64_values",
+            "validator_implementation_and_runtime_remain_host_trusted_computing_base",
+        ],
+        exclusions: vec![
+            "exporter_does_not_validate_semantic_correspondence",
+            "no_solver_or_proof_artifact_executed_by_exporter",
+            "no_evidence_acceptance_or_proof_authority",
+            "no_full_mumei_language_semantics",
+            "no_llvm_ir_object_machine_or_abi_correspondence",
+            "no_producer_authenticity_or_freshness",
+        ],
+    };
+    let mut semantic_contract_bytes =
+        serde_json::to_vec(&external_contract).map_err(|_| CorrespondenceExportError::Encoding)?;
+    semantic_contract_bytes.push(b'\n');
+    if semantic_contract_bytes.len() > MAX_CONTRACT_BYTES {
+        return Err(CorrespondenceExportError::Encoding);
+    }
+    let source_bytes = source.as_bytes().to_vec();
+    let manifest = CorrespondenceManifest {
+        schema_version: MANIFEST_SCHEMA,
+        source_profile: PROFILE,
+        validation_method: VALIDATION_METHOD,
+        atom: atom.name.clone(),
+        obligation_id,
+        source: sized_digest(&source_bytes),
+        semantic_contract: sized_digest(&semantic_contract_bytes),
+        solver_input: SizedDigest {
+            sha256: solver_input_sha256,
+            size_bytes: solver_input.len(),
+        },
+        integer_model: "wrapping_i64",
+        solver_logic: SOLVER_LOGIC,
+        canonicalization: CANONICALIZATION,
+        exporter: ExporterIdentity {
+            tool: "mumei",
+            version: env!("CARGO_PKG_VERSION"),
+            configuration_fingerprint: configuration_fingerprint()?,
+        },
+    };
+    let mut manifest_bytes =
+        serde_json::to_vec(&manifest).map_err(|_| CorrespondenceExportError::Encoding)?;
+    manifest_bytes.push(b'\n');
+    if manifest_bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(CorrespondenceExportError::Encoding);
+    }
+    Ok(CorrespondenceBundle {
+        manifest: manifest_bytes,
+        source: source_bytes,
+        semantic_contract: semantic_contract_bytes,
+        solver_input: solver_input.into_bytes(),
+    })
+}
+
+fn validate_atom_surface(atom: &Atom) -> Result<(), CorrespondenceExportError> {
+    if !is_plain_identifier(&atom.name)
+        || !atom.type_params.is_empty()
+        || !atom.where_bounds.is_empty()
+        || atom.trace_id.is_some()
+        || !atom.clause_labels.is_empty()
+        || !atom.clause_modes.is_empty()
+        || !atom.covers.is_empty()
+        || !atom.forall_constraints.is_empty()
+        || !atom.consumed_params.is_empty()
+        || !atom.resources.is_empty()
+        || atom.is_async
+        || atom.trust_level != TrustLevel::Verified
+        || atom.max_unroll.is_some()
+        || atom.str_bound.is_some()
+        || atom.invariant.is_some()
+        || !atom.effects.is_empty()
+        || atom.return_type.as_deref() != Some("i64")
+        || atom.decreases.is_some()
+        || !atom.effect_pre.is_empty()
+        || !atom.effect_post.is_empty()
+        || atom.params.len() > MAX_PARAMETERS
+        || atom
+            .spec_metadata
+            .keys()
+            .any(|key| !Atom::is_clause_provenance_key(key))
+    {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for param in &atom.params {
+        if param.name == "result"
+            || !is_plain_identifier(&param.name)
+            || !names.insert(param.name.as_str())
+            || param.type_name.as_deref() != Some("i64")
+            || param.consume
+            || param.is_ref
+            || param.is_ref_mut
+            || param.fn_contract_requires.is_some()
+            || param.fn_contract_ensures.is_some()
+        {
+            return Err(CorrespondenceExportError::UnsupportedSource);
+        }
+    }
+    Ok(())
+}
+
+fn is_plain_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_alphabetic() || first == '_') {
+        return false;
+    }
+    if !chars.all(|c| c.is_alphanumeric() || c == '_') {
+        return false;
+    }
+    let Ok(tokens) = Lexer::new(name).tokenize_checked() else {
+        return false;
+    };
+    matches!(
+        tokens.as_slice(),
+        [first, eof]
+            if matches!(&first.token, Token::Ident(ident) if ident == name)
+                && matches!(&eof.token, Token::Eof)
+    )
+}
+
+fn explicit_contract_clauses(source: &str) -> bool {
+    let Ok(tokens) = Lexer::new(source).tokenize_checked() else {
+        return false;
+    };
+    let (mut parens, mut brackets, mut braces) = (0usize, 0usize, 0usize);
+    let (mut requires, mut ensures, mut body) = (0, 0, 0);
+    let mut body_colon = None;
+    for (index, window) in tokens.windows(3).enumerate() {
+        let token = &window[0].token;
+        if parens == 0 && brackets == 0 && braces <= 1 && window[1].token == Token::Colon {
+            let count = match token {
+                Token::Requires => Some(&mut requires),
+                Token::Ensures => Some(&mut ensures),
+                Token::Body => Some(&mut body),
+                _ => None,
+            };
+            if let Some(count) = count {
+                if window[2].token == Token::Semicolon {
+                    return false;
+                }
+                if matches!(token, Token::Body) {
+                    body_colon = Some(index + 1);
+                }
+                *count += 1;
+            }
+        }
+        match token {
+            Token::LParen => parens += 1,
+            Token::RParen => parens = parens.saturating_sub(1),
+            Token::LBracket => brackets += 1,
+            Token::RBracket => brackets = brackets.saturating_sub(1),
+            Token::LBrace => braces += 1,
+            Token::RBrace => braces = braces.saturating_sub(1),
+            _ => (),
+        }
+    }
+    if (requires, ensures, body) != (1, 1, 1) {
+        return false;
+    }
+    let Some(body_colon) = body_colon else {
+        return false;
+    };
+    let (mut parens, mut braces) = (0usize, 0usize);
+    for (index, token) in tokens.iter().enumerate().skip(body_colon + 1) {
+        match token.token {
+            Token::LParen => parens += 1,
+            Token::RParen => parens = parens.saturating_sub(1),
+            Token::LBrace => braces += 1,
+            Token::RBrace => braces = braces.saturating_sub(1),
+            Token::Semicolon if parens == 0 && braces == 0 => {
+                return matches!(
+                    tokens.get(index + 1).map(|token| &token.token),
+                    Some(Token::Eof)
+                );
+            }
+            Token::Eof => return false,
+            _ => (),
+        }
+    }
+    false
+}
+
+fn lexical_surface_within_bounds(source: &str) -> bool {
+    let Ok(tokens) = Lexer::new(source).tokenize_checked() else {
+        return false;
+    };
+    if tokens.len() > MAX_SOURCE_TOKENS {
+        return false;
+    }
+    for window in tokens.windows(2) {
+        if matches!(window[0].token, Token::Minus)
+            && matches!(window[1].token, Token::IntLit(_))
+            && (window[0].line != window[1].line || window[1].col != window[0].col + 1)
+        {
+            return false;
+        }
+    }
+    let mut depth = 0usize;
+    let mut prefix_run = 0usize;
+    for token in tokens.iter().map(|token| &token.token) {
+        if !matches!(
+            token,
+            Token::Atom
+                | Token::Requires
+                | Token::Ensures
+                | Token::Body
+                | Token::If
+                | Token::Else
+                | Token::True
+                | Token::False
+                | Token::IntLit(_)
+                | Token::Ident(_)
+                | Token::Eq
+                | Token::Neq
+                | Token::Gt
+                | Token::Lt
+                | Token::Ge
+                | Token::Le
+                | Token::And
+                | Token::Or
+                | Token::FatArrow
+                | Token::Minus
+                | Token::Arrow
+                | Token::Comma
+                | Token::Colon
+                | Token::Semicolon
+                | Token::Bang
+                | Token::LParen
+                | Token::RParen
+                | Token::LBrace
+                | Token::RBrace
+                | Token::Eof
+        ) {
+            return false;
+        }
+        match token {
+            Token::LParen | Token::LBracket | Token::LBrace => {
+                depth += 1;
+                if depth > MAX_LEXICAL_NESTING_DEPTH {
+                    return false;
+                }
+            }
+            Token::RParen | Token::RBracket | Token::RBrace => {
+                depth = depth.saturating_sub(1);
+            }
+            Token::Bang | Token::Minus => {
+                prefix_run += 1;
+                if prefix_run > MAX_PREFIX_OPERATOR_RUN {
+                    return false;
+                }
+            }
+            Token::Eof => {}
+            _ => prefix_run = 0,
+        }
+        if !matches!(token, Token::Bang | Token::Minus) {
+            prefix_run = 0;
+        }
+    }
+    true
+}
+
+fn encode_solver_input(atom: &Atom) -> Result<String, CorrespondenceExportError> {
+    let requires = parse_expression_checked(&atom.requires)
+        .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    if atom.requires.trim() != "true" || !is_boolean_literal(&requires, "true") {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    if ensures_surface_contains_conditional(&atom.ensures) {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    let body_stmt = parse_body_expr_checked(&atom.body_expr)
+        .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    let body = single_statement_expr(&body_stmt)?;
+    reject_result_reference(body)?;
+    let mut encoder = Encoder::new(atom, body);
+    let ensures = parse_expression_checked(&atom.ensures)
+        .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
+    let ensures_smt = encoder.bool_expr(&ensures, 0)?;
+    let mut output = String::from("(set-logic QF_BV)\n");
+    for index in 0..atom.params.len() {
+        output.push_str(&format!("(declare-fun input_{index} () (_ BitVec 64))\n"));
+    }
+    output.push_str("(assert (and true (not ");
+    output.push_str(&ensures_smt);
+    output.push_str(")))\n(check-sat)\n");
+    if output.len() > MAX_SOLVER_INPUT_BYTES {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    Ok(output)
+}
+
+struct Encoder<'a> {
+    atom: &'a Atom,
+    body: &'a Expr,
+    emitted_nodes: usize,
+}
+
+impl<'a> Encoder<'a> {
+    fn new(atom: &'a Atom, body: &'a Expr) -> Self {
+        Self {
+            atom,
+            body,
+            emitted_nodes: 0,
+        }
+    }
+
+    fn enter_node(&mut self, depth: usize) -> Result<(), CorrespondenceExportError> {
+        self.emitted_nodes += 1;
+        if depth > MAX_ENCODE_DEPTH || self.emitted_nodes > MAX_EMITTED_NODES {
+            return Err(CorrespondenceExportError::UnsupportedSource);
+        }
+        Ok(())
+    }
+
+    fn parameter_index(&self, name: &str) -> Option<usize> {
+        self.atom.params.iter().position(|param| param.name == name)
+    }
+
+    fn int_expr(&mut self, expr: &Expr, depth: usize) -> Result<String, CorrespondenceExportError> {
+        self.enter_node(depth)?;
+        match expr {
+            Expr::Number(value) => Ok(bitvec_literal(*value)),
+            Expr::Variable(name) => {
+                let Some(index) = self.parameter_index(name) else {
+                    return Err(CorrespondenceExportError::UnsupportedSource);
+                };
+                Ok(format!("input_{index}"))
+            }
+            Expr::Paren(inner) => self.int_expr(inner, depth + 1),
+            Expr::IfThenElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let cond = self.bool_expr(cond, depth + 1)?;
+                let then_expr = single_braced_branch_expr(then_branch)?;
+                let else_expr = single_braced_branch_expr(else_branch)?;
+                let then_branch = self.int_expr(then_expr, depth + 1)?;
+                let else_branch = self.int_expr(else_expr, depth + 1)?;
+                Ok(format!("(ite {cond} {then_branch} {else_branch})"))
+            }
+            _ => Err(CorrespondenceExportError::UnsupportedSource),
+        }
+    }
+
+    fn bool_expr(
+        &mut self,
+        expr: &Expr,
+        depth: usize,
+    ) -> Result<String, CorrespondenceExportError> {
+        self.enter_node(depth)?;
+        match expr {
+            Expr::Variable(name) if name == "true" || name == "false" => Ok(name.clone()),
+            Expr::Variable(name) if name == "result" => {
+                Err(CorrespondenceExportError::UnsupportedSource)
+            }
+            Expr::Paren(inner) => self.bool_expr(inner, depth + 1),
+            Expr::BinaryOp(left, op, right) => match op {
+                Op::Eq | Op::Neq | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let left = self.comparison_operand(left, depth + 1)?;
+                    let right = self.comparison_operand(right, depth + 1)?;
+                    Ok(match op {
+                        Op::Eq => format!("(= {left} {right})"),
+                        Op::Neq => format!("(not (= {left} {right}))"),
+                        Op::Lt => format!("(bvslt {left} {right})"),
+                        Op::Le => format!("(bvsle {left} {right})"),
+                        Op::Gt => format!("(bvsgt {left} {right})"),
+                        Op::Ge => format!("(bvsge {left} {right})"),
+                        _ => unreachable!(),
+                    })
+                }
+                Op::And | Op::Or | Op::Implies => {
+                    let left = self.bool_expr(left, depth + 1)?;
+                    let right = self.bool_expr(right, depth + 1)?;
+                    let operator = match op {
+                        Op::And => "and",
+                        Op::Or => "or",
+                        Op::Implies => "=>",
+                        _ => unreachable!(),
+                    };
+                    Ok(format!("({operator} {left} {right})"))
+                }
+                _ => Err(CorrespondenceExportError::UnsupportedSource),
+            },
+            Expr::IfThenElse {
+                cond,
+                then_branch,
+                else_branch,
+            } if is_false_statement(then_branch) && is_true_statement(else_branch) => {
+                let cond = self.bool_expr(cond, depth + 1)?;
+                Ok(format!("(not {cond})"))
+            }
+            _ => Err(CorrespondenceExportError::UnsupportedSource),
+        }
+    }
+
+    fn comparison_operand(
+        &mut self,
+        expr: &Expr,
+        depth: usize,
+    ) -> Result<String, CorrespondenceExportError> {
+        if is_result_reference(expr) {
+            return self.int_expr(self.body, depth);
+        }
+        self.ensures_int_operand(expr, depth)
+    }
+
+    fn ensures_int_operand(
+        &mut self,
+        expr: &Expr,
+        depth: usize,
+    ) -> Result<String, CorrespondenceExportError> {
+        self.enter_node(depth)?;
+        match expr {
+            Expr::Number(value) => Ok(bitvec_literal(*value)),
+            Expr::Variable(name) => {
+                let Some(index) = self.parameter_index(name) else {
+                    return Err(CorrespondenceExportError::UnsupportedSource);
+                };
+                Ok(format!("input_{index}"))
+            }
+            Expr::Paren(inner) => self.ensures_int_operand(inner, depth + 1),
+            _ => Err(CorrespondenceExportError::UnsupportedSource),
+        }
+    }
+}
+
+fn specification_identity_bytes(atom: &Atom) -> Result<Vec<u8>, serde_json::Error> {
+    let params = atom
+        .params
+        .iter()
+        .map(|param| {
+            Ok(format!(
+                "{{\"name\":{},\"type\":\"i64\"}}",
+                serde_json::to_string(&param.name)?
+            ))
+        })
+        .collect::<Result<Vec<_>, serde_json::Error>>()?
+        .join(",");
+    Ok(format!(
+        "{{\"ensures\":{},\"params\":[{}],\"profile\":\"mumei.pure-i64-comparison/v1\",\"requires\":{},\"return_type\":\"i64\"}}",
+        serde_json::to_string(&atom.ensures)?,
+        params,
+        serde_json::to_string(&atom.requires)?,
+    )
+    .into_bytes())
+}
+
+fn is_result_reference(expr: &Expr) -> bool {
+    match expr {
+        Expr::Variable(name) => name == "result",
+        Expr::Paren(inner) => is_result_reference(inner),
+        _ => false,
+    }
+}
+
+fn ensures_surface_contains_conditional(input: &str) -> bool {
+    let Ok(tokens) = Lexer::new(input).tokenize_checked() else {
+        return true;
+    };
+    tokens
+        .iter()
+        .any(|token| matches!(token.token, Token::If | Token::Else))
+}
+
+fn reject_result_reference(expr: &Expr) -> Result<(), CorrespondenceExportError> {
+    if expr.binds_name("result") {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
+    match expr {
+        Expr::Variable(name) if name == "result" => {
+            Err(CorrespondenceExportError::UnsupportedSource)
+        }
+        Expr::Paren(inner) => reject_result_reference(inner),
+        Expr::BinaryOp(left, _, right) => {
+            reject_result_reference(left)?;
+            reject_result_reference(right)
+        }
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            reject_result_reference(cond)?;
+            reject_result_reference_in_stmt(then_branch)?;
+            reject_result_reference_in_stmt(else_branch)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn reject_result_reference_in_stmt(stmt: &Stmt) -> Result<(), CorrespondenceExportError> {
+    match stmt {
+        Stmt::Expr(expr, _) => reject_result_reference(expr),
+        Stmt::Block(stmts, _) if stmts.len() == 1 => reject_result_reference_in_stmt(&stmts[0]),
+        _ => Err(CorrespondenceExportError::UnsupportedSource),
+    }
+}
+
+fn single_braced_branch_expr(stmt: &Stmt) -> Result<&Expr, CorrespondenceExportError> {
+    match stmt {
+        Stmt::Block(stmts, _) if stmts.len() == 1 => match &stmts[0] {
+            Stmt::Expr(expr, _) => Ok(expr),
+            _ => Err(CorrespondenceExportError::UnsupportedSource),
+        },
+        _ => Err(CorrespondenceExportError::UnsupportedSource),
+    }
+}
+
+fn single_statement_expr(stmt: &Stmt) -> Result<&Expr, CorrespondenceExportError> {
+    match stmt {
+        Stmt::Expr(expr, _) => Ok(expr),
+        Stmt::Block(stmts, _) if stmts.len() == 1 => match &stmts[0] {
+            Stmt::Expr(expr, _) => Ok(expr),
+            _ => Err(CorrespondenceExportError::UnsupportedSource),
+        },
+        _ => Err(CorrespondenceExportError::UnsupportedSource),
+    }
+}
+
+fn is_boolean_literal(expr: &Expr, expected: &str) -> bool {
+    matches!(expr, Expr::Variable(name) if name == expected)
+}
+
+fn is_true_statement(stmt: &Stmt) -> bool {
+    single_statement_expr(stmt).is_ok_and(|expr| is_boolean_literal(expr, "true"))
+}
+
+fn is_false_statement(stmt: &Stmt) -> bool {
+    single_statement_expr(stmt).is_ok_and(|expr| is_boolean_literal(expr, "false"))
+}
+
+fn bitvec_literal(value: i64) -> String {
+    format!("#x{:016x}", value as u64)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn sized_digest(bytes: &[u8]) -> SizedDigest {
+    SizedDigest {
+        sha256: digest(bytes),
+        size_bytes: bytes.len(),
+    }
+}
+
+fn configuration_fingerprint() -> Result<String, CorrespondenceExportError> {
+    let bytes = format!(
+        "{{\"canonicalization\":\"{CANONICALIZATION}\",\"profile\":\"{PROFILE}\",\"solver_logic\":\"{SOLVER_LOGIC}\",\"validation_method\":\"{VALIDATION_METHOD}\"}}"
+    )
+    .into_bytes();
+    Ok(digest(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLAMP_POSITIVE: &str = "atom clamp_positive(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: { if x < 0 { 0 } else { x } };\n";
+
+    #[test]
+    fn exports_canonical_conditional_comparison_input() {
+        let bundle = export_source(CLAMP_POSITIVE).unwrap();
+        assert_eq!(
+            String::from_utf8(bundle.solver_input).unwrap(),
+            "(set-logic QF_BV)\n(declare-fun input_0 () (_ BitVec 64))\n(assert (and true (not (bvsge (ite (bvslt input_0 #x0000000000000000) #x0000000000000000 input_0) #x0000000000000000))))\n(check-sat)\n"
+        );
+        let manifest: serde_json::Value = serde_json::from_slice(&bundle.manifest).unwrap();
+        assert_eq!(manifest["schema_version"], MANIFEST_SCHEMA);
+        assert_eq!(manifest["source_profile"], PROFILE);
+        assert_eq!(manifest["solver_logic"], SOLVER_LOGIC);
+        let contract: serde_json::Value =
+            serde_json::from_slice(&bundle.semantic_contract).unwrap();
+        assert_eq!(contract["schema_version"], CONTRACT_SCHEMA);
+        assert_eq!(
+            contract["numeric_semantics"]["solver_integer"],
+            "bitvector_64"
+        );
+    }
+
+    #[test]
+    fn export_is_deterministic() {
+        let first = export_source(CLAMP_POSITIVE).unwrap();
+        let second = export_source(CLAMP_POSITIVE).unwrap();
+        assert_eq!(first.manifest, second.manifest);
+        assert_eq!(first.semantic_contract, second.semantic_contract);
+        assert_eq!(first.solver_input, second.solver_input);
+    }
+
+    #[test]
+    fn negative_literals_are_two_complement_constants() {
+        let source = "atom negative_constant(x: i64) -> i64\nrequires: true;\nensures: result == -1;\nbody: { -1 };\n";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("#xffffffffffffffff"));
+    }
+
+    #[test]
+    fn implication_and_boolean_connectives_have_fixed_encoding() {
+        let source = include_str!("../../tests/fixtures/semantic_contract_clamp.mm");
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(and (=> (bvslt input_0 #x0000000000000000) (= (ite"));
+        assert!(input.contains("(=> (bvsge input_0 #x0000000000000000) (= (ite"));
+    }
+
+    #[test]
+    fn specification_identity_uses_sorted_canonical_json_bytes() {
+        let source = "atom order_sensitive(z: i64, a: i64) -> i64
+requires: true;
+ensures: result == a;
+body: { a };
+";
+        let mut items = parse_module_checked(source).unwrap();
+        let Some(Item::Atom(atom)) = items.pop() else {
+            panic!()
+        };
+        let bytes = specification_identity_bytes(&atom).unwrap();
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            r#"{"ensures":"result == a","params":[{"name":"z","type":"i64"},{"name":"a","type":"i64"}],"profile":"mumei.pure-i64-comparison/v1","requires":"true","return_type":"i64"}"#
+        );
+    }
+
+    #[test]
+    fn unicode_identifier_identity_uses_direct_utf8_json() {
+        let source = "atom identity(変数: i64) -> i64
+requires: true;
+ensures: result == 変数;
+body: { 変数 };
+";
+        let bundle = export_source(source).unwrap();
+        let contract: serde_json::Value =
+            serde_json::from_slice(&bundle.semantic_contract).unwrap();
+        assert_eq!(
+            contract["specification_sha256"],
+            "43be0e74798871be7062e917d36c57005cc2724e59a1be16edbce12b5634f5b6"
+        );
+    }
+
+    #[test]
+    fn unbraced_single_expression_body_is_supported() {
+        let source = "atom identity(x: i64) -> i64
+requires: true;
+ensures: result == x;
+body: x;
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(assert (and true (not (= input_0 input_0))))"));
+    }
+
+    #[test]
+    fn documented_boolean_precedence_and_implication_associativity_are_fixed() {
+        let source = "atom precedence(x: i64) -> i64
+requires: true;
+ensures: x < 1 => x < 2 => x < 3 || x < 4 && x < 5;
+body: { x };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains(
+            "(=> (=> (bvslt input_0 #x0000000000000001) (bvslt input_0 #x0000000000000002)) (or (bvslt input_0 #x0000000000000003) (and (bvslt input_0 #x0000000000000004) (bvslt input_0 #x0000000000000005))))"
+        ));
+    }
+
+    #[test]
+    fn zero_parameter_input_has_no_declarations() {
+        let source = "atom zero() -> i64
+requires: true;
+ensures: result == 0;
+body: { 0 };
+";
+        let bundle = export_source(source).unwrap();
+        assert_eq!(
+            String::from_utf8(bundle.solver_input).unwrap(),
+            "(set-logic QF_BV)
+(assert (and true (not (= #x0000000000000000 #x0000000000000000))))
+(check-sat)
+"
+        );
+    }
+
+    #[test]
+    fn comparison_polarity_mapping_is_fixed() {
+        let source = "atom polarity(x: i64) -> i64
+requires: true;
+ensures: (((((result == x) && (result != x)) && (result < x)) && (result <= x)) && (result > x)) && (result >= x);
+body: { x };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        for needle in [
+            "(= input_0 input_0)",
+            "(not (= input_0 input_0))",
+            "(bvslt input_0 input_0)",
+            "(bvsle input_0 input_0)",
+            "(bvsgt input_0 input_0)",
+            "(bvsge input_0 input_0)",
+        ] {
+            assert!(input.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
+    fn comparison_chains_use_parser_conjunction_before_encoding() {
+        let source = "atom small_positive(x: i64) -> i64
+requires: true;
+ensures: 0 <= result < 10;
+body: { x };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains(
+            "(and (bvsle #x0000000000000000 input_0) (bvslt input_0 #x000000000000000a))"
+        ));
+    }
+
+    #[test]
+    fn parenthesized_result_is_substituted() {
+        let source = "atom identity(x: i64) -> i64
+requires: true;
+ensures: (result) == x;
+body: { x };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(assert (and true (not (= input_0 input_0))))"));
+    }
+
+    #[test]
+    fn parser_desugared_logical_not_has_fixed_encoding() {
+        let source = "atom positive_or_zero(x: i64) -> i64
+requires: true;
+ensures: result >= 0;
+body: { if !(x < 0) { x } else { 0 } };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(ite (not (bvslt input_0 #x0000000000000000))"));
+    }
+
+    #[test]
+    fn excessive_lexical_nesting_fails_before_parser_recursion() {
+        let nested = format!("{}x{}", "(".repeat(80), ")".repeat(80));
+        let source = format!(
+            "atom identity(x: i64) -> i64
+requires: true;
+ensures: result == x;
+body: {{ {nested} }};
+"
+        );
+        assert!(matches!(
+            export_source(&source),
+            Err(CorrespondenceExportError::UnsupportedSource)
+        ));
+    }
+
+    #[test]
+    fn rejects_unsupported_or_ambiguous_sources() {
+        let cases = [
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x + 1 };\n",
+            "atom f(x: i64) -> i64\nrequires: x >= 0;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: (true);\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64, x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom @(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom true(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(@: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(true: i64) -> i64\nrequires: true;\nensures: result == true;\nbody: { true };\n",
+            "atom f(if: i64) -> i64\nrequires: true;\nensures: result == if;\nbody: { if };\n",
+            "atom f(result: i64) -> i64\nrequires: true;\nensures: result == result;\nbody: { result };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\natom g(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { { x } };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { if x < 0 0 else { x } };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x garbage;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x }\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { 1.0 };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == - 1;\nbody: { - 1 };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { \"x\" };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\neffects: [];\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == (if x < 0 { 0 } else { x });\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: if x < 0 { false } else { true };\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\neffect IO;\n",
+        ];
+        for source in cases {
+            assert!(
+                matches!(
+                    export_source(source),
+                    Err(CorrespondenceExportError::UnsupportedSource)
+                ),
+                "{source}"
+            );
+        }
+    }
+}

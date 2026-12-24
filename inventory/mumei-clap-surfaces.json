@@ -961,6 +961,45 @@
       "path": "evidence verify-source"
     },
     {
+      "about": "Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Regular source at most 65,536 bytes; one pure-i64 comparison/conditional atom, explicit clauses, at most 16 parameters and literal true precondition",
+          "help_heading": null,
+          "id": "input",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "INPUT"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Empty output directory receiving exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; created if absent, never overwritten",
+          "help_heading": null,
+          "id": "output_dir",
+          "kind": "option",
+          "long": "output-dir",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "OUTPUT_DIR"
+        }
+      ],
+      "name": "export-smt-correspondence",
+      "path": "evidence export-smt-correspondence"
+    },
+    {
       "about": "Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM",
       "arguments": [
         {

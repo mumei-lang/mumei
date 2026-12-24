@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/semantic-correspondence-manifest.schema.json",
+  "title": "Mumei Semantic Correspondence Manifest v1",
+  "description": "Producer metadata binding one narrow source atom, its external correspondence contract and canonical solver input by digest and byte size. Representation only; no validation outcome, solver result, Evidence acceptance or proof authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source_profile",
+    "validation_method",
+    "atom",
+    "obligation_id",
+    "source",
+    "semantic_contract",
+    "solver_input",
+    "integer_model",
+    "solver_logic",
+    "canonicalization",
+    "exporter"
+  ],
+  "properties": {
+    "schema_version": {"const": "mumei.semantic-correspondence-manifest/v1"},
+    "source_profile": {"const": "mumei.pure-i64-comparison-bitvector/v1"},
+    "validation_method": {"const": "independent-structural-reencoding/v1"},
+    "atom": {"type": "string", "minLength": 1},
+    "obligation_id": {"type": "string", "minLength": 1},
+    "source": {"$ref": "#/$defs/member"},
+    "semantic_contract": {"$ref": "#/$defs/contractMember"},
+    "solver_input": {"$ref": "#/$defs/member"},
+    "integer_model": {"const": "wrapping_i64"},
+    "solver_logic": {"const": "QF_BV"},
+    "canonicalization": {"const": "smtlib2-structural-ast/v1"},
+    "exporter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "version", "configuration_fingerprint"],
+      "properties": {
+        "tool": {"const": "mumei"},
+        "version": {"type": "string", "minLength": 1},
+        "configuration_fingerprint": {"$ref": "#/$defs/sha256"}
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size_bytes"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size_bytes": {"type": "integer", "minimum": 1, "maximum": 65536}
+      }
+    },
+    "contractMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size_bytes"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
+      }
+    }
+  }
+}
