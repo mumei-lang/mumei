@@ -80,11 +80,12 @@ A verifier that can be scheduled or whose output can be accepted as Evidence is
 still only a pilot or evidence producer. Before any external verifier may be
 adopted as a compiler-native proof backend, it must satisfy the
 [external proof-backend adoption gate](VERIFICATION_NATIVE.md#external-proof-backend-adoption-gate):
-validated or explicitly trusted semantic correspondence, offline
-machine-checkable proof validation, producer/freshness/artifact trust policy,
-typed Core acceptance authority, negative controls and adoption review. Default
-routing remains a separate opt-in decision. This is an adoption prerequisite,
-not a commitment to adopt any candidate or a requirement to run backends in
+semantic correspondence that is validated or explicitly classified as a trust
+assumption, an offline machine-checkable proof artifact or independent checker,
+artifact and producer trust policy, typed Core acceptance authority, negative
+controls and adoption review. Default routing remains a separate opt-in
+decision. This is an adoption prerequisite. It neither commits to any candidate
+nor creates a solver-adoption work item or a requirement to run backends in
 parallel.
 
 The initial C03 scalar implementation is an opt-in library profile over the

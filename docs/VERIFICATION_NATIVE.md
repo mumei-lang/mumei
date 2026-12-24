@@ -3788,35 +3788,44 @@ sequence. Planner design must not depend on adopting any of them.
 
 A verifier pilot does not become a proof backend merely because the C11
 orchestration contract can schedule it, normalize its output as Evidence, or
-feed that Evidence to a consumer gate. Evaluation for promotion beyond a
-dispatch/evidence adapter must satisfy this gate before any adoption decision;
-the gate itself is not an adoption commitment or a default routing decision.
+feed that Evidence to a consumer gate. Here, a compiler-native proof backend is
+one whose checked result can participate in Core atom acceptance under the
+certificate, Claim Book, grade and reuse rules; producing consumer Evidence is
+not sufficient. Evaluation for promotion beyond a dispatch/evidence adapter
+must satisfy this gate before any adoption decision; the gate itself is not an
+adoption commitment or a default routing decision.
 
 1. The target use case, semantic profile, logic fragment, supported target and
    unsupported surface are explicit.
 2. The translation from Mumei semantics to the backend input has validated
-   correspondence, or any `assumed` correspondence is an explicit consumer
-   trust decision. `unsupported` correspondence cannot satisfy a proof-grade
-   requirement.
+   correspondence for fresh proof authority. Any `assumed` correspondence is an
+   explicit consumer/source trust decision and stays classified through the
+   trust or assumption boundary rather than as fresh backend proof.
+   `unsupported` correspondence cannot satisfy a proof-grade requirement.
 3. The backend emits a machine-checkable proof artifact, or a pinned
    independent checker or kernel can re-verify the claim offline. The checker
    identity, version and configuration must be bound in the evidence; merely
    rerunning the same solver family is not independent semantic evidence.
-4. Producer identity, key registry and revocation, freshness, artifact
-   identity, tool version and configuration identity are part of the consumer
-   acceptance policy, with the enforcement point explicit. Current Evidence
-   acceptance can narrow a verdict using caller-supplied producer-signature
-   inputs; registry/revocation and maximum-age checks apply only when those
-   inputs are declared. A pinned Claim Book acceptance triple alone does not
-   authenticate the external producer.
+4. Artifact identity, checker identity/version/configuration and any reuse or
+   freshness policy are explicit. Where acceptance relies on producer
+   attestation rather than a fully machine-checkable artifact, producer
+   identity, key registry and revocation, freshness, tool version and
+   configuration identity are also part of the consumer acceptance policy, with
+   the enforcement point explicit. Current Evidence acceptance can narrow a
+   verdict using caller-supplied producer-signature inputs; registry/revocation
+   and maximum-age checks apply only when those inputs are declared. A pinned
+   Claim Book acceptance triple alone does not authenticate the external
+   producer.
 5. Core acceptance authority, proof certificates, Claim Book, reuse policy,
    Lean and Seal Grade integration preserve the backend/checker identity
    without weakening existing `fresh_z3`, `fresh_lean`, Lean, native or reuse
-   boundaries. A generic success bit or unqualified external acceptance path is
-   insufficient.
+   boundaries. A generic success bit or an acceptance path that erases
+   backend/checker identity is insufficient.
 6. Negative controls demonstrate that self-report-only success, partial or
-   conflicting output, unsupported correspondence, stale checkers or tools,
-   missing artifacts, invalid signatures and revoked keys cannot pass.
+   conflicting output, subject/obligation pin mismatch, unvalidated
+   correspondence presented as validated, unsupported correspondence, stale
+   checkers or tools, missing artifacts, invalid signatures and revoked keys
+   cannot pass.
 7. Maintenance, license/distribution/commercial terms, CI reproducibility,
    language/toolchain compatibility and operating cost are reviewed for the
    concrete use case.
