@@ -88,6 +88,13 @@ decision. This is an adoption prerequisite. It neither commits to any candidate
 nor creates a solver-adoption work item or a requirement to run backends in
 parallel.
 
+The [Core external proof acceptance authority design](analysis/2026-12-24-core-external-proof-acceptance-authority.md)
+defines how future Core acceptance would bind proof records to the checked
+obligation without implicitly enabling reuse or Seal Grade promotion. The
+[canonical exporter](SEMANTIC_CORRESPONDENCE_FORMAT.md) completes only the
+export slice; it neither checks proofs nor grants Core acceptance. The design
+adopts no backend.
+
 The initial C03 scalar implementation is an opt-in library profile over the
 existing parser/HIR/MIR, with a real Z3/LLVM/native finite-regression slice.
 It does not complete general obligation decomposition, default producer/consumer
