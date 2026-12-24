@@ -145,7 +145,7 @@ pub fn export_source(source: &str) -> Result<CorrespondenceBundle, Correspondenc
         return Err(CorrespondenceExportError::UnsupportedSource);
     };
     validate_atom_surface(&atom)?;
-    if !explicit_contract_clauses(source) {
+    if !strict_module_surface_shape(source) {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
 
@@ -325,66 +325,162 @@ fn is_plain_identifier(name: &str) -> bool {
     )
 }
 
-fn explicit_contract_clauses(source: &str) -> bool {
+fn strict_module_surface_shape(source: &str) -> bool {
     let Ok(tokens) = Lexer::new(source).tokenize_checked() else {
         return false;
     };
-    let (mut parens, mut brackets, mut braces) = (0usize, 0usize, 0usize);
-    let (mut requires, mut ensures, mut body) = (0, 0, 0);
-    let mut body_colon = None;
-    for (index, window) in tokens.windows(3).enumerate() {
-        let token = &window[0].token;
-        if parens == 0 && brackets == 0 && braces <= 1 && window[1].token == Token::Colon {
-            let count = match token {
-                Token::Requires => Some(&mut requires),
-                Token::Ensures => Some(&mut ensures),
-                Token::Body => Some(&mut body),
-                _ => None,
-            };
-            if let Some(count) = count {
-                if window[2].token == Token::Semicolon {
-                    return false;
-                }
-                if matches!(token, Token::Body) {
-                    body_colon = Some(index + 1);
-                }
-                *count += 1;
-            }
-        }
-        match token {
-            Token::LParen => parens += 1,
-            Token::RParen => parens = parens.saturating_sub(1),
-            Token::LBracket => brackets += 1,
-            Token::RBracket => brackets = brackets.saturating_sub(1),
-            Token::LBrace => braces += 1,
-            Token::RBrace => braces = braces.saturating_sub(1),
-            _ => (),
-        }
-    }
-    if (requires, ensures, body) != (1, 1, 1) {
-        return false;
-    }
-    let Some(body_colon) = body_colon else {
-        return false;
+    let token_at = |index: usize| tokens.get(index).map(|token| &token.token);
+    let ident_at = |index: usize| match token_at(index) {
+        Some(Token::Ident(name)) => Some(name.as_str()),
+        _ => None,
     };
-    let (mut parens, mut braces) = (0usize, 0usize);
-    for (index, token) in tokens.iter().enumerate().skip(body_colon + 1) {
-        match token.token {
-            Token::LParen => parens += 1,
-            Token::RParen => parens = parens.saturating_sub(1),
-            Token::LBrace => braces += 1,
-            Token::RBrace => braces = braces.saturating_sub(1),
-            Token::Semicolon if parens == 0 && braces == 0 => {
-                return matches!(
-                    tokens.get(index + 1).map(|token| &token.token),
-                    Some(Token::Eof)
-                );
+    let mut index = 0usize;
+    if !matches!(token_at(index), Some(Token::Atom)) {
+        return false;
+    }
+    index += 1;
+    if ident_at(index).is_none() {
+        return false;
+    }
+    index += 1;
+    if !matches!(token_at(index), Some(Token::LParen)) {
+        return false;
+    }
+    index += 1;
+    let mut parameters = 0usize;
+    if matches!(token_at(index), Some(Token::RParen)) {
+        index += 1;
+    } else {
+        loop {
+            if ident_at(index).is_none()
+                || !matches!(token_at(index + 1), Some(Token::Colon))
+                || ident_at(index + 2) != Some("i64")
+            {
+                return false;
             }
-            Token::Eof => return false,
-            _ => (),
+            parameters += 1;
+            if parameters > MAX_PARAMETERS {
+                return false;
+            }
+            index += 3;
+            if matches!(token_at(index), Some(Token::Comma)) {
+                index += 1;
+                if matches!(token_at(index), Some(Token::RParen)) {
+                    index += 1;
+                    break;
+                }
+                continue;
+            }
+            if matches!(token_at(index), Some(Token::RParen)) {
+                index += 1;
+                break;
+            }
+            return false;
         }
     }
-    false
+    if !matches!(token_at(index), Some(Token::Arrow)) || ident_at(index + 1) != Some("i64") {
+        return false;
+    }
+    index += 2;
+
+    let mut seen_requires = false;
+    let mut seen_ensures = false;
+    for _ in 0..2 {
+        let is_requires = match token_at(index) {
+            Some(Token::Requires) if !seen_requires => {
+                seen_requires = true;
+                true
+            }
+            Some(Token::Ensures) if !seen_ensures => {
+                seen_ensures = true;
+                false
+            }
+            _ => return false,
+        };
+        index += 1;
+        if !matches!(token_at(index), Some(Token::Colon)) {
+            return false;
+        }
+        index += 1;
+        if is_requires {
+            if !matches!(token_at(index), Some(Token::True))
+                || !matches!(token_at(index + 1), Some(Token::Semicolon))
+            {
+                return false;
+            }
+            index += 2;
+            continue;
+        }
+
+        let start = index;
+        let mut parens = 0usize;
+        loop {
+            match token_at(index) {
+                Some(Token::Semicolon) if parens == 0 => {
+                    if index == start {
+                        return false;
+                    }
+                    index += 1;
+                    break;
+                }
+                Some(Token::Semicolon) => return false,
+                Some(Token::LParen) => {
+                    parens += 1;
+                    index += 1;
+                }
+                Some(Token::RParen) => {
+                    parens = parens.saturating_sub(1);
+                    index += 1;
+                }
+                Some(
+                    Token::Comma
+                    | Token::Colon
+                    | Token::If
+                    | Token::Else
+                    | Token::LBrace
+                    | Token::RBrace,
+                )
+                | Some(Token::Eof)
+                | None => return false,
+                Some(_) => index += 1,
+            }
+        }
+    }
+
+    if !matches!(token_at(index), Some(Token::Body))
+        || !matches!(token_at(index + 1), Some(Token::Colon))
+    {
+        return false;
+    }
+    index += 2;
+    let start = index;
+    let (mut parens, mut braces) = (0usize, 0usize);
+    loop {
+        match token_at(index) {
+            Some(Token::LParen) => {
+                parens += 1;
+                index += 1;
+            }
+            Some(Token::RParen) => {
+                parens = parens.saturating_sub(1);
+                index += 1;
+            }
+            Some(Token::LBrace) => {
+                braces += 1;
+                index += 1;
+            }
+            Some(Token::RBrace) => {
+                braces = braces.saturating_sub(1);
+                index += 1;
+            }
+            Some(Token::Semicolon) if parens == 0 && braces == 0 => {
+                return index > start && matches!(token_at(index + 1), Some(Token::Eof));
+            }
+            Some(Token::Semicolon) if parens > 0 => return false,
+            Some(Token::Comma | Token::Colon) | Some(Token::Eof) | None => return false,
+            Some(_) => index += 1,
+        }
+    }
 }
 
 fn lexical_surface_within_bounds(source: &str) -> bool {
@@ -965,6 +1061,18 @@ body: {{ {nested} }};
     }
 
     #[test]
+    fn documented_clause_order_and_trailing_parameter_comma_are_supported() {
+        let source = "atom identity(x: i64,) -> i64
+ensures: result == x;
+requires: true;
+body: { x };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains("(assert (and true (not (= input_0 input_0))))"));
+    }
+
+    #[test]
     fn rejects_unsupported_or_ambiguous_sources() {
         let cases = [
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x + 1 };\n",
@@ -983,6 +1091,15 @@ body: {{ {nested} }};
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: x garbage;\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x }\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };;\n",
+            "atom f(x: i64) -> i64\nrequires: true;;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\n;requires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64,, y: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(, x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64,,) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;,\nensures: result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;,\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\n:\nensures: result == x;\nbody: { x };\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { 1.0 };\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == - 1;\nbody: { - 1 };\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { \"x\" };\n",
