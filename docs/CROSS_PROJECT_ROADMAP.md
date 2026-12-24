@@ -76,6 +76,17 @@ hide semantic loss in a universal IR, or run every backend in parallel by
 default. Purpose-driven comparisons require permitted policy, budget and
 result-reconciliation rules.
 
+A verifier that can be scheduled or whose output can be accepted as Evidence is
+still only a pilot or evidence producer. Before any external verifier may be
+adopted as a compiler-native proof backend, it must satisfy the
+[external proof-backend adoption gate](VERIFICATION_NATIVE.md#external-proof-backend-adoption-gate):
+validated or explicitly trusted semantic correspondence, offline
+machine-checkable proof validation, producer/freshness/artifact trust policy,
+typed Core acceptance authority, negative controls and adoption review. Default
+routing remains a separate opt-in decision. This is an adoption prerequisite,
+not a commitment to adopt any candidate or a requirement to run backends in
+parallel.
+
 The initial C03 scalar implementation is an opt-in library profile over the
 existing parser/HIR/MIR, with a real Z3/LLVM/native finite-regression slice.
 It does not complete general obligation decomposition, default producer/consumer

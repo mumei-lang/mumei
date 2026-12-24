@@ -3784,6 +3784,45 @@ cost. Evaluate one concrete use case at a time through the plugin boundary.
 These are alternative evaluation directions, not a fixed product integration
 sequence. Planner design must not depend on adopting any of them.
 
+### External proof-backend adoption gate
+
+A verifier pilot does not become a proof backend merely because the C11
+orchestration contract can schedule it, normalize its output as Evidence, or
+feed that Evidence to a consumer gate. Evaluation for promotion beyond a
+dispatch/evidence adapter must satisfy this gate before any adoption decision;
+the gate itself is not an adoption commitment or a default routing decision.
+
+1. The target use case, semantic profile, logic fragment, supported target and
+   unsupported surface are explicit.
+2. The translation from Mumei semantics to the backend input has validated
+   correspondence, or any `assumed` correspondence is an explicit consumer
+   trust decision. `unsupported` correspondence cannot satisfy a proof-grade
+   requirement.
+3. The backend emits a machine-checkable proof artifact, or a pinned
+   independent checker or kernel can re-verify the claim offline. The checker
+   identity, version and configuration must be bound in the evidence; merely
+   rerunning the same solver family is not independent semantic evidence.
+4. Producer identity, key registry and revocation, freshness, artifact
+   identity, tool version and configuration identity are part of the consumer
+   acceptance policy, with the enforcement point explicit. Current Evidence
+   acceptance can narrow a verdict using caller-supplied producer-signature
+   inputs; registry/revocation and maximum-age checks apply only when those
+   inputs are declared. A pinned Claim Book acceptance triple alone does not
+   authenticate the external producer.
+5. Core acceptance authority, proof certificates, Claim Book, reuse policy,
+   Lean and Seal Grade integration preserve the backend/checker identity
+   without weakening existing `fresh_z3`, `fresh_lean`, Lean, native or reuse
+   boundaries. A generic success bit or unqualified external acceptance path is
+   insufficient.
+6. Negative controls demonstrate that self-report-only success, partial or
+   conflicting output, unsupported correspondence, stale checkers or tools,
+   missing artifacts, invalid signatures and revoked keys cannot pass.
+7. Maintenance, license/distribution/commercial terms, CI reproducibility,
+   language/toolchain compatibility and operating cost are reviewed for the
+   concrete use case.
+8. Default routing remains a separate opt-in product decision after the
+   technical adoption gate.
+
 ## 10. Effects, authority and deferred work (C12/C14)
 
 Extend existing Effect/Resource/Ownership/Temporal/Capability Stage 1 models
