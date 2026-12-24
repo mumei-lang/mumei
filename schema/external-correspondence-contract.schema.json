@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/external-correspondence-contract.schema.json",
+  "title": "Mumei External Correspondence Contract v1",
+  "description": "External semantic-correspondence contract for the narrow pure-i64 comparison/bitvector fragment. Representation only; transformation validation, solver execution, Evidence acceptance and proof authority are absent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "atom",
+    "source_sha256",
+    "specification_sha256",
+    "implementation_sha256",
+    "obligation_id",
+    "specification",
+    "numeric_semantics",
+    "transformation",
+    "digest_algorithms",
+    "assumptions",
+    "exclusions"
+  ],
+  "properties": {
+    "schema_version": {"const": "mumei.external-correspondence-contract/v1"},
+    "profile": {"const": "mumei.pure-i64-comparison-bitvector/v1"},
+    "atom": {"type": "string", "minLength": 1},
+    "source_sha256": {"$ref": "#/$defs/sha256"},
+    "specification_sha256": {"$ref": "#/$defs/sha256"},
+    "implementation_sha256": {"$ref": "#/$defs/sha256"},
+    "obligation_id": {"type": "string", "minLength": 1},
+    "specification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binders", "return_type", "requires", "ensures"],
+      "properties": {
+        "binders": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "type": {"const": "i64"}
+            }
+          }
+        },
+        "return_type": {"const": "i64"},
+        "requires": {"const": "true"},
+        "ensures": {"type": "string", "minLength": 1}
+      }
+    },
+    "numeric_semantics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_integer",
+        "solver_integer",
+        "comparisons",
+        "arithmetic",
+        "division",
+        "shifts",
+        "bitwise",
+        "conversions"
+      ],
+      "properties": {
+        "source_integer": {"const": "signed_i64"},
+        "solver_integer": {"const": "bitvector_64"},
+        "comparisons": {"const": "signed_bitvector_64"},
+        "arithmetic": {"const": "not_in_profile"},
+        "division": {"const": "not_in_profile"},
+        "shifts": {"const": "not_in_profile"},
+        "bitwise": {"const": "not_in_profile"},
+        "conversions": {"const": "not_in_profile"}
+      }
+    },
+    "transformation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "relation", "output_identity", "validation"],
+      "properties": {
+        "from": {"const": "specification"},
+        "to": {"const": "canonical_smt_counterexample_input"},
+        "relation": {"const": "literal_true_requires_and_negated_postcondition_after_result_substitution"},
+        "output_identity": {"$ref": "#/$defs/sha256"},
+        "validation": {"const": "not_executed_by_exporter"}
+      }
+    },
+    "digest_algorithms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonical_json", "specification_identity", "implementation_identity"],
+      "properties": {
+        "canonical_json": {"const": "json-utf8-compact-sorted-object-keys/v1"},
+        "specification_identity": {"const": "mumei.pure-i64-specification-identity-json-sha256/v1"},
+        "implementation_identity": {"const": "mumei.body-expression-utf8-sha256/v1"}
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

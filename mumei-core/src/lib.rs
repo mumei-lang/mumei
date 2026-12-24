@@ -11,6 +11,7 @@ pub mod charter;
 pub mod claimbook;
 pub mod contract_host;
 pub mod controls;
+pub mod correspondence_export;
 pub mod cross_spec;
 pub mod effect_trace;
 pub mod emitter;

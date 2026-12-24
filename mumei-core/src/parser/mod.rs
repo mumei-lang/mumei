@@ -264,11 +264,17 @@ pub fn parse_body_expr_checked(input: &str) -> Result<Stmt, Vec<String>> {
     let tokens = lexer.tokenize_checked()?;
     let mut ctx = ParseContext::new(tokens);
     let stmt = expr::parse_block_or_stmt(&mut ctx);
-    let failures = ctx.expect_failures();
+    let mut failures = ctx.expect_failures().to_vec();
+    if ctx.peek() != &Token::Eof {
+        failures.push(format!(
+            "unexpected trailing input starting at token `{:?}`",
+            ctx.peek()
+        ));
+    }
     if failures.is_empty() {
         Ok(stmt)
     } else {
-        Err(failures.to_vec())
+        Err(failures)
     }
 }
 
@@ -2548,6 +2554,19 @@ extern "Rust" {
                                 && matches!(right.as_ref(), Expr::Number(1))
                 )
         ));
+    }
+
+    #[test]
+    fn parse_body_expr_checked_rejects_trailing_tokens() {
+        assert!(parse_body_expr_checked("x").is_ok());
+        let failures = parse_body_expr_checked("x trailing")
+            .expect_err("trailing body tokens must be rejected");
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.contains("unexpected trailing input")),
+            "expected trailing-input diagnostic, got {failures:?}"
+        );
     }
 
     #[test]

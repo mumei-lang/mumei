@@ -709,6 +709,14 @@ pub(crate) enum EvidenceCommand {
         #[arg(long)]
         produced_at: Option<String>,
     },
+    /// Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority
+    ExportSmtCorrespondence {
+        /// Regular source at most 65,536 bytes; one pure-i64 comparison/conditional atom, explicit clauses, at most 16 parameters and literal true precondition
+        input: String,
+        /// Empty output directory receiving exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; created if absent, never overwritten
+        #[arg(long)]
+        output_dir: String,
+    },
     /// Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM
     CheckReadonlySlice {
         /// One regular source file (at most 65,536 bytes) containing one shared-slice atom

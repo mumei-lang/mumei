@@ -1,6 +1,7 @@
 use crate::cli::{EvidenceCommand, SignatureArgs};
 use mumei_core::adapter_manifest;
 use mumei_core::attempt_schedule;
+use mumei_core::correspondence_export;
 use mumei_core::effect_trace;
 use mumei_core::evidence_acceptance::{self, Verdict};
 use mumei_core::evidence_check_acceptance;
@@ -265,6 +266,10 @@ pub(crate) fn run(command: EvidenceCommand) {
             source_options(&solver_timeout, &solver_resource_limit, produced_at)
                 .and_then(|options| verify_source(Path::new(&input), json, options, &mut output)),
             "Source evidence check failed",
+        ),
+        EvidenceCommand::ExportSmtCorrespondence { input, output_dir } => (
+            export_smt_correspondence(Path::new(&input), Path::new(&output_dir), &mut output),
+            "Semantic correspondence export failed",
         ),
         EvidenceCommand::CheckReadonlySlice { input } => (
             check_readonly_slice(Path::new(&input), &mut output),
@@ -1048,6 +1053,95 @@ Scope: pin the public key over a separately trusted channel; no key authenticity
             .as_bytes(),
         )
         .map_err(|_| "cannot write producer public key")
+}
+
+fn export_smt_correspondence(
+    input: &Path,
+    output_dir: &Path,
+    output: &mut impl Write,
+) -> Result<i32, &'static str> {
+    let bytes = super::input::read_regular_no_symlinks(
+        input,
+        correspondence_export::MAX_SOURCE_BYTES as u64,
+    )?;
+    let source = String::from_utf8(bytes).map_err(|_| "source is not UTF-8")?;
+    let bundle = correspondence_export::export_source(&source).map_err(|_| {
+        "source outside semantic-correspondence export profile or cannot encode bundle"
+    })?;
+    prepare_empty_output_dir(output_dir)?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::SOURCE_MEMBER,
+        &bundle.source,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::CONTRACT_MEMBER,
+        &bundle.semantic_contract,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::SOLVER_INPUT_MEMBER,
+        &bundle.solver_input,
+    )?;
+    write_new_bundle_member(
+        output_dir,
+        correspondence_export::MANIFEST_MEMBER,
+        &bundle.manifest,
+    )?;
+    output
+        .write_all(
+            b"Semantic correspondence bundle exported.\nScope: canonical export only; no validation, solver execution, proof artifact, Evidence acceptance or proof authority.\n",
+        )
+        .map_err(|_| "cannot write semantic correspondence export result")?;
+    Ok(0)
+}
+
+fn prepare_empty_output_dir(path: &Path) -> Result<(), &'static str> {
+    for ancestor in path.ancestors() {
+        if let Ok(metadata) = std::fs::symlink_metadata(ancestor) {
+            if metadata.file_type().is_symlink() {
+                return Err("output directory path must not contain symlinks");
+            }
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_dir() {
+                return Err("output path is not a directory");
+            }
+            if std::fs::read_dir(path)
+                .map_err(|_| "cannot inspect output directory")?
+                .next()
+                .is_some()
+            {
+                return Err("output directory is not empty");
+            }
+        }
+        Err(_) => {
+            std::fs::create_dir(path).map_err(|_| "cannot create output directory")?;
+        }
+    }
+    Ok(())
+}
+
+fn write_new_bundle_member(path: &Path, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600);
+    }
+    let mut file = options
+        .open(path.join(name))
+        .map_err(|_| "cannot create correspondence bundle member")?;
+    file.write_all(bytes)
+        .map_err(|_| "cannot write correspondence bundle member")?;
+    file.sync_all()
+        .map_err(|_| "cannot finish correspondence bundle member")
 }
 
 fn verify_source(
