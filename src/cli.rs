@@ -543,6 +543,16 @@ pub(crate) enum Command {
         /// Require a promotable acceptance triple: <requirement-list> <evidence> <acceptance> — the gate fails closed unless the mumei.evidence-requirement-list-acceptance/v1 descriptor pins these declared inputs with verdict accepted
         #[arg(long, num_args = 3, value_names = ["REQUIREMENT_LIST", "EVIDENCE", "ACCEPTANCE"])]
         require_evidence_acceptance: Vec<String>,
+        /// Require consumer-owned trust inputs for the corresponding evidence triple; repeatable once per --require-evidence-acceptance triple
+        #[arg(long, value_name = "TRUST_INPUTS", requires = "reference_time")]
+        require_evidence_consumer_trust_inputs: Vec<String>,
+        /// Consumer-declared RFC 3339 reference time required by --require-evidence-consumer-trust-inputs; never read from the system clock
+        #[arg(
+            long,
+            value_name = "RFC3339",
+            requires = "require_evidence_consumer_trust_inputs"
+        )]
+        reference_time: Option<String>,
     },
     /// Check whether atom contracts reject deterministic implementation mutations
     Controls {

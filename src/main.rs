@@ -254,6 +254,8 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
             require_complete,
             require_grade,
             require_evidence_acceptance,
+            require_evidence_consumer_trust_inputs,
+            reference_time,
         }) => commands::claims::cmd_claims(
             &input,
             commands::claims::ClaimsOptions {
@@ -274,6 +276,8 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
                 require_complete,
                 require_grade: require_grade.as_deref(),
                 require_evidence_acceptance: &require_evidence_acceptance,
+                require_evidence_consumer_trust_inputs: &require_evidence_consumer_trust_inputs,
+                reference_time: reference_time.as_deref(),
             },
         ),
         Some(Command::Controls {

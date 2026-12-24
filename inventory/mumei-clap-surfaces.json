@@ -6502,6 +6502,38 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "REQUIREMENT_LIST"
+        },
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Require consumer-owned trust inputs for the corresponding evidence triple; repeatable once per --require-evidence-acceptance triple",
+          "help_heading": null,
+          "id": "require_evidence_consumer_trust_inputs",
+          "kind": "option",
+          "long": "require-evidence-consumer-trust-inputs",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "TRUST_INPUTS"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Consumer-declared RFC 3339 reference time required by --require-evidence-consumer-trust-inputs; never read from the system clock",
+          "help_heading": null,
+          "id": "reference_time",
+          "kind": "option",
+          "long": "reference-time",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "RFC3339"
         }
       ],
       "name": "claims",

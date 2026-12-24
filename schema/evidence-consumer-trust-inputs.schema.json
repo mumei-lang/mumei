@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/evidence-consumer-trust-inputs.schema.json",
+  "title": "Mumei Evidence Consumer Trust Inputs v1",
+  "description": "Manifest of consumer-owned trust inputs and their SHA-256 digest pins. Paths are relative to the manifest and must name regular files without symlink traversal. The schema pins representation shape only; consumers recompute the referenced bytes and verify signatures. It does not establish claim truth, artifact semantics, producer real-world identity, clock authenticity or acceptance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "consumer_trust_policy",
+    "producer_signature",
+    "key_registry",
+    "registry_signature",
+    "revocation_list",
+    "revocation_signature"
+  ],
+  "properties": {
+    "schema_version": {"const":"mumei.evidence-consumer-trust-inputs/v1"},
+    "consumer_trust_policy": {"$ref":"#/$defs/pinned_input"},
+    "producer_signature": {"$ref":"#/$defs/pinned_input"},
+    "key_registry": {"$ref":"#/$defs/pinned_input"},
+    "registry_signature": {"$ref":"#/$defs/pinned_input"},
+    "revocation_list": {"$ref":"#/$defs/pinned_input"},
+    "revocation_signature": {"$ref":"#/$defs/pinned_input"}
+  },
+  "$defs": {
+    "pinned_input": {
+      "type":"object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {
+          "type":"string",
+          "minLength":1,
+          "not": {
+            "anyOf": [
+              {"pattern":"^/"},
+              {"pattern":"^[A-Za-z]:"},
+              {"pattern":"(^|/)\\.\\.(/|$)"},
+              {"pattern":"(^|/)\\.(/|$)"},
+              {"pattern":"//"},
+              {"pattern":"/$"},
+              {"pattern":"\\\\"},
+              {"pattern":"\\u0000"}
+            ]
+          }
+        },
+        "sha256": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

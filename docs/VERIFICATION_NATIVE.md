@@ -574,6 +574,40 @@ lists remain usable without this check.
 Malformed anchor documents and public-key encodings fail closed; an object
 envelope with a nonmatching closed shape is reported as a failed binding.
 
+### Consumer-owned trust inputs for Claim Book evidence gates
+
+`mumei claims` can re-verify signed single-record Evidence independently of
+the requirement-acceptance descriptor when
+`--require-evidence-consumer-trust-inputs <TRUST_INPUTS>` is supplied exactly
+once for each `--require-evidence-acceptance` triple. `--reference-time` is
+mandatory with this gate and is a consumer-declared input; it is never read
+from the system clock. The trust-inputs manifest is the closed
+`mumei.evidence-consumer-trust-inputs/v1` shape
+([`schema/evidence-consumer-trust-inputs.schema.json`](../schema/evidence-consumer-trust-inputs.schema.json)).
+It digest-pins six mandatory inputs whose paths are interpreted relative to
+the manifest: the consumer trust policy, producer signature envelope, key
+registry, registry signature, revocation list and revocation signature. All
+inputs are bounded regular files opened without symlink traversal.
+
+The policy is the closed `mumei.evidence-consumer-trust-policy/v1` shape
+([`schema/evidence-consumer-trust-policy.schema.json`](../schema/evidence-consumer-trust-policy.schema.json)).
+It pins the producer key id and public key, registry and revocation root
+public keys, maximum envelope age, minimum revocation-list version, and exact
+adapter/tool/configuration provenance. The consumer gate recomputes every
+digest pin and the Evidence fingerprint, verifies the detached signature and
+root-signed registry/revocation chain, requires envelope freshness,
+producer-key pinning, validity-window membership and non-revocation,
+revocation-list currency, and record/envelope `produced_at` string equality,
+and compares every required provenance field exactly. Absent optional checks
+are failures, not passes.
+
+This v1 gate accepts exactly one `mumei.verification-evidence/v1` record per
+triple; Evidence lists are rejected because no equivalent per-record
+producer-time binding exists. The gate does not recompute requirement
+normalization, execute tools, inspect `artifact_paths` or external witness
+bytes, establish producer real-world identity or clock authenticity, or
+promote external evidence into compiler-native atom proof authority.
+
 ## 5. Minimal semantic contract (C03)
 
 Start with a pure integer/Boolean function: for a signed 64-bit input, return
