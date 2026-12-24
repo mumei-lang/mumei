@@ -190,7 +190,7 @@ acceptance criteria: demo が consumer-side verification を producer self-repor
 - これは external verifier を proof backend へ昇格させない。Claim Book の proof/grade authority ではなく、外部 Evidence consumer gate の enforcement に留まる。
 - clock authenticity は確立しない。consumer reference time は信頼済み入力であり、host clock の真実性は別問題である。
 - producer time は「署名 bytes に間接 binding された producer claim」であって、実時刻の独立 attestation ではない。
-- provenance pin は署名済み producer declaration と consumer policy の一致を enforcement する。実際にその tool/version/configuration が実行されたことを独立には証明しない。
+- provenance pin は署名済み producer declaration と consumer policy の一致を enforcement する。実際にその tool/version/configuration が実行されたことを独立には証明しない。特に `configuration_fingerprint` は byte identity であり、その digest がレビュー済み configuration に対応することは consumer sideの運用 pin が必要である。
 - producer key binding は consumer-pinned key association を検証するが、実世界の組織・人・運用主体の同一性を独立には確立しない。
 - revocation は forward-looking であり、revocation 前に作られた署名の実時刻順序は確立しない。
 - evidence list の producer time binding は v1 の対象外。必要なら per-record `produced_at` 一致規則か producer-signature v2 を別途設計する。
