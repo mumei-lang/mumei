@@ -113,7 +113,9 @@ token stream then satisfies:
 - the implementation body is one pure integer expression, braced or unbraced:
   integer literals, parameters, parentheses and integer
   `if c { t } else { e }` expressions only. Branch conditions use the Boolean
-  forms below. Local bindings, calls, loops, arrays, strings, floats,
+  forms below. Comparison operands in implementation branch conditions use the
+  implementation-body integer-expression grammar, so a nested integer `if` is
+  admitted there. Local bindings, calls, loops, arrays, strings, floats,
   arithmetic, conversion, mutation and every effect/ownership/quantifier
   surface are outside v1;
 - `ensures` uses Boolean literals, integer comparisons, `&&`, `||`, `=>`,

@@ -575,10 +575,12 @@ fn encode_solver_input(atom: &Atom) -> Result<String, CorrespondenceExportError>
         .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
     let body = single_statement_expr(&body_stmt)?;
     reject_result_reference(body)?;
+    let mut body_validator = Encoder::new(atom, body);
+    body_validator.int_expr(body, 0)?;
     let mut encoder = Encoder::new(atom, body);
     let ensures = parse_expression_checked(&atom.ensures)
         .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
-    let ensures_smt = encoder.bool_expr(&ensures, 0)?;
+    let ensures_smt = encoder.bool_expr(&ensures, 0, false)?;
     let mut output = String::from("(set-logic QF_BV)\n");
     for index in 0..atom.params.len() {
         output.push_str(&format!("(declare-fun input_{index} () (_ BitVec 64))\n"));
@@ -635,7 +637,7 @@ impl<'a> Encoder<'a> {
                 then_branch,
                 else_branch,
             } => {
-                let cond = self.bool_expr(cond, depth + 1)?;
+                let cond = self.bool_expr(cond, depth + 1, true)?;
                 let then_expr = single_braced_branch_expr(then_branch)?;
                 let else_expr = single_braced_branch_expr(else_branch)?;
                 let then_branch = self.int_expr(then_expr, depth + 1)?;
@@ -650,6 +652,7 @@ impl<'a> Encoder<'a> {
         &mut self,
         expr: &Expr,
         depth: usize,
+        implementation_condition: bool,
     ) -> Result<String, CorrespondenceExportError> {
         self.enter_node(depth)?;
         match expr {
@@ -657,11 +660,13 @@ impl<'a> Encoder<'a> {
             Expr::Variable(name) if name == "result" => {
                 Err(CorrespondenceExportError::UnsupportedSource)
             }
-            Expr::Paren(inner) => self.bool_expr(inner, depth + 1),
+            Expr::Paren(inner) => self.bool_expr(inner, depth + 1, implementation_condition),
             Expr::BinaryOp(left, op, right) => match op {
                 Op::Eq | Op::Neq | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                    let left = self.comparison_operand(left, depth + 1)?;
-                    let right = self.comparison_operand(right, depth + 1)?;
+                    let left =
+                        self.comparison_operand(left, depth + 1, implementation_condition)?;
+                    let right =
+                        self.comparison_operand(right, depth + 1, implementation_condition)?;
                     Ok(match op {
                         Op::Eq => format!("(= {left} {right})"),
                         Op::Neq => format!("(not (= {left} {right}))"),
@@ -673,8 +678,8 @@ impl<'a> Encoder<'a> {
                     })
                 }
                 Op::And | Op::Or | Op::Implies => {
-                    let left = self.bool_expr(left, depth + 1)?;
-                    let right = self.bool_expr(right, depth + 1)?;
+                    let left = self.bool_expr(left, depth + 1, implementation_condition)?;
+                    let right = self.bool_expr(right, depth + 1, implementation_condition)?;
                     let operator = match op {
                         Op::And => "and",
                         Op::Or => "or",
@@ -690,7 +695,7 @@ impl<'a> Encoder<'a> {
                 then_branch,
                 else_branch,
             } if is_false_statement(then_branch) && is_true_statement(else_branch) => {
-                let cond = self.bool_expr(cond, depth + 1)?;
+                let cond = self.bool_expr(cond, depth + 1, implementation_condition)?;
                 Ok(format!("(not {cond})"))
             }
             _ => Err(CorrespondenceExportError::UnsupportedSource),
@@ -701,9 +706,13 @@ impl<'a> Encoder<'a> {
         &mut self,
         expr: &Expr,
         depth: usize,
+        implementation_condition: bool,
     ) -> Result<String, CorrespondenceExportError> {
         if is_result_reference(expr) {
             return self.int_expr(self.body, depth);
+        }
+        if implementation_condition {
+            return self.int_expr(expr, depth);
         }
         self.ensures_int_operand(expr, depth)
     }
@@ -1042,6 +1051,52 @@ body: { if !(x < 0) { x } else { 0 } };
         let bundle = export_source(source).unwrap();
         let input = String::from_utf8(bundle.solver_input).unwrap();
         assert!(input.contains("(ite (not (bvslt input_0 #x0000000000000000))"));
+    }
+
+    #[test]
+    fn implementation_body_is_admitted_even_when_result_is_unused() {
+        for body in ["{ x - x }", "{ if x < 0 0 else { x } }"] {
+            let source = format!(
+                "atom unused_result(x: i64) -> i64
+requires: true;
+ensures: true;
+body: {body};
+"
+            );
+            assert!(matches!(
+                export_source(&source),
+                Err(CorrespondenceExportError::UnsupportedSource)
+            ));
+        }
+
+        let valid = "atom unused_result(x: i64) -> i64
+requires: true;
+ensures: true;
+body: { x };
+";
+        let bundle = export_source(valid).unwrap();
+        assert_eq!(
+            String::from_utf8(bundle.solver_input).unwrap(),
+            "(set-logic QF_BV)
+(declare-fun input_0 () (_ BitVec 64))
+(assert (and true (not true)))
+(check-sat)
+"
+        );
+    }
+
+    #[test]
+    fn implementation_branch_conditions_may_compare_nested_conditionals() {
+        let source = "atom nested_condition(x: i64) -> i64
+requires: true;
+ensures: result >= 0;
+body: { if (if x < 0 { 0 } else { 1 }) < 2 { if x < 0 { 0 } else { x } } else { 0 } };
+";
+        let bundle = export_source(source).unwrap();
+        let input = String::from_utf8(bundle.solver_input).unwrap();
+        assert!(input.contains(
+            "(ite (bvslt (ite (bvslt input_0 #x0000000000000000) #x0000000000000000 #x0000000000000001) #x0000000000000002)"
+        ));
     }
 
     #[test]
