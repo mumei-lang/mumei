@@ -6,7 +6,7 @@
 
 ### 実装済み
 
-- `mumei evidence accept` / `accept-list` は optional な `--signature` 系入力を受け、`producer_signature::verify_binding` で ed25519 signature、subject digest binding、key id pin、registry validity window、root-signed registry、root-signed revocation list、revocation rollback、envelope freshness を評価する。
+- `mumei evidence accept` / `accept-list` は optional な `--signature` 系入力を受け、指定された入力に応じて `producer_signature::verify_binding` で ed25519 signature、subject digest binding、key id pin、registry validity window、root-signed registry、root-signed revocation list、revocation rollback、envelope freshness を評価する。省略された dimension は検査しない。
 - signature binding の failed field があると acceptance verdict は `rejected` に narrow される。
 - acceptance descriptor は `producer_signature` object に binding outcome、`registry_digest` / `revocation_digest`、`checks_not_performed` を残す。
 - `mumei claims --require-evidence-acceptance` は requirement-list/evidence/acceptance の triple を受け、descriptor schema、verdict `accepted`、requirement/evidence fingerprint、 consistency、conflict count を fail-closed に pin する。
@@ -47,10 +47,10 @@
 規則:
 
 - closed shape、unknown field は invalid。
-- public key は lowercase hex ちょうど 64 文字。秘密鍵は schema に入れない。
+- public key は lowercase hex ちょうど 64 文字かつ ed25519 public key として decode できる値。秘密鍵は schema に入れない。
 - `producer_key_id` は空文字不可。key id は署名対象ではなく、registry entry のラベルとして扱う。
 - `max_age_seconds` と `min_revocation_list_version` は 1 以上。
-- `required_provenance` は Evidence record の `provenance.adapter`、`provenance.tool`、`configuration_fingerprint` への exact pin。tool/version/configuration identity を consumer policy の外に置かない。adapter/tool の各 string は空文字不可。
+- `required_provenance` は Evidence record の `provenance.adapter`、`provenance.tool`、`configuration_fingerprint` への exact pin。tool/version/configuration identity を consumer policy の外に置かない。adapter/tool の各 string は空文字不可、`configuration_fingerprint` は lowercase SHA-256 hex。exact pin なので、adapter/tool/configuration の更新では policy 更新が必要である。
 - policy digest は exact policy bytes の SHA-256。JSON canonicalization は使わない。
 
 `mumei.evidence-consumer-trust-inputs/v1` は、policy と現在の trust artifacts を byte pin する consumer-owned manifest にする。
@@ -92,7 +92,7 @@
 - sha256 は exact bytes に対する lowercase hex。manifest 自体は consumer repository / release inputs として供給され、 producer は内容を自己証明できない。
 - registry / revocation list の digest は回転ごとに変わるため trust policy ではなく inputs manifest に入れる。
 
-この分離により、root keys・provenance pins・max age / rollback floor は長寿命 policy に残し、registry・revocation list の更新は inputs manifest だけで表せる。
+この分離により、root keys・provenance pins・max age / rollback floor は長寿命 policy に残し、registry・revocation list の更新は inputs manifest だけで表せる。manifest と policy は consumer 側の trusted input でなければならない。producer 配布物をそのまま manifest/policy として使う構成では、root key も freshness floor も producer が書き換えられるため、全体は producer self-report に退化する。
 
 ### 2. enforcement point は `mumei claims`
 
@@ -191,8 +191,10 @@ acceptance criteria: demo が consumer-side verification を producer self-repor
 - clock authenticity は確立しない。consumer reference time は信頼済み入力であり、host clock の真実性は別問題である。
 - producer time は「署名 bytes に間接 binding された producer claim」であって、実時刻の独立 attestation ではない。
 - provenance pin は署名済み producer declaration と consumer policy の一致を enforcement する。実際にその tool/version/configuration が実行されたことを独立には証明しない。
+- producer key binding は consumer-pinned key association を検証するが、実世界の組織・人・運用主体の同一性を独立には確立しない。
 - revocation は forward-looking であり、revocation 前に作られた署名の実時刻順序は確立しない。
 - evidence list の producer time binding は v1 の対象外。必要なら per-record `produced_at` 一致規則か producer-signature v2 を別途設計する。
+- `artifact_paths` が指す artifact bytes 自体の検証、external witness の検査、Claim Book への policy/manifest digest 記録はこの v1 の対象外。
 - Lean translator version / bridge lemma hash は内部 proof chain に固有なため、この external Evidence policy には入れない。必要な backend-specific provenance は別の requirement/policy extension で扱う。
 
 ## 推奨する最初の実装
