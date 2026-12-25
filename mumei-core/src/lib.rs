@@ -35,6 +35,7 @@ pub mod manifest;
 pub mod mir;
 pub mod mir_analysis;
 pub mod native_bundle;
+pub mod noreturn_ffi;
 pub mod observe;
 pub mod parser;
 pub mod producer_signature;

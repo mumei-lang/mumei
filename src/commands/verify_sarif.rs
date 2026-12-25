@@ -238,6 +238,14 @@ fn collect_atom(results: &mut Vec<Value>, findings: AtomFindings<'_>) {
         .iter()
         .filter(|diagnostic| diagnostic.atom == name && diagnostic.severity == "error")
         .collect::<Vec<_>>();
+    let matching_noreturn_warnings = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.atom == name
+                && diagnostic.code == "noreturn_ffi_call"
+                && diagnostic.severity == "warning"
+        })
+        .collect::<Vec<_>>();
 
     let mut emitted_skipped_outcome = false;
     let report_is_current = report.is_some_and(|report| report["atom"].as_str() == Some(name));
@@ -451,6 +459,19 @@ fn collect_atom(results: &mut Vec<Value>, findings: AtomFindings<'_>) {
         }
     }
 
+    for diagnostic in matching_noreturn_warnings {
+        let mut properties = base_properties(name, "atom");
+        properties.insert("outcome".to_string(), json!("known_noreturn_ffi_call"));
+        results.push(result(
+            "noreturn_ffi_call",
+            "warning",
+            "review",
+            format!("{} (atom `{name}`)", first_line(&diagnostic.message)),
+            Some(span),
+            properties,
+        ));
+    }
+
     if !report_is_current {
         let cert_z3_result = cert_result.map(|(z3_result, _)| z3_result.as_str());
         let cert_status = cert_result.map(|(_, status)| status.as_str());
@@ -626,6 +647,10 @@ fn rule_description(rule_id: &str) -> &'static str {
         "unverifiable" => "The atom contains an obligation the verifier cannot decide.",
         "covered" => "A witness satisfies the cover clause.",
         "assumed_clause" => "The clause is trusted rather than proved.",
+        "noreturn_ffi_call" => "A known no-return FFI call occurs in the atom closure.",
+        "unconditional_noreturn_ffi_call" => {
+            "An unconditional no-return FFI call makes the atom return point unreachable."
+        }
         "axiom_rejected" => "Lean rejected the proof during kernel axiom audit.",
         "trait_law_violated" => "The trait implementation does not satisfy an algebraic law.",
         "duality_mismatch" => "The session protocol roles do not have matching transitions.",
@@ -955,6 +980,44 @@ body: { x + 1 };
         assert_eq!(results[0]["level"], "error");
         assert_eq!(message(&results[0]), "Array type mismatch (atom `f`)");
         assert_eq!(results[0]["properties"]["outcome"], "failed");
+    }
+
+    #[test]
+    fn maps_noreturn_ffi_warning_even_when_the_atom_has_a_success_report() {
+        let atom = source_atom();
+        let report = json!({"atom":"f","status":"success"});
+        let diagnostic = Diagnostic {
+            code: "noreturn_ffi_call".to_string(),
+            severity: "warning".to_string(),
+            atom: "f".to_string(),
+            message: "known no-return extern call(s): abort".to_string(),
+            failure_type: None,
+            violation_type: None,
+            tags: Vec::new(),
+            escalation_reason: None,
+        };
+        let mut collector = SarifCollector::new();
+        collector.collect_atom(AtomFindings {
+            atom: &atom,
+            name: "f",
+            report: Some(&report),
+            cert_result: None,
+            failure_diagnostics: &[],
+            diagnostics: &[diagnostic],
+            imported_contract_trusted: false,
+        });
+
+        let document = collector.document(VerifyOutcome::Verified);
+        let run = &document["runs"][0];
+        let result = &run["results"][0];
+        let rule_index = result["ruleIndex"].as_u64().unwrap_or_default() as usize;
+        assert_eq!(result["ruleId"], "noreturn_ffi_call");
+        assert_eq!(result["level"], "warning");
+        assert_eq!(result["kind"], "review");
+        assert_eq!(
+            run["tool"]["driver"]["rules"][rule_index]["shortDescription"]["text"],
+            "A known no-return FFI call occurs in the atom closure."
+        );
     }
 
     #[test]
