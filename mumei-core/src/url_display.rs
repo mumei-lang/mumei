@@ -24,11 +24,26 @@ pub fn sanitize_url(value: &str) -> Option<String> {
         .unwrap_or(authority);
     let suffix = &trimmed_value[authority_end..];
     let suffix_end = suffix.find(['?', '#']).unwrap_or(suffix.len());
+    let suffix = &suffix[..suffix_end];
+    let host_port = if host.starts_with('[') {
+        host.split_once(']')
+            .map_or("", |(_, after_brackets)| after_brackets)
+    } else {
+        host
+    };
+    if host_port
+        .split_once(':')
+        .is_some_and(|(_, port)| !port.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        if let Some((_, remote)) = suffix.rsplit_once('@') {
+            return Some(format!("{}{remote}", &trimmed_value[..authority_start]));
+        }
+    }
     Some(format!(
         "{}{}{}",
         &trimmed_value[..authority_start],
         host,
-        &suffix[..suffix_end]
+        suffix
     ))
 }
 

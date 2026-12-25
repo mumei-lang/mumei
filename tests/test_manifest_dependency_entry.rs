@@ -284,6 +284,22 @@ fn git_clone_failures_only_report_safe_diagnostics() {
             "https://example.invalid/repo.git",
         ),
         (
+            format!("https://user:pass/{GIT_SENTINEL}@example.invalid/repo.git"),
+            "https://example.invalid/repo.git",
+        ),
+        (
+            "https://example.invalid/@org/repo.git".to_owned(),
+            "https://example.invalid/@org/repo.git",
+        ),
+        (
+            "https://example.invalid:8443/@org/repo.git".to_owned(),
+            "https://example.invalid:8443/@org/repo.git",
+        ),
+        (
+            "https://[::1]:8443/@org/repo.git".to_owned(),
+            "https://[::1]:8443/@org/repo.git",
+        ),
+        (
             format!("ssh://{GIT_SENTINEL}@example.invalid/repo.git"),
             "ssh://example.invalid/repo.git",
         ),
