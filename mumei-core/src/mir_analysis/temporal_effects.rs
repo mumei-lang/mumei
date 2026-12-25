@@ -13,8 +13,84 @@ use std::collections::{HashMap, HashSet, VecDeque};
 // Pipeline: EffectStateMachine::from_effect_def → analyze_temporal_effects
 // =============================================================================
 /// Maximum number of states allowed per effect state machine.
-/// Exceeding this limit causes the state machine to be skipped with a warning.
+/// Exceeding this limit makes temporal verification inconclusive for atoms using the effect.
 pub const MAX_EFFECT_STATES: usize = 8;
+
+/// Failure constructing an [`EffectStateMachine`] from a stateful [`crate::parser::EffectDef`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectStateMachineError {
+    TooManyStates {
+        effect: String,
+        state_count: usize,
+        max_states: usize,
+    },
+    UndeclaredInitialState {
+        effect: String,
+        initial: String,
+        declared_states: Vec<String>,
+    },
+    UndeclaredTransitionState {
+        effect: String,
+        operation: String,
+        from_state: String,
+        to_state: String,
+        declared_states: Vec<String>,
+    },
+    DuplicateTransition {
+        effect: String,
+        operation: String,
+        from_state: String,
+        first_to_state: String,
+        duplicate_to_state: String,
+    },
+}
+
+impl std::fmt::Display for EffectStateMachineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EffectStateMachineError::TooManyStates {
+                effect,
+                state_count,
+                max_states,
+            } => write!(
+                f,
+                "effect '{}' declares {} states (max {}); temporal verification cannot establish conformance",
+                effect, state_count, max_states
+            ),
+            EffectStateMachineError::UndeclaredInitialState {
+                effect,
+                initial,
+                declared_states,
+            } => write!(
+                f,
+                "effect '{}' has initial state '{}' which is not in declared states {:?}",
+                effect, initial, declared_states
+            ),
+            EffectStateMachineError::UndeclaredTransitionState {
+                effect,
+                operation,
+                from_state,
+                to_state,
+                declared_states,
+            } => write!(
+                f,
+                "effect '{}' transition '{}': state '{}' -> '{}' references undeclared state(s) (declared: {:?})",
+                effect, operation, from_state, to_state, declared_states
+            ),
+            EffectStateMachineError::DuplicateTransition {
+                effect,
+                operation,
+                from_state,
+                first_to_state,
+                duplicate_to_state,
+            } => write!(
+                f,
+                "effect '{}' declares duplicate transition for operation '{}' from state '{}' ('{}' and '{}')",
+                effect, operation, from_state, first_to_state, duplicate_to_state
+            ),
+        }
+    }
+}
 
 /// A state machine derived from a stateful EffectDef.
 #[derive(Debug, Clone)]
@@ -31,56 +107,68 @@ pub struct EffectStateMachine {
 }
 
 impl EffectStateMachine {
-    /// Construct from an EffectDef. Returns None if the effect is stateless
-    /// (no states defined) or exceeds MAX_EFFECT_STATES.
-    pub fn from_effect_def(def: &crate::parser::EffectDef) -> Option<Self> {
+    /// Construct from an EffectDef, returning `Ok(None)` for stateless effects
+    /// and an explicit [`EffectStateMachineError`] for oversized or malformed
+    /// stateful declarations.
+    pub fn try_from_effect_def(
+        def: &crate::parser::EffectDef,
+    ) -> Result<Option<Self>, EffectStateMachineError> {
         if def.states.is_empty() {
-            return None;
-        }
-        if def.states.len() > MAX_EFFECT_STATES {
-            eprintln!(
-                "Warning: effect '{}' has {} states (max {}), skipping temporal verification",
-                def.name,
-                def.states.len(),
-                MAX_EFFECT_STATES
-            );
-            return None;
+            return Ok(None);
         }
         let initial = def
             .initial_state
             .clone()
             .unwrap_or_else(|| def.states[0].clone());
-        // Validate that initial_state is in the declared states list
         if !def.states.contains(&initial) {
-            eprintln!(
-                "Warning: effect '{}' has initial state '{}' which is not in states {:?}, \
-                 skipping temporal verification",
-                def.name, initial, def.states
-            );
-            return None;
+            return Err(EffectStateMachineError::UndeclaredInitialState {
+                effect: def.name.clone(),
+                initial,
+                declared_states: def.states.clone(),
+            });
         }
-        let mut transitions = HashMap::new();
+        let mut transitions: HashMap<(String, String), String> = HashMap::new();
         for t in &def.transitions {
-            // Validate that from_state and to_state are in the declared states list
             if !def.states.contains(&t.from_state) || !def.states.contains(&t.to_state) {
-                eprintln!(
-                    "Warning: effect '{}' transition '{}': state '{}' -> '{}' references \
-                     undeclared state(s) (declared: {:?}), skipping temporal verification",
-                    def.name, t.operation, t.from_state, t.to_state, def.states
-                );
-                return None;
+                return Err(EffectStateMachineError::UndeclaredTransitionState {
+                    effect: def.name.clone(),
+                    operation: t.operation.clone(),
+                    from_state: t.from_state.clone(),
+                    to_state: t.to_state.clone(),
+                    declared_states: def.states.clone(),
+                });
             }
-            transitions.insert(
-                (t.operation.clone(), t.from_state.clone()),
-                t.to_state.clone(),
-            );
+            let key = (t.operation.clone(), t.from_state.clone());
+            if let Some(first_to_state) = transitions.get(&key) {
+                return Err(EffectStateMachineError::DuplicateTransition {
+                    effect: def.name.clone(),
+                    operation: t.operation.clone(),
+                    from_state: t.from_state.clone(),
+                    first_to_state: first_to_state.clone(),
+                    duplicate_to_state: t.to_state.clone(),
+                });
+            }
+            transitions.insert(key, t.to_state.clone());
         }
-        Some(EffectStateMachine {
+        if def.states.len() > MAX_EFFECT_STATES {
+            return Err(EffectStateMachineError::TooManyStates {
+                effect: def.name.clone(),
+                state_count: def.states.len(),
+                max_states: MAX_EFFECT_STATES,
+            });
+        }
+        Ok(Some(EffectStateMachine {
             effect_name: def.name.clone(),
             states: def.states.clone(),
             transitions,
             initial_state: initial,
-        })
+        }))
+    }
+
+    /// Construct from an EffectDef. Returns None if the effect is stateless
+    /// or cannot be constructed as a valid bounded state machine.
+    pub fn from_effect_def(def: &crate::parser::EffectDef) -> Option<Self> {
+        Self::try_from_effect_def(def).ok().flatten()
     }
 
     /// Check whether an operation can be performed from the given state.

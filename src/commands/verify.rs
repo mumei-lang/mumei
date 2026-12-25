@@ -273,6 +273,7 @@ pub(crate) fn is_solver_inconclusive(z3_result: &str) -> bool {
             | "spurious_candidate"
             | verification::COVER_SOLVER_UNKNOWN
             | verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+            | verification::TEMPORAL_STATE_LIMIT_EXCEEDED
     )
 }
 
@@ -1823,16 +1824,24 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
             };
             let cover_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             let temporal_merge_skipped = z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED;
+            let temporal_state_limit_skipped =
+                z3_result == verification::TEMPORAL_STATE_LIMIT_EXCEEDED;
             let diagnostic = verification::Diagnostic {
                 code: if cover_unknown {
                     verification::COVER_SOLVER_UNKNOWN
                 } else if temporal_merge_skipped {
                     verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+                } else if temporal_state_limit_skipped {
+                    verification::TEMPORAL_STATE_LIMIT_EXCEEDED
                 } else {
                     status
                 }
                 .into(),
-                severity: if status == "failed" && !cover_unknown && !temporal_merge_skipped {
+                severity: if status == "failed"
+                    && !cover_unknown
+                    && !temporal_merge_skipped
+                    && !temporal_state_limit_skipped
+                {
                     "error"
                 } else {
                     "warning"
@@ -1849,7 +1858,7 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                     None
                 },
             };
-            if cover_unknown || temporal_merge_skipped {
+            if cover_unknown || temporal_merge_skipped || temporal_state_limit_skipped {
                 ctx.diagnostics.push(diagnostic);
             } else {
                 ctx.failure_diagnostics.push(diagnostic);
@@ -4785,10 +4794,11 @@ pub(crate) fn cmd_verify(options: VerifyOptions<'_>) -> VerifyOutcome {
     }
 
     if emit_loss_vector {
+        let definite_failed = failed.saturating_sub(solver_inconclusive);
         let payload = loss_vector_payload(
             &loss_vectors,
-            failed,
-            unverifiable,
+            definite_failed,
+            unverifiable + solver_inconclusive,
             !session_analysis_skips.is_empty(),
         );
         match serde_json::to_string_pretty(&payload) {

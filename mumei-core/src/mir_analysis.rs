@@ -39,8 +39,8 @@ pub use move_analysis::{
 };
 pub use temporal_effects::{
     analyze_temporal_effects, analyze_temporal_effects_with_contracts, AtomEffectContract,
-    EffectStateMachine, EffectStateMap, TemporalEffectResult, TemporalEffectViolation,
-    TemporalViolationKind, MAX_EFFECT_STATES,
+    EffectStateMachine, EffectStateMachineError, EffectStateMap, TemporalEffectResult,
+    TemporalEffectViolation, TemporalViolationKind, MAX_EFFECT_STATES,
 };
 
 // =============================================================================
@@ -1161,6 +1161,77 @@ mod tests {
         assert!(
             EffectStateMachine::from_effect_def(&def).is_none(),
             "Should reject transition referencing undeclared state"
+        );
+        assert!(matches!(
+            EffectStateMachine::try_from_effect_def(&def),
+            Err(EffectStateMachineError::UndeclaredTransitionState { .. })
+        ));
+    }
+
+    #[test]
+    fn test_effect_state_machine_rejects_duplicate_transition() {
+        use crate::parser::EffectTransition;
+        let def = crate::parser::EffectDef {
+            name: "Dup".to_string(),
+            params: vec![],
+            constraint: None,
+            includes: vec![],
+            refinement: None,
+            parent: vec![],
+            span: Span::default(),
+            states: vec![
+                "Closed".to_string(),
+                "Open".to_string(),
+                "Error".to_string(),
+            ],
+            transitions: vec![
+                EffectTransition {
+                    operation: "open".to_string(),
+                    from_state: "Closed".to_string(),
+                    to_state: "Open".to_string(),
+                },
+                EffectTransition {
+                    operation: "open".to_string(),
+                    from_state: "Closed".to_string(),
+                    to_state: "Error".to_string(),
+                },
+            ],
+            initial_state: Some("Closed".to_string()),
+        };
+        assert!(EffectStateMachine::from_effect_def(&def).is_none());
+        assert_eq!(
+            EffectStateMachine::try_from_effect_def(&def).unwrap_err(),
+            EffectStateMachineError::DuplicateTransition {
+                effect: "Dup".to_string(),
+                operation: "open".to_string(),
+                from_state: "Closed".to_string(),
+                first_to_state: "Open".to_string(),
+                duplicate_to_state: "Error".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn test_effect_state_machine_try_from_reports_too_many_states() {
+        let def = crate::parser::EffectDef {
+            name: "NineStates".to_string(),
+            params: vec![],
+            constraint: None,
+            includes: vec![],
+            refinement: None,
+            parent: vec![],
+            span: Span::default(),
+            states: (0..=MAX_EFFECT_STATES).map(|i| format!("S{i}")).collect(),
+            transitions: vec![],
+            initial_state: Some("S0".to_string()),
+        };
+        assert_eq!(
+            EffectStateMachine::try_from_effect_def(&def).unwrap_err(),
+            EffectStateMachineError::TooManyStates {
+                effect: "NineStates".to_string(),
+                state_count: MAX_EFFECT_STATES + 1,
+                max_states: MAX_EFFECT_STATES,
+            }
         );
     }
 
