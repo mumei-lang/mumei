@@ -197,7 +197,9 @@ use std::path::Path;
 /// Version 94 validates unconstrained effect perform signatures and fixed-width domains.
 /// Version 95 checks while-condition obligations with solver backing and scopes
 /// repeated condition facts to the loop invariant.
-pub const VERIFIER_POLICY_VERSION: u32 = 95;
+/// Version 96 fails closed on oversized (> MAX_EFFECT_STATES) and malformed
+/// (duplicate transition / undeclared state) temporal effect state machines.
+pub const VERIFIER_POLICY_VERSION: u32 = 96;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
