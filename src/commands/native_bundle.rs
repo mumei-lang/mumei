@@ -63,7 +63,7 @@ const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 /// The per-source byte bound the bounded recheck profile declares:
 /// consumer commands re-read `--source` (and each pinned multifile
 /// member) under this cap, not the loose component cap.
-const SOURCE_BYTES: u64 = 65_536;
+pub(super) const SOURCE_BYTES: u64 = 65_536;
 /// Bounded like the record, not the single-atom evidence size: a module
 /// report carries `1 + 2·atoms` records.
 const MAX_EVIDENCE_BYTES: u64 = 1024 * 1024;

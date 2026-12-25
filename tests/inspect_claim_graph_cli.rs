@@ -730,6 +730,42 @@ fn matching_runtime_observation_checks_a_single_native_bundle_record() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn bom_added_after_build_makes_runtime_observation_source_stale() {
+    let dir = TestDir::new("runtime-observation-bom-stale");
+    let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
+        build_runtime_observation_fixture(&dir, RUNTIME_MODULE_SOURCE);
+    std::fs::write(&source, format!("\u{feff}{RUNTIME_MODULE_SOURCE}")).unwrap();
+
+    let output = inspect_with_runtime_observation(
+        &dir,
+        &source,
+        &record_path,
+        &build_id,
+        &descriptor_path,
+        &descriptor_sha256,
+    );
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let main = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "main")
+        .unwrap();
+    assert_eq!(main["edges"][8]["status"], "unchecked");
+    assert_eq!(
+        main["edges"][8]["reason"],
+        "native bundle record source is stale"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn invalid_runtime_descriptors_remain_unchecked() {
     let dir = TestDir::new("runtime-observation-descriptor-gates");
     let (source, record_path, build_id, descriptor_path, descriptor_sha256) =
