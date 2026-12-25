@@ -130,6 +130,7 @@ pub struct RefinementClaimGraphReport {
     pub boundary: &'static str,
     pub trusted_base: Vec<String>,
     pub chain_coverage: Option<ChainCoverageInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub proof_cert: Option<PinnedInput>,
     pub atoms: Vec<ClaimGraphAtom>,
     pub summary: ClaimGraphSummary,

@@ -106,8 +106,8 @@ that translator correspondence is trusted and the Lean kernel/allowed axioms
 passed audit. It is never `checked`: translator correspondence remains a
 trusted boundary, as documented by the mumei-lean translator-profile audit.
 Absent or rejected Lean evidence remains `unchecked`. Without `--proof-cert`,
-existing graph edge semantics are preserved and the top-level `proof_cert` is
-null.
+existing graph edge semantics are preserved and the optional top-level
+`proof_cert` field is omitted.
 
 The runtime edge `object_code` → `runtime_observation` remains `unchecked`.
 There is no atom-bound runtime-observation producer, and effect traces bind to

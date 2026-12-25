@@ -133,7 +133,13 @@ fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     assert_eq!(atom["weakest"]["verification"], "unchecked");
     assert_eq!(atom["weakest"]["execution"], "unchecked");
     assert_eq!(report["chain_coverage"], Value::Null);
-    assert_eq!(report["proof_cert"], Value::Null);
+    assert!(!report.as_object().unwrap().contains_key("proof_cert"));
+    let mut pre_proof_cert: Value = serde_json::from_str(include_str!(
+        "fixtures/refinement-claim-graph/scalar_report.json"
+    ))
+    .unwrap();
+    pre_proof_cert["file"] = source.to_str().unwrap().into();
+    assert_eq!(report, pre_proof_cert);
 }
 
 #[test]

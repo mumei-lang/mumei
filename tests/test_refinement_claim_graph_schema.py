@@ -35,6 +35,7 @@ def report() -> dict:
 def test_schema_and_scalar_report_fixture_conform() -> None:
     fixture = report()
     VALIDATOR.check_schema(SCHEMA)
+    assert "proof_cert" not in fixture
     VALIDATOR.validate(fixture)
 
 

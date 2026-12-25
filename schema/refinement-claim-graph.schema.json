@@ -12,7 +12,6 @@
     "boundary",
     "trusted_base",
     "chain_coverage",
-    "proof_cert",
     "atoms",
     "summary"
   ],
