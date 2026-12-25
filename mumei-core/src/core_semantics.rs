@@ -33,6 +33,9 @@ pub fn classify_atom(atom: &Atom, module_env: &ModuleEnv) -> CoreSemanticsAdmiss
     if atom_has_division_or_remainder(atom, module_env) {
         exclusions.push("division_or_remainder_semantics_unresolved".to_owned());
     }
+    if atom_references_shadowed_builtin_scalar(atom, module_env) {
+        exclusions.push("builtin_scalar_type_shadowed".to_owned());
+    }
 
     exclusions.sort();
     exclusions.dedup();
@@ -41,6 +44,35 @@ pub fn classify_atom(atom: &Atom, module_env: &ModuleEnv) -> CoreSemanticsAdmiss
         in_subset: source_admission.status == AdmissionStatus::InProfile && exclusions.is_empty(),
         exclusions,
     }
+}
+
+fn atom_references_shadowed_builtin_scalar(atom: &Atom, module_env: &ModuleEnv) -> bool {
+    let signature_types = atom
+        .params
+        .iter()
+        .filter_map(|param| param.type_name.as_deref())
+        .chain(atom.return_type.as_deref());
+
+    signature_types.into_iter().any(|type_name| {
+        ["i64", "bool"].iter().any(|builtin| {
+            module_env.types.contains_key(*builtin)
+                && type_chain_references_name(type_name, builtin, module_env)
+        })
+    })
+}
+
+fn type_chain_references_name(type_name: &str, name: &str, module_env: &ModuleEnv) -> bool {
+    let mut current = type_name;
+    for _ in 0..=module_env.types.len() {
+        if current == name {
+            return true;
+        }
+        let Some(refined) = module_env.types.get(current) else {
+            return false;
+        };
+        current = &refined._base_type;
+    }
+    false
 }
 
 fn atom_has_division_or_remainder(atom: &Atom, module_env: &ModuleEnv) -> bool {
@@ -226,5 +258,28 @@ mod tests {
             classify_atom(&atom, &module_env),
             classify_atom(&atom, &module_env)
         );
+    }
+
+    #[test]
+    fn shadowed_builtin_scalar_types_are_excluded() {
+        let (atom, module_env) = parse_fixture(
+            "type i64 = f64; atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+            "f",
+        );
+        let admission = classify_atom(&atom, &module_env);
+        assert!(!admission.in_subset);
+        assert!(admission
+            .exclusions
+            .contains(&"builtin_scalar_type_shadowed".to_owned()));
+
+        let (atom, module_env) = parse_fixture(
+            "type i64 = f64; type Positive = i64 where v > 0; atom f(x: Positive) -> i64 requires: true; ensures: true; body: x;",
+            "f",
+        );
+        let admission = classify_atom(&atom, &module_env);
+        assert!(!admission.in_subset);
+        assert!(admission
+            .exclusions
+            .contains(&"builtin_scalar_type_shadowed".to_owned()));
     }
 }

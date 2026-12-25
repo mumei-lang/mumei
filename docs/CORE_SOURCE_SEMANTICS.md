@@ -62,6 +62,11 @@ V1 applies two additional semantic exclusions to that starting profile:
    scalar predicate is outside v1. The default integer translator models
    truncation toward zero and has definedness checks, but the runtime exceptional
    cases are not given a common total meaning here (see below).
+3. If the module environment declares a type named `i64` or `bool` and that
+   name is used directly in an atom signature or appears in its resolved
+   refined-type chain, the atom is excluded as `builtin_scalar_type_shadowed`.
+   This prevents a user declaration from being admitted by the scalar-name
+   shortcut in `source_hir_correspondence.rs::scalar_type_domain`.
 
 An unresolved or cyclic refined-type declaration is excluded rather than
 treated as a constraint-free alias. Unit-bearing refinements are also excluded
@@ -200,11 +205,12 @@ Contracts").
 | Signed `i64::MIN / -1` | Default mathematical division and emitted signed division differ; `/` is excluded. `%` also remains excluded by the division/remainder admission rule, although its emitted result for this pair is zero. | `mumei-core/src/verification/translator/expr.rs` (division-safety checks); `mumei-emit-llvm/src/codegen/expr_emit.rs` |
 | Bit-vector semantics and bitwise operators | Outside v1; fail-closed with `bitvector_semantics_required`. | `mumei-core/src/verification/fragment.rs::atom_requires_bitvector_semantics_in_module` |
 | Unknown `semantics:` value | Outside v1; fail-closed with `unsupported_semantics_value`. | `mumei-core/src/verification/fragment.rs::unsupported_semantics_value` |
+| Shadowed `i64` or `bool` type name | Outside v1 when referenced directly or through a signature type's alias chain; fail-closed with `builtin_scalar_type_shadowed`. | `mumei-core/src/core_semantics.rs::atom_references_shadowed_builtin_scalar`; `mumei-core/src/source_hir_correspondence.rs::scalar_type_domain` |
 | Panic/abort and nontermination | Outside v1; no behavior is assigned and classification does not prove their absence at runtime. | `mumei-core/src/source_hir_correspondence.rs::supported_expr` / `supported_stmt`; `docs/VERIFIER_SPEC.md` |
 
 Exclusion strings are stable snake_case identifiers. They consist of the
 source-HIR admission reasons plus `bitvector_semantics_required`,
 `unsupported_semantics_value`, and
-`division_or_remainder_semantics_unresolved`. The classifier sorts and
-deduplicates them so repeated calls on the same atom and module environment
-produce the same result.
+`division_or_remainder_semantics_unresolved`, and
+`builtin_scalar_type_shadowed`. The classifier sorts and deduplicates them so
+repeated calls on the same atom and module environment produce the same result.
