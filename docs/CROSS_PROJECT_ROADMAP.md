@@ -154,6 +154,37 @@ It does not complete general obligation decomposition, default producer/consumer
 integration, stable IR interchange or translation validation; see the
 [supported scope](VERIFICATION_NATIVE.md#first-supported-scalar-slice).
 
+### Foundational semantic depth program
+
+Mumei's evidence-centered architecture (proof certificates, dependency
+freshness, Claim Book, Trust Inventory, consumer-side rechecking and
+agent-proposed / checker-approved workflows) establishes provenance, integrity
+and reproducibility, but evidence packaging alone does not answer what
+mathematical meaning is proved or across which compilation layers that meaning
+is preserved.
+
+Mumei therefore adds foundational semantic depth incrementally **without**
+abandoning its evidence-centered design or rewriting the toolchain into a
+monolithic verified compiler. The stages below deepen existing C02, C03, C08,
+C09, C10 and C13 work rather than introducing a competing priority order:
+
+| Stage | Primary owner | Anchored work | Scope | Exit condition |
+| --- | --- | --- | --- | --- |
+| **S1: Versioned Core Source Semantics** | `mumei` | C03 | Define a versioned mathematical semantics specification for a declared `.mm` core subset (integer widths, overflow, division, casts, array bounds, `requires`/`ensures`/`cover`, effect state transitions, panic and nontermination). | The declared subset is pinned by a semantics version identifier, and constructs outside the subset are separated fail-closed. |
+| **S2: Canonical Elaborated Contract Exposure** | `mumei` | C02 / C03 | Emit the canonical elaborated contract actually checked by the verifier after resolution, monomorphization, effect expansion and lowering, bound to the surface contract by digest and correspondence metadata. | Reviewers and consumers can audit that the checked obligation matches the human-read contract and detect drift automatically. |
+| **S3: First-Class Progress, Vacuity and Failure Semantics** | `mumei`, `mumei-demo` | C02 / C13 | Record partial-verification satisfaction separately from termination, `cover` reachability, vacuity, panic/abort and resource exhaustion, backed by negative-control regressions. | Vacuous, unreachable or immediately aborting implementations cannot be conflated with useful progress in evidence or regression gates. |
+| **S4: End-to-End Refinement Claim Graph** | `mumei` | C03 / C08 / C09 / C10 | Represent semantic preservation across `source -> HIR -> solver/kernel obligation` and `HIR -> LLVM IR -> object -> runtime observation` as an explicit claim graph whose edges are classified `checked`, `assumed`, `unchecked` or `unsupported`. | Evidence schemas expose semantic depth explicitly: consumers can read which layer transitions are checked and where trusted assumptions begin. |
+| **S5: Independent Kernel Semantic Anchor (High-Value Profiles First)** | `mumei-lean`, `mumei` | C03 / C09 | Extend `mumei-lean` beyond Z3 `unknown` escalation toward an independent semantic anchor for high-value profiles (financial arithmetic, authorization/capability checks, state transitions and boundary calculations), pairing bridge lemmas with explicit translator-correspondence boundaries. | High-value profiles document both encoding/translator correspondence and independent kernel checking without overclaiming on uncovered domains. |
+
+**Guardrails and non-goals**:
+- Do not discard Mumei's evidence chain, incremental adoption path or agent
+  workflows in favor of an all-at-once verified compiler rewrite.
+- Do not claim zero assumptions: keep the trusted computing base (proof
+  checker, formalized semantics, OS/hardware model and environment hypotheses)
+  small, explicit and machine-inspectable.
+- Do not relax existing Proof Certificate, Claim Book, Seal Grade, Trust
+  Inventory or default-routing promotion gates.
+
 ### Wave 2 explicit result-contract routing follow-up
 
 Agent's opt-in C04/C11 planner now supports an optional exact `ResultContract`
