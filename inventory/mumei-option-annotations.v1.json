@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.option-surface-annotations/v1",
-  "annotation_revision": "2026-12-20.2",
+  "annotation_revision": "2026-12-20.3",
   "annotations": {
     "mumei.cli.build": {
       "capabilities": [
@@ -5433,6 +5433,59 @@
         "environment",
         "integration_injection"
       ]
+    },
+    "mumei.cli.inspect_claim_graph": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "emits a read-only refinement claim graph report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.inspect_claim_graph.chain_coverage": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads a caller-pinned chain coverage matrix and projects its matching row into the report",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.inspect_claim_graph.format": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "artifact_output.format_selection"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the text or JSON serialization of the read-only claim graph",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
     },
     "mumei.cli.inspect_contract.baseline": {
       "effect_facets": [

@@ -172,6 +172,17 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
         Some(Command::InspectSourceHir { input, format }) => {
             commands::inspect_source_hir::cmd_inspect_source_hir(&input, &format);
         }
+        Some(Command::InspectClaimGraph {
+            input,
+            format,
+            chain_coverage,
+        }) => {
+            commands::inspect_claim_graph::cmd_inspect_claim_graph(
+                &input,
+                &format,
+                &chain_coverage,
+            );
+        }
         Some(Command::Setup { force }) => setup::run(force),
         Some(Command::Add {
             dep,

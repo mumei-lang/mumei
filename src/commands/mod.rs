@@ -13,6 +13,7 @@ pub(crate) mod infer;
 pub(crate) mod init;
 mod input;
 pub(crate) mod inspect;
+pub(crate) mod inspect_claim_graph;
 pub(crate) mod inspect_contract;
 pub(crate) mod inspect_source_hir;
 pub(crate) mod list;

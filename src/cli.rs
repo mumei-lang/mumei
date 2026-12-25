@@ -396,6 +396,17 @@ pub(crate) enum Command {
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
     },
+    /// Inspect the read-only refinement claim graph without changing verification decisions
+    InspectClaimGraph {
+        /// Input .mm file
+        input: String,
+        /// Output format: text or json (default: text)
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+        /// Reference a chain-coverage matrix pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        chain_coverage: Vec<String>,
+    },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {
         /// Force re-download even if already installed

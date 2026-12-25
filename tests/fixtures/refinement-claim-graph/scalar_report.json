@@ -1,0 +1,190 @@
+{
+  "schema": "mumei.refinement-claim-graph/v1",
+  "version": "0.1.0",
+  "file": "scalar.mm",
+  "boundary": "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing",
+  "trusted_base": [
+    "mumei parser, resolver and elaborator",
+    "verifier SMT encoding of HIR obligations",
+    "SMT solver",
+    "LLVM code generation outside checked chain-coverage cells",
+    "linker, loader, operating system and hardware"
+  ],
+  "chain_coverage": null,
+  "atoms": [
+    {
+      "name": "inc",
+      "core_semantics": {
+        "version": "mumei.core-source-semantics/v1",
+        "in_subset": true,
+        "exclusions": []
+      },
+      "edges": [
+        {
+          "edge_id": "inc:source_atom->hir",
+          "path": "verification",
+          "from": "source_atom",
+          "to": "hir",
+          "relation_kind": "identity",
+          "status": "checked",
+          "source": "source_hir_correspondence",
+          "reason": "bounded source-HIR correspondence checked",
+          "bounded_profile": "mumei.source-hir-pure-scalar/v1",
+          "input_domain": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions",
+          "evidence": null,
+          "excluded_behavior": [
+            "assignments_loops_arrays_structs_enums_unions_matches_and_atom_calls",
+            "async_effects_resources_and_effect_state",
+            "clause_assume_check_modes",
+            "consumed_or_borrowed_parameters",
+            "expression_blocks",
+            "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
+            "generics_and_where_bounds",
+            "higher_order_function_contracts",
+            "implicit_return_types_and_spec_metadata_overrides",
+            "quantifiers_invariants_decreases_and_trusted_or_unverified_atoms",
+            "scalar_numeric_widths_other_than_i64"
+          ],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:hir->solver_obligation",
+          "path": "verification",
+          "from": "hir",
+          "to": "solver_obligation",
+          "relation_kind": "refinement",
+          "status": "assumed",
+          "source": "verifier_encoding",
+          "reason": "mumei.core-source-semantics/v1 admits this source fragment; verifier encoding soundness is not independently established",
+          "bounded_profile": "mumei.core-source-semantics/v1",
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": [
+            "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof",
+            "obligation is interpreted under mumei.core-source-semantics/v1 mathematical Int/bool; 64-bit wrapping runtime arithmetic is not preserved"
+          ]
+        },
+        {
+          "edge_id": "inc:solver_obligation->kernel_obligation",
+          "path": "verification",
+          "from": "solver_obligation",
+          "to": "kernel_obligation",
+          "relation_kind": "equivalence",
+          "status": "unchecked",
+          "source": "independent_kernel",
+          "reason": "claim graph v1 consumes no independent kernel recheck evidence",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:hir->mir",
+          "path": "execution",
+          "from": "hir",
+          "to": "mir",
+          "relation_kind": "identity",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "no chain coverage matrix supplied",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:source_atom->llvm_ir",
+          "path": "execution",
+          "from": "source_atom",
+          "to": "llvm_ir",
+          "relation_kind": "equivalence",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "no chain coverage matrix supplied",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:llvm_ir->object_code",
+          "path": "execution",
+          "from": "llvm_ir",
+          "to": "object_code",
+          "relation_kind": "refinement",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "no chain coverage matrix supplied",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:source_atom->machine_code",
+          "path": "execution",
+          "from": "source_atom",
+          "to": "machine_code",
+          "relation_kind": "equivalence",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "no chain coverage matrix supplied",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:machine_code->instruction_observables",
+          "path": "execution",
+          "from": "machine_code",
+          "to": "instruction_observables",
+          "relation_kind": "observation",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "no chain coverage matrix supplied",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        },
+        {
+          "edge_id": "inc:object_code->runtime_observation",
+          "path": "execution",
+          "from": "object_code",
+          "to": "runtime_observation",
+          "relation_kind": "observation",
+          "status": "unchecked",
+          "source": "not_supplied",
+          "reason": "claim graph v1 consumes no runtime observation evidence; loader, OS and hardware remain in the trusted base",
+          "bounded_profile": null,
+          "input_domain": null,
+          "evidence": null,
+          "excluded_behavior": [],
+          "assumptions": []
+        }
+      ],
+      "weakest": {
+        "verification": "unchecked",
+        "execution": "unchecked"
+      }
+    }
+  ],
+  "summary": {
+    "total_atoms": 1,
+    "edges_by_status": {
+      "checked": 1,
+      "assumed": 1,
+      "unchecked": 7,
+      "unsupported": 0,
+      "inconsistent": 0
+    }
+  }
+}

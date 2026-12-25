@@ -72,6 +72,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei inspect` | 2 | Inspect development environment (Z3, LLVM, std library) |
 | `mumei inspect-contract` | 2 | Inspect canonical elaborated contracts without running the solver |
 | `mumei inspect-source-hir` | 1 | Check bounded source-to-HIR representation correspondence without running the solver |
+| `mumei inspect-claim-graph` | 2 | Inspect the read-only refinement claim graph without changing verification decisions |
 | `mumei setup` | 1 | Download and configure Z3 + LLVM toolchain into ~/.mumei/ |
 | `mumei add` | 4 | Add a dependency to mumei.toml, or install an emitter plugin |
 | `mumei publish` | 2 | Publish package to local registry (~/.mumei/packages/) |
@@ -1597,6 +1598,29 @@ Usage: mumei inspect-source-hir [OPTIONS] <INPUT>
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+
+## `mumei inspect-claim-graph`
+
+Inspect the read-only refinement claim graph without changing verification decisions
+
+Usage:
+
+```text
+Usage: mumei inspect-claim-graph [OPTIONS] <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Input .mm file |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--format <FORMAT>` | text | text, json | Output format: text or json (default: text) |
+| `--chain-coverage <PATH>` | — | — | Reference a chain-coverage matrix pinned by its SHA-256 |
 
 ## `mumei setup`
 
