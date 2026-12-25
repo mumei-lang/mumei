@@ -140,7 +140,9 @@ pub fn export_source(source: &str) -> Result<CorrespondenceBundle, Correspondenc
     }
 }
 
-fn export_source_v1(source: &str) -> Result<CorrespondenceBundle, CorrespondenceExportError> {
+pub(crate) fn export_source_v1(
+    source: &str,
+) -> Result<CorrespondenceBundle, CorrespondenceExportError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
