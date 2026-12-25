@@ -77,6 +77,19 @@ def test_unknown_status_is_rejected():
         jsonschema.validate(instance, schema)
 
 
+def test_kernel_statement_is_optional_string_in_lean_metadata():
+    schema = _load_schema()
+    instance = json.loads(_fixture_paths()[0].read_text(encoding="utf-8"))
+    atom = instance["atoms"][0]
+    for field in ("lean_metadata", "lean_result_metadata", "lean_dual_check"):
+        atom[field] = {"kernel_statement": "theorem sample : True"}
+        jsonschema.validate(instance, schema)
+        atom[field]["kernel_statement"] = 7
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(instance, schema)
+        atom[field] = None
+
+
 @pytest.mark.parametrize(
     ("identity", "digest", "valid"),
     [

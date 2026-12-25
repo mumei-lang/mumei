@@ -1,4 +1,5 @@
 use crate::core_semantics::{classify_atom, CoreSemanticsAdmission};
+use crate::kernel_statement_correspondence::{self, Correspondence};
 use crate::parser::Atom;
 use crate::proof_cert::{self, LeanAxiomAudit, LeanDualCheck, ProofCertificate};
 use crate::source_hir_correspondence::check_atom_with_name;
@@ -388,14 +389,28 @@ pub fn proof_cert_kernel_evidence(
                     .map(|metadata| metadata.theorem_name.as_str())
                     .filter(|name| !name.is_empty())
                     .unwrap_or(display_name);
-                assumed_kernel_evidence(
+                let projection = assumed_kernel_evidence(
                     atom_certificate,
                     pinned,
                     display_name,
                     format!(
                         "Lean kernel recheck passed for theorem {theorem}; translator correspondence remains trusted"
                     ),
-                )
+                );
+                current_atoms
+                    .iter()
+                    .copied()
+                    .find(|atom| atom.name == display_name)
+                    .map(|atom| {
+                        project_kernel_statement(
+                            atom,
+                            atom_certificate,
+                            atom_certificate.lean_dual_check.as_ref(),
+                            display_name,
+                            projection.clone(),
+                        )
+                    })
+                    .unwrap_or(projection)
             }
             status => unchecked_kernel_evidence(format!(
                 "Lean dual check status: {}",
@@ -410,14 +425,15 @@ pub fn proof_cert_kernel_evidence(
         }
         match proof_cert::lean_axiom_audit(atom_certificate) {
             LeanAxiomAudit::Passed { .. } => {
-                let theorem = atom_certificate
+                let metadata = atom_certificate
                     .lean_result_metadata
                     .as_ref()
-                    .or(atom_certificate.lean_metadata.as_ref())
+                    .or(atom_certificate.lean_metadata.as_ref());
+                let theorem = metadata
                     .map(|metadata| metadata.theorem_name.as_str())
                     .filter(|name| !name.is_empty())
                     .unwrap_or(display_name);
-                return assumed_kernel_evidence(
+                let projection = assumed_kernel_evidence(
                     atom_certificate,
                     pinned,
                     display_name,
@@ -425,6 +441,20 @@ pub fn proof_cert_kernel_evidence(
                         "obligation discharged by the Lean kernel after solver unknown for theorem {theorem}"
                     ),
                 );
+                return current_atoms
+                    .iter()
+                    .copied()
+                    .find(|atom| atom.name == display_name)
+                    .map(|atom| {
+                        project_kernel_statement(
+                            atom,
+                            atom_certificate,
+                            metadata,
+                            display_name,
+                            projection.clone(),
+                        )
+                    })
+                    .unwrap_or(projection);
             }
             LeanAxiomAudit::Rejected { .. } => {
                 return unchecked_kernel_evidence("Lean axiom audit: rejected".to_owned())
@@ -442,6 +472,43 @@ pub fn proof_cert_kernel_evidence(
         "proof certificate evidence is not eligible for kernel projection: {}",
         atom_certificate.z3_check_result
     ))
+}
+
+fn project_kernel_statement(
+    atom: &Atom,
+    atom_certificate: &proof_cert::AtomCertificate,
+    metadata: Option<&proof_cert::LeanResultMetadata>,
+    display_name: &str,
+    fallback: KernelEvidenceProjection,
+) -> KernelEvidenceProjection {
+    let Some(metadata) = metadata else {
+        return fallback;
+    };
+    let Some(statement) = metadata.kernel_statement.as_deref() else {
+        return fallback;
+    };
+    match kernel_statement_correspondence::compare(atom, atom_certificate, metadata) {
+        Correspondence::Match => KernelEvidenceProjection {
+            status: EdgeStatus::Checked,
+            reason: "kernel theorem statement structurally corresponds to the canonical obligation within mumei.kernel-statement-correspondence.int-scalar/v1".to_owned(),
+            bounded_profile: Some(kernel_statement_correspondence::PROFILE.to_owned()),
+            evidence: Some(EvidenceReference {
+                kind: "kernel_statement".to_owned(),
+                sha256: proof_cert::compute_sha256(statement),
+                entry: display_name.to_owned(),
+            }),
+            assumptions: vec![
+                "Lean kernel and audited axioms are trusted".to_owned(),
+                "the certificate's kernel_statement is the statement of the theorem the Lean kernel checked (bridge exporter fidelity; the generated .lean source is not re-read)".to_owned(),
+                "correspondence is structural over Lean Int and the verifier's unbounded Int encoding for +, -, *, comparisons and Boolean connectives; it does not establish 64-bit runtime semantics".to_owned(),
+                "the HIR-to-solver encoding is a separate edge and remains assumed".to_owned(),
+            ],
+        },
+        Correspondence::Mismatch(detail) => unchecked_kernel_evidence(format!(
+            "kernel statement does not structurally correspond to the canonical obligation: {detail}"
+        )),
+        Correspondence::NotApplicable => fallback,
+    }
 }
 
 fn assumed_kernel_evidence(
@@ -656,6 +723,37 @@ mod tests {
         }
     }
 
+    const CLAMP_SOURCE: &str = "atom clamp_inc(x: i64, y: i64) -> i64 requires: x >= 0 && y != 3; ensures: result >= x || result == 0 - y; body: { if x > y { x + y * 2 } else { x - y - 1 } };";
+    const CLAMP_KERNEL_STATEMENT: &str = "def clampIncResult (x y : Int) : Int :=\n  if x > y then x + y * 2 else x - y - 1\n\ntheorem clamp_inc_correct (x y : Int) (result : Int) (h_body : result = clampIncResult x y) :\n    (x ≥ 0 ∧ y ≠ 3) → (result ≥ x ∨ result = 0 - y)";
+
+    fn kernel_statement_projection(
+        atom: &Atom,
+        env: &ModuleEnv,
+        statement: Option<&str>,
+        theorem_name: &str,
+        lean_verified: bool,
+    ) -> KernelEvidenceProjection {
+        let z3_result = if lean_verified {
+            proof_cert::status::Z3_LEAN_VERIFIED
+        } else {
+            proof_cert::status::Z3_UNSAT
+        };
+        let mut cert = certificate(atom, env, z3_result);
+        let mut metadata = current_lean_metadata(theorem_name);
+        metadata.kernel_statement = statement.map(str::to_owned);
+        if lean_verified {
+            cert.atoms[0].translator_version =
+                crate::verification::LEAN_TRANSLATOR_VERSION.to_owned();
+            cert.atoms[0].bridge_lemma_hash =
+                crate::verification::LEAN_BRIDGE_LEMMA_HASH.to_owned();
+            cert.atoms[0].lean_result_metadata = Some(metadata);
+        } else {
+            cert.atoms[0].lean_dual_check = Some(metadata);
+        }
+        proof_cert::refresh_certificate_integrity(&mut cert);
+        proof_cert_kernel_evidence(&cert, &pinned_cert(), &atom.name, &[atom], env)
+    }
+
     #[test]
     fn admitted_scalar_atom_has_fixed_claim_edges_and_weakest_statuses() {
         let (atom, env) = scalar_fixture();
@@ -829,6 +927,224 @@ mod tests {
                 "Lean kernel and allowed axioms (axiom audit passed)"
             ]
         );
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_matches_clamp_inc_on_both_f3_paths() {
+        let (atom, env) = parse_fixture(CLAMP_SOURCE);
+        for lean_verified in [false, true] {
+            let evidence = kernel_statement_projection(
+                &atom,
+                &env,
+                Some(CLAMP_KERNEL_STATEMENT),
+                "clamp_inc_correct",
+                lean_verified,
+            );
+            assert_eq!(evidence.status, EdgeStatus::Checked);
+            assert_eq!(
+                evidence.bounded_profile.as_deref(),
+                Some(kernel_statement_correspondence::PROFILE)
+            );
+            assert_eq!(
+                evidence.reason,
+                "kernel theorem statement structurally corresponds to the canonical obligation within mumei.kernel-statement-correspondence.int-scalar/v1"
+            );
+            assert_eq!(
+                evidence.evidence,
+                Some(EvidenceReference {
+                    kind: "kernel_statement".to_owned(),
+                    sha256: proof_cert::compute_sha256(CLAMP_KERNEL_STATEMENT),
+                    entry: "clamp_inc".to_owned(),
+                })
+            );
+            assert_eq!(
+                evidence.assumptions,
+                [
+                    "Lean kernel and audited axioms are trusted",
+                    "the certificate's kernel_statement is the statement of the theorem the Lean kernel checked (bridge exporter fidelity; the generated .lean source is not re-read)",
+                    "correspondence is structural over Lean Int and the verifier's unbounded Int encoding for +, -, *, comparisons and Boolean connectives; it does not establish 64-bit runtime semantics",
+                    "the HIR-to-solver encoding is a separate edge and remains assumed",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_accepts_keyword_binder_mapping() {
+        let source = "atom keyword_bind(fun: i64) -> i64 requires: true; ensures: fun >= fun; body: { fun };";
+        let (atom, env) = parse_fixture(source);
+        let cert = certificate(&atom, &env, proof_cert::status::Z3_UNSAT);
+        assert_eq!(
+            cert.atoms[0].binder_mapping.get("fun").map(String::as_str),
+            Some("fun_binder")
+        );
+        let statement = "theorem keyword_bind_correct (fun_binder result : Int) :\n    (True) → (fun_binder ≥ fun_binder)";
+        let evidence = kernel_statement_projection(
+            &atom,
+            &env,
+            Some(statement),
+            "keyword_bind_correct",
+            false,
+        );
+        assert_eq!(evidence.status, EdgeStatus::Checked);
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_accepts_zero_parameter_atoms() {
+        let source = "atom seven() -> i64 requires: true; ensures: result == 7; body: { 3 + 4 };";
+        let (atom, env) = parse_fixture(source);
+        let statement = "def sevenResult : Int :=\n  3 + 4\n\ntheorem seven_correct (result : Int) (h_body : result = sevenResult) :\n    (True) → (result = 7)";
+        let evidence =
+            kernel_statement_projection(&atom, &env, Some(statement), "seven_correct", false);
+        assert_eq!(evidence.status, EdgeStatus::Checked);
+
+        let wrong_body = statement.replace("3 + 4", "3 + 5");
+        let evidence =
+            kernel_statement_projection(&atom, &env, Some(&wrong_body), "seven_correct", false);
+        assert_eq!(evidence.status, EdgeStatus::Unchecked);
+
+        let source = "atom seven_contract() -> i64 requires: true; ensures: true; body: { 3 + 4 };";
+        let (atom, env) = parse_fixture(source);
+        let statement = "theorem seven_contract_correct :\n    (True) → (True)";
+        let evidence = kernel_statement_projection(
+            &atom,
+            &env,
+            Some(statement),
+            "seven_contract_correct",
+            false,
+        );
+        assert_eq!(evidence.status, EdgeStatus::Checked);
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_mismatches_fail_closed() {
+        let (atom, env) = parse_fixture(CLAMP_SOURCE);
+        let without_body = "theorem clamp_inc_correct (x y : Int) (result : Int) :\n    (x ≥ 0 ∧ y ≠ 3) → (result ≥ x ∨ result = 0 - y)";
+        let mismatches = [
+            (
+                CLAMP_KERNEL_STATEMENT.replace("x + y * 2", "y + x * 2"),
+                "clamp_inc_correct",
+            ),
+            (
+                CLAMP_KERNEL_STATEMENT.replace("result ≥ x", "result > x"),
+                "clamp_inc_correct",
+            ),
+            (without_body.to_owned(), "clamp_inc_correct"),
+            (
+                CLAMP_KERNEL_STATEMENT
+                    .replace("theorem clamp_inc_correct", "theorem wrong_theorem"),
+                "clamp_inc_correct",
+            ),
+            (
+                CLAMP_KERNEL_STATEMENT.replace("clampIncResult x y", "clampIncResult y x"),
+                "clamp_inc_correct",
+            ),
+            (
+                CLAMP_KERNEL_STATEMENT.replace(
+                    "theorem clamp_inc_correct (x y : Int)",
+                    "theorem clamp_inc_correct (x y z : Int)",
+                ),
+                "clamp_inc_correct",
+            ),
+            (
+                format!("{CLAMP_KERNEL_STATEMENT}\ntrailing"),
+                "clamp_inc_correct",
+            ),
+        ];
+        for (statement, theorem_name) in mismatches {
+            let evidence =
+                kernel_statement_projection(&atom, &env, Some(&statement), theorem_name, false);
+            assert_eq!(evidence.status, EdgeStatus::Unchecked, "{statement}");
+            assert!(
+                evidence.reason.starts_with(
+                    "kernel statement does not structurally correspond to the canonical obligation: "
+                ),
+                "{}",
+                evidence.reason
+            );
+        }
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_normalizes_not_ite_and_chains() {
+        let cases = [
+            (
+                "atom f(x: i64) -> i64 requires: !(x > 0); ensures: true; body: x;",
+                "theorem f_correct (x : Int) :\n    (¬ (x > 0)) → (True)",
+                "f_correct",
+            ),
+            (
+                "atom f(x: i64) -> i64 requires: if x > 0 { false } else { true }; ensures: true; body: x;",
+                "theorem f_correct (x : Int) :\n    (¬ (x > 0)) → (True)",
+                "f_correct",
+            ),
+            (
+                "atom f(x: i64) -> i64 requires: 0 <= x < 10; ensures: true; body: x;",
+                "theorem f_correct (x : Int) :\n    (0 ≤ x ∧ x < 10) → (True)",
+                "f_correct",
+            ),
+            (
+                "atom f(x: i64) -> i64 requires: x - 2 != 0; ensures: true; body: x;",
+                "theorem f_correct (x : Int) :\n    (x - 2 ≠ 0) → (True)",
+                "f_correct",
+            ),
+            (
+                "atom f(x: i64) -> i64 requires: true; ensures: result == x - -1; body: x - -1;",
+                "def fResult (x : Int) : Int :=\n  x - -1\n\ntheorem f_correct (x : Int) (result : Int) (h_body : result = fResult x) :\n    (True) → (result = x - -1)",
+                "f_correct",
+            ),
+        ];
+        for (source, statement, theorem) in cases {
+            let (atom, env) = parse_fixture(source);
+            let evidence =
+                kernel_statement_projection(&atom, &env, Some(statement), theorem, false);
+            assert_eq!(evidence.status, EdgeStatus::Checked, "{source}");
+        }
+    }
+
+    #[test]
+    fn kernel_statement_correspondence_not_applicable_preserves_f3_projection() {
+        for source in [
+            "atom f(x: i64, y: i64) -> i64 requires: y != 0; ensures: true; body: x / y;",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: { -x };",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: { -(x) };",
+            "atom f(x: i64) -> i64 requires: true; ensures: true; body: { if -x > 0 { x } else { 0 } };",
+            "atom f(x: i64) -> i64 requires: -x > 0; ensures: true; body: x;",
+            "atom f(x: i64) -> i64 requires: true; ensures: result > -x; body: x;",
+            "atom f(x: i64) -> i64 requires: result > 0; ensures: true; body: x;",
+            "atom f(x: i64) -> i64 requires: 1 - 2 != 0; ensures: true; body: x;",
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { if 0 - 1 > 0 { x } else { y } };",
+        ] {
+            let (atom, env) = parse_fixture(source);
+            let baseline =
+                kernel_statement_projection(&atom, &env, None, "f_correct", false);
+            assert_eq!(baseline.status, EdgeStatus::Assumed, "{source}");
+            let with_statement = kernel_statement_projection(
+                &atom,
+                &env,
+                Some("not a theorem"),
+                "f_correct",
+                false,
+            );
+            assert_eq!(with_statement, baseline, "{source}");
+        }
+
+        let source =
+            "atom f(x: i64) -> i64 semantics: bitvec; requires: true; ensures: true; body: x;";
+        let (atom, env) = parse_fixture(source);
+        let mut cert = certificate(&atom, &env, proof_cert::status::Z3_UNSAT);
+        cert.atoms[0].encoding = proof_cert::ProofEncoding::Bv64;
+        cert.atoms[0].lean_dual_check = Some(current_lean_metadata("f_correct"));
+        proof_cert::refresh_certificate_integrity(&mut cert);
+        let baseline = proof_cert_kernel_evidence(&cert, &pinned_cert(), "f", &[&atom], &env);
+        cert.atoms[0]
+            .lean_dual_check
+            .as_mut()
+            .unwrap()
+            .kernel_statement = Some("not a theorem".to_owned());
+        proof_cert::refresh_certificate_integrity(&mut cert);
+        let with_statement = proof_cert_kernel_evidence(&cert, &pinned_cert(), "f", &[&atom], &env);
+        assert_eq!(with_statement, baseline);
     }
 
     #[test]

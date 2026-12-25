@@ -397,6 +397,55 @@ fn pinned_current_dual_check_projects_assumed_kernel_edge() {
 }
 
 #[test]
+fn pinned_matching_kernel_statement_projects_checked_edge() {
+    const STATEMENT: &str = "def incResult (x : Int) : Int :=\n  x + 1\n\ntheorem inc_recheck (x : Int) (result : Int) (h_body : result = incResult x) :\n    (x > 0) → (result > x)";
+    let dir = TestDir::new("proof-cert-kernel-statement");
+    let source = dir.write("scalar.mm", scalar_source());
+    let (certificate, mut cert) = generate_certificate(&dir, &source);
+    cert.atoms[0].lean_dual_check = Some(mumei_core::proof_cert::LeanResultMetadata {
+        status: "lean_verified".to_owned(),
+        theorem_name: "inc_recheck".to_owned(),
+        translator_version: mumei_core::verification::LEAN_TRANSLATOR_VERSION.to_owned(),
+        bridge_lemma_hash: mumei_core::verification::LEAN_BRIDGE_LEMMA_HASH.to_owned(),
+        kernel_axioms: Some(vec!["propext".to_owned()]),
+        axiom_audit: Some("passed".to_owned()),
+        kernel_statement: Some(STATEMENT.to_owned()),
+        ..mumei_core::proof_cert::LeanResultMetadata::default()
+    });
+    mumei_core::proof_cert::refresh_certificate_integrity(&mut cert);
+    let bytes = serde_json::to_vec_pretty(&cert).unwrap();
+    std::fs::write(&certificate, &bytes).unwrap();
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+
+    let output = inspect_with_proof_cert(&dir, &source, &certificate, &digest);
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let kernel = &report["atoms"][0]["edges"][2];
+    assert_eq!(kernel["status"], "checked");
+    assert_eq!(
+        kernel["bounded_profile"],
+        "mumei.kernel-statement-correspondence.int-scalar/v1"
+    );
+    assert_eq!(
+        kernel["reason"],
+        "kernel theorem statement structurally corresponds to the canonical obligation within mumei.kernel-statement-correspondence.int-scalar/v1"
+    );
+    assert_eq!(kernel["evidence"]["kind"], "kernel_statement");
+    assert_eq!(
+        kernel["evidence"]["sha256"],
+        mumei_core::proof_cert::compute_sha256(STATEMENT)
+    );
+    assert_eq!(kernel["evidence"]["entry"], "inc");
+    assert_eq!(report["atoms"][0]["edges"][1]["status"], "assumed");
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+}
+
+#[test]
 fn wrong_proof_certificate_digest_exits_with_input_error() {
     let dir = TestDir::new("proof-cert-wrong-digest");
     let source = dir.write("scalar.mm", scalar_source());
