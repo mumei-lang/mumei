@@ -17218,6 +17218,90 @@
       }
     },
     {
+      "surface_id": "cli:inspect-claim-graph:option:native_bundle_record",
+      "canonical_id": "mumei.cli.inspect_claim_graph.native_bundle_record",
+      "surface_kind": "cli_option",
+      "spelling": "--native-bundle-record",
+      "surface_spellings": [
+        "--native-bundle-record"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph native_bundle_record"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:runtime_observation",
+      "canonical_id": "mumei.cli.inspect_claim_graph.runtime_observation",
+      "surface_kind": "cli_option",
+      "spelling": "--runtime-observation",
+      "surface_spellings": [
+        "--runtime-observation"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph runtime_observation"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:setup",
       "canonical_id": "mumei.cli.setup",
       "surface_kind": "cli_command",
