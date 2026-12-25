@@ -52,6 +52,42 @@ def test_schema_rejects_unknown_status_relation_and_extra_fields() -> None:
     assert not VALIDATOR.is_valid(fixture)
 
 
+def test_schema_accepts_only_assumed_or_unchecked_kernel_projection() -> None:
+    fixture = report()
+    fixture["boundary"] = (
+        "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun verification "
+        "or establish semantic equivalence or compiler correctness; pinned proof-certificate structure "
+        "and freshness are checked only to project eligible kernel evidence, never to promote Proof "
+        "Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing"
+    )
+    fixture["proof_cert"] = {
+        "path": "proof.json",
+        "sha256": "a" * 64,
+    }
+    kernel = fixture["atoms"][0]["edges"][2]
+    kernel.update(
+        {
+            "status": "assumed",
+            "reason": "Lean kernel recheck passed for theorem inc_recheck",
+            "bounded_profile": "lean translator current/bridge",
+            "evidence": {
+                "kind": "proof_cert",
+                "sha256": "a" * 64,
+                "entry": "inc",
+            },
+            "assumptions": ["translator correspondence is trusted"],
+        }
+    )
+    VALIDATOR.validate(fixture)
+
+    kernel["status"] = "checked"
+    assert not VALIDATOR.is_valid(fixture)
+
+    kernel["status"] = "assumed"
+    fixture["atoms"][0]["edges"][8]["status"] = "assumed"
+    assert not VALIDATOR.is_valid(fixture)
+
+
 def test_schema_requires_fixed_edge_order_and_count() -> None:
     fixture = report()
     fixture["atoms"][0]["edges"].reverse()

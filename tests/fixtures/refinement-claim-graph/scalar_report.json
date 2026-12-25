@@ -11,6 +11,7 @@
     "linker, loader, operating system and hardware"
   ],
   "chain_coverage": null,
+  "proof_cert": null,
   "atoms": [
     {
       "name": "inc",

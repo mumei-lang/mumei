@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/refinement-claim-graph.schema.json",
   "title": "Mumei refinement claim graph report",
-  "description": "Read-only projection of disclosed per-layer claim evidence. It does not establish semantic equivalence or compiler correctness, validate certificates, or promote claims, grades, trust inventory or routing.",
+  "description": "Read-only projection of disclosed per-layer claim evidence. Pinned proof-certificate structure and freshness are checked only to project eligible kernel evidence; no verification verdict, claim, grade, trust inventory or routing is promoted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,6 +12,7 @@
     "boundary",
     "trusted_base",
     "chain_coverage",
+    "proof_cert",
     "atoms",
     "summary"
   ],
@@ -27,7 +28,10 @@
       "$ref": "#/$defs/non_blank"
     },
     "boundary": {
-      "const": "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing"
+      "enum": [
+        "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing",
+        "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun verification or establish semantic equivalence or compiler correctness; pinned proof-certificate structure and freshness are checked only to project eligible kernel evidence, never to promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing"
+      ]
     },
     "trusted_base": {
       "const": [
@@ -48,6 +52,16 @@
         }
       ]
     },
+    "proof_cert": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/proof_cert"
+        }
+      ]
+    },
     "atoms": {
       "type": "array",
       "items": {
@@ -64,6 +78,23 @@
       "pattern": "\\S"
     },
     "chain_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/non_blank"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "proof_cert": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -296,7 +327,10 @@
                       "const": "equivalence"
                     },
                     "status": {
-                      "const": "unchecked"
+                      "enum": [
+                        "assumed",
+                        "unchecked"
+                      ]
                     },
                     "source": {
                       "const": "independent_kernel"
