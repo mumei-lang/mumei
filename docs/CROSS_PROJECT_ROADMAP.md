@@ -92,8 +92,10 @@ The [Core external proof acceptance authority design](analysis/2026-12-24-core-e
 defines how future Core acceptance would bind proof records to the checked
 obligation without implicitly enabling reuse or Seal Grade promotion. The
 [canonical exporter](SEMANTIC_CORRESPONDENCE_FORMAT.md) completes only the
-export slice; it neither checks proofs nor grants Core acceptance. The design
-adopts no backend.
+export slice; it neither checks proofs nor grants Core acceptance. The
+[non-promoting candidate diagnostic](SEMANTIC_CORRESPONDENCE_FORMAT.md#non-promoting-candidate-diagnostic)
+completes Slice 2: it compares a candidate with the current obligation and
+leaves that obligation open. The design adopts no backend.
 
 ### External verifier layer policy
 

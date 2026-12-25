@@ -717,6 +717,20 @@ pub(crate) enum EvidenceCommand {
         #[arg(long)]
         output_dir: String,
     },
+    /// Compare an external proof candidate bundle with the obligation derived from the current source; non-promoting diagnostic, no solver, proof recheck, Evidence or proof authority
+    #[command(
+        long_about = "Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile."
+    )]
+    DiagnoseExternalProofCandidate {
+        /// Candidate directory holding exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; symlinks and extra members are rejected
+        input: String,
+        /// Current regular source file (at most 65,536 bytes), selected by the caller rather than the candidate
+        #[arg(long)]
+        source: String,
+        /// Print the mumei.external-proof-candidate-diagnostic/v1 diagnostic, not Evidence or a certificate
+        #[arg(long)]
+        json: bool,
+    },
     /// Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM
     CheckReadonlySlice {
         /// One regular source file (at most 65,536 bytes) containing one shared-slice atom

@@ -9,9 +9,9 @@ This is static producer-local mapping, not runtime effective configuration evide
 
 | Surface kind | Count |
 |---|---:|
-| `cli_command` | 78 |
-| `cli_option` | 296 |
-| `cli_positional` | 88 |
+| `cli_command` | 79 |
+| `cli_option` | 298 |
+| `cli_positional` | 89 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
 | `mcp_parameter` | 29 |
@@ -63,6 +63,9 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.evidence.export_smt_correspondence` | `mumei evidence export-smt-correspondence` | `execution_behavior.filesystem_read`, `execution_behavior.filesystem_write` | exports a canonical correspondence representation only; it performs no solver execution, semantic validation, Evidence acceptance or proof authority |
 | `mumei.cli.evidence.export_smt_correspondence.input` | `INPUT` | `execution_behavior.filesystem_read` | selects the source read when the export command executes |
 | `mumei.cli.evidence.export_smt_correspondence.output_dir` | `--output-dir` | `artifact_output.path_selection`, `execution_behavior.filesystem_write` | selects the empty bundle output directory when the export command executes |
+| `mumei.cli.evidence.diagnose_external_proof_candidate` | `mumei evidence diagnose-external-proof-candidate` | `execution_behavior.filesystem_read` | compares a candidate with the current obligation only; it performs no solver execution, proof recheck, Evidence acceptance, promotion or proof authority |
+| `mumei.cli.evidence.diagnose_external_proof_candidate.input` | `INPUT` | `execution_behavior.filesystem_read` | selects the closed candidate directory read when the diagnostic executes |
+| `mumei.cli.evidence.diagnose_external_proof_candidate.source` | `--source` | `execution_behavior.filesystem_read` | selects the consumer's current source; the candidate never selects it |
 | `mumei.cli.evidence.sign.key_file` | `--key-file` | `execution_behavior.filesystem_read`, `artifact_output.evidence_emission` | reads signing key material from a caller-selected file; key bytes must never be emitted in logs or evidence |
 | `mumei.cli.evidence.sign.producer_key_id` | `--producer-key-id` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.cli.evidence.sign.produced_at` | `--produced-at` | `artifact_output.evidence_emission`, `integration_injection.provenance_metadata` | producer-selected timestamp is provenance metadata, not trusted freshness evidence |

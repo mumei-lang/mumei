@@ -1000,6 +1000,63 @@
       "path": "evidence export-smt-correspondence"
     },
     {
+      "about": "Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile.",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Candidate directory holding exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; symlinks and extra members are rejected",
+          "help_heading": null,
+          "id": "input",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "INPUT"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Current regular source file (at most 65,536 bytes), selected by the caller rather than the candidate",
+          "help_heading": null,
+          "id": "source",
+          "kind": "option",
+          "long": "source",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "SOURCE"
+        },
+        {
+          "action": "SetTrue",
+          "default_values": [
+            "false"
+          ],
+          "help": "Print the mumei.external-proof-candidate-diagnostic/v1 diagnostic, not Evidence or a certificate",
+          "help_heading": null,
+          "id": "json",
+          "kind": "option",
+          "long": "json",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": false,
+          "value_name": "JSON"
+        }
+      ],
+      "name": "diagnose-external-proof-candidate",
+      "path": "evidence diagnose-external-proof-candidate"
+    },
+    {
       "about": "Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM",
       "arguments": [
         {

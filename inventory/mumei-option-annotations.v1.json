@@ -2461,6 +2461,66 @@
       },
       "stability_state": "experimental"
     },
+    "mumei.cli.evidence.diagnose_external_proof_candidate": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "compares a candidate with the current obligation only; it performs no solver execution, proof recheck, Evidence acceptance, promotion or proof authority",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.evidence.diagnose_external_proof_candidate.input": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the closed candidate directory read when the diagnostic executes",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
+    "mumei.cli.evidence.diagnose_external_proof_candidate.source": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "selects the consumer's current source; the candidate never selects it",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "stability_state": "experimental"
+    },
     "mumei.cli.evidence.sign": {
       "capabilities": [
         "conformance_traceability"

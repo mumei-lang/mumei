@@ -5,6 +5,7 @@ use mumei_core::correspondence_export;
 use mumei_core::effect_trace;
 use mumei_core::evidence_acceptance::{self, Verdict};
 use mumei_core::evidence_check_acceptance;
+use mumei_core::external_proof_candidate;
 use mumei_core::native_bundle::{self, SourceRecheck};
 use mumei_core::object_acceptance;
 use mumei_core::producer_signature::{self, PRODUCER_SIGNATURE_SCHEMA};
@@ -271,6 +272,19 @@ pub(crate) fn run(command: EvidenceCommand) {
             export_smt_correspondence(Path::new(&input), Path::new(&output_dir), &mut output),
             "Semantic correspondence export failed",
         ),
+        EvidenceCommand::DiagnoseExternalProofCandidate {
+            input,
+            source,
+            json,
+        } => (
+            diagnose_external_proof_candidate(
+                Path::new(&input),
+                Path::new(&source),
+                json,
+                &mut output,
+            ),
+            "External proof candidate diagnosis failed",
+        ),
         EvidenceCommand::CheckReadonlySlice { input } => (
             check_readonly_slice(Path::new(&input), &mut output),
             "Read-only slice check failed",
@@ -331,6 +345,12 @@ pub(crate) fn run(command: EvidenceCommand) {
                 }
                 ("Read-only slice check failed", _) => {
                     "Read-only slice obligation refuted; see JSON diagnostic"
+                }
+                ("External proof candidate diagnosis failed", 2) => {
+                    "Current source is outside the external proof candidate profile; see diagnostic"
+                }
+                ("External proof candidate diagnosis failed", _) => {
+                    "External proof candidate does not match the current obligation; see diagnostic"
                 }
                 ("Effect trace check failed", 2) => {
                     "Effect trace unsupported by the declared profile; see diagnostic"
@@ -1095,6 +1115,63 @@ fn export_smt_correspondence(
         )
         .map_err(|_| "cannot write semantic correspondence export result")?;
     Ok(0)
+}
+
+fn diagnose_external_proof_candidate(
+    input: &Path,
+    source: &Path,
+    json: bool,
+    output: &mut impl Write,
+) -> Result<i32, &'static str> {
+    use external_proof_candidate::{Outcome, MEMBERS};
+
+    let [manifest, candidate_source, semantic_contract, solver_input] =
+        super::input::read_closed_directory(input, &MEMBERS)?;
+    let current = super::input::read_regular_no_symlinks(
+        source,
+        correspondence_export::MAX_SOURCE_BYTES as u64,
+    )?;
+    let diagnostic = external_proof_candidate::diagnose(
+        &current,
+        &correspondence_export::CorrespondenceBundle {
+            manifest,
+            source: candidate_source,
+            semantic_contract,
+            solver_input,
+        },
+    );
+    let mut bytes = if json {
+        serde_json::to_vec_pretty(&diagnostic)
+            .map_err(|_| "cannot encode external proof candidate diagnostic")?
+    } else {
+        let mut text = format!(
+            "External proof candidate: {}\n",
+            match diagnostic.outcome {
+                Outcome::IdentityMatched =>
+                    "names the current obligation; the obligation stays open",
+                Outcome::NotMatched => "does not match the current obligation",
+                Outcome::CurrentSourceUnsupported => "not compared; current source outside profile",
+            }
+        );
+        for (name, status) in diagnostic.checks.entries() {
+            text.push_str(&format!("  {name}: {}\n", status.as_str()));
+        }
+        text.push_str(&format!(
+            "Not covered: {}\nNot established: {}\nScope: identity comparison only; no solver, proof artifact, validator or checker executed. No verdict, certificate, Claim Book, trust, reuse, grade or routing change.",
+            diagnostic.coverage.obligations_not_covered.join(", "),
+            diagnostic.promotion_requirements_not_established.join(", "),
+        ));
+        text.into_bytes()
+    };
+    bytes.push(b'\n');
+    output
+        .write_all(&bytes)
+        .map_err(|_| "cannot write external proof candidate diagnostic")?;
+    Ok(match diagnostic.outcome {
+        Outcome::IdentityMatched => 0,
+        Outcome::NotMatched => 1,
+        Outcome::CurrentSourceUnsupported => 2,
+    })
 }
 
 fn prepare_empty_output_dir(path: &Path) -> Result<(), &'static str> {
