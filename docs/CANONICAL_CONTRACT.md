@@ -50,7 +50,7 @@ Each atom record contains:
 | `surface` | Source-level requires/ensures/cover/decreases/effect declarations, clause labels/modes, and extracted quantifier constraints |
 | `surface_contract_hash` | SHA-256 binding over the `surface` object using `canonical-contract-json-v1` |
 | `surface_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
-| `core_semantics` | Read-only `mumei.core-source-semantics/v1` admission and stable exclusion reasons |
+| `core_semantics` | Read-only `mumei.core-source-semantics/v2` admission, exclusions and definedness obligations |
 | `canonical` | Elaborated signature, clauses, quantifiers, verification views, type contracts, semantic mode, logic-fragment classification, effects, resources, consumption/loop bounds, trust level, and trust boundaries |
 | `canonical_contract_hash` | Stable hash of the canonical representation described below |
 | `canonical_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
@@ -132,8 +132,8 @@ A semantic canonicalization layer can tighten this in a later iteration without 
 canonical JSON routine as `canonical_contract_hash`: compact UTF-8 JSON with
 lexicographically ordered object keys and preserved array order. The
 `surface_contract_hash_algorithm` names that routine. The `core_semantics`
-object reports the versioned, fail-closed S1 admission classifier; its meaning
-and boundary are specified in
+object reports the versioned, fail-closed classifier admission and its sorted
+definedness obligations; its meaning and boundary are specified in
 [CORE_SOURCE_SEMANTICS.md](CORE_SOURCE_SEMANTICS.md).
 
 The `surface` object retains clause labels and assume/check modes in declaration
@@ -159,6 +159,10 @@ drift kinds. A nonzero drift count exits with the existing check-failed code
 `1`. An unreadable, malformed, or wrong-schema baseline exits with input-error
 code `4`. A prior report from before these bindings existed is reported as
 `baseline_missing_binding` and fails closed.
+For a legacy core-semantics baseline without `definedness_obligations`, the
+admission comparison uses only the baseline's existing `in_subset` and
+`exclusions` fields; the missing new field alone does not create admission
+drift.
 
 Drift kinds are:
 
@@ -167,7 +171,7 @@ Drift kinds are:
 | `elaboration_drift` | The surface hash is unchanged while the canonical contract hash differs |
 | `surface_changed` | The surface contract hash differs |
 | `core_semantics_version_changed` | The core-semantics classifier version differs |
-| `core_semantics_admission_changed` | `in_subset` or `exclusions` differs |
+| `core_semantics_admission_changed` | `in_subset` or `exclusions` differs, or `definedness_obligations` differs when the baseline contains that field |
 | `higher_order_transfer_changed` | A callback contract transfer array differs |
 | `atom_added` / `atom_removed` | An atom name appears only in the current or baseline report |
 | `baseline_missing_binding` | A baseline atom lacks `surface_contract_hash` or `core_semantics` |

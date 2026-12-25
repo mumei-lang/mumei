@@ -30,7 +30,7 @@ these nine edges in this order:
 | # | Path | From → to | Relation | Disclosed source and status |
 | --- | --- | --- | --- | --- |
 | 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, input domain, excluded behavior, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
-| 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v1`; otherwise `unsupported`. |
+| 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v2`; otherwise `unsupported`. |
 | 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked`; v1 consumes no independent kernel recheck evidence. |
 | 4 | execution | `hir` → `mir` | `identity` | The `hir_mir` chain-coverage cell. |
 | 5 | execution | `source_atom` → `llvm_ir` | `equivalence` | The `llvm_tv` chain-coverage cell. |
@@ -45,20 +45,32 @@ evidence vocabulary. Every edge serializes `input_domain` as a string or null
 and `excluded_behavior` as an array, preserving the disclosed scope. Fixed
 edges without a scope use null and an empty array.
 
+The `core_semantics` schema accepts both v1 and v2. The
+`definedness_obligations` field is optional so existing v1 reports remain
+valid.
+
 For chain-coverage edges, the report also copies the cell's assumptions,
 input domain and excluded behavior alongside its status, profile and evidence.
 A `checked` status therefore remains bounded by the source cell's disclosed
 input domain and exclusions; it does not establish broader coverage.
 
-For edge 2, the two disclosed assumptions for an admitted atom are:
+For an admitted atom, edge 2 always discloses:
 
 - verifier SMT encoding of HIR is trusted without an independent
-  encoding-soundness proof;
-- the obligation is interpreted under the core semantics' mathematical
-  `Int`/`bool` model; 64-bit wrapping runtime arithmetic is not preserved.
+  encoding-soundness proof.
+
+It also discloses an assumption for each reported definedness obligation:
+
+- `definedness obligation divisor_nonzero is discharged by the verifier's division-safety check`;
+- `definedness obligation i64_arithmetic_no_overflow holds only when verification ran with --check-i64-overflow; otherwise 64-bit wrapping runtime arithmetic is not preserved`;
+- `definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption`.
+
+When no definedness obligations are present, the encoding-soundness
+assumption is the only assumption on edge 2. Edge 2 remains `assumed`; the
+claim graph does not promote any obligation to `checked`.
 
 An excluded atom's edge 2 reason begins
-`outside mumei.core-source-semantics/v1:` and lists its classifier exclusions.
+`outside mumei.core-source-semantics/v2:` and lists its classifier exclusions.
 This is an explicit limitation, not a new verification result.
 
 ## Chain-coverage input

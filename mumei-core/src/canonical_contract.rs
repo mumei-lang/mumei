@@ -726,14 +726,21 @@ pub fn compare_contract_baseline(
                         current: current_semantics["version"].clone(),
                     });
                 }
-                let baseline_admission = serde_json::json!({
+                let mut baseline_admission = serde_json::json!({
                     "in_subset": baseline_semantics["in_subset"].clone(),
                     "exclusions": baseline_semantics["exclusions"].clone(),
                 });
-                let current_admission = serde_json::json!({
+                let mut current_admission = serde_json::json!({
                     "in_subset": current_semantics["in_subset"].clone(),
                     "exclusions": current_semantics["exclusions"].clone(),
                 });
+                if let Some(definedness_obligations) =
+                    baseline_semantics.get("definedness_obligations")
+                {
+                    baseline_admission["definedness_obligations"] = definedness_obligations.clone();
+                    current_admission["definedness_obligations"] =
+                        current_semantics["definedness_obligations"].clone();
+                }
                 if baseline_admission != current_admission {
                     drift.push(CanonicalContractDrift {
                         atom: name.clone(),
@@ -920,6 +927,9 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_string))
             })
+            || semantics
+                .get("definedness_obligations")
+                .is_some_and(|value| !valid_definedness_obligations(value))
         {
             return Err(format!(
                 "baseline atom `{name}` has malformed core_semantics"
@@ -927,6 +937,21 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn valid_definedness_obligations(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.iter().all(|item| {
+            matches!(
+                item.as_str(),
+                Some(
+                    "divisor_nonzero"
+                        | "i64_arithmetic_no_overflow"
+                        | "signed_division_no_overflow"
+                )
+            )
+        })
+    })
 }
 
 fn is_valid_higher_order_transfer(value: &Value) -> bool {
@@ -1424,10 +1449,17 @@ mod tests {
         );
         assert!(first.core_semantics.in_subset);
 
-        let excluded =
+        let division =
             parse_first_atom("atom f(x: i64) -> i64 requires: true; ensures: true; body: x / 2;");
-        let excluded = canonical_contract_atom(&excluded, &env);
-        assert!(!excluded.core_semantics.in_subset);
+        let division = canonical_contract_atom(&division, &env);
+        assert!(division.core_semantics.in_subset);
+        assert_eq!(
+            division.core_semantics.definedness_obligations,
+            vec![
+                "divisor_nonzero".to_owned(),
+                "signed_division_no_overflow".to_owned()
+            ]
+        );
     }
 
     #[test]

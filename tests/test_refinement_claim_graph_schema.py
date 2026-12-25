@@ -38,6 +38,32 @@ def test_schema_and_scalar_report_fixture_conform() -> None:
     VALIDATOR.validate(fixture)
 
 
+def test_schema_accepts_v1_core_semantics_without_definedness_obligations() -> None:
+    fixture = report()
+    semantics = fixture["atoms"][0]["core_semantics"]
+    semantics["version"] = "mumei.core-source-semantics/v1"
+    semantics.pop("definedness_obligations")
+    VALIDATOR.validate(fixture)
+
+
+def test_schema_accepts_v2_definedness_obligations() -> None:
+    fixture = report()
+    fixture["atoms"][0]["core_semantics"]["definedness_obligations"] = [
+        "divisor_nonzero",
+        "i64_arithmetic_no_overflow",
+        "signed_division_no_overflow",
+    ]
+    VALIDATOR.validate(fixture)
+
+
+def test_schema_rejects_unknown_definedness_obligation() -> None:
+    fixture = report()
+    fixture["atoms"][0]["core_semantics"]["definedness_obligations"] = [
+        "unknown_obligation"
+    ]
+    assert not VALIDATOR.is_valid(fixture)
+
+
 def test_schema_rejects_unknown_status_relation_and_extra_fields() -> None:
     fixture = report()
     fixture["atoms"][0]["edges"][0]["status"] = "verified"

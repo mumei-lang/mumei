@@ -90,7 +90,10 @@
       ],
       "properties": {
         "version": {
-          "const": "mumei.core-source-semantics/v1"
+          "enum": [
+            "mumei.core-source-semantics/v1",
+            "mumei.core-source-semantics/v2"
+          ]
         },
         "in_subset": {
           "type": "boolean"
@@ -99,6 +102,17 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/non_blank"
+          },
+          "uniqueItems": true
+        },
+        "definedness_obligations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "divisor_nonzero",
+              "i64_arithmetic_no_overflow",
+              "signed_division_no_overflow"
+            ]
           },
           "uniqueItems": true
         }
