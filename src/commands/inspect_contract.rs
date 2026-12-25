@@ -146,6 +146,12 @@ fn print_text_report(report: &CanonicalContractReport) {
             "  core semantics: {} (in_subset: {})",
             atom.core_semantics.version, atom.core_semantics.in_subset
         );
+        if !atom.core_semantics.definedness_obligations.is_empty() {
+            println!(
+                "  definedness obligations: {}",
+                atom.core_semantics.definedness_obligations.join(", ")
+            );
+        }
         if !atom.core_semantics.exclusions.is_empty() {
             println!(
                 "  core semantics exclusions: {}",

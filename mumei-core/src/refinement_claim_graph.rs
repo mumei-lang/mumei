@@ -230,19 +230,41 @@ pub fn build_atom_with_kernel_evidence(
     });
 
     let (solver_status, solver_reason, solver_assumptions) = if core_semantics.in_subset {
+        let mut assumptions = vec![
+            "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof"
+                .to_owned(),
+        ];
+        for obligation in &core_semantics.definedness_obligations {
+            match obligation.as_str() {
+                "divisor_nonzero" => assumptions.push(
+                    "definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did"
+                        .to_owned(),
+                ),
+                "i64_arithmetic_no_overflow" => assumptions.push(
+                    "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved"
+                        .to_owned(),
+                ),
+                "signed_division_no_overflow" => assumptions.push(
+                    "definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption"
+                        .to_owned(),
+                ),
+                _ => {}
+            }
+        }
         (
             EdgeStatus::Assumed,
-            "mumei.core-source-semantics/v1 admits this source fragment; verifier encoding soundness is not independently established".to_owned(),
-            vec![
-                "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
-                "obligation is interpreted under mumei.core-source-semantics/v1 mathematical Int/bool; 64-bit wrapping runtime arithmetic is not preserved".to_owned(),
-            ],
+            format!(
+                "{} admits this source fragment; verifier encoding soundness is not independently established",
+                core_semantics.version
+            ),
+            assumptions,
         )
     } else {
         (
             EdgeStatus::Unsupported,
             format!(
-                "outside mumei.core-source-semantics/v1: {}",
+                "outside {}: {}",
+                core_semantics.version,
                 core_semantics.exclusions.join(", ")
             ),
             Vec::new(),
@@ -653,13 +675,69 @@ mod tests {
     }
 
     #[test]
-    fn excluded_atom_marks_solver_encoding_unsupported() {
-        let (atom, env) =
-            parse_fixture("atom f(x: i64) -> i64 requires: true; ensures: true; body: x / 2;");
+    fn bitvector_atom_marks_solver_encoding_unsupported() {
+        let (atom, env) = parse_fixture(
+            "atom f(x: i64) -> i64 semantics: bitvec; requires: true; ensures: true; body: x;",
+        );
         let graph = build_atom(&atom, &env, "f".to_owned(), None);
         assert!(!graph.core_semantics.in_subset);
         assert_eq!(graph.edges[1].status, EdgeStatus::Unsupported);
         assert_eq!(graph.weakest.verification, EdgeStatus::Unsupported);
+    }
+
+    #[test]
+    fn in_subset_division_projects_definedness_assumptions() {
+        let (atom, env) = parse_fixture(
+            "atom f(x: i64, y: i64) -> i64 requires: y != 0; ensures: true; body: x / y;",
+        );
+        let graph = build_atom(&atom, &env, "f".to_owned(), None);
+
+        assert_eq!(
+            graph.core_semantics.version,
+            "mumei.core-source-semantics/v2"
+        );
+        assert!(graph.core_semantics.in_subset);
+        assert_eq!(graph.edges[1].status, EdgeStatus::Assumed);
+        assert_eq!(
+            graph.edges[1].assumptions,
+            vec![
+                "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
+                "definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did".to_owned(),
+                "definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn body_arithmetic_assumption_discloses_check_scope() {
+        let (atom, env) =
+            parse_fixture("atom f(x: i64) -> i64 requires: true; ensures: true; body: x + 1;");
+        let graph = build_atom(&atom, &env, "f".to_owned(), None);
+
+        assert_eq!(
+            graph.edges[1].assumptions,
+            vec![
+                "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
+                "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn in_subset_without_definedness_obligations_keeps_only_encoding_assumption() {
+        let (atom, env) =
+            parse_fixture("atom f(x: i64) -> i64 requires: true; ensures: true; body: x;");
+        let graph = build_atom(&atom, &env, "f".to_owned(), None);
+
+        assert!(graph.core_semantics.definedness_obligations.is_empty());
+        assert_eq!(graph.edges[1].status, EdgeStatus::Assumed);
+        assert_eq!(
+            graph.edges[1].assumptions,
+            vec![
+                "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof"
+                    .to_owned()
+            ]
+        );
     }
 
     #[test]

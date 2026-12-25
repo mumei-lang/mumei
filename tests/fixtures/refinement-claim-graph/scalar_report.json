@@ -15,9 +15,12 @@
     {
       "name": "inc",
       "core_semantics": {
-        "version": "mumei.core-source-semantics/v1",
+        "version": "mumei.core-source-semantics/v2",
         "in_subset": true,
-        "exclusions": []
+        "exclusions": [],
+        "definedness_obligations": [
+          "i64_arithmetic_no_overflow"
+        ]
       },
       "edges": [
         {
@@ -59,14 +62,14 @@
           "relation_kind": "refinement",
           "status": "assumed",
           "source": "verifier_encoding",
-          "reason": "mumei.core-source-semantics/v1 admits this source fragment; verifier encoding soundness is not independently established",
-          "bounded_profile": "mumei.core-source-semantics/v1",
+          "reason": "mumei.core-source-semantics/v2 admits this source fragment; verifier encoding soundness is not independently established",
+          "bounded_profile": "mumei.core-source-semantics/v2",
           "input_domain": null,
           "evidence": null,
           "excluded_behavior": [],
           "assumptions": [
             "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof",
-            "obligation is interpreted under mumei.core-source-semantics/v1 mathematical Int/bool; 64-bit wrapping runtime arithmetic is not preserved"
+            "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved"
           ]
         },
         {

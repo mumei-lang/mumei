@@ -874,6 +874,45 @@ fn text_output_is_human_readable_and_directory_input_is_rejected() {
 }
 
 #[test]
+fn text_output_lists_definedness_obligations_only_when_present() {
+    let dir = TestDir::new("text_definedness");
+    dir.write(
+        "division.mm",
+        "atom quotient(x: i64, y: i64) -> i64\n\
+         requires: y != 0;\n\
+         ensures: true;\n\
+         body: x / y;\n",
+    );
+    let output = dir.run(&["inspect-contract", "division.mm"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    let semantics_line = text.find("  core semantics:").unwrap();
+    let obligations_line = text
+        .find("  definedness obligations: divisor_nonzero, signed_division_no_overflow")
+        .unwrap();
+    assert!(semantics_line < obligations_line);
+
+    dir.write(
+        "identity.mm",
+        "atom identity(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: x;\n",
+    );
+    let output = dir.run(&["inspect-contract", "identity.mm"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("definedness obligations:"));
+}
+
+#[test]
 fn inspection_does_not_write_project_files() {
     let dir = TestDir::new("readonly");
     dir.write(
@@ -1144,6 +1183,102 @@ fn core_semantics_version_and_admission_drift_are_reported_separately() {
     assert_eq!(drift.len(), 2);
     assert_eq!(drift[0]["kind"], "core_semantics_admission_changed");
     assert_eq!(drift[1]["kind"], "core_semantics_version_changed");
+}
+
+#[test]
+fn legacy_core_semantics_baseline_without_definedness_only_reports_version_drift() {
+    let dir = TestDir::new("baseline-core-semantics-v1");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    let mut baseline = dir.inspect_json("contract.mm");
+    let semantics = baseline["atoms"][0]["core_semantics"]
+        .as_object_mut()
+        .unwrap();
+    semantics.insert(
+        "version".to_owned(),
+        Value::String("mumei.core-source-semantics/v1".to_owned()),
+    );
+    semantics.remove("definedness_obligations");
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+    assert_eq!(drift.len(), 1);
+    assert_eq!(drift[0]["kind"], "core_semantics_version_changed");
+}
+
+#[test]
+fn differing_v2_definedness_obligations_report_admission_drift() {
+    let dir = TestDir::new("baseline-core-semantics-v2-obligations");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64, y: i64) -> i64 requires: y != 0; ensures: true; body: x / y;",
+    );
+    let mut baseline = dir.inspect_json("contract.mm");
+    baseline["atoms"][0]["core_semantics"]["definedness_obligations"] =
+        serde_json::json!(["divisor_nonzero"]);
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+    assert_eq!(drift.len(), 1);
+    assert_eq!(drift[0]["kind"], "core_semantics_admission_changed");
+}
+
+#[test]
+fn malformed_definedness_obligations_baseline_is_input_error() {
+    let dir = TestDir::new("baseline-core-semantics-malformed-obligations");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    let mut baseline = dir.inspect_json("contract.mm");
+    baseline["atoms"][0]["core_semantics"]["definedness_obligations"] =
+        Value::String("malformed".to_owned());
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
+
+    baseline["atoms"][0]["core_semantics"]["definedness_obligations"] =
+        serde_json::json!(["unknown_obligation"]);
+    dir.write("baseline.json", &baseline.to_string());
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(4));
 }
 
 #[test]

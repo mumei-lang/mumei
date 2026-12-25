@@ -44,6 +44,39 @@ const UNBOUNDED_INC: &str = "atom next_epoch(epoch: i64) -> i64\n\
     body: { epoch + 1 };\n";
 
 #[test]
+fn division_definedness_probe_documents_current_verifier_checks() {
+    let division_by_zero = "atom f(x: i64, y: i64) -> i64\n\
+        requires: true;\n\
+        ensures: true;\n\
+        body: x / y;\n";
+    let guarded_division = "atom f(x: i64, y: i64) -> i64\n\
+        requires: y != 0;\n\
+        ensures: true;\n\
+        body: x / y;\n";
+
+    let zero_output = verify("division_zero_probe", division_by_zero, &["--json"]);
+    assert_eq!(zero_output.status.code(), Some(1), "{}", text(&zero_output));
+    assert!(text(&zero_output).contains("\"failure_type\": \"division_by_zero\""));
+
+    let guarded_output = verify("division_guard_probe", guarded_division, &["--json"]);
+    assert!(guarded_output.status.success(), "{}", text(&guarded_output));
+    assert!(text(&guarded_output).contains("\"outcome_class\": \"passed\""));
+
+    // This records the current Int-mode gap; a future verifier fix should deliberately update it.
+    let signed_overflow_output = verify(
+        "signed_division_overflow_probe",
+        guarded_division,
+        &["--json", "--check-i64-overflow"],
+    );
+    assert!(
+        signed_overflow_output.status.success(),
+        "{}",
+        text(&signed_overflow_output)
+    );
+    assert!(text(&signed_overflow_output).contains("\"outcome_class\": \"passed\""));
+}
+
+#[test]
 fn unbounded_increment_verifies_by_default() {
     let output = verify("default", UNBOUNDED_INC, &[]);
     assert!(output.status.success(), "{}", text(&output));

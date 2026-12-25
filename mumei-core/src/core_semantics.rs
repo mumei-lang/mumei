@@ -5,8 +5,9 @@ use crate::verification::fragment::{
 };
 use crate::verification::ModuleEnv;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
-pub const CORE_SOURCE_SEMANTICS_VERSION: &str = "mumei.core-source-semantics/v1";
+pub const CORE_SOURCE_SEMANTICS_VERSION: &str = "mumei.core-source-semantics/v2";
 pub const CORE_SOURCE_SEMANTICS_BOUNDARY: &str = "read-only admission to a documented mathematical source subset; not a solver verdict, proof of verifier-encoding soundness, compiler correctness, runtime correctness, termination evidence, certificate validation, or routing decision";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -14,12 +15,15 @@ pub struct CoreSemanticsAdmission {
     pub version: &'static str,
     pub in_subset: bool,
     pub exclusions: Vec<String>,
+    pub definedness_obligations: Vec<String>,
 }
 
 pub fn classify_atom(atom: &Atom, module_env: &ModuleEnv) -> CoreSemanticsAdmission {
     let source_admission = crate::source_hir_correspondence::admit_atom(atom, module_env);
     let mut exclusions = source_admission.reasons;
     exclusions.extend(source_admission.unavailable_reasons);
+    let operators = atom_arithmetic_operators(atom, module_env);
+    let mut definedness_obligations = Vec::new();
 
     if source_admission.status == AdmissionStatus::OutsideProfile && exclusions.is_empty() {
         exclusions.push("source_hir_admission_failed".to_owned());
@@ -30,8 +34,18 @@ pub fn classify_atom(atom: &Atom, module_env: &ModuleEnv) -> CoreSemanticsAdmiss
     if atom_requires_bitvector_semantics_in_module(atom, module_env) {
         exclusions.push("bitvector_semantics_required".to_owned());
     }
-    if atom_has_division_or_remainder(atom, module_env) {
-        exclusions.push("division_or_remainder_semantics_unresolved".to_owned());
+    if operators.contains(&ArithmeticOperator::Div) || operators.contains(&ArithmeticOperator::Rem)
+    {
+        definedness_obligations.push("divisor_nonzero".to_owned());
+    }
+    if operators.contains(&ArithmeticOperator::Add)
+        || operators.contains(&ArithmeticOperator::Sub)
+        || operators.contains(&ArithmeticOperator::Mul)
+    {
+        definedness_obligations.push("i64_arithmetic_no_overflow".to_owned());
+    }
+    if operators.contains(&ArithmeticOperator::Div) {
+        definedness_obligations.push("signed_division_no_overflow".to_owned());
     }
     if atom_references_shadowed_builtin_scalar(atom, module_env) {
         exclusions.push("builtin_scalar_type_shadowed".to_owned());
@@ -39,10 +53,13 @@ pub fn classify_atom(atom: &Atom, module_env: &ModuleEnv) -> CoreSemanticsAdmiss
 
     exclusions.sort();
     exclusions.dedup();
+    definedness_obligations.sort();
+    definedness_obligations.dedup();
     CoreSemanticsAdmission {
         version: CORE_SOURCE_SEMANTICS_VERSION,
         in_subset: source_admission.status == AdmissionStatus::InProfile && exclusions.is_empty(),
         exclusions,
+        definedness_obligations,
     }
 }
 
@@ -75,64 +92,86 @@ fn type_chain_references_name(type_name: &str, name: &str, module_env: &ModuleEn
     false
 }
 
-fn atom_has_division_or_remainder(atom: &Atom, module_env: &ModuleEnv) -> bool {
-    if expression_text_has_division_or_remainder(&atom.requires)
-        || expression_text_has_division_or_remainder(&atom.ensures)
-        || atom
-            .covers
-            .iter()
-            .any(|cover| expression_text_has_division_or_remainder(&cover.clause))
-    {
-        return true;
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ArithmeticOperator {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
 
-    if parse_body_expr_checked(&atom.body_expr)
-        .is_ok_and(|body| stmt_has_division_or_remainder(&body))
-    {
-        return true;
+fn atom_arithmetic_operators(atom: &Atom, module_env: &ModuleEnv) -> BTreeSet<ArithmeticOperator> {
+    let mut operators = BTreeSet::new();
+    collect_expression_text_operators(&atom.requires, &mut operators);
+    collect_expression_text_operators(&atom.ensures, &mut operators);
+    for cover in &atom.covers {
+        collect_expression_text_operators(&cover.clause, &mut operators);
     }
-
-    atom.params
+    if let Ok(body) = parse_body_expr_checked(&atom.body_expr) {
+        collect_statement_operators(&body, &mut operators);
+    }
+    for refined in atom
+        .params
         .iter()
         .filter_map(|param| param.type_name.as_deref())
         .chain(atom.return_type.as_deref())
         .filter_map(|type_name| module_env.refined_chain(type_name).ok())
         .flatten()
-        .any(|refined| expression_text_has_division_or_remainder(&refined.predicate_raw))
+    {
+        collect_expression_text_operators(&refined.predicate_raw, &mut operators);
+    }
+    operators
 }
 
-fn expression_text_has_division_or_remainder(source: &str) -> bool {
-    parse_expression_checked(source).is_ok_and(|expr| expr_has_division_or_remainder(&expr))
+fn collect_expression_text_operators(source: &str, operators: &mut BTreeSet<ArithmeticOperator>) {
+    if let Ok(expr) = parse_expression_checked(source) {
+        collect_expression_operators(&expr, operators);
+    }
 }
 
-fn expr_has_division_or_remainder(expr: &Expr) -> bool {
+fn collect_expression_operators(expr: &Expr, operators: &mut BTreeSet<ArithmeticOperator>) {
     match expr {
         Expr::BinaryOp(left, op, right) => {
-            matches!(op, Op::Div | Op::Rem)
-                || expr_has_division_or_remainder(left)
-                || expr_has_division_or_remainder(right)
+            let operator = match op {
+                Op::Add => Some(ArithmeticOperator::Add),
+                Op::Sub => Some(ArithmeticOperator::Sub),
+                Op::Mul => Some(ArithmeticOperator::Mul),
+                Op::Div => Some(ArithmeticOperator::Div),
+                Op::Rem => Some(ArithmeticOperator::Rem),
+                _ => None,
+            };
+            if let Some(operator) = operator {
+                operators.insert(operator);
+            }
+            collect_expression_operators(left, operators);
+            collect_expression_operators(right, operators);
         }
-        Expr::Paren(inner) => expr_has_division_or_remainder(inner),
+        Expr::Paren(inner) => collect_expression_operators(inner, operators),
         Expr::IfThenElse {
             cond,
             then_branch,
             else_branch,
         } => {
-            expr_has_division_or_remainder(cond)
-                || stmt_has_division_or_remainder(then_branch)
-                || stmt_has_division_or_remainder(else_branch)
+            collect_expression_operators(cond, operators);
+            collect_statement_operators(then_branch, operators);
+            collect_statement_operators(else_branch, operators);
         }
-        Expr::Block(stmt) => stmt_has_division_or_remainder(stmt),
-        _ => false,
+        Expr::Block(stmt) => collect_statement_operators(stmt, operators),
+        _ => {}
     }
 }
 
-fn stmt_has_division_or_remainder(stmt: &Stmt) -> bool {
+fn collect_statement_operators(stmt: &Stmt, operators: &mut BTreeSet<ArithmeticOperator>) {
     match stmt {
-        Stmt::Let { value, .. } => expr_has_division_or_remainder(value),
-        Stmt::Expr(value, _) => expr_has_division_or_remainder(value),
-        Stmt::Block(stmts, _) => stmts.iter().any(stmt_has_division_or_remainder),
-        _ => false,
+        Stmt::Let { value, .. } => collect_expression_operators(value, operators),
+        Stmt::Expr(value, _) => collect_expression_operators(value, operators),
+        Stmt::Block(stmts, _) => {
+            for stmt in stmts {
+                collect_statement_operators(stmt, operators);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -187,6 +226,10 @@ mod tests {
         assert_eq!(admission.version, CORE_SOURCE_SEMANTICS_VERSION);
         assert!(admission.in_subset);
         assert!(admission.exclusions.is_empty());
+        assert_eq!(
+            admission.definedness_obligations,
+            vec!["i64_arithmetic_no_overflow".to_owned()]
+        );
     }
 
     #[test]
@@ -234,10 +277,6 @@ mod tests {
                 "top_level_quantifier",
             ),
             (
-                "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: x / y;",
-                "division_or_remainder_semantics_unresolved",
-            ),
-            (
                 "atom f(x: i64) -> i64 semantics: bitvector; requires: true; ensures: true; body: x;",
                 "unsupported_semantics_value",
             ),
@@ -257,6 +296,82 @@ mod tests {
         assert_eq!(
             classify_atom(&atom, &module_env),
             classify_atom(&atom, &module_env)
+        );
+    }
+
+    #[test]
+    fn division_and_remainder_have_operator_specific_definedness_obligations() {
+        let (atom, module_env) = parse_fixture(
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: x / y;",
+            "f",
+        );
+        let admission = classify_atom(&atom, &module_env);
+        assert!(admission.in_subset);
+        assert!(admission.exclusions.is_empty());
+        assert_eq!(
+            admission.definedness_obligations,
+            vec![
+                "divisor_nonzero".to_owned(),
+                "signed_division_no_overflow".to_owned()
+            ]
+        );
+
+        let (atom, module_env) = parse_fixture(
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: x % y;",
+            "f",
+        );
+        let admission = classify_atom(&atom, &module_env);
+        assert!(admission.in_subset);
+        assert_eq!(
+            admission.definedness_obligations,
+            vec!["divisor_nonzero".to_owned()]
+        );
+
+        let (atom, module_env) = parse_fixture(
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: x / y + x / y;",
+            "f",
+        );
+        assert_eq!(
+            classify_atom(&atom, &module_env).definedness_obligations,
+            vec![
+                "divisor_nonzero".to_owned(),
+                "i64_arithmetic_no_overflow".to_owned(),
+                "signed_division_no_overflow".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn definedness_operators_are_collected_from_each_source_location() {
+        let (atom, module_env) = parse_fixture(
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: result == x + 1; body: x;",
+            "f",
+        );
+        assert_eq!(
+            classify_atom(&atom, &module_env).definedness_obligations,
+            vec!["i64_arithmetic_no_overflow".to_owned()]
+        );
+
+        let (atom, module_env) = parse_fixture(
+            "atom f(ok: bool) -> bool requires: true; ensures: true; body: if ok { true } else { false };",
+            "f",
+        );
+        assert!(classify_atom(&atom, &module_env)
+            .definedness_obligations
+            .is_empty());
+
+        let (atom, module_env) = parse_fixture(
+            "type Quotient = i64 where v / 2 > 0; atom f(x: Quotient) -> i64 requires: true; ensures: true; body: x;",
+            "f",
+        );
+        let admission = classify_atom(&atom, &module_env);
+        assert!(admission.in_subset, "{admission:?}");
+        assert_eq!(
+            admission.definedness_obligations,
+            vec![
+                "divisor_nonzero".to_owned(),
+                "signed_division_no_overflow".to_owned()
+            ]
         );
     }
 
