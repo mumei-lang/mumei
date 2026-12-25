@@ -6,7 +6,7 @@
 //! or grade can be built from it.
 
 use crate::correspondence_export::{
-    export_source, CorrespondenceBundle, CONTRACT_MEMBER, MANIFEST_MEMBER, MAX_CONTRACT_BYTES,
+    export_source_v1, CorrespondenceBundle, CONTRACT_MEMBER, MANIFEST_MEMBER, MAX_CONTRACT_BYTES,
     MAX_MANIFEST_BYTES, MAX_PARAMETERS, MAX_SOLVER_INPUT_BYTES, MAX_SOURCE_BYTES, PROFILE,
     SOLVER_INPUT_MEMBER, SOURCE_MEMBER,
 };
@@ -182,10 +182,12 @@ pub fn diagnose(current_source: &[u8], candidate: &CorrespondenceBundle) -> Cand
     };
     let current = std::str::from_utf8(current_source)
         .ok()
-        .and_then(|source| export_source(source).ok())
+        .and_then(|source| export_source_v1(source).ok())
         .and_then(Current::new);
 
-    let template = export_source(TEMPLATE_SOURCE).ok().and_then(Current::new);
+    let template = export_source_v1(TEMPLATE_SOURCE)
+        .ok()
+        .and_then(Current::new);
 
     let expected = current.as_ref();
     let contract_field = |key: &str| {
@@ -435,6 +437,7 @@ fn digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::correspondence_export::export_source;
 
     const SOURCE: &str = "atom clamp(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: { if x < 0 { 0 } else { x } };\n";
 
@@ -671,6 +674,18 @@ mod tests {
             let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
             assert!(mismatched(&diagnostic).contains(&"contract_representation"));
         }
+    }
+
+    #[test]
+    fn p2_bundle_is_not_admitted_by_the_v1_candidate_diagnostic() {
+        const P2_SOURCE: &str = "atom divide(x: i64, y: i64) -> i64\nrequires: y != 0;\nensures: result == x;\nbody: { x / y };\n";
+        let candidate = export_source(P2_SOURCE).unwrap();
+        let diagnostic = diagnose(P2_SOURCE.as_bytes(), &candidate);
+        assert_eq!(diagnostic.outcome, Outcome::CurrentSourceUnsupported);
+        assert_eq!(diagnostic.profile, PROFILE);
+        assert!(diagnostic.coverage.current_obligation.is_none());
+        assert_eq!(diagnostic.checks.source_bytes, CheckStatus::NotEvaluated);
+        assert_non_promoting(&diagnostic);
     }
 
     #[test]

@@ -219,6 +219,106 @@ ownership, heap access and mutation are not in the fragment. Unary logical
 `!` is recognized only through the parser's exact desugaring; general unary
 minus is outside except when the parser has folded it into an integer literal.
 
+## P2 arithmetic/bitvector profile
+
+`mumei.pure-i64-arithmetic-bitvector/v1` is an exporter-only extension of the
+v1 source fragment. Export first attempts the unchanged
+`mumei.pure-i64-comparison-bitvector/v1` profile. It uses P2 only when v1
+rejects the source as unsupported; a source admitted by v1 always retains the
+v1 manifest, contract and solver-input bytes. No CLI option selects P2.
+
+P2 keeps the same one-atom module shape, `i64` parameters and return type,
+source/token/depth/node limits, and `ensures` grammar as v1. `ensures`
+comparison operands remain integer literals, parameters or `result`, with no
+arithmetic in the clause. `requires` uses the same Boolean contract-position
+grammar: `true`/`false`, comparisons over integer literals and parameter
+names, `&&`, `||`, `=>`, logical `!`, parentheses and the checked parser's
+comparison-chain normalization. It cannot refer to `result` or contain
+arithmetic. Only a parsed literal `false` is rejected structurally; semantic
+unsatisfiability of `requires` is not detected by correspondence export or
+recheck and remains the Core verifier's vacuity check. Its clause is recorded
+as a trusted caller precondition.
+
+The implementation-body integer grammar extends v1 with binary `+`, `-`, `*`,
+`/` and `%`. Core's parser precedence and associativity are preserved:
+`*`, `/` and `%` bind more tightly than `+` and `-`; both levels are
+left-associative and bind more tightly than comparisons. Negative integer
+literals retain the checked parser's existing folded AST representation.
+Inside body `if` conditions, comparison operands may use `+`, `-` and `*`,
+but may not use `/` or `%`.
+
+P2 uses the same declarations, bit-vector literals, signed comparisons,
+Boolean operators, logical negation and `ite` encoding as v1. Arithmetic
+operators encode exactly as follows, preserving operand order:
+
+| source operator | canonical SMT-LIB operator |
+| --- | --- |
+| `a + b` | `(bvadd A B)` |
+| `a - b` | `(bvsub A B)` |
+| `a * b` | `(bvmul A B)` |
+| `a / b` | `(bvsdiv A B)` |
+| `a % b` | `(bvsrem A B)` |
+
+P2 walks the body integer-expression tree once, post-order and left-to-right.
+For each `/` or `%`, after walking its left operand `a` and right operand `b`,
+it appends this definedness formula using their encoded terms `A` and `B`:
+
+```lisp
+(and (not (= B #x0000000000000000))
+     (not (and (= A #x8000000000000000)
+               (= B #xffffffffffffffff))))
+```
+
+This excludes both a zero divisor and the signed `i64::MIN / -1` overflow
+case. P2 applies the same conservative `i64::MIN % -1` exclusion to
+remainder, although that pair does not overflow for remainder. For an
+`if c { t } else { e }`, the walk pushes encoded condition `C` for `t` and
+`(not C)` for `e`. An obligation with no active path is emitted as `D`; under
+one path it is `(=> G D)`; under multiple paths it is
+`(=> (and g1 g2 ...) D)`, with guards ordered outermost first. The list is
+appended to the conclusion in traversal order, independently of how many
+times `result` occurs in `ensures`.
+
+The P2 solver input has the same `QF_BV` logic, parameter declarations, LF
+line endings, single-space formatting and final `(check-sat)` as v1. Its
+assertion is:
+
+```lisp
+(assert (and REQ (not CONCL)))
+```
+
+`REQ` is the encoded `requires` clause. If there are no definedness
+obligations, `CONCL` is the encoded `ensures`; otherwise it is
+`(and D1 ... Dn ENS)`. `ENS` uses the v1 contract encoding with `result`
+recursively replaced by the encoded body.
+
+P2 manifests retain `validation_method`,
+`canonicalization: "smtlib2-structural-ast/v1"`,
+`integer_model: "wrapping_i64"` and `solver_logic: "QF_BV"`, and set
+`source_profile` to `mumei.pure-i64-arithmetic-bitvector/v1`. The exporter
+configuration fingerprint uses that profile value. The contract has the same
+profile, with numeric semantics
+`arithmetic: "wrapping_bitvector_64"`,
+`division: "signed_truncating_bitvector_64_definedness_obligation"` and
+`comparisons: "signed_bitvector_64"`; shifts, bitwise operations and
+conversions remain `not_in_profile`. Its transformation relation is
+`requires_and_negated_definedness_and_postcondition_after_result_substitution`.
+Its specification identity uses
+`mumei.pure-i64-arithmetic-specification-identity-json-sha256/v1` over the
+canonical JSON object with the P2 internal profile value
+`mumei.pure-i64-arithmetic/v1`, canonical requires and ensures text,
+parameter-order binders of type `i64`, and return type `i64`. The obligation
+ID and implementation identity retain the v1 formats. In addition to v1
+assumptions, the contract records
+`requires_clause_is_a_trusted_caller_precondition`.
+
+P2 encodes wrapping 64-bit machine semantics. Core's verifier interprets
+integer arithmetic over unbounded `Int`, so the two may legitimately
+disagree: for example, `result > x` for the body `x + 1` is not true for every
+wrapping `i64` input. That disagreement is expected and must not be “fixed” by
+changing verifier decisions. P2 remains pilot-only: export is not validation,
+solver execution, proof evidence, Core acceptance or proof authority.
+
 ## Boundary
 
 The contract's transformation edge is exactly
