@@ -24,6 +24,7 @@ pub mod execution_log;
 pub mod object_acceptance;
 // NOTE: ffi module contains HTTP/JSON/server FFI backends not yet wired into the public API
 #[allow(dead_code)]
+pub mod external_proof_candidate;
 pub mod ffi;
 pub mod hir;
 pub mod inspect;

@@ -1,0 +1,371 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mumei-lang.org/schema/external-proof-candidate-diagnostic.schema.json",
+  "title": "Mumei External Proof Candidate Diagnostic v1",
+  "description": "Non-promoting comparison of an external proof candidate bundle with the obligation derived from the current source. Not Evidence, a proof certificate, an acceptance decision or proof authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "outcome",
+    "promotion",
+    "checks",
+    "candidate",
+    "coverage",
+    "promotion_requirements_not_established",
+    "authority_effect"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "mumei.external-proof-candidate-diagnostic/v1"
+    },
+    "profile": {
+      "const": "mumei.pure-i64-comparison-bitvector/v1"
+    },
+    "outcome": {
+      "enum": [
+        "identity_matched",
+        "not_matched",
+        "current_source_unsupported"
+      ]
+    },
+    "promotion": {
+      "const": "not_eligible"
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest_representation",
+        "contract_representation",
+        "manifest_member_digests",
+        "source_bytes",
+        "atom_identity",
+        "specification_identity",
+        "implementation_identity",
+        "obligation_identity",
+        "contract_content",
+        "solver_input_bytes",
+        "manifest_content"
+      ],
+      "properties": {
+        "manifest_representation": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "contract_representation": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "manifest_member_digests": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "source_bytes": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "atom_identity": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "specification_identity": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "implementation_identity": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "obligation_identity": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "contract_content": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "solver_input_bytes": {
+          "$ref": "#/$defs/checkStatus"
+        },
+        "manifest_content": {
+          "$ref": "#/$defs/checkStatus"
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest_sha256",
+        "source_sha256",
+        "semantic_contract_sha256",
+        "solver_input_sha256"
+      ],
+      "properties": {
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "semantic_contract_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "solver_input_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current_obligation",
+        "obligations_not_covered"
+      ],
+      "properties": {
+        "current_obligation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/currentObligation"
+            }
+          ]
+        },
+        "obligations_not_covered": {
+          "const": [
+            "specification_validation",
+            "specification_coverage",
+            "vacuity",
+            "effects",
+            "termination",
+            "native_obligations"
+          ]
+        }
+      }
+    },
+    "promotion_requirements_not_established": {
+      "const": [
+        "independent_correspondence_validation",
+        "proof_artifact_recheck",
+        "consumer_evidence_acceptance",
+        "backend_adoption_review",
+        "per_invocation_opt_in",
+        "core_typed_acceptance"
+      ]
+    },
+    "authority_effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "proof_certificate",
+        "claim_book",
+        "trust_inventory",
+        "proof_reuse",
+        "seal_grade",
+        "default_routing"
+      ],
+      "properties": {
+        "verdict": {
+          "const": "unchanged"
+        },
+        "proof_certificate": {
+          "const": "unchanged"
+        },
+        "claim_book": {
+          "const": "unchanged"
+        },
+        "trust_inventory": {
+          "const": "unchanged"
+        },
+        "proof_reuse": {
+          "const": "unchanged"
+        },
+        "seal_grade": {
+          "const": "unchanged"
+        },
+        "default_routing": {
+          "const": "unchanged"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "identity_matched"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "manifest_representation": {
+                "const": "matched"
+              },
+              "contract_representation": {
+                "const": "matched"
+              },
+              "manifest_member_digests": {
+                "const": "matched"
+              },
+              "source_bytes": {
+                "const": "matched"
+              },
+              "atom_identity": {
+                "const": "matched"
+              },
+              "specification_identity": {
+                "const": "matched"
+              },
+              "implementation_identity": {
+                "const": "matched"
+              },
+              "obligation_identity": {
+                "const": "matched"
+              },
+              "contract_content": {
+                "const": "matched"
+              },
+              "solver_input_bytes": {
+                "const": "matched"
+              },
+              "manifest_content": {
+                "const": "matched"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "not_matched"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "not": {
+              "properties": {
+                "manifest_representation": {
+                  "const": "matched"
+                },
+                "contract_representation": {
+                  "const": "matched"
+                },
+                "manifest_member_digests": {
+                  "const": "matched"
+                },
+                "source_bytes": {
+                  "const": "matched"
+                },
+                "atom_identity": {
+                  "const": "matched"
+                },
+                "specification_identity": {
+                  "const": "matched"
+                },
+                "implementation_identity": {
+                  "const": "matched"
+                },
+                "obligation_identity": {
+                  "const": "matched"
+                },
+                "contract_content": {
+                  "const": "matched"
+                },
+                "solver_input_bytes": {
+                  "const": "matched"
+                },
+                "manifest_content": {
+                  "const": "matched"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "current_source_unsupported"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "current_obligation": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "current_obligation": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "checkStatus": {
+      "enum": [
+        "matched",
+        "mismatched",
+        "not_evaluated"
+      ]
+    },
+    "currentObligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "source_sha256",
+        "specification_sha256",
+        "implementation_sha256",
+        "solver_input_sha256",
+        "closure"
+      ],
+      "properties": {
+        "kind": {
+          "const": "postcondition"
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "specification_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "implementation_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "solver_input_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "closure": {
+          "const": "not_established"
+        }
+      }
+    }
+  }
+}

@@ -18,6 +18,7 @@ description: "Generated exhaustive reference for visible Mumei commands, argumen
 | `mumei evidence accept-source` | 17 | Evaluate representation plus fresh same-profile source consistency into a bounded acceptance descriptor |
 | `mumei evidence verify-source` | 4 | Freshly verify one C03 pure-i64 source postcondition, not LLVM/artifacts or proof acceptance |
 | `mumei evidence export-smt-correspondence` | 1 | Export one narrow pure-i64 comparison/bitvector atom as a semantic-correspondence bundle; no validation, solver execution, Evidence or proof authority |
+| `mumei evidence diagnose-external-proof-candidate` | 2 | Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile. |
 | `mumei evidence check-readonly-slice` | 0 | Check read-only i64 slice source obligations with Z3; emits a JSON diagnostic, not Evidence or LLVM |
 | `mumei evidence sign` | 5 | Detachably sign a bounded record's raw bytes with a declared ed25519 key into a producer-signature envelope; binds the declared key id only |
 | `mumei evidence keygen` | 1 | Generate a fresh ed25519 producer keypair; writes the 64-char hex secret to a new file and prints only the public key |
@@ -295,6 +296,29 @@ Usage: mumei evidence export-smt-correspondence --output-dir <OUTPUT_DIR> <INPUT
 | Option | Default | Possible values | Description |
 |---|---|---|---|
 | `--output-dir <OUTPUT_DIR>` | — | — | Empty output directory receiving exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; created if absent, never overwritten |
+
+## `mumei evidence diagnose-external-proof-candidate`
+
+Core re-derives the single supported obligation from the caller's current source and compares it with the candidate's exact bytes and declared identities. `identity_matched` means only that the candidate names the current obligation: the obligation stays open, no proof artifact is examined, and no external checker is run. The result never changes a verdict, proof certificate, Claim Book, trust inventory, proof cache, Seal Grade or default routing. Exit 0: identity matched; 1: not matched, or the input could not be read; 2: the current source is outside the profile.
+
+Usage:
+
+```text
+Usage: mumei evidence diagnose-external-proof-candidate [OPTIONS] --source <SOURCE> <INPUT>
+```
+
+### Positional arguments
+
+| Name | Required | Description |
+|---|---|---|
+| `INPUT` | Yes | Candidate directory holding exactly correspondence-manifest.json, source.mm, semantic-contract.json and solver-input.smt2; symlinks and extra members are rejected |
+
+### Options
+
+| Option | Default | Possible values | Description |
+|---|---|---|---|
+| `--source <SOURCE>` | — | — | Current regular source file (at most 65,536 bytes), selected by the caller rather than the candidate |
+| `--json` | false | — | Print the mumei.external-proof-candidate-diagnostic/v1 diagnostic, not Evidence or a certificate |
 
 ## `mumei evidence check-readonly-slice`
 

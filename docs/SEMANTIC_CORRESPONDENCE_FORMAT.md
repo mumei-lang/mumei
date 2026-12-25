@@ -227,3 +227,48 @@ The contract's transformation edge is exactly
 correspondence, solver success, artifact validity, Evidence acceptance or
 proof authority. Those require the independent structural validator and the
 separate consumer gates.
+
+## Non-promoting candidate diagnostic
+
+`mumei evidence diagnose-external-proof-candidate <DIR> --source <CURRENT.mm>`
+compares a candidate bundle with the obligation Core derives again from the
+caller's current source. It runs no solver, validator or proof checker, and it
+writes no file.
+
+The candidate directory must contain exactly the four bundle members above.
+Missing, extra, oversized, symlinked or non-regular members are rejected before
+any diagnostic is printed. A proof artifact is therefore not an accepted
+member: its recheck is a separate step that this command does not perform.
+
+The diagnostic checks:
+
+- the strict JSON form, schema and profile of the manifest and contract;
+- the manifest's digests and sizes against the member bytes;
+- the source bytes, atom, specification, implementation and obligation
+  identities against the current source;
+- the whole contract and the exact solver input bytes against Core's own
+  export;
+- the remaining manifest fields, including the exporter identity. A bundle
+  from another Mumei version does not match and must be exported again.
+
+`obligation_identity` alone is not enough. Another body under the same
+specification has the same obligation ID, and is reported through
+`implementation_identity`.
+
+| Outcome | Exit | Meaning |
+| --- | --- | --- |
+| `identity_matched` | 0 | Every check matched. The obligation is still open. |
+| `not_matched` | 1 | At least one check is `mismatched` or `not_evaluated`. |
+| `current_source_unsupported` | 2 | The current source is outside the profile, for example a module with two atoms. `current_obligation` is `null`, which does not mean that nothing is left to prove. |
+
+An input that cannot be read also exits 1, with an empty standard output.
+
+`--json` prints
+[`mumei.external-proof-candidate-diagnostic/v1`](../schema/external-proof-candidate-diagnostic.schema.json).
+In every outcome it lists the obligations the profile does not cover and the
+promotion requirements that are not established. `promotion` is always
+`not_eligible`, and the current obligation's `closure` is always
+`not_established`. The comparison against Core's own export is not independent
+correspondence validation. The result is not Evidence or a proof certificate,
+and it does not change a verdict, Claim Book, trust inventory, proof reuse,
+Seal Grade or default routing.

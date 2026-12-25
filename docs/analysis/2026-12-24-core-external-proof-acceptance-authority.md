@@ -184,6 +184,8 @@ axiom audit、native/runtime の境界を弱めない。既存経路で独立に
    obligation/coverage 照合を synthetic fixtures で実装し、別の診断面で
    残域を示す。完了条件は候補の有無・成否で verdict、certificate、
    trust 判定、cache、grade が変わらないこと。
+   実装は [非昇格候補診断](../SEMANTIC_CORRESPONDENCE_FORMAT.md#non-promoting-candidate-diagnostic)。
+   証明 artifact の再検査と独立対応検査は残域として表示し、実行しない。
 3. **採用審査後に fresh 経路を個別 opt-in（Core）**: 審査済みの単一 profile /
    checker / use case で typed permit、versioned certificate、reader、
    trust inventory を同じ境界で接続する。完了条件は必須 obligation の

@@ -1,0 +1,60 @@
+{
+  "schema_version": "mumei.external-proof-candidate-diagnostic/v1",
+  "profile": "mumei.pure-i64-comparison-bitvector/v1",
+  "outcome": "identity_matched",
+  "promotion": "not_eligible",
+  "checks": {
+    "manifest_representation": "matched",
+    "contract_representation": "matched",
+    "manifest_member_digests": "matched",
+    "source_bytes": "matched",
+    "atom_identity": "matched",
+    "specification_identity": "matched",
+    "implementation_identity": "matched",
+    "obligation_identity": "matched",
+    "contract_content": "matched",
+    "solver_input_bytes": "matched",
+    "manifest_content": "matched"
+  },
+  "candidate": {
+    "manifest_sha256": "85893f0fa1588754e78b2ff843fc81634333abad8f9d40b7a4ca202bee73cdf8",
+    "source_sha256": "4b8c471ce8b63ca7454a26b8e5aed42a2effe0b71569bf8517422b60c61c6903",
+    "semantic_contract_sha256": "e41eb836f13ad61c360212531b1e6cfb0ca027ba459036f5d6a23554b8d7cbf5",
+    "solver_input_sha256": "3a30bf8c382acd9b449ceaf47f8a6dc594400c175d2dc0d3bea529c7a4278506"
+  },
+  "coverage": {
+    "current_obligation": {
+      "kind": "postcondition",
+      "source_sha256": "4b8c471ce8b63ca7454a26b8e5aed42a2effe0b71569bf8517422b60c61c6903",
+      "specification_sha256": "7d7ad4ebf714ee42328224284ecb271befa3119e04324eadac65515fea44dba6",
+      "implementation_sha256": "a37aa3f69c72ff02125df9d862276674cf44f2b0ff56d84b654eeb47ec20ec92",
+      "solver_input_sha256": "3a30bf8c382acd9b449ceaf47f8a6dc594400c175d2dc0d3bea529c7a4278506",
+      "closure": "not_established"
+    },
+    "obligations_not_covered": [
+      "specification_validation",
+      "specification_coverage",
+      "vacuity",
+      "effects",
+      "termination",
+      "native_obligations"
+    ]
+  },
+  "promotion_requirements_not_established": [
+    "independent_correspondence_validation",
+    "proof_artifact_recheck",
+    "consumer_evidence_acceptance",
+    "backend_adoption_review",
+    "per_invocation_opt_in",
+    "core_typed_acceptance"
+  ],
+  "authority_effect": {
+    "verdict": "unchanged",
+    "proof_certificate": "unchanged",
+    "claim_book": "unchanged",
+    "trust_inventory": "unchanged",
+    "proof_reuse": "unchanged",
+    "seal_grade": "unchanged",
+    "default_routing": "unchanged"
+  }
+}

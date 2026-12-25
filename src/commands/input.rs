@@ -27,40 +27,59 @@ pub(super) fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>, &'static 
 
 #[cfg(unix)]
 pub(super) fn read_regular_no_symlinks(path: &Path, limit: u64) -> Result<Vec<u8>, &'static str> {
-    use std::ffi::CString;
-    use std::os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::ffi::OsStrExt,
-    };
-
-    fn name(value: &std::ffi::OsStr) -> Result<CString, &'static str> {
-        CString::new(value.as_bytes()).map_err(|_| "invalid component name")
-    }
-
-    fn open_at(parent: &fs::File, name: &CString, flags: libc::c_int) -> Option<fs::File> {
-        // The directory descriptor and C string stay live for the syscall.
-        let fd = unsafe {
-            libc::openat(
-                parent.as_raw_fd(),
-                name.as_ptr(),
-                flags | libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
-        };
-        // openat returns a new owned descriptor on success.
-        (fd >= 0).then(|| unsafe { fs::File::from_raw_fd(fd) })
-    }
-
     let parent = path.parent().ok_or(MISSING_COMPONENT)?;
-    let file_name = name(path.file_name().ok_or(MISSING_COMPONENT)?)?;
+    let name = path.file_name().ok_or(MISSING_COMPONENT)?;
+    let directory = open_directory_no_symlinks(parent)?;
+    read_member(&directory, name, limit)
+}
+
+#[cfg(unix)]
+fn component_name(value: &std::ffi::OsStr) -> Result<std::ffi::CString, &'static str> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(value.as_bytes()).map_err(|_| "invalid component name")
+}
+
+#[cfg(unix)]
+fn open_at(parent: &fs::File, name: &std::ffi::CStr, flags: libc::c_int) -> Option<fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // The directory descriptor and C string stay live for the syscall.
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            flags | libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    // openat returns a new owned descriptor on success.
+    (fd >= 0).then(|| unsafe { fs::File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn open_directory_no_symlinks(path: &Path) -> Result<fs::File, &'static str> {
     let mut directory = fs::File::open(if path.is_absolute() { "/" } else { "." })
         .map_err(|_| MISSING_COMPONENT)?;
-    for component in parent.components() {
+    for component in path.components() {
         if component == std::path::Component::RootDir {
             continue;
         }
-        directory = open_at(&directory, &name(component.as_os_str())?, libc::O_DIRECTORY)
-            .ok_or("unsupported parent directory")?;
+        directory = open_at(
+            &directory,
+            &component_name(component.as_os_str())?,
+            libc::O_DIRECTORY,
+        )
+        .ok_or("unsupported parent directory")?;
     }
+    Ok(directory)
+}
+
+#[cfg(unix)]
+fn read_member(
+    directory: &fs::File,
+    name: &std::ffi::OsStr,
+    limit: u64,
+) -> Result<Vec<u8>, &'static str> {
+    use std::os::fd::AsRawFd;
+    let file_name = component_name(name)?;
     let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
     // fstatat initializes the output only on success.
     if unsafe {
@@ -78,13 +97,61 @@ pub(super) fn read_regular_no_symlinks(path: &Path, limit: u64) -> Result<Vec<u8
     if metadata.st_mode & libc::S_IFMT != libc::S_IFREG || metadata.st_size as u64 > limit {
         return Err("unsupported component type or size");
     }
-    let file = open_at(&directory, &file_name, libc::O_NONBLOCK | libc::O_NOCTTY)
+    let file = open_at(directory, &file_name, libc::O_NONBLOCK | libc::O_NOCTTY)
         .ok_or("cannot open component")?;
     let metadata = file.metadata().map_err(|_| "cannot inspect component")?;
     if !metadata.is_file() || metadata.len() > limit {
         return Err("unsupported component type or size");
     }
     read_bounded(file, limit)
+}
+
+/// Read a directory whose entries are exactly `members`, each at most its limit.
+pub(super) fn read_closed_directory<const N: usize>(
+    path: &Path,
+    members: &[(&str, usize); N],
+) -> Result<[Vec<u8>; N], &'static str> {
+    #[cfg(unix)]
+    let directory = open_directory_no_symlinks(path)?;
+    #[cfg(not(unix))]
+    if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err("unsupported directory");
+    }
+
+    let mut count = 0;
+    for entry in fs::read_dir(path).map_err(|_| "cannot list directory")? {
+        let name = entry.map_err(|_| "cannot list directory")?.file_name();
+        count += 1;
+        if count > N || !members.iter().any(|(member, _)| name == *member) {
+            return Err("directory contains an unexpected member");
+        }
+    }
+    if count != N {
+        return Err(MISSING_COMPONENT);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // The listing is by path, the reads are by descriptor; both must name
+        // the same directory.
+        let listed = fs::symlink_metadata(path).map_err(|_| "cannot inspect directory")?;
+        let opened = directory
+            .metadata()
+            .map_err(|_| "cannot inspect directory")?;
+        if (listed.dev(), listed.ino()) != (opened.dev(), opened.ino()) {
+            return Err("directory changed while reading");
+        }
+    }
+
+    let mut contents = [const { Vec::new() }; N];
+    for (bytes, (name, limit)) in contents.iter_mut().zip(members) {
+        #[cfg(unix)]
+        let member = read_member(&directory, std::ffi::OsStr::new(name), *limit as u64);
+        #[cfg(not(unix))]
+        let member = read_regular_no_symlinks(&path.join(name), *limit as u64);
+        *bytes = member?;
+    }
+    Ok(contents)
 }
 
 #[cfg(not(unix))]
