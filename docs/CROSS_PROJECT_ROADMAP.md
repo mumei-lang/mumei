@@ -185,6 +185,28 @@ C09, C10 and C13 work rather than introducing a competing priority order:
 - Do not relax existing Proof Certificate, Claim Book, Seal Grade, Trust
   Inventory or default-routing promotion gates.
 
+#### Semantic depth follow-up stages
+
+S1–S5 deliver the first slice of each stage. The follow-ups below deepen the
+same stages and the same C02/C03/C08/C09/C10/C13 anchors; they introduce no
+competing priority order. Items marked as parallelizable may run alongside the
+ordered `mumei` work because they touch only `mumei-demo` evidence.
+
+| Order | Item | Primary owner | Deepens | Scope | Exit condition |
+| --- | --- | --- | --- | --- | --- |
+| 1a (parallel) | **Real external-checker re-recording of the extended negative controls** | `mumei-demo` | S3 / C13 | Re-record the 16 external-verifier negative-control cases added after the original 16 with the pinned real checker instead of the substitute checker, pinning raw artifact digests. | All 32 adoption-review cases have real-checker records, or each remaining gap is listed with its reason. |
+| 1b (parallel) | **Lane D: practical-program field measurement** | `mumei-demo` | C13 | Add a measurement lane over practical, non-planted programs that reports defect detection, contract/specification generation rate, human edits required and verification time, separately from Lanes A–C and with no combined score. | Reports pin raw artifacts by digest and state corpus selection, failures and out-of-profile cases explicitly. |
+| 2 | **Core source semantics v2 and correspondence profile expansion** | `mumei`, `mumei-agent` | S1 / S2 / C03 | Admit guarded division/remainder (divisor non-zero and `i64::MIN / -1` excluded by `requires`) and make 64-bit overflow explicit as obligations, versioned as a new semantics revision; extend the independent source/solver correspondence profile beyond `pure-i64-comparison` in the same order (add/sub with overflow, guarded division, then calls). | v1 admissions are unchanged; newly admitted shapes carry explicit overflow/division obligations and the independent correspondence check covers them or classifies them `unsupported`. |
+| 3 | **Mechanical solver-obligation to kernel-theorem correspondence** | `mumei-lean`, `mumei` | S5 / S4 / C09 | Check, for high-value profiles, that the Lean theorem produced by the translator corresponds structurally to the solver obligation, so the claim-graph kernel edge can move from `assumed` to `checked` only within the checked profile. | Outside the checked profile the kernel edge stays `assumed` or `unchecked`; no certificate verdict or promotion gate changes. |
+| 4 | **Atom- and object-bound runtime observation** | `mumei` | S4 / C08 / C10 | Bind runtime observations to an atom and the native-bundle object digest/symbol so the `object_code -> runtime_observation` edge can consume them as finite observations. | Unbound, stale or mismatched observations keep the edge `unchecked`; a consumed observation is never reported as a deductive proof. |
+| 5 | **Trusted computing base inventory and reduction** | `mumei`, `mumei-agent` | Guardrails / C01 / C02 | Publish a machine-readable inventory of the verification-infrastructure code trusted by each claim-graph edge, and pair any new schema, policy or validator family with consolidation or retirement of an existing one. | The trusted base per edge is inspectable and its size is tracked over releases. |
+
+Already covered elsewhere: state-machine analyses that exceed their state
+bound fail closed as inconclusive rather than exiting successfully;
+specification validity is handled by the `mumei-demo` formalization-support
+gate and recorded human judgment; developer-facing summaries remain under the
+Claim Book and existing developer-experience items.
+
 ### Wave 2 explicit result-contract routing follow-up
 
 Agent's opt-in C04/C11 planner now supports an optional exact `ResultContract`
