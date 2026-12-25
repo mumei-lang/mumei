@@ -1212,6 +1212,48 @@ mod tests {
     }
 
     #[test]
+    fn test_effect_state_machine_rejects_empty_states_with_initial_or_transitions() {
+        use crate::parser::EffectTransition;
+        let with_initial = crate::parser::EffectDef {
+            name: "EmptyWithInitial".to_string(),
+            params: vec![],
+            constraint: None,
+            includes: vec![],
+            refinement: None,
+            parent: vec![],
+            span: Span::default(),
+            states: vec![],
+            transitions: vec![],
+            initial_state: Some("S0".to_string()),
+        };
+        assert!(matches!(
+            EffectStateMachine::try_from_effect_def(&with_initial),
+            Err(EffectStateMachineError::UndeclaredInitialState { .. })
+        ));
+
+        let with_transition = crate::parser::EffectDef {
+            name: "EmptyWithTransition".to_string(),
+            params: vec![],
+            constraint: None,
+            includes: vec![],
+            refinement: None,
+            parent: vec![],
+            span: Span::default(),
+            states: vec![],
+            transitions: vec![EffectTransition {
+                operation: "open".to_string(),
+                from_state: "Closed".to_string(),
+                to_state: "Open".to_string(),
+            }],
+            initial_state: None,
+        };
+        assert!(matches!(
+            EffectStateMachine::try_from_effect_def(&with_transition),
+            Err(EffectStateMachineError::UndeclaredTransitionState { .. })
+        ));
+    }
+
+    #[test]
     fn test_effect_state_machine_try_from_reports_too_many_states() {
         let def = crate::parser::EffectDef {
             name: "NineStates".to_string(),

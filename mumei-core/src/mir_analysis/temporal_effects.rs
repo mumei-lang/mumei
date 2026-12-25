@@ -113,19 +113,21 @@ impl EffectStateMachine {
     pub fn try_from_effect_def(
         def: &crate::parser::EffectDef,
     ) -> Result<Option<Self>, EffectStateMachineError> {
-        if def.states.is_empty() {
+        if def.states.is_empty() && def.initial_state.is_none() && def.transitions.is_empty() {
             return Ok(None);
         }
         let initial = def
             .initial_state
             .clone()
-            .unwrap_or_else(|| def.states[0].clone());
-        if !def.states.contains(&initial) {
-            return Err(EffectStateMachineError::UndeclaredInitialState {
-                effect: def.name.clone(),
-                initial,
-                declared_states: def.states.clone(),
-            });
+            .or_else(|| def.states.first().cloned());
+        if let Some(ref initial) = initial {
+            if !def.states.contains(initial) {
+                return Err(EffectStateMachineError::UndeclaredInitialState {
+                    effect: def.name.clone(),
+                    initial: initial.clone(),
+                    declared_states: def.states.clone(),
+                });
+            }
         }
         let mut transitions: HashMap<(String, String), String> = HashMap::new();
         for t in &def.transitions {
@@ -157,11 +159,12 @@ impl EffectStateMachine {
                 max_states: MAX_EFFECT_STATES,
             });
         }
+        let initial_state = initial.expect("non-empty states guarantees an initial state");
         Ok(Some(EffectStateMachine {
             effect_name: def.name.clone(),
             states: def.states.clone(),
             transitions,
-            initial_state: initial,
+            initial_state,
         }))
     }
 
