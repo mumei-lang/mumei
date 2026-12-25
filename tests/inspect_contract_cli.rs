@@ -782,3 +782,267 @@ fn inspection_does_not_write_project_files() {
         .collect::<Vec<_>>();
     assert_eq!(before, after);
 }
+
+#[test]
+fn identical_baseline_is_clean_in_json_and_text() {
+    let dir = TestDir::new("baseline-identical");
+    dir.write(
+        "contract.mm",
+        "atom increment(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result == x + 1;\n\
+         body: x + 1;\n",
+    );
+    let baseline = dir.inspect_json("contract.mm");
+    assert!(baseline.get("baseline_comparison").is_none());
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 0);
+    assert_eq!(
+        report["baseline_comparison"]["drift"],
+        serde_json::json!([])
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("baseline comparison: baseline.json"));
+    assert!(text.contains("drift count: 0"));
+}
+
+#[test]
+fn refined_alias_predicate_change_is_elaboration_drift() {
+    let dir = TestDir::new("baseline-elaboration");
+    dir.write(
+        "baseline.mm",
+        "type Positive = i64 where v > 0;\n\
+         atom accept(x: Positive) -> i64\n\
+         requires: true;\n\
+         ensures: result >= x;\n\
+         body: x;\n",
+    );
+    let baseline = dir.inspect_json("baseline.mm");
+    dir.write("baseline.json", &baseline.to_string());
+    dir.write(
+        "current.mm",
+        "type Positive = i64 where v >= 0;\n\
+         atom accept(x: Positive) -> i64\n\
+         requires: true;\n\
+         ensures: result >= x;\n\
+         body: x;\n",
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 1);
+    assert_eq!(
+        report["baseline_comparison"]["drift"][0]["kind"],
+        "elaboration_drift"
+    );
+    assert_eq!(
+        atom(&report, "accept")["surface_contract_hash"],
+        atom(&baseline, "accept")["surface_contract_hash"]
+    );
+}
+
+#[test]
+fn changed_ensures_is_surface_drift() {
+    let dir = TestDir::new("baseline-surface");
+    dir.write(
+        "baseline.mm",
+        "atom increment(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         body: x + 1;\n",
+    );
+    let baseline = dir.inspect_json("baseline.mm");
+    dir.write("baseline.json", &baseline.to_string());
+    dir.write(
+        "current.mm",
+        "atom increment(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result > x;\n\
+         body: x + 1;\n",
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 1);
+    assert_eq!(
+        report["baseline_comparison"]["drift"][0]["kind"],
+        "surface_changed"
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("atom increment: surface_changed"));
+}
+
+#[test]
+fn core_semantics_version_and_admission_drift_are_reported_separately() {
+    let dir = TestDir::new("baseline-core-semantics");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    let mut baseline = dir.inspect_json("contract.mm");
+    baseline["atoms"][0]["core_semantics"]["version"] =
+        Value::String("mumei.core-source-semantics/v0".to_string());
+    baseline["atoms"][0]["core_semantics"]["in_subset"] = Value::Bool(false);
+    baseline["atoms"][0]["core_semantics"]["exclusions"] =
+        serde_json::json!(["baseline_exclusion"]);
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+    assert_eq!(drift.len(), 2);
+    assert_eq!(drift[0]["kind"], "core_semantics_admission_changed");
+    assert_eq!(drift[1]["kind"], "core_semantics_version_changed");
+}
+
+#[test]
+fn baseline_reports_added_and_removed_atoms_in_sorted_order() {
+    let dir = TestDir::new("baseline-atoms");
+    dir.write(
+        "baseline.mm",
+        "atom removed(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    let baseline = dir.inspect_json("baseline.mm");
+    dir.write("baseline.json", &baseline.to_string());
+    dir.write(
+        "current.mm",
+        "atom added(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+    assert_eq!(drift.len(), 2);
+    assert_eq!(drift[0]["atom"], "added");
+    assert_eq!(drift[0]["kind"], "atom_added");
+    assert_eq!(drift[1]["atom"], "removed");
+    assert_eq!(drift[1]["kind"], "atom_removed");
+}
+
+#[test]
+fn malformed_and_wrong_schema_baselines_fail_with_input_error() {
+    let dir = TestDir::new("baseline-invalid");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    dir.write("malformed.json", "{");
+    let malformed = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "malformed.json",
+    ]);
+    assert_eq!(malformed.status.code(), Some(4));
+
+    dir.write(
+        "wrong-schema.json",
+        r#"{"schema":"mumei.other-report/v1","atoms":[]}"#,
+    );
+    let wrong_schema = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "wrong-schema.json",
+    ]);
+    assert_eq!(wrong_schema.status.code(), Some(4));
+}
+
+#[test]
+fn old_baseline_without_bindings_fails_closed_as_drift() {
+    let dir = TestDir::new("baseline-old");
+    dir.write(
+        "contract.mm",
+        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
+    );
+    let mut baseline = dir.inspect_json("contract.mm");
+    for atom in baseline["atoms"].as_array_mut().unwrap() {
+        let object = atom.as_object_mut().unwrap();
+        object.remove("surface_contract_hash");
+        object.remove("core_semantics");
+    }
+    dir.write("baseline.json", &baseline.to_string());
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 1);
+    assert_eq!(
+        report["baseline_comparison"]["drift"][0]["kind"],
+        "baseline_missing_binding"
+    );
+}

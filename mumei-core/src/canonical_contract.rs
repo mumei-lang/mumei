@@ -12,6 +12,7 @@ use crate::verification::fragment::{
 use crate::verification::spec_validation::strip_wrapping_parens;
 use crate::verification::ModuleEnv;
 use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,14 +45,32 @@ pub struct CanonicalContractSummary {
 }
 
 #[derive(Debug, Serialize)]
+pub struct CanonicalContractBaselineComparison {
+    pub baseline_file: String,
+    pub drift: Vec<CanonicalContractDrift>,
+    pub drift_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CanonicalContractDrift {
+    pub atom: String,
+    pub kind: String,
+    pub baseline: Value,
+    pub current: Value,
+}
+
+#[derive(Debug, Serialize)]
 pub struct CanonicalContractAtom {
     pub name: String,
     pub surface: SurfaceContract,
+    pub surface_contract_hash: String,
+    pub surface_contract_hash_algorithm: String,
     pub canonical: CanonicalContract,
     pub canonical_contract_hash: String,
     pub canonical_contract_hash_algorithm: String,
     pub canonical_contract_hash_scope: String,
     pub atom_content_hash: String,
+    pub core_semantics: crate::core_semantics::CoreSemanticsAdmission,
     pub warnings: Vec<CanonicalContractWarning>,
     #[serde(skip)]
     obligation_ids: Vec<obligation_id::Obligation>,
@@ -434,6 +453,8 @@ fn build_canonical_contract_atom(
         effect_pre,
         effect_post,
     };
+    let surface_contract_hash = canonical_json_hash(&surface);
+    let core_semantics = crate::core_semantics::classify_atom(atom, module_env);
     let warnings = warnings_for(atom, &canonical);
     let obligation_ids = if include_obligation_ids {
         obligation_id::project(&canonical, &hir.contract)
@@ -448,11 +469,14 @@ fn build_canonical_contract_atom(
     CanonicalContractAtom {
         name: display_name,
         surface,
+        surface_contract_hash,
+        surface_contract_hash_algorithm: CANONICAL_CONTRACT_HASH_ALGORITHM.to_string(),
         canonical,
         canonical_contract_hash,
         canonical_contract_hash_algorithm: CANONICAL_CONTRACT_HASH_ALGORITHM.to_string(),
         canonical_contract_hash_scope: CANONICAL_CONTRACT_HASH_SCOPE.to_string(),
         atom_content_hash: hir.meta.content_hash,
+        core_semantics,
         warnings,
         obligation_ids,
         higher_order_transfers,
@@ -491,6 +515,299 @@ pub fn report(file: &str, atoms: Vec<CanonicalContractAtom>) -> CanonicalContrac
         atoms,
         obligation_id_poc,
     }
+}
+
+pub fn compare_contract_baseline(
+    baseline_file: &str,
+    baseline: &Value,
+    current: &CanonicalContractReport,
+) -> Result<CanonicalContractBaselineComparison, String> {
+    if baseline.get("schema").and_then(Value::as_str) != Some(CANONICAL_CONTRACT_REPORT_SCHEMA) {
+        return Err(format!(
+            "baseline schema must be `{CANONICAL_CONTRACT_REPORT_SCHEMA}`"
+        ));
+    }
+    for field in ["version", "file", "boundary"] {
+        if !baseline.get(field).is_some_and(Value::is_string) {
+            return Err(format!("baseline report must have a string `{field}`"));
+        }
+    }
+    let summary = baseline
+        .get("summary")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "baseline report must contain a summary object".to_string())?;
+    for field in [
+        "total_atoms",
+        "warning_count",
+        "unlowerable_clauses",
+        "unlowerable_quantifiers",
+    ] {
+        if !summary.get(field).is_some_and(Value::is_u64) {
+            return Err(format!("baseline report summary must have `{field}`"));
+        }
+    }
+    let baseline_rows = baseline
+        .get("atoms")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "baseline report must contain an atoms array".to_string())?;
+    let mut baseline_atoms = BTreeMap::new();
+    for (index, row) in baseline_rows.iter().enumerate() {
+        validate_baseline_atom(row, index)?;
+        let name = row["name"].as_str().expect("validated baseline atom name");
+        if baseline_atoms.insert(name.to_string(), row).is_some() {
+            return Err(format!("baseline report has duplicate atom name `{name}`"));
+        }
+    }
+
+    let mut current_atoms = BTreeMap::new();
+    for atom in &current.atoms {
+        if current_atoms.insert(atom.name.as_str(), atom).is_some() {
+            return Err(format!(
+                "current report has duplicate atom name `{}`",
+                atom.name
+            ));
+        }
+    }
+
+    let mut drift = Vec::new();
+    for (name, baseline_atom) in &baseline_atoms {
+        let missing = missing_baseline_bindings(baseline_atom);
+        let baseline_surface_hash = baseline_atom
+            .get("surface_contract_hash")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| canonical_json_hash(&baseline_atom["surface"]));
+        let baseline_canonical_hash = baseline_atom["canonical_contract_hash"]
+            .as_str()
+            .expect("validated baseline canonical hash");
+
+        if let Some(current_atom) = current_atoms.get(name.as_str()) {
+            if !missing.is_empty() {
+                drift.push(CanonicalContractDrift {
+                    atom: name.clone(),
+                    kind: "baseline_missing_binding".to_string(),
+                    baseline: serde_json::json!({"missing_fields": missing}),
+                    current: current_binding_value(current_atom),
+                });
+            }
+
+            if baseline_surface_hash != current_atom.surface_contract_hash {
+                drift.push(CanonicalContractDrift {
+                    atom: name.clone(),
+                    kind: "surface_changed".to_string(),
+                    baseline: Value::String(baseline_surface_hash),
+                    current: Value::String(current_atom.surface_contract_hash.clone()),
+                });
+            } else if baseline_canonical_hash != current_atom.canonical_contract_hash {
+                drift.push(CanonicalContractDrift {
+                    atom: name.clone(),
+                    kind: "elaboration_drift".to_string(),
+                    baseline: Value::String(baseline_canonical_hash.to_string()),
+                    current: Value::String(current_atom.canonical_contract_hash.clone()),
+                });
+            }
+
+            if let Some(baseline_semantics) = baseline_atom.get("core_semantics") {
+                let current_semantics = serde_json::to_value(&current_atom.core_semantics)
+                    .expect("core semantics admission serializes");
+                if baseline_semantics["version"] != current_semantics["version"] {
+                    drift.push(CanonicalContractDrift {
+                        atom: name.clone(),
+                        kind: "core_semantics_version_changed".to_string(),
+                        baseline: baseline_semantics["version"].clone(),
+                        current: current_semantics["version"].clone(),
+                    });
+                }
+                let baseline_admission = serde_json::json!({
+                    "in_subset": baseline_semantics["in_subset"].clone(),
+                    "exclusions": baseline_semantics["exclusions"].clone(),
+                });
+                let current_admission = serde_json::json!({
+                    "in_subset": current_semantics["in_subset"].clone(),
+                    "exclusions": current_semantics["exclusions"].clone(),
+                });
+                if baseline_admission != current_admission {
+                    drift.push(CanonicalContractDrift {
+                        atom: name.clone(),
+                        kind: "core_semantics_admission_changed".to_string(),
+                        baseline: baseline_admission,
+                        current: current_admission,
+                    });
+                }
+            }
+        } else {
+            drift.push(CanonicalContractDrift {
+                atom: name.clone(),
+                kind: "atom_removed".to_string(),
+                baseline: baseline_binding_value(baseline_atom),
+                current: Value::Null,
+            });
+            if !missing.is_empty() {
+                drift.push(CanonicalContractDrift {
+                    atom: name.clone(),
+                    kind: "baseline_missing_binding".to_string(),
+                    baseline: serde_json::json!({"missing_fields": missing}),
+                    current: Value::Null,
+                });
+            }
+        }
+    }
+
+    for (name, current_atom) in &current_atoms {
+        if !baseline_atoms.contains_key(*name) {
+            drift.push(CanonicalContractDrift {
+                atom: (*name).to_string(),
+                kind: "atom_added".to_string(),
+                baseline: Value::Null,
+                current: current_binding_value(current_atom),
+            });
+        }
+    }
+
+    drift.sort_by(|left, right| {
+        left.atom
+            .cmp(&right.atom)
+            .then_with(|| left.kind.cmp(&right.kind))
+    });
+    let drift_count = drift.len();
+    Ok(CanonicalContractBaselineComparison {
+        baseline_file: baseline_file.to_string(),
+        drift,
+        drift_count,
+    })
+}
+
+fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
+    let label = format!("baseline atom at index {index}");
+    let object = atom
+        .as_object()
+        .ok_or_else(|| format!("{label} must be an object"))?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{label} must have a string name"))?;
+    let canonical_hash = object
+        .get("canonical_contract_hash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("baseline atom `{name}` must have a canonical_contract_hash"))?;
+    if !is_sha256(canonical_hash) {
+        return Err(format!(
+            "baseline atom `{name}` has a malformed canonical_contract_hash"
+        ));
+    }
+    if !object.get("canonical").is_some_and(Value::is_object)
+        || !object.get("surface").is_some_and(Value::is_object)
+    {
+        return Err(format!(
+            "baseline atom `{name}` is missing its canonical or surface object"
+        ));
+    }
+    if object
+        .get("canonical_contract_hash_algorithm")
+        .and_then(Value::as_str)
+        != Some(CANONICAL_CONTRACT_HASH_ALGORITHM)
+    {
+        return Err(format!(
+            "baseline atom `{name}` has an unsupported canonical contract hash algorithm"
+        ));
+    }
+    let surface = object
+        .get("surface")
+        .and_then(Value::as_object)
+        .expect("validated baseline surface object");
+    if !surface.get("requires").is_some_and(Value::is_string)
+        || !surface.get("ensures").is_some_and(Value::is_string)
+        || !surface.get("covers").is_some_and(Value::is_array)
+        || !surface
+            .get("decreases")
+            .is_some_and(|value| value.is_string() || value.is_null())
+        || !surface.get("effects").is_some_and(Value::is_array)
+        || !surface.get("effect_pre").is_some_and(Value::is_object)
+        || !surface.get("effect_post").is_some_and(Value::is_object)
+    {
+        return Err(format!(
+            "baseline atom `{name}` has a malformed surface object"
+        ));
+    }
+    if let Some(surface_hash) = object.get("surface_contract_hash") {
+        let hash = surface_hash.as_str().ok_or_else(|| {
+            format!("baseline atom `{name}` has a malformed surface_contract_hash")
+        })?;
+        if !is_sha256(hash) {
+            return Err(format!(
+                "baseline atom `{name}` has a malformed surface_contract_hash"
+            ));
+        }
+    }
+    if object.contains_key("surface_contract_hash")
+        && !object.contains_key("surface_contract_hash_algorithm")
+    {
+        return Err(format!(
+            "baseline atom `{name}` is missing its surface contract hash algorithm"
+        ));
+    }
+    if let Some(algorithm) = object.get("surface_contract_hash_algorithm") {
+        if algorithm.as_str() != Some(CANONICAL_CONTRACT_HASH_ALGORITHM) {
+            return Err(format!(
+                "baseline atom `{name}` has an unsupported surface contract hash algorithm"
+            ));
+        }
+    }
+    if let Some(semantics) = object.get("core_semantics") {
+        let semantics = semantics
+            .as_object()
+            .ok_or_else(|| format!("baseline atom `{name}` has malformed core_semantics"))?;
+        if !semantics.get("version").is_some_and(Value::is_string)
+            || !semantics.get("in_subset").is_some_and(Value::is_boolean)
+            || !semantics.get("exclusions").is_some_and(|value| {
+                value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
+            })
+        {
+            return Err(format!(
+                "baseline atom `{name}` has malformed core_semantics"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn missing_baseline_bindings(atom: &Value) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if atom.get("surface_contract_hash").is_none() {
+        missing.push("surface_contract_hash");
+    }
+    if atom.get("core_semantics").is_none() {
+        missing.push("core_semantics");
+    }
+    missing
+}
+
+fn baseline_binding_value(atom: &Value) -> Value {
+    let mut binding = serde_json::Map::new();
+    for field in [
+        "surface_contract_hash",
+        "canonical_contract_hash",
+        "core_semantics",
+    ] {
+        if let Some(value) = atom.get(field) {
+            binding.insert(field.to_string(), value.clone());
+        }
+    }
+    Value::Object(binding)
+}
+
+fn current_binding_value(atom: &CanonicalContractAtom) -> Value {
+    serde_json::json!({
+        "surface_contract_hash": atom.surface_contract_hash,
+        "canonical_contract_hash": atom.canonical_contract_hash,
+        "core_semantics": atom.core_semantics,
+    })
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn verification_views(atom: &Atom) -> VerificationViews {
@@ -635,8 +952,11 @@ fn canonical_refined_chain(
 }
 
 fn canonical_hash(canonical: &CanonicalContract) -> String {
-    let value =
-        serde_json::to_value(canonical).expect("canonical contract representation serializes");
+    canonical_json_hash(canonical)
+}
+
+fn canonical_json_hash<T: Serialize>(value: &T) -> String {
+    let value = serde_json::to_value(value).expect("canonical JSON hash input serializes");
     let bytes = serde_json::to_vec(&value).expect("canonical JSON value serializes");
     let digest = Sha256::digest(&bytes);
     hex::encode(digest)
@@ -850,6 +1170,40 @@ mod tests {
             .clauses
             .iter()
             .any(|clause| clause.kind == "requires" && clause.text == "x < 10"));
+    }
+
+    #[test]
+    fn additive_bindings_are_deterministic_and_preserve_the_v1_hash() {
+        let atom = parse_first_atom(include_str!("../../tests/fixtures/obligation_id_poc.mm"));
+        let env = ModuleEnv::new();
+        let first = canonical_contract_atom(&atom, &env);
+        let second = canonical_contract_atom(&atom, &env);
+
+        assert_eq!(
+            first.canonical_contract_hash,
+            "6ad2b1bdb2ce8242a140cef2e2d9a9be61e6511260758a3e47542f72bb7b24de"
+        );
+        assert_eq!(first.surface_contract_hash, second.surface_contract_hash);
+        assert_eq!(
+            first.surface_contract_hash_algorithm,
+            CANONICAL_CONTRACT_HASH_ALGORITHM
+        );
+        let surface = serde_json::to_value(&first.surface).unwrap();
+        let bytes = serde_json::to_vec(&surface).unwrap();
+        assert_eq!(
+            first.surface_contract_hash,
+            hex::encode(Sha256::digest(bytes))
+        );
+        assert_eq!(
+            first.core_semantics.version,
+            crate::core_semantics::CORE_SOURCE_SEMANTICS_VERSION
+        );
+        assert!(first.core_semantics.in_subset);
+
+        let excluded =
+            parse_first_atom("atom f(x: i64) -> i64 requires: true; ensures: true; body: x / 2;");
+        let excluded = canonical_contract_atom(&excluded, &env);
+        assert!(!excluded.core_semantics.in_subset);
     }
 
     #[test]

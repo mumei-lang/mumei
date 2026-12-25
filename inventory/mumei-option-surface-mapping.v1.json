@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.option-surface-mapping/v1",
-  "mapping_revision": "2026-12-20.1",
+  "mapping_revision": "2026-12-20.2",
   "producer_repo": "mumei-lang/mumei",
   "taxonomy_ref": {
     "schema_version": "mumei.option-taxonomy/v1",
@@ -16821,6 +16821,48 @@
           "text",
           "json"
         ]
+      }
+    },
+    {
+      "surface_id": "cli:inspect-contract:option:baseline",
+      "canonical_id": "mumei.cli.inspect_contract.baseline",
+      "surface_kind": "cli_option",
+      "spelling": "--baseline",
+      "surface_spellings": [
+        "--baseline"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads the supplied prior JSON report only when --baseline is present",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-contract baseline"
+      },
+      "command_path": "inspect-contract",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
       }
     },
     {

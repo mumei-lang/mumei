@@ -162,8 +162,12 @@ fn run(cli: Cli, runtime_capture: cli::RuntimeInputCapture) {
                 commands::inspect::cmd_inspect();
             }
         }
-        Some(Command::InspectContract { input, format }) => {
-            commands::inspect_contract::cmd_inspect_contract(&input, &format);
+        Some(Command::InspectContract {
+            input,
+            format,
+            baseline,
+        }) => {
+            commands::inspect_contract::cmd_inspect_contract(&input, &format, baseline.as_deref());
         }
         Some(Command::InspectSourceHir { input, format }) => {
             commands::inspect_source_hir::cmd_inspect_source_hir(&input, &format);

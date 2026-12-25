@@ -384,6 +384,9 @@ pub(crate) enum Command {
         /// Output format: text or json (default: text)
         #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
+        /// Compare with a prior inspect-contract JSON report
+        #[arg(long, value_name = "PATH")]
+        baseline: Option<String>,
     },
     /// Check bounded source-to-HIR representation correspondence without running the solver
     InspectSourceHir {
