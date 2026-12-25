@@ -106,6 +106,7 @@ pub fn compare(
         (None, None) if !needs_body => {}
         (Some(definition), Some(h_body)) => {
             if !distinct(&definition.binders)
+                || definition.binders.len() != obligation.params.len()
                 || definition
                     .binders
                     .iter()
@@ -150,6 +151,7 @@ pub fn compare(
         }
         (Some(definition), None) if !needs_body => {
             if !distinct(&definition.binders)
+                || definition.binders.len() != obligation.params.len()
                 || definition
                     .binders
                     .iter()
@@ -750,11 +752,7 @@ impl Parser {
         while self.looks_like_binder_group() {
             names.extend(self.binder_group()?);
         }
-        if names.is_empty() {
-            Err("declaration has no Int binders".to_owned())
-        } else {
-            Ok(names)
-        }
+        Ok(names)
     }
 
     fn statement(mut self) -> Result<Statement, String> {

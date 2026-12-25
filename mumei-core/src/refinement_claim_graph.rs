@@ -990,6 +990,33 @@ mod tests {
     }
 
     #[test]
+    fn kernel_statement_correspondence_accepts_zero_parameter_atoms() {
+        let source = "atom seven() -> i64 requires: true; ensures: result == 7; body: { 3 + 4 };";
+        let (atom, env) = parse_fixture(source);
+        let statement = "def sevenResult : Int :=\n  3 + 4\n\ntheorem seven_correct (result : Int) (h_body : result = sevenResult) :\n    (True) → (result = 7)";
+        let evidence =
+            kernel_statement_projection(&atom, &env, Some(statement), "seven_correct", false);
+        assert_eq!(evidence.status, EdgeStatus::Checked);
+
+        let wrong_body = statement.replace("3 + 4", "3 + 5");
+        let evidence =
+            kernel_statement_projection(&atom, &env, Some(&wrong_body), "seven_correct", false);
+        assert_eq!(evidence.status, EdgeStatus::Unchecked);
+
+        let source = "atom seven_contract() -> i64 requires: true; ensures: true; body: { 3 + 4 };";
+        let (atom, env) = parse_fixture(source);
+        let statement = "theorem seven_contract_correct :\n    (True) → (True)";
+        let evidence = kernel_statement_projection(
+            &atom,
+            &env,
+            Some(statement),
+            "seven_contract_correct",
+            false,
+        );
+        assert_eq!(evidence.status, EdgeStatus::Checked);
+    }
+
+    #[test]
     fn kernel_statement_correspondence_mismatches_fail_closed() {
         let (atom, env) = parse_fixture(CLAMP_SOURCE);
         let without_body = "theorem clamp_inc_correct (x y : Int) (result : Int) :\n    (x ≥ 0 ∧ y ≠ 3) → (result ≥ x ∨ result = 0 - y)";
