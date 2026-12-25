@@ -38,7 +38,7 @@ this file remains the sole authority for cross-project implementation order.
 | 3 | C05 CFG/dataflow and C08 evidence-bound native bundles | Preserve Go facts and source provenance; independently check artifact identity, freshness and build conditions without claiming semantic correctness. |
 | 4 | C06/C07 language/interprocedural analysis; C09 limited LLVM translation validation; individual C11 feasibility pilots | Expand one supported domain at a time, preserving assumptions, bounds and unsupported cases. |
 | 5 | C10 consumer-side executable checks; demand-driven C12 authority correspondence | Recheck required evidence and display unverified runtime, ABI, linking and authority connections. |
-| Deferred | C14 WASM; additional solvers; dynamic capability stages | Revisit only with explicit demand and the native/runtime/evidence prerequisites. |
+| Deferred | C14 WASM; additional solver adoption; dynamic capability stages | Revisit only with explicit demand and the native/runtime/evidence prerequisites. Bounded feasibility pilots may run under C11 only within explicit non-promotable scope, without becoming adoption or default routing. |
 
 Wave 1 is the initial foundation delivery, not completion of C02/C03/C13 or
 the later waves. Existing logic-fragment tags, HIR/MIR, Translator IR,
@@ -94,6 +94,34 @@ obligation without implicitly enabling reuse or Seal Grade promotion. The
 [canonical exporter](SEMANTIC_CORRESPONDENCE_FORMAT.md) completes only the
 export slice; it neither checks proofs nor grants Core acceptance. The design
 adopts no backend.
+
+### External verifier layer policy
+
+External verifier work is ordered by the assurance layer being produced. This
+taxonomy is an evaluation order, not an adoption decision.
+
+| Layer | Examples | Policy |
+| --- | --- | --- |
+| Implementation-contract solving | Mumei's existing Z3 path; cvc5 CPC + Ethos pilot infrastructure | Z3 remains the standard static verifier. cvc5 work is bounded evidence about artifact production, transport, rechecking and solver diversity; it is not solver adoption, a default route or proof-grade promotion. Additional solver adoption remains deferred behind C02/C03/C10 and the external proof-backend adoption gate. |
+| Independent proof checking | Lean 4 through `mumei-lean`; future checker lanes such as Logos | Lean remains the principal independent proof backend for Mumei obligations. A solver proof artifact or checker result does not replace the Lean bridge, proof-certificate acceptance, kernel-axiom audits, freshness gates or trust inventory. Logos may be evaluated only as a consumer-side checker candidate after the relevant artifact transport exists. |
+| Artifact and evidence consumer validation | artifact capture, external artifact recheck, semantic-correspondence validation, composite consumer gate | These lanes validate byte identity, digest bindings, correspondence status, checker results and consumer policy over the same artifact package. They do not establish producer authenticity, freshness, claim truth, Core typed acceptance, Seal Grade promotion or default routing. |
+| State-machine/protocol design verification | Veil, TLA+, Quint | Evaluate only when a concrete temporal-effect/session-protocol use case exists. The first task is a projection contract naming the source of truth, generated export, unsupported cases and validation method. Model-checking or protocol proof results are design evidence, not implementation-contract proof. If a Lean-aligned protocol pilot is demanded, assess Veil first; use TLA+/Quint as specification/model-checking candidates where their fit is stronger. |
+| General-purpose program verifiers | Dafny, Verus, Kani, Why3 | Treat as demand-driven C11 feasibility candidates, not replacements for Mumei. A candidate must bring independent semantics or proof infrastructure plus an offline-recheckable artifact/checker before it can enter adoption review. |
+
+Sharing Z3 or cvc5 across layers is not harmful duplication. Harmful
+duplication is writing the same property by hand in two specification systems
+without a generated projection and correspondence status. Every projection
+must identify its source of truth, transformation, unsupported cases and
+validation method. Hand-duplicated invariants are out of scope.
+
+Current design records already own parts of this policy:
+[solver measurement debt](https://github.com/mumei-lang/mumei/issues/2517),
+[external artifact recheck](https://github.com/mumei-lang/mumei/issues/2519),
+[semantic correspondence validation](https://github.com/mumei-lang/mumei/issues/2527),
+and [session protocol extraction](https://github.com/mumei-lang/mumei/issues/2694).
+This section fixes their relative order only. No external verifier is adopted;
+default routing, Seal Grade promotion and Core typed acceptance remain
+separate adoption-gate decisions.
 
 The initial C03 scalar implementation is an opt-in library profile over the
 existing parser/HIR/MIR, with a real Z3/LLVM/native finite-regression slice.
