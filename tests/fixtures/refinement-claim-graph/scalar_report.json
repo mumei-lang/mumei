@@ -30,7 +30,21 @@
           "source": "source_hir_correspondence",
           "reason": "bounded source-HIR correspondence checked",
           "bounded_profile": "mumei.source-hir-pure-scalar/v1",
+          "input_domain": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions",
           "evidence": null,
+          "excluded_behavior": [
+            "assignments_loops_arrays_structs_enums_unions_matches_and_atom_calls",
+            "async_effects_resources_and_effect_state",
+            "clause_assume_check_modes",
+            "consumed_or_borrowed_parameters",
+            "expression_blocks",
+            "float_string_bitwise_power_and_other_non_scalar_or_unsupported_operators",
+            "generics_and_where_bounds",
+            "higher_order_function_contracts",
+            "implicit_return_types_and_spec_metadata_overrides",
+            "quantifiers_invariants_decreases_and_trusted_or_unverified_atoms",
+            "scalar_numeric_widths_other_than_i64"
+          ],
           "assumptions": []
         },
         {
@@ -43,7 +57,9 @@
           "source": "verifier_encoding",
           "reason": "mumei.core-source-semantics/v1 admits this source fragment; verifier encoding soundness is not independently established",
           "bounded_profile": "mumei.core-source-semantics/v1",
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": [
             "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof",
             "obligation is interpreted under mumei.core-source-semantics/v1 mathematical Int/bool; 64-bit wrapping runtime arithmetic is not preserved"
@@ -59,7 +75,9 @@
           "source": "independent_kernel",
           "reason": "claim graph v1 consumes no independent kernel recheck evidence",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -72,7 +90,9 @@
           "source": "not_supplied",
           "reason": "no chain coverage matrix supplied",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -85,7 +105,9 @@
           "source": "not_supplied",
           "reason": "no chain coverage matrix supplied",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -98,7 +120,9 @@
           "source": "not_supplied",
           "reason": "no chain coverage matrix supplied",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -111,7 +135,9 @@
           "source": "not_supplied",
           "reason": "no chain coverage matrix supplied",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -124,7 +150,9 @@
           "source": "not_supplied",
           "reason": "no chain coverage matrix supplied",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         },
         {
@@ -137,7 +165,9 @@
           "source": "not_supplied",
           "reason": "claim graph v1 consumes no runtime observation evidence; loader, OS and hardware remain in the trusted base",
           "bounded_profile": null,
+          "input_domain": null,
           "evidence": null,
+          "excluded_behavior": [],
           "assumptions": []
         }
       ],

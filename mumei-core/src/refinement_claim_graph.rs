@@ -65,7 +65,9 @@ pub struct ClaimEdge {
     pub source: ClaimEdgeSource,
     pub reason: String,
     pub bounded_profile: Option<String>,
+    pub input_domain: Option<String>,
     pub evidence: Option<EvidenceReference>,
+    pub excluded_behavior: Vec<String>,
     pub assumptions: Vec<String>,
 }
 
@@ -90,6 +92,9 @@ pub struct ChainCellInput {
     pub detail: String,
     pub evidence: Option<EvidenceReference>,
     pub bounded_profile: Option<String>,
+    pub input_domain: Option<String>,
+    pub assumptions: Vec<String>,
+    pub excluded_behavior: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -186,7 +191,9 @@ pub fn build_atom(
                 "source-HIR correspondence did not disclose a legacy reason".to_owned()
             }),
         bounded_profile: source_hir.bounded_profile.clone(),
+        input_domain: source_hir.input_domain.clone(),
         evidence: source_hir.evidence.clone(),
+        excluded_behavior: source_hir.excluded_behavior.clone(),
         assumptions: source_hir.assumptions.clone(),
     });
 
@@ -219,7 +226,9 @@ pub fn build_atom(
         source: ClaimEdgeSource::VerifierEncoding,
         reason: solver_reason,
         bounded_profile: Some(core_semantics.version.to_owned()),
+        input_domain: None,
         evidence: None,
+        excluded_behavior: Vec::new(),
         assumptions: solver_assumptions,
     });
     edges.push(ClaimEdge {
@@ -232,7 +241,9 @@ pub fn build_atom(
         source: ClaimEdgeSource::IndependentKernel,
         reason: "claim graph v1 consumes no independent kernel recheck evidence".to_owned(),
         bounded_profile: None,
+        input_domain: None,
         evidence: None,
+        excluded_behavior: Vec::new(),
         assumptions: Vec::new(),
     });
 
@@ -255,7 +266,9 @@ pub fn build_atom(
         source: ClaimEdgeSource::NotSupplied,
         reason: "claim graph v1 consumes no runtime observation evidence; loader, OS and hardware remain in the trusted base".to_owned(),
         bounded_profile: None,
+        input_domain: None,
         evidence: None,
+        excluded_behavior: Vec::new(),
         assumptions: Vec::new(),
     });
 
@@ -278,13 +291,25 @@ fn chain_cell_edge(
 ) -> ClaimEdge {
     let (from, to, relation_kind) =
         chain_edge_spec(cell_name).expect("claim graph uses supported chain-coverage cells");
-    let (status, source, reason, bounded_profile, evidence) = match chain_row {
+    let (
+        status,
+        source,
+        reason,
+        bounded_profile,
+        input_domain,
+        evidence,
+        assumptions,
+        excluded_behavior,
+    ) = match chain_row {
         None => (
             EdgeStatus::Unchecked,
             ClaimEdgeSource::NotSupplied,
             "no chain coverage matrix supplied".to_owned(),
             None,
             None,
+            None,
+            Vec::new(),
+            Vec::new(),
         ),
         Some(cells) => match cells.iter().find(|cell| cell.cell == cell_name) {
             Some(cell) => (
@@ -292,7 +317,10 @@ fn chain_cell_edge(
                 ClaimEdgeSource::ChainCoverageMatrix,
                 cell.detail.clone(),
                 cell.bounded_profile.clone(),
+                cell.input_domain.clone(),
                 cell.evidence.clone(),
+                cell.assumptions.clone(),
+                cell.excluded_behavior.clone(),
             ),
             None => (
                 EdgeStatus::Unchecked,
@@ -300,6 +328,9 @@ fn chain_cell_edge(
                 "chain coverage matrix has no row for this atom".to_owned(),
                 None,
                 None,
+                None,
+                Vec::new(),
+                Vec::new(),
             ),
         },
     };
@@ -313,8 +344,10 @@ fn chain_cell_edge(
         source,
         reason,
         bounded_profile,
+        input_domain,
         evidence,
-        assumptions: Vec::new(),
+        excluded_behavior,
+        assumptions,
     }
 }
 
@@ -441,6 +474,9 @@ mod tests {
             detail: "checked for this row".to_owned(),
             evidence: Some(evidence.clone()),
             bounded_profile: Some("mumei.native-profile/v1".to_owned()),
+            input_domain: Some("inputs satisfying x > 0".to_owned()),
+            assumptions: vec!["matrix producer authenticity is unverified".to_owned()],
+            excluded_behavior: vec!["overflow".to_owned()],
         }];
         let graph = build_atom(&atom, &env, "inc".to_owned(), Some(&cells));
         let edge = edge_with_cell(&graph, "hir->mir");
@@ -451,7 +487,16 @@ mod tests {
             edge.bounded_profile.as_deref(),
             Some("mumei.native-profile/v1")
         );
+        assert_eq!(
+            edge.input_domain.as_deref(),
+            Some("inputs satisfying x > 0")
+        );
         assert_eq!(edge.evidence, Some(evidence));
+        assert_eq!(
+            edge.assumptions,
+            ["matrix producer authenticity is unverified"]
+        );
+        assert_eq!(edge.excluded_behavior, ["overflow"]);
     }
 
     #[test]
@@ -463,6 +508,9 @@ mod tests {
             detail: "unrecognized state".to_owned(),
             evidence: None,
             bounded_profile: None,
+            input_domain: None,
+            assumptions: Vec::new(),
+            excluded_behavior: Vec::new(),
         }];
         let graph = build_atom(&atom, &env, "inc".to_owned(), Some(&cells));
         assert_eq!(

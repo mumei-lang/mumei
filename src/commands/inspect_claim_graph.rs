@@ -54,6 +54,9 @@ pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage:
                                 detail: cell.detail,
                                 evidence: cell.evidence,
                                 bounded_profile: cell.bounded_profile,
+                                input_domain: cell.input_domain,
+                                assumptions: cell.assumptions,
+                                excluded_behavior: cell.excluded_behavior,
                             },
                         )
                     })

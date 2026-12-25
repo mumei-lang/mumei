@@ -29,7 +29,7 @@ these nine edges in this order:
 
 | # | Path | From → to | Relation | Disclosed source and status |
 | --- | --- | --- | --- | --- |
-| 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
+| 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, input domain, excluded behavior, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
 | 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v1`; otherwise `unsupported`. |
 | 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked`; v1 consumes no independent kernel recheck evidence. |
 | 4 | execution | `hir` → `mir` | `identity` | The `hir_mir` chain-coverage cell. |
@@ -41,7 +41,14 @@ these nine edges in this order:
 
 The report reuses `RelationKind`, `EdgeStatus` and `EvidenceReference` from the
 transformation-edge vocabulary. It does not define a second relation, status or
-evidence vocabulary.
+evidence vocabulary. Every edge serializes `input_domain` as a string or null
+and `excluded_behavior` as an array, preserving the disclosed scope. Fixed
+edges without a scope use null and an empty array.
+
+For chain-coverage edges, the report also copies the cell's assumptions,
+input domain and excluded behavior alongside its status, profile and evidence.
+A `checked` status therefore remains bounded by the source cell's disclosed
+input domain and exclusions; it does not establish broader coverage.
 
 For edge 2, the two disclosed assumptions for an admitted atom are:
 

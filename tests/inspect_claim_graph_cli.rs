@@ -195,12 +195,20 @@ fn pinned_chain_coverage_matrix_supplies_the_matching_claim_edges() {
         String::from_utf8_lossy(&matrix_output.stdout),
         String::from_utf8_lossy(&matrix_output.stderr)
     );
-    let matrix: Value = serde_json::from_slice(&matrix_output.stdout).unwrap();
-    let matrix_digest = mumei_core::native_bundle::sha256(&matrix_output.stdout);
-    let matrix_path = dir.write(
-        "coverage.json",
-        &String::from_utf8_lossy(&matrix_output.stdout),
-    );
+    let mut matrix: Value = serde_json::from_slice(&matrix_output.stdout).unwrap();
+    let checked_cell = &mut matrix["atoms"]["main"]["llvm_tv"];
+    checked_cell["status"] = serde_json::json!("verified");
+    checked_cell["reason"] = serde_json::json!("verified for the pinned test domain");
+    checked_cell["evidence"] = serde_json::json!({
+        "kind": "llvm_tv",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+        "entry": "main_source_to_llvm_user_body"
+    });
+    checked_cell["profile"] = serde_json::json!("mumei.test-claim-graph-profile/v1");
+    checked_cell["domain"] = serde_json::json!({"requires": "true"});
+    let matrix_text = serde_json::to_string(&matrix).unwrap();
+    let matrix_digest = mumei_core::native_bundle::sha256(matrix_text.as_bytes());
+    let matrix_path = dir.write("coverage.json", &matrix_text);
     let report_output = dir.run(&[
         "inspect-claim-graph",
         source.to_str().unwrap(),
@@ -238,12 +246,26 @@ fn pinned_chain_coverage_matrix_supplies_the_matching_claim_edges() {
         let matrix_status = matrix["atoms"]["main"][cell].as_object().unwrap()["status"]
             .as_str()
             .unwrap();
-        assert_eq!(matrix_status, "unchecked", "{cell}");
         let edge = edges
             .iter()
             .find(|edge| edge["from"] == from && edge["to"] == to)
             .expect("claim edge for matrix cell");
-        assert_eq!(edge["status"], "unchecked", "{cell}");
+        if cell == "llvm_tv" {
+            assert_eq!(matrix_status, "verified", "{cell}");
+            assert_eq!(edge["status"], "checked", "{cell}");
+            assert_eq!(edge["input_domain"], "{\"requires\":\"true\"}");
+            assert_eq!(
+                edge["assumptions"],
+                serde_json::json!([
+                    "matrix_producer_authenticity_unverified",
+                    "pinned_evidence_producer_authenticity_unverified"
+                ])
+            );
+            assert_eq!(edge["excluded_behavior"], serde_json::json!([]));
+        } else {
+            assert_eq!(matrix_status, "unchecked", "{cell}");
+            assert_eq!(edge["status"], "unchecked", "{cell}");
+        }
         assert_eq!(edge["source"], "chain_coverage_matrix", "{cell}");
     }
 }

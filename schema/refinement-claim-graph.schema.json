@@ -117,7 +117,9 @@
         "source",
         "reason",
         "bounded_profile",
+        "input_domain",
         "evidence",
+        "excluded_behavior",
         "assumptions"
       ],
       "properties": {
@@ -164,6 +166,16 @@
             }
           ]
         },
+        "input_domain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/non_blank"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "evidence": {
           "anyOf": [
             {
@@ -173,6 +185,12 @@
               "type": "null"
             }
           ]
+        },
+        "excluded_behavior": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/non_blank"
+          }
         },
         "assumptions": {
           "type": "array",
