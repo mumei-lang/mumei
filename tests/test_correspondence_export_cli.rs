@@ -217,3 +217,24 @@ fn unsupported_source_fails_closed_without_bundle() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("x + 1"));
 }
+
+#[test]
+fn unmatched_delimiter_sources_terminate_and_fail_closed() {
+    let cases = [
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (;\n",
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: );\n",
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: if x < 0 { 0\n",
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { ( } );\n",
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x);\nbody: { x };\n",
+    ];
+    for (idx, source) in cases.iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join(format!("unmatched_{idx}.mm"));
+        fs::write(&input, source).unwrap();
+        let output_dir = dir.path().join("bundle");
+        let output = command(&input, &output_dir).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "case {idx}: {source}");
+        assert!(output.stdout.is_empty(), "case {idx}");
+        assert!(!output_dir.exists(), "case {idx}");
+    }
+}

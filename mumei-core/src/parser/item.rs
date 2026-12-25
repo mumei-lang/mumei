@@ -1054,16 +1054,26 @@ fn collect_body(ctx: &mut ParseContext) -> String {
                 }
             }
         }
+        if depth > 0 {
+            ctx.syntax_failure("unclosed `{` in `body` clause before end of file".to_string());
+        }
         text
     } else {
         let mut text = String::new();
         let mut depth_brace = 0i32;
         let mut depth_paren = 0i32;
         loop {
+            if ctx.peek() == &Token::Eof {
+                if depth_brace != 0 || depth_paren != 0 {
+                    ctx.syntax_failure(
+                        "unclosed delimiter in `body` clause before end of file".to_string(),
+                    );
+                }
+                break;
+            }
             if depth_brace == 0 && depth_paren == 0 {
                 match ctx.peek() {
-                    Token::Eof
-                    | Token::Atom
+                    Token::Atom
                     | Token::Struct
                     | Token::Enum
                     | Token::Trait
@@ -1087,6 +1097,10 @@ fn collect_body(ctx: &mut ParseContext) -> String {
                 Token::LParen => depth_paren += 1,
                 Token::RParen => depth_paren -= 1,
                 _ => {}
+            }
+            if depth_brace < 0 || depth_paren < 0 {
+                ctx.syntax_failure("unmatched closing delimiter in `body` clause".to_string());
+                break;
             }
             append_token(&mut text, &tok.token);
         }
