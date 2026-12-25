@@ -79,7 +79,7 @@ def test_schema_rejects_unknown_status_relation_and_extra_fields() -> None:
     assert not VALIDATOR.is_valid(fixture)
 
 
-def test_schema_accepts_only_assumed_or_unchecked_kernel_projection() -> None:
+def test_schema_accepts_checked_kernel_statement_projection() -> None:
     fixture = report()
     fixture["boundary"] = (
         "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun verification "
@@ -107,8 +107,25 @@ def test_schema_accepts_only_assumed_or_unchecked_kernel_projection() -> None:
     )
     VALIDATOR.validate(fixture)
 
-    kernel["status"] = "checked"
-    assert not VALIDATOR.is_valid(fixture)
+    kernel.update(
+        {
+            "status": "checked",
+            "reason": "kernel theorem statement structurally corresponds to the canonical obligation within mumei.kernel-statement-correspondence.int-scalar/v1",
+            "bounded_profile": "mumei.kernel-statement-correspondence.int-scalar/v1",
+            "evidence": {
+                "kind": "kernel_statement",
+                "sha256": "b" * 64,
+                "entry": "inc",
+            },
+            "assumptions": [
+                "Lean kernel and audited axioms are trusted",
+                "the certificate's kernel_statement is the statement of the theorem the Lean kernel checked (bridge exporter fidelity; the generated .lean source is not re-read)",
+                "correspondence is structural over Lean Int and the verifier's unbounded Int encoding for +, -, *, comparisons and Boolean connectives; it does not establish 64-bit runtime semantics",
+                "the HIR-to-solver encoding is a separate edge and remains assumed",
+            ],
+        }
+    )
+    VALIDATOR.validate(fixture)
 
     kernel["status"] = "assumed"
     fixture["atoms"][0]["edges"][8]["status"] = "assumed"

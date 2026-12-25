@@ -273,7 +273,7 @@ fn export_source_p2(source: &str) -> Result<CorrespondenceBundle, Correspondence
     if source.len() > MAX_SOURCE_BYTES
         || !lexical_surface_within_bounds(source)
         || !strict_module_surface_shape(source)
-        || !p2_unary_minus_uses_integer_literals(source)
+        || !unary_minus_uses_integer_literals(source)
     {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
@@ -730,7 +730,7 @@ fn is_unary_minus_position(previous: Option<&Token>) -> bool {
     )
 }
 
-fn p2_unary_minus_uses_integer_literals(source: &str) -> bool {
+pub(crate) fn unary_minus_uses_integer_literals(source: &str) -> bool {
     let Ok(tokens) = Lexer::new(source).tokenize_checked() else {
         return false;
     };

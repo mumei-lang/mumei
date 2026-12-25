@@ -342,7 +342,8 @@
                     "status": {
                       "enum": [
                         "assumed",
-                        "unchecked"
+                        "unchecked",
+                        "checked"
                       ]
                     },
                     "source": {

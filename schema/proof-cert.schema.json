@@ -374,15 +374,24 @@
         },
         "lean_metadata": {
           "type": ["object", "null"],
+          "properties": {
+            "kernel_statement": { "type": "string" }
+          },
           "additionalProperties": true
         },
         "lean_result_metadata": {
           "type": ["object", "null"],
+          "properties": {
+            "kernel_statement": { "type": "string" }
+          },
           "additionalProperties": true
         },
         "lean_dual_check": {
           "type": ["object", "null"],
           "description": "Independent Lean re-proof of an obligation Z3 already discharged. This metadata does not affect certificate proof status.",
+          "properties": {
+            "kernel_statement": { "type": "string" }
+          },
           "additionalProperties": true
         },
         "counterexample_validation": {

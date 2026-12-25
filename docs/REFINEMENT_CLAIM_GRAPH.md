@@ -115,11 +115,38 @@ result with current Lean metadata and a passed axiom audit, projects the kernel
 edge as `assumed`. It includes the translator profile, an evidence reference to
 the pinned certificate, the theorem name in its reason, and the assumptions
 that translator correspondence is trusted and the Lean kernel/allowed axioms
-passed audit. It is never `checked`: translator correspondence remains a
-trusted boundary, as documented by the mumei-lean translator-profile audit.
-Absent or rejected Lean evidence remains `unchecked`. Without `--proof-cert`,
-existing graph edge semantics are preserved and the optional top-level
-`proof_cert` field is omitted.
+passed audit. Absent or rejected Lean evidence remains `unchecked`. Without
+`--proof-cert`, existing graph edge semantics are preserved and the optional
+top-level `proof_cert` field is omitted.
+
+### Kernel-statement correspondence
+
+For an edge that F3 would already project as `assumed`, the optional
+`LeanResultMetadata.kernel_statement` can refine that edge under profile
+`mumei.kernel-statement-correspondence.int-scalar/v1`. Core admits only the
+declared scalar-Int subset and structurally parses the recorded theorem
+declaration, then compares its requires, ensures, binders, and any body
+definition with the canonical expressions derived from the current atom.
+`checked` means this bounded structural correspondence succeeded; Core does
+not rerun Lean or verify the theorem's truth. A mismatch becomes `unchecked`.
+If the source is outside the profile or the metadata is absent, the existing
+F3 projection is unchanged.
+
+The checked edge carries these assumptions:
+
+- Lean kernel and audited axioms are trusted.
+- The certificate's `kernel_statement` is the statement of the theorem the
+  Lean kernel checked (bridge exporter fidelity; the generated `.lean` source
+  is not re-read).
+- Correspondence is structural over Lean `Int` and the verifier's unbounded
+  `Int` encoding for `+`, `-`, `*`, comparisons and Boolean connectives; it
+  does not establish 64-bit runtime semantics.
+- The HIR-to-solver encoding is a separate edge and remains assumed.
+
+This projection is read-only: it changes no verification verdict, certificate
+status or `all_verified`, policy, Seal Grade, Trust Inventory, Claim Book, or
+routing. The solver-obligation edge remains independently `assumed`; a
+`checked` kernel edge is not proof promotion or compiler-correctness evidence.
 
 The runtime edge `object_code` → `runtime_observation` remains `unchecked`.
 There is no atom-bound runtime-observation producer, and effect traces bind to

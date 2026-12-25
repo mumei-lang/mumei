@@ -463,6 +463,9 @@ pub struct LeanResultMetadata {
     /// Result of the Lean kernel-axiom audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axiom_audit: Option<String>,
+    /// Exact declaration text for the theorem statement checked by the Lean kernel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_statement: Option<String>,
 }
 
 /// Automatic tactic search provenance emitted by the mumei-lean bridge.
