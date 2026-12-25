@@ -2,12 +2,24 @@ use crate::pipeline::{
     annotate_source_file, try_load_and_prepare_with_full_options_and_persistence,
 };
 use mumei_core::parser::{self, Item};
+use mumei_core::proof_cert::{self, ProofCertificate};
 use mumei_core::refinement_claim_graph::{
-    build_atom, ChainCellInput, ChainCoverageInput, ClaimGraphAtom, RefinementClaimGraphReport,
+    build_atom_with_kernel_evidence, proof_cert_kernel_evidence, ChainCellInput,
+    ChainCoverageInput, ClaimGraphAtom, PinnedInput, RefinementClaimGraphReport,
 };
 use std::path::Path;
 
-pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage: &[String]) {
+const MAX_PROOF_CERT_BYTES: u64 = 32 * 1024 * 1024;
+
+type LoadedProofCertificate = (ProofCertificate, PinnedInput);
+type ProofCertificateLoad = (Option<PinnedInput>, Option<LoadedProofCertificate>);
+
+pub(crate) fn cmd_inspect_claim_graph(
+    input: &str,
+    format: &str,
+    chain_coverage: &[String],
+    proof_cert_args: &[String],
+) {
     if Path::new(input).is_dir() {
         eprintln!(
             "error: inspect-claim-graph currently accepts one .mm file, not a directory: {input}"
@@ -31,6 +43,15 @@ pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage:
         }
     };
     annotate_source_file(&mut source_items, input);
+
+    let (proof_cert_input, proof_cert) = match load_proof_cert(proof_cert_args) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
+        }
+    };
+    let current_atoms = module_env.atoms.values().collect::<Vec<_>>();
 
     let (chain_coverage_input, chain_cells) =
         match super::native_bundle::chain_coverage::claim_reference(
@@ -81,11 +102,21 @@ pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage:
                         .map(|(_, cell)| cell.clone())
                         .collect::<Vec<_>>()
                 });
-                atoms.push(build_atom(
+                let kernel_evidence = proof_cert.as_ref().map(|(cert, pinned)| {
+                    proof_cert_kernel_evidence(
+                        cert,
+                        pinned,
+                        &display_name,
+                        &current_atoms,
+                        &module_env,
+                    )
+                });
+                atoms.push(build_atom_with_kernel_evidence(
                     atom,
                     &module_env,
                     display_name,
                     chain_row.as_deref(),
+                    kernel_evidence.as_ref(),
                 ));
             }
             Item::ImplBlock(impl_block) => {
@@ -98,18 +129,29 @@ pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage:
                             .map(|(_, cell)| cell.clone())
                             .collect::<Vec<_>>()
                     });
-                    atoms.push(build_atom(
+                    let kernel_evidence = proof_cert.as_ref().map(|(cert, pinned)| {
+                        proof_cert_kernel_evidence(
+                            cert,
+                            pinned,
+                            &display_name,
+                            &current_atoms,
+                            &module_env,
+                        )
+                    });
+                    atoms.push(build_atom_with_kernel_evidence(
                         method,
                         &module_env,
                         display_name,
                         chain_row.as_deref(),
+                        kernel_evidence.as_ref(),
                     ));
                 }
             }
             _ => {}
         }
     }
-    let report = RefinementClaimGraphReport::new(input, chain_coverage_input, atoms);
+    let report =
+        RefinementClaimGraphReport::new(input, chain_coverage_input, proof_cert_input, atoms);
 
     match format {
         "json" => match serde_json::to_string_pretty(&report) {
@@ -125,6 +167,28 @@ pub(crate) fn cmd_inspect_claim_graph(input: &str, format: &str, chain_coverage:
             std::process::exit(crate::commands::verify::EXIT_USAGE_ERROR);
         }
     }
+}
+
+fn load_proof_cert(args: &[String]) -> Result<ProofCertificateLoad, String> {
+    if args.is_empty() {
+        return Ok((None, None));
+    }
+    if args.len() != 2 {
+        return Err("--proof-cert requires exactly PATH and SHA256".to_owned());
+    }
+    let path = Path::new(&args[0]);
+    let bytes = super::input::read_regular(path, MAX_PROOF_CERT_BYTES)
+        .map_err(|error| format!("invalid proof certificate input: {error}"))?;
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+    if digest != args[1] {
+        return Err("proof certificate SHA-256 does not match the pinned digest".to_owned());
+    }
+    let cert = proof_cert::load_certificate_from_bytes(path, &bytes)?;
+    let pinned = PinnedInput {
+        path: args[0].clone(),
+        sha256: digest,
+    };
+    Ok((Some(pinned.clone()), Some((cert, pinned))))
 }
 
 fn print_text_report(report: &RefinementClaimGraphReport) {

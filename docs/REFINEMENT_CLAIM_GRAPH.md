@@ -7,11 +7,12 @@ per-layer evidence. It makes the claim boundaries from source through
 verification and execution inspectable without treating them as an end-to-end
 compiler proof.
 
-The report does not rerun or upgrade verification, establish semantic
-equivalence or compiler correctness, validate certificates, or promote Proof
-Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing. It
-does not change a verdict or any verification, caching, grading or routing
-decision. Its schema is
+The report does not rerun verification or establish semantic equivalence or
+compiler correctness. If a proof certificate is supplied, its structure and
+freshness are checked only to project eligible kernel evidence; this does not
+promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or
+routing, and does not change verification, caching, grading or routing
+decisions. Its schema is
 [`schema/refinement-claim-graph.schema.json`](../schema/refinement-claim-graph.schema.json).
 
 The trusted base is exactly:
@@ -31,7 +32,7 @@ these nine edges in this order:
 | --- | --- | --- | --- | --- |
 | 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, input domain, excluded behavior, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
 | 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v1`; otherwise `unsupported`. |
-| 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked`; v1 consumes no independent kernel recheck evidence. |
+| 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked` without eligible proof-certificate evidence; `assumed` for a fresh passed Lean dual check or current Lean proof with passed axiom audit. Never `checked`. |
 | 4 | execution | `hir` → `mir` | `identity` | The `hir_mir` chain-coverage cell. |
 | 5 | execution | `source_atom` → `llvm_ir` | `equivalence` | The `llvm_tv` chain-coverage cell. |
 | 6 | execution | `llvm_ir` → `object_code` | `refinement` | The `native_acceptance` chain-coverage cell. |
@@ -61,13 +62,13 @@ An excluded atom's edge 2 reason begins
 `outside mumei.core-source-semantics/v1:` and lists its classifier exclusions.
 This is an explicit limitation, not a new verification result.
 
-## Chain-coverage input
+## Pinned evidence inputs
 
 `mumei inspect-claim-graph <INPUT> [--format text|json]` emits the report
 without changing verification decisions. JSON includes the schema, package
-version, input file, boundary, trusted base, one graph per atom and a summary.
-The text form prints the schema and boundary, each edge, and the weakest status
-for each path.
+version, input file, boundary, trusted base, optional pinned inputs, one graph
+per atom and a summary. The text form prints the schema and boundary, each
+edge, and the weakest status for each path.
 
 An optional matrix can be supplied as a path and digest:
 
@@ -82,6 +83,35 @@ matrix is supplied but has no row for an atom, its five chain-cell edges are
 `unchecked` and identify the matrix as the source. When no matrix is supplied,
 those edges are `unchecked` with source `not_supplied`. An unrecognized cell
 status is fail-closed as `unchecked`.
+
+An optional proof certificate can also be pinned by path and SHA-256:
+
+```text
+mumei inspect-claim-graph program.mm --format json \
+  --proof-cert proof-cert.json <SHA256>
+```
+
+The certificate must be a regular file within the input size cap, match its
+SHA-256, and pass the proof-certificate loader's translator-version and
+evidence-generation validation. Freshness is checked against the current
+module for each graph atom by display name. A stale, changed, dependency-changed,
+dependency-unchecked, missing or otherwise non-current entry leaves the kernel
+edge `unchecked` and names the certificate status in its reason.
+
+For a fresh certificate, a passed Z3/Lean dual check, or a `lean_verified`
+result with current Lean metadata and a passed axiom audit, projects the kernel
+edge as `assumed`. It includes the translator profile, an evidence reference to
+the pinned certificate, the theorem name in its reason, and the assumptions
+that translator correspondence is trusted and the Lean kernel/allowed axioms
+passed audit. It is never `checked`: translator correspondence remains a
+trusted boundary, as documented by the mumei-lean translator-profile audit.
+Absent or rejected Lean evidence remains `unchecked`. Without `--proof-cert`,
+existing graph edge semantics are preserved and the optional top-level
+`proof_cert` field is omitted.
+
+The runtime edge `object_code` → `runtime_observation` remains `unchecked`.
+There is no atom-bound runtime-observation producer, and effect traces bind to
+arbitrary subjects rather than this graph's object-code identity.
 
 Each path's `weakest` status is the maximum-ranked status among its edges:
 `checked < assumed < unchecked < unsupported < inconsistent`. It summarizes

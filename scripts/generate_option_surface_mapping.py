@@ -22,7 +22,7 @@ MANIFEST_RS = ROOT / "mumei-core/src/manifest.rs"
 MCP_SERVER = ROOT / "mcp_server.py"
 
 MAPPING_SCHEMA_VERSION = "mumei.option-surface-mapping/v1"
-MAPPING_REVISION = "2026-12-20.3"
+MAPPING_REVISION = "2026-12-20.4"
 TAXONOMY_REVISION = "2026-12-20"
 CAPABILITY_REVISION = "2026-12-20"
 
