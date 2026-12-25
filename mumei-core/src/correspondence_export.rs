@@ -273,6 +273,7 @@ fn export_source_p2(source: &str) -> Result<CorrespondenceBundle, Correspondence
     if source.len() > MAX_SOURCE_BYTES
         || !lexical_surface_within_bounds(source)
         || !strict_module_surface_shape(source)
+        || !p2_unary_minus_uses_integer_literals(source)
     {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
@@ -637,22 +638,9 @@ fn lexical_surface_within_bounds(source: &str) -> bool {
             .checked_sub(1)
             .and_then(|previous| tokens.get(previous))
             .map(|token| &token.token);
-        let unary_minus = !matches!(
-            previous,
-            Some(
-                Token::Ident(_)
-                    | Token::IntLit(_)
-                    | Token::FloatLit(_)
-                    | Token::True
-                    | Token::False
-                    | Token::RParen
-                    | Token::RBrace
-                    | Token::RBracket
-            )
-        );
         if matches!(window[0].token, Token::Minus)
             && matches!(window[1].token, Token::IntLit(_))
-            && unary_minus
+            && is_unary_minus_position(previous)
             && (window[0].line != window[1].line || window[1].col != window[0].col + 1)
         {
             return false;
@@ -721,6 +709,46 @@ fn lexical_surface_within_bounds(source: &str) -> bool {
         }
         if !matches!(token, Token::Bang | Token::Minus) {
             prefix_run = 0;
+        }
+    }
+    true
+}
+
+fn is_unary_minus_position(previous: Option<&Token>) -> bool {
+    !matches!(
+        previous,
+        Some(
+            Token::Ident(_)
+                | Token::IntLit(_)
+                | Token::FloatLit(_)
+                | Token::True
+                | Token::False
+                | Token::RParen
+                | Token::RBrace
+                | Token::RBracket
+        )
+    )
+}
+
+fn p2_unary_minus_uses_integer_literals(source: &str) -> bool {
+    let Ok(tokens) = Lexer::new(source).tokenize_checked() else {
+        return false;
+    };
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token.token, Token::Minus) {
+            continue;
+        }
+        let previous = index
+            .checked_sub(1)
+            .and_then(|previous| tokens.get(previous))
+            .map(|token| &token.token);
+        if is_unary_minus_position(previous)
+            && !matches!(
+                tokens.get(index + 1).map(|token| &token.token),
+                Some(Token::IntLit(_))
+            )
+        {
+            return false;
         }
     }
     true
@@ -1395,6 +1423,27 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn p2_rejects_unary_minus_on_non_literals_but_keeps_subtracting_a_negative_literal() {
+        let unsupported = [
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { -x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { -(x) };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { if -x > 0 { x } else { 0 } };\n",
+        ];
+        for source in unsupported {
+            assert!(matches!(
+                export_source(source),
+                Err(CorrespondenceExportError::UnsupportedSource)
+            ));
+        }
+
+        let source = "atom subtract_negative(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x - -1 };\n";
+        let bundle = export_source(source).unwrap();
+        assert!(String::from_utf8(bundle.solver_input)
+            .unwrap()
+            .contains("(bvsub input_0 #xffffffffffffffff)"));
     }
 
     #[test]
