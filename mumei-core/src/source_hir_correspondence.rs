@@ -274,7 +274,7 @@ pub(crate) fn check_atom_hir_with_name(
     }
 }
 
-fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
+pub(crate) fn admit_atom(atom: &Atom, module_env: &ModuleEnv) -> SourceHirAdmission {
     let mut reasons = Vec::new();
     let mut unavailable = Vec::new();
 

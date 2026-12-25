@@ -616,6 +616,11 @@ postcondition, body, typed binders, result binding and source spans. This
 example needs no heap, effects, FFI, quantifiers or concurrency and can avoid
 overflow while still exposing conditional/result-binding translation errors.
 
+The read-only [Core Source Semantics v1](CORE_SOURCE_SEMANTICS.md) documents
+the mathematical meaning and fail-closed admission boundary for a related
+small scalar subset. It is not a soundness proof of the verifier encoding or a
+compiler-correctness claim.
+
 The initial design contract must identify:
 
 1. The original specification and implementation hashes, source locations,
