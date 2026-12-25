@@ -588,6 +588,65 @@ fn imports_stay_environment_only_while_their_semantics_apply() {
 }
 
 #[test]
+fn imported_callback_ensure_changes_are_higher_order_transfer_drift() {
+    let dir = TestDir::new("baseline-higher-order-transfer");
+    let baseline_lib = "atom callback(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         body: x;\n\
+         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         contract(f): requires: arg0 >= 0, ensures: result >= arg0;\n\
+         body: call(f, x);\n";
+    dir.write("lib.mm", baseline_lib);
+    dir.write(
+        "main.mm",
+        "import \"./lib.mm\" as lib;\n\
+         atom run(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         body: lib::apply(atom_ref(callback), x);\n",
+    );
+    let baseline = dir.inspect_json("main.mm");
+    let baseline_transfers = atom(&baseline, "run")["higher_order_transfers"].clone();
+    assert_eq!(baseline_transfers.as_array().unwrap().len(), 1);
+    dir.write("baseline.json", &baseline.to_string());
+
+    let current_lib = baseline_lib.replacen("ensures: result >= x;", "ensures: result > x;", 1);
+    dir.write("lib.mm", &current_lib);
+    for format in ["json", "text"] {
+        let output = dir.run(&[
+            "inspect-contract",
+            "main.mm",
+            "--format",
+            format,
+            "--baseline",
+            "baseline.json",
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "format={format}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if format == "json" {
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+            assert_eq!(drift.len(), 1);
+            assert_eq!(drift[0]["kind"], "higher_order_transfer_changed");
+            assert_eq!(drift[0]["baseline"], baseline_transfers);
+            assert_ne!(drift[0]["current"], baseline_transfers);
+        } else {
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("higher_order_transfer_changed")
+            );
+        }
+    }
+}
+
+#[test]
 fn refined_type_and_struct_invariants_are_explicit_type_contracts() {
     let dir = TestDir::new("type-contracts");
     dir.write(

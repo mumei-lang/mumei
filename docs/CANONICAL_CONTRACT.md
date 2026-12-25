@@ -168,6 +168,7 @@ Drift kinds are:
 | `surface_changed` | The surface contract hash differs |
 | `core_semantics_version_changed` | The core-semantics classifier version differs |
 | `core_semantics_admission_changed` | `in_subset` or `exclusions` differs |
+| `higher_order_transfer_changed` | A callback contract transfer array differs |
 | `atom_added` / `atom_removed` | An atom name appears only in the current or baseline report |
 | `baseline_missing_binding` | A baseline atom lacks `surface_contract_hash` or `core_semantics` |
 

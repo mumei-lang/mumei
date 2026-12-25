@@ -26,7 +26,7 @@ pub(crate) fn cmd_inspect_contract(input: &str, format: &str, baseline: Option<&
             }
         };
 
-    let build_atom = if format == "json" {
+    let build_atom = if baseline.is_some() || format == "json" {
         canonical_contract_atom_for_json_inspection
     } else {
         canonical_contract_atom_with_name

@@ -78,6 +78,13 @@ pub struct CanonicalContractAtom {
     higher_order_transfers: Vec<crate::verification::higher_order::Transfer>,
 }
 
+impl CanonicalContractAtom {
+    pub fn higher_order_transfers(&self) -> Value {
+        serde_json::to_value(&self.higher_order_transfers)
+            .expect("higher-order transfers serialize")
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct SurfaceContract {
     pub requires: String,
@@ -714,6 +721,19 @@ pub fn compare_contract_baseline(
                     });
                 }
             }
+            let baseline_transfers = baseline_atom
+                .get("higher_order_transfers")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let current_transfers = current_atom.higher_order_transfers();
+            if baseline_transfers != current_transfers {
+                drift.push(CanonicalContractDrift {
+                    atom: name.clone(),
+                    kind: "higher_order_transfer_changed".to_string(),
+                    baseline: baseline_transfers,
+                    current: current_transfers,
+                });
+            }
         } else {
             drift.push(CanonicalContractDrift {
                 atom: name.clone(),
@@ -779,6 +799,14 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
     {
         return Err(format!(
             "baseline atom `{name}` is missing its canonical or surface object"
+        ));
+    }
+    if object
+        .get("higher_order_transfers")
+        .is_some_and(|transfers| !transfers.is_array())
+    {
+        return Err(format!(
+            "baseline atom `{name}` has a malformed higher_order_transfers array"
         ));
     }
     if object
