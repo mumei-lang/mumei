@@ -647,6 +647,59 @@ fn imported_callback_ensure_changes_are_higher_order_transfer_drift() {
 }
 
 #[test]
+fn malformed_higher_order_transfer_entries_fail_with_input_error() {
+    let dir = TestDir::new("baseline-invalid-transfers");
+    dir.write(
+        "lib.mm",
+        "atom callback(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         body: x;\n\
+         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         contract(f): requires: arg0 >= 0, ensures: result >= arg0;\n\
+         body: call(f, x);\n",
+    );
+    dir.write(
+        "main.mm",
+        "import \"./lib.mm\" as lib;\n\
+         atom run(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         ensures: result >= x;\n\
+         body: lib::apply(atom_ref(callback), x);\n",
+    );
+    let baseline = dir.inspect_json("main.mm");
+    let mut missing_key = atom(&baseline, "run")["higher_order_transfers"][0].clone();
+    missing_key.as_object_mut().unwrap().remove("reason");
+    let cases = [
+        ("scalar", serde_json::json!([1])),
+        ("missing-key", serde_json::json!([missing_key])),
+    ];
+    for (name, transfers) in cases {
+        let mut malformed = baseline.clone();
+        malformed["atoms"][0]["higher_order_transfers"] = transfers;
+        let baseline_path = format!("{name}.json");
+        dir.write(&baseline_path, &malformed.to_string());
+        let output = dir.run(&[
+            "inspect-contract",
+            "main.mm",
+            "--format",
+            "json",
+            "--baseline",
+            baseline_path.as_str(),
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(4),
+            "case={name}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn refined_type_and_struct_invariants_are_explicit_type_contracts() {
     let dir = TestDir::new("type-contracts");
     dir.write(

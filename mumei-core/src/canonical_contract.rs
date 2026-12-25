@@ -823,13 +823,15 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
             "baseline atom `{name}` is missing its canonical or surface object"
         ));
     }
-    if object
-        .get("higher_order_transfers")
-        .is_some_and(|transfers| !transfers.is_array())
-    {
-        return Err(format!(
-            "baseline atom `{name}` has a malformed higher_order_transfers array"
-        ));
+    if let Some(transfers) = object.get("higher_order_transfers") {
+        let valid = transfers
+            .as_array()
+            .is_some_and(|transfers| transfers.iter().all(is_valid_higher_order_transfer));
+        if !valid {
+            return Err(format!(
+                "baseline atom `{name}` has a malformed higher_order_transfers array"
+            ));
+        }
     }
     if object
         .get("canonical_contract_hash_algorithm")
@@ -925,6 +927,74 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn is_valid_higher_order_transfer(value: &Value) -> bool {
+    has_exact_keys(
+        value,
+        &[
+            "schema",
+            "parameter",
+            "expected",
+            "actual",
+            "status",
+            "reason",
+        ],
+    ) && value["schema"].is_string()
+        && value["parameter"].is_u64()
+        && is_valid_higher_order_contract(&value["expected"])
+        && (value["actual"].is_null() || is_valid_higher_order_contract(&value["actual"]))
+        && value["status"].is_string()
+        && (value["reason"].is_null() || value["reason"].is_string())
+}
+
+fn is_valid_higher_order_contract(value: &Value) -> bool {
+    has_exact_keys(
+        value,
+        &[
+            "owner",
+            "parameter",
+            "inputs",
+            "output",
+            "requires",
+            "ensures",
+            "effects",
+            "ownership",
+            "termination",
+            "termination_status",
+            "cancellation",
+        ],
+    ) && value["owner"].is_string()
+        && (value["parameter"].is_null() || value["parameter"].is_u64())
+        && value["inputs"]
+            .as_array()
+            .is_some_and(|inputs| inputs.iter().all(Value::is_string))
+        && value["output"].is_string()
+        && is_valid_higher_order_clause(&value["requires"])
+        && is_valid_higher_order_clause(&value["ensures"])
+        && (value["effects"].is_null()
+            || value["effects"]
+                .as_array()
+                .is_some_and(|effects| effects.iter().all(Value::is_string)))
+        && value["ownership"]
+            .as_array()
+            .is_some_and(|ownership| ownership.iter().all(Value::is_string))
+        && (value["termination"].is_null() || value["termination"].is_string())
+        && value["termination_status"].is_string()
+        && value["cancellation"].is_string()
+}
+
+fn is_valid_higher_order_clause(value: &Value) -> bool {
+    has_exact_keys(value, &["origin", "source", "query", "query_id"])
+        && value["origin"].is_string()
+        && (value["source"].is_null() || value["source"].is_string())
+        && (value["query_id"].is_null() || value["query_id"].is_string())
+}
+
+fn has_exact_keys(value: &Value, keys: &[&str]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+    })
 }
 
 fn missing_baseline_bindings(atom: &Value) -> Vec<&'static str> {
