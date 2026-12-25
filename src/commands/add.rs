@@ -1,7 +1,9 @@
 use mumei_core::emitter;
+use mumei_core::url_display::sanitize_url;
 use mumei_core::{manifest, proof_cert, registry};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 // =============================================================================
 // mumei add --emitter — Emitter Plugin Architecture Phase 3 install path
@@ -199,6 +201,11 @@ pub(crate) fn cmd_add(dep: &str, version: Option<&str>) {
         std::process::exit(1);
     });
 
+    let display_url = sanitize_url(dep).or_else(|| {
+        dep.split_once("::")
+            .and_then(|(_, source)| sanitize_url(source))
+    });
+
     // 依存の種類を判定
     let dep_entry = if dep.starts_with("./") || dep.starts_with("../") || dep.starts_with('/') {
         // ローカルパス依存
@@ -217,23 +224,41 @@ pub(crate) fn cmd_add(dep: &str, version: Option<&str>) {
         let toml_line = format!("{} = {{ path = \"{}\" }}", pkg_name, toml_escape(dep));
         println!("📦 Adding local dependency: {} → {}", pkg_name, dep);
         (pkg_name, toml_line)
-    } else if dep.contains("github.com") || dep.contains("gitlab.com") || dep.ends_with(".git") {
+    } else if display_url.is_some()
+        || dep.contains("github.com")
+        || dep.contains("gitlab.com")
+        || dep.ends_with(".git")
+    {
         // Git URL 依存 — clone to ~/.mumei/packages/<name>/
+        let repo_path = display_url.as_deref().unwrap_or_else(|| {
+            let source = dep.split(['?', '#']).next().unwrap_or_default();
+            let prefix = source.split_once('/').map_or(source, |(prefix, _)| prefix);
+            prefix.rfind('@').map_or(source, |at| {
+                let remote = &source[at + 1..];
+                remote
+                    .split_once(':')
+                    .filter(|(host, _)| !host.contains('/'))
+                    .map_or(remote, |(_, path)| path)
+            })
+        });
         let pkg_name = sanitize_pkg_name(
-            dep.split('/')
+            repo_path
+                .split('/')
                 .next_back()
                 .unwrap_or("unknown")
                 .trim_end_matches(".git"),
         );
         let toml_line = format!("{} = {{ git = \"{}\" }}", pkg_name, toml_escape(dep));
-        println!("📦 Adding git dependency: {} → {}", pkg_name, dep);
+        println!("📦 Adding git dependency: {}", pkg_name);
 
         // Pre-clone the repository so it's available for build
         let packages_dir = manifest::mumei_home().join("packages");
         let clone_dir = packages_dir.join(&pkg_name);
         if !clone_dir.exists() {
             let _ = fs::create_dir_all(&packages_dir);
-            println!("   Cloning {}...", dep);
+            if let Some(url) = display_url {
+                println!("   Cloning {}...", url);
+            }
             // `--` keeps a `dep` that starts with `-` from being parsed
             // as a git option (e.g. `-c core.sshCommand=...`).
             let status = std::process::Command::new("git")
@@ -245,6 +270,8 @@ pub(crate) fn cmd_add(dep: &str, version: Option<&str>) {
                     dep,
                     &clone_dir.to_string_lossy(),
                 ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status();
             match status {
                 Ok(s) if s.success() => {
