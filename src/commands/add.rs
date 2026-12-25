@@ -232,10 +232,14 @@ pub(crate) fn cmd_add(dep: &str, version: Option<&str>) {
         // Git URL 依存 — clone to ~/.mumei/packages/<name>/
         let repo_path = display_url.as_deref().unwrap_or_else(|| {
             let source = dep.split(['?', '#']).next().unwrap_or_default();
-            source
-                .split_once(':')
-                .filter(|(host, _)| host.contains('@') && !host.contains('/'))
-                .map_or(source, |(_, path)| path)
+            let prefix = source.split_once('/').map_or(source, |(prefix, _)| prefix);
+            prefix.rfind('@').map_or(source, |at| {
+                let remote = &source[at + 1..];
+                remote
+                    .split_once(':')
+                    .filter(|(host, _)| !host.contains('/'))
+                    .map_or(remote, |(_, path)| path)
+            })
         });
         let pkg_name = sanitize_pkg_name(
             repo_path

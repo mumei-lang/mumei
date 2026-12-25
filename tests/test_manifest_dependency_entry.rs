@@ -365,3 +365,24 @@ fn git_add_keeps_the_original_url_in_the_manifest_but_not_in_diagnostics() {
     let manifest = fs::read_to_string(root.join("mumei.toml")).unwrap();
     assert!(manifest.contains(&format!(r#"repo = {{ git = "{url}" }}"#)));
 }
+
+#[cfg(unix)]
+#[test]
+fn git_add_strips_scp_style_userinfo_from_the_dependency_name() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    project(root, r#"{ path = "dep" }"#);
+    let url = format!("user:{GIT_SENTINEL}@example.invalid:repo.git");
+    let output = git_dependency_command(root, &url, false)
+        .args(["add", &url])
+        .output()
+        .unwrap();
+    let diagnostics = git_diagnostics(&output);
+    assert!(output.status.success(), "{diagnostics}");
+    assert!(
+        diagnostics.contains("Adding git dependency: repo\n"),
+        "{diagnostics}"
+    );
+    let manifest = fs::read_to_string(root.join("mumei.toml")).unwrap();
+    assert!(manifest.contains(&format!(r#"repo = {{ git = "{url}" }}"#)));
+}
