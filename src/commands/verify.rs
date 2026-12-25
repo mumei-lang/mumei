@@ -1914,6 +1914,30 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
                             }),
                     );
                 }
+                if !temporal_state_limit_skipped {
+                    ctx.diagnostics.extend(
+                        report["diagnostics"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| entry.as_str()?.strip_prefix("warning: "))
+                            .filter(|entry| {
+                                entry.starts_with(verification::TEMPORAL_STATE_LIMIT_MESSAGE)
+                            })
+                            .map(|message| verification::Diagnostic {
+                                code: verification::TEMPORAL_STATE_LIMIT_EXCEEDED.into(),
+                                severity: "warning".into(),
+                                atom: name.to_string(),
+                                message: message.into(),
+                                failure_type: Some(
+                                    verification::TEMPORAL_STATE_LIMIT_EXCEEDED.into(),
+                                ),
+                                violation_type: None,
+                                tags: Vec::new(),
+                                escalation_reason: None,
+                            }),
+                    );
+                }
                 feedback.attach_outcome(&mut report);
                 if let Some(envelope) = report.get_mut("structured_feedback") {
                     feedback.attach_outcome(envelope);

@@ -120,6 +120,54 @@ atom touches_big_machine(x: i64)
 }
 
 #[test]
+fn nine_state_effect_emits_sarif_warning() {
+    let source = r#"
+effect BigMachine
+    states: [S0, S1, S2, S3, S4, S5, S6, S7, S8];
+    initial: S0;
+    transition step0: S0 -> S1;
+
+atom touches_big_machine(x: i64)
+    effects: [BigMachine];
+    effect_pre: { BigMachine: S0 };
+    effect_post: { BigMachine: S1 };
+    requires: x > 0;
+    ensures: result == x;
+    body: {
+        perform BigMachine.step0;
+        x
+    }
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("case.mm");
+    std::fs::write(&file, source).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mumei"))
+        .current_dir(dir.path())
+        .args(["verify", "--report-dir", ".", "--emit", "sarif", "case.mm"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "expected exit code 3: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sarif_bytes = std::fs::read(dir.path().join("report.sarif")).unwrap();
+    let sarif: Value = serde_json::from_slice(&sarif_bytes).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert!(
+        results.iter().any(|r| {
+            r["ruleId"] == "temporal_state_limit_exceeded"
+                && r["level"] == "warning"
+                && r["kind"] == "review"
+                && r["properties"]["atom"] == "touches_big_machine"
+        }),
+        "expected temporal_state_limit_exceeded SARIF warning result: {sarif:#}"
+    );
+}
+
+#[test]
 fn duplicate_transition_from_same_state_fails_closed() {
     let source = r#"
 effect AmbiguousFile
