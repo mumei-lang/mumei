@@ -25,7 +25,11 @@ impl TestDir {
     }
 
     fn write(&self, source: &str) {
-        std::fs::write(self.path().join("input.mm"), source).expect("write fixture");
+        self.write_file("input.mm", source);
+    }
+
+    fn write_file(&self, name: &str, source: &str) {
+        std::fs::write(self.path().join(name), source).expect("write fixture");
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -225,4 +229,45 @@ atom call_puts(x: i64) -> i64
         .expect("diagnostics array")
         .iter()
         .any(|diagnostic| diagnostic["code"] == "noreturn_ffi_call"));
+}
+
+#[test]
+fn aliased_qualified_noreturn_calls_fail_as_vacuous() {
+    let dir = TestDir::new("qualified_abort");
+    dir.write_file(
+        "noreturn_ffi_alias_probe_externs.mm",
+        include_str!("fixtures/noreturn_ffi_alias_probe_externs.mm"),
+    );
+
+    for (source, atom_name) in [
+        (
+            include_str!("fixtures/noreturn_ffi_alias_probe_colons.mm"),
+            "qualified_abort_colons",
+        ),
+        (
+            include_str!("fixtures/noreturn_ffi_alias_probe_dots.mm"),
+            "qualified_abort_dots",
+        ),
+    ] {
+        dir.write(source);
+        let (output, payload) = dir.verify_json(&[]);
+        assert_eq!(output.status.code(), Some(1), "{payload:#}");
+        assert_eq!(payload["exit_code"], 1);
+        assert_eq!(payload["outcome_class"], "vacuous");
+        let diagnostic = payload["diagnostics"]
+            .as_array()
+            .expect("diagnostics array")
+            .iter()
+            .find(|diagnostic| diagnostic["code"] == "unconditional_noreturn_ffi_call")
+            .unwrap_or_else(|| panic!("missing no-return diagnostic: {payload:#}"));
+        assert_eq!(diagnostic["atom"], atom_name);
+        assert_eq!(
+            diagnostic["failure_type"],
+            "unconditional_noreturn_ffi_call"
+        );
+        assert!(diagnostic["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("`abort`"));
+    }
 }

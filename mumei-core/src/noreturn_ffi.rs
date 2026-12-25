@@ -1,5 +1,6 @@
 use crate::parser::{parse_body_expr_checked, Atom, Expr, Stmt};
 use crate::structural_termination::assess_structural_termination;
+use crate::trust_boundary::is_alias_of_extern;
 use crate::verification::ModuleEnv;
 
 pub const KNOWN_NORETURN_FFI: &[&str] = &[
@@ -14,28 +15,39 @@ pub const KNOWN_NORETURN_FFI: &[&str] = &[
     "siglongjmp",
 ];
 
-fn is_known_noreturn_extern(name: &str, env: &ModuleEnv) -> bool {
-    KNOWN_NORETURN_FFI.contains(&name)
-        && env
-            .extern_blocks
-            .iter()
-            .flat_map(|block| &block.functions)
-            .any(|function| function.name == name)
+fn is_known_noreturn_extern(name: &str, env: &ModuleEnv) -> Option<String> {
+    let qualified_name = name.replace('.', "::");
+    let alias_atom = env
+        .atoms
+        .get(name)
+        .or_else(|| env.atoms.get(&qualified_name));
+
+    env.extern_blocks
+        .iter()
+        .flat_map(|block| &block.functions)
+        .find(|function| {
+            (function.name == name
+                || function.name == qualified_name
+                || alias_atom.is_some_and(|atom| is_alias_of_extern(atom, function)))
+                && KNOWN_NORETURN_FFI.contains(&function.name.as_str())
+        })
+        .map(|function| function.name.clone())
 }
 
 pub fn noreturn_ffi_in_closure(atom: &Atom, env: &ModuleEnv) -> Vec<String> {
     let assessment = assess_structural_termination(atom, env);
-    let mut names = vec![atom.name.clone()];
-    names.extend(assessment.closure);
+    let mut names = std::iter::once(atom.name.as_str())
+        .chain(assessment.closure.iter().map(String::as_str))
+        .filter_map(|name| is_known_noreturn_extern(name, env))
+        .collect::<Vec<_>>();
     names.sort();
     names.dedup();
-    names.retain(|name| is_known_noreturn_extern(name, env));
     names
 }
 
 fn direct_noreturn_call(expr: &Expr, env: &ModuleEnv) -> Option<String> {
     match expr {
-        Expr::Call(name, _) if is_known_noreturn_extern(name, env) => Some(name.clone()),
+        Expr::Call(name, _) => is_known_noreturn_extern(name, env),
         _ => None,
     }
 }
@@ -64,7 +76,7 @@ mod tests {
     use crate::parser::{parse_atom, ExternBlock, ExternFn, Span};
     use crate::verification::ModuleEnv;
 
-    fn register_extern(env: &mut ModuleEnv, name: &str) {
+    fn register_extern(env: &mut ModuleEnv, name: &str) -> ExternFn {
         let function = ExternFn {
             name: name.to_string(),
             param_names: Vec::new(),
@@ -81,6 +93,13 @@ mod tests {
         };
         env.register_extern_block(&block);
         env.register_atom(&crate::trust_boundary::extern_fn_as_trusted_atom(&function));
+        function
+    }
+
+    fn register_extern_alias(env: &mut ModuleEnv, function: &ExternFn, alias: &str) {
+        let mut atom = crate::trust_boundary::extern_fn_as_trusted_atom(function);
+        atom.name = format!("{alias}::{}", function.name);
+        env.register_atom(&atom);
     }
 
     #[test]
@@ -131,5 +150,35 @@ mod tests {
         register_extern(&mut env, "abort");
 
         assert_eq!(unconditional_noreturn_ffi_call(&atom, &env), None);
+    }
+
+    #[test]
+    fn qualified_extern_call_forms_resolve_to_the_declared_name_in_checks_and_closure() {
+        let mut env = ModuleEnv::new();
+        let abort = register_extern(&mut env, "abort");
+        register_extern_alias(&mut env, &abort, "ffi");
+
+        for call in ["ffi::abort()", "ffi.abort()"] {
+            let direct = parse_atom(&format!(
+                "atom direct() -> i64\nrequires: true;\nensures: true;\nbody: {{ {call}; 1 }};\n"
+            ));
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&direct, &env).as_deref(),
+                Some("abort")
+            );
+
+            let helper = parse_atom(&format!(
+                "atom helper(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: {{ {call}; x }};\n"
+            ));
+            let root = parse_atom(
+                "atom root(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: helper(x);\n",
+            );
+            env.register_atom(&helper);
+            env.register_atom(&root);
+            assert_eq!(
+                noreturn_ffi_in_closure(&root, &env),
+                vec!["abort".to_string()]
+            );
+        }
     }
 }

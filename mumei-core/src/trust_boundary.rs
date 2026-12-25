@@ -107,7 +107,7 @@ pub fn classify_trust_boundaries(
 /// segment (`Device::read` next to `extern fn read`) must not: it is matched
 /// against the shape [`extern_fn_as_trusted_atom`] produces — assumed contract,
 /// no body, identical signature.
-fn is_alias_of_extern(atom: &Atom, ext_fn: &ExternFn) -> bool {
+pub(crate) fn is_alias_of_extern(atom: &Atom, ext_fn: &ExternFn) -> bool {
     let Some(prefix) = atom.name.strip_suffix(ext_fn.name.as_str()) else {
         return false;
     };
