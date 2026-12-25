@@ -1,12 +1,14 @@
 use crate::pipeline::try_load_and_prepare_with_full_options_and_persistence;
 use mumei_core::canonical_contract::{
-    canonical_contract_atom_for_json_inspection, canonical_contract_atom_with_name, report,
+    canonical_contract_atom_for_json_inspection, canonical_contract_atom_with_name,
+    compare_contract_baseline, report, CanonicalContractBaselineComparison,
     CanonicalContractReport,
 };
 use mumei_core::parser::Item;
+use serde_json::Value;
 use std::path::Path;
 
-pub(crate) fn cmd_inspect_contract(input: &str, format: &str) {
+pub(crate) fn cmd_inspect_contract(input: &str, format: &str, baseline: Option<&str>) {
     if Path::new(input).is_dir() {
         eprintln!(
             "error: inspect-contract currently accepts one .mm file, not a directory: {input}"
@@ -14,6 +16,7 @@ pub(crate) fn cmd_inspect_contract(input: &str, format: &str) {
         std::process::exit(crate::commands::verify::EXIT_USAGE_ERROR);
     }
 
+    let baseline_report = baseline.map(read_baseline_report);
     let (items, module_env, _imports, _source) =
         match try_load_and_prepare_with_full_options_and_persistence(input, false, false, false) {
             Ok(prepared) => prepared,
@@ -23,7 +26,7 @@ pub(crate) fn cmd_inspect_contract(input: &str, format: &str) {
             }
         };
 
-    let build_atom = if format == "json" {
+    let build_atom = if baseline.is_some() || format == "json" {
         canonical_contract_atom_for_json_inspection
     } else {
         canonical_contract_atom_with_name
@@ -42,21 +45,89 @@ pub(crate) fn cmd_inspect_contract(input: &str, format: &str) {
         }
     }
     let report = report(input, atoms);
+    let baseline_comparison = match (baseline, baseline_report.as_ref()) {
+        (Some(baseline_file), Some(baseline_report)) => {
+            match compare_contract_baseline(baseline_file, baseline_report, &report) {
+                Ok(comparison) => Some(comparison),
+                Err(error) => {
+                    eprintln!("error: invalid baseline report `{baseline_file}`: {error}");
+                    std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
+                }
+            }
+        }
+        _ => None,
+    };
 
     match format {
-        "json" => match serde_json::to_string_pretty(&report) {
-            Ok(json) => println!("{json}"),
-            Err(error) => {
-                eprintln!("error: failed to serialize canonical contract report: {error}");
-                std::process::exit(crate::commands::verify::EXIT_INTERNAL_ERROR);
+        "json" => {
+            let mut output = match serde_json::to_value(&report) {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!("error: failed to serialize canonical contract report: {error}");
+                    std::process::exit(crate::commands::verify::EXIT_INTERNAL_ERROR);
+                }
+            };
+            if let Some(comparison) = &baseline_comparison {
+                let comparison = match serde_json::to_value(comparison) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        eprintln!("error: failed to serialize baseline comparison: {error}");
+                        std::process::exit(crate::commands::verify::EXIT_INTERNAL_ERROR);
+                    }
+                };
+                output
+                    .as_object_mut()
+                    .expect("canonical contract report serializes as an object")
+                    .insert("baseline_comparison".to_string(), comparison);
             }
-        },
-        "text" => print_text_report(&report),
+            match serde_json::to_string_pretty(&output) {
+                Ok(json) => println!("{json}"),
+                Err(error) => {
+                    eprintln!("error: failed to serialize canonical contract report: {error}");
+                    std::process::exit(crate::commands::verify::EXIT_INTERNAL_ERROR);
+                }
+            }
+        }
+        "text" => {
+            print_text_report(&report);
+            if let Some(comparison) = &baseline_comparison {
+                print_baseline_comparison(comparison);
+            }
+        }
         _ => {
             eprintln!("error: unsupported format `{format}` (expected text or json)");
             std::process::exit(crate::commands::verify::EXIT_USAGE_ERROR);
         }
     }
+
+    if baseline_comparison
+        .as_ref()
+        .is_some_and(|comparison| comparison.drift_count > 0)
+    {
+        std::process::exit(crate::commands::verify::EXIT_REJECTED);
+    }
+}
+
+fn read_baseline_report(path: &str) -> Value {
+    let contents = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        eprintln!("error: failed to read baseline report `{path}`: {error}");
+        std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
+    });
+    serde_json::from_str(&contents).unwrap_or_else(|error| {
+        eprintln!("error: malformed baseline report `{path}`: {error}");
+        std::process::exit(crate::commands::verify::EXIT_INPUT_ERROR);
+    })
+}
+
+fn print_baseline_comparison(comparison: &CanonicalContractBaselineComparison) {
+    println!("baseline comparison: {}", comparison.baseline_file);
+    for drift in &comparison.drift {
+        println!(
+            "  - atom {}: {} ({} -> {})",
+            drift.atom, drift.kind, drift.baseline, drift.current
+        );
+    }
+    println!("drift count: {}", comparison.drift_count);
 }
 
 fn print_text_report(report: &CanonicalContractReport) {
@@ -70,6 +141,17 @@ fn print_text_report(report: &CanonicalContractReport) {
             "  canonical contract hash: {}",
             atom.canonical_contract_hash
         );
+        println!("  surface contract hash: {}", atom.surface_contract_hash);
+        println!(
+            "  core semantics: {} (in_subset: {})",
+            atom.core_semantics.version, atom.core_semantics.in_subset
+        );
+        if !atom.core_semantics.exclusions.is_empty() {
+            println!(
+                "  core semantics exclusions: {}",
+                atom.core_semantics.exclusions.join(", ")
+            );
+        }
         println!("  atom content hash: {}", atom.atom_content_hash);
         let params = atom
             .canonical

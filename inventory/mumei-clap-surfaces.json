@@ -5793,6 +5793,22 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "FORMAT"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Compare with a prior inspect-contract JSON report",
+          "help_heading": null,
+          "id": "baseline",
+          "kind": "option",
+          "long": "baseline",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
         }
       ],
       "name": "inspect-contract",

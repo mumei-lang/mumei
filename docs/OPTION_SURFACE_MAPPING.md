@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 79 |
-| `cli_option` | 298 |
+| `cli_option` | 299 |
 | `cli_positional` | 89 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
@@ -185,6 +185,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.verify.intent_fidelity` | `--intent-fidelity` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
 | `mumei.cli.verify.artifact_paths` | `--artifact-paths` | `integration_injection.artifact_manifest` | applies whenever the owning capability executes |
 | `mumei.cli.verify.budget_policy_fingerprint` | `--budget-policy-fingerprint` | `integration_injection.provenance_metadata` | applies whenever the owning capability executes |
+| `mumei.cli.inspect_contract.baseline` | `--baseline` | `execution_behavior.filesystem_read` | reads the supplied prior JSON report only when --baseline is present |
 | `mumei.cli.publish.proof_only` | `--proof-only` | `artifact_output.evidence_emission`, `artifact_output.format_selection` | proof-only publication changes package content to proof-cache evidence rather than source distribution |
 | `mumei.cli.publish.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |
 | `mumei.cli.verify_cert.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |

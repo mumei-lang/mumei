@@ -47,7 +47,10 @@ Each atom record contains:
 | Field | Meaning |
 |---|---|
 | `name` | Atom name; impl methods use qualified names such as `Counter::get` |
-| `surface` | Source-level requires/ensures/cover/decreases/effect declarations |
+| `surface` | Source-level requires/ensures/cover/decreases/effect declarations, clause labels/modes, and extracted quantifier constraints |
+| `surface_contract_hash` | SHA-256 binding over the `surface` object using `canonical-contract-json-v1` |
+| `surface_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
+| `core_semantics` | Read-only `mumei.core-source-semantics/v1` admission and stable exclusion reasons |
 | `canonical` | Elaborated signature, clauses, quantifiers, verification views, type contracts, semantic mode, logic-fragment classification, effects, resources, consumption/loop bounds, trust level, and trust boundaries |
 | `canonical_contract_hash` | Stable hash of the canonical representation described below |
 | `canonical_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
@@ -123,6 +126,52 @@ elaborated_representation_not_semantic_equivalence
 
 A semantic canonicalization layer can tighten this in a later iteration without changing the meaning of solver verdicts.
 
+## Surface binding and core-semantics admission
+
+`surface_contract_hash` hashes only the atom's `surface` object with the same
+canonical JSON routine as `canonical_contract_hash`: compact UTF-8 JSON with
+lexicographically ordered object keys and preserved array order. The
+`surface_contract_hash_algorithm` names that routine. The `core_semantics`
+object reports the versioned, fail-closed S1 admission classifier; its meaning
+and boundary are specified in
+[CORE_SOURCE_SEMANTICS.md](CORE_SOURCE_SEMANTICS.md).
+
+The `surface` object retains clause labels and assume/check modes in declaration
+order. Its `forall_constraints` array also binds top-level quantifier kind,
+variable, range, and condition, which parsing extracts from the requires text.
+
+These are representation bindings and scope annotations, not proof claims.
+Neither a matching surface hash nor matching core-semantics admission
+establishes semantic equivalence, runtime preservation, or proof acceptance.
+In particular, the hashes can show that the human-readable surface is
+unchanged while the elaborated canonical representation differs.
+
+`--baseline` compares the current report against a prior JSON report with the
+same `mumei.canonical-contract-report/v1` schema:
+
+```bash
+mumei inspect-contract input.mm --format json --baseline prior-report.json
+```
+
+When supplied, JSON output adds `baseline_comparison` with the baseline path,
+sorted per-atom drift entries, and `drift_count`; text output prints the same
+drift kinds. A nonzero drift count exits with the existing check-failed code
+`1`. An unreadable, malformed, or wrong-schema baseline exits with input-error
+code `4`. A prior report from before these bindings existed is reported as
+`baseline_missing_binding` and fails closed.
+
+Drift kinds are:
+
+| Kind | Meaning |
+|---|---|
+| `elaboration_drift` | The surface hash is unchanged while the canonical contract hash differs |
+| `surface_changed` | The surface contract hash differs |
+| `core_semantics_version_changed` | The core-semantics classifier version differs |
+| `core_semantics_admission_changed` | `in_subset` or `exclusions` differs |
+| `higher_order_transfer_changed` | A callback contract transfer array differs |
+| `atom_added` / `atom_removed` | An atom name appears only in the current or baseline report |
+| `baseline_missing_binding` | A baseline atom lacks `surface_contract_hash` or `core_semantics` |
+
 ## Warnings
 
 Current warning codes are:
@@ -169,6 +218,7 @@ Those are separate assurance layers and must remain separate in downstream evide
 
 ```bash
 mumei inspect-contract examples/order_state_machine.mm --format json
+mumei inspect-contract examples/order_state_machine.mm --format json --baseline prior-report.json
 ```
 
 A consumer should first check `schema`, then read `boundary`, then inspect each atom's `canonical.verification_views`, `semantic_mode`, `decidable_fragment_status`, and `warnings`. The text format is intended for humans; the JSON format is the stable machine-readable surface.
