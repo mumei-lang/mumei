@@ -444,6 +444,18 @@ fn load_runtime_observation_inputs(
     })
 }
 
+fn check_runtime_source_snapshot(
+    source: &str,
+    source_bytes: &[u8],
+) -> Result<(), RuntimeObservationProjection> {
+    match crate::pipeline::decode_source_bytes(source_bytes) {
+        Some(decoded_source) if decoded_source == source => Ok(()),
+        _ => Err(unchecked_runtime_observation(
+            "source changed during claim-graph inspection",
+        )),
+    }
+}
+
 fn project_runtime_observation(
     record: &PinnedRuntimeRecord,
     descriptor: &PinnedRuntimeDescriptor,
@@ -512,6 +524,9 @@ fn project_runtime_observation(
             "native bundle record does not bind a source snapshot",
         );
     };
+    if let Err(projection) = check_runtime_source_snapshot(source, source_bytes) {
+        return projection;
+    }
     if native_bundle::sha256(source_bytes) != record_source_sha256 {
         return unchecked_runtime_observation("native bundle record source is stale");
     }
@@ -616,6 +631,23 @@ fn print_text_report(report: &RefinementClaimGraphReport) {
             "  weakest: verification={}, execution={}",
             atom.weakest.verification.as_str(),
             atom.weakest.execution.as_str()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_source_snapshot_mismatch_projects_unchecked() {
+        let projection = check_runtime_source_snapshot("analyzed source", b"changed source")
+            .expect_err("different decoded source must be unchecked");
+
+        assert_eq!(projection.status, EdgeStatus::Unchecked);
+        assert_eq!(
+            projection.reason,
+            "source changed during claim-graph inspection"
         );
     }
 }
