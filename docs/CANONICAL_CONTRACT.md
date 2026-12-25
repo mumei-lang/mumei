@@ -47,7 +47,7 @@ Each atom record contains:
 | Field | Meaning |
 |---|---|
 | `name` | Atom name; impl methods use qualified names such as `Counter::get` |
-| `surface` | Source-level requires/ensures/cover/decreases/effect declarations |
+| `surface` | Source-level requires/ensures/cover/decreases/effect declarations, clause labels/modes, and extracted quantifier constraints |
 | `surface_contract_hash` | SHA-256 binding over the `surface` object using `canonical-contract-json-v1` |
 | `surface_contract_hash_algorithm` | Currently `sha256(canonical-contract-json-v1)` |
 | `core_semantics` | Read-only `mumei.core-source-semantics/v1` admission and stable exclusion reasons |
@@ -135,6 +135,10 @@ lexicographically ordered object keys and preserved array order. The
 object reports the versioned, fail-closed S1 admission classifier; its meaning
 and boundary are specified in
 [CORE_SOURCE_SEMANTICS.md](CORE_SOURCE_SEMANTICS.md).
+
+The `surface` object retains clause labels and assume/check modes in declaration
+order. Its `forall_constraints` array also binds top-level quantifier kind,
+variable, range, and condition, which parsing extracts from the requires text.
 
 These are representation bindings and scope annotations, not proof claims.
 Neither a matching surface hash nor matching core-semantics admission

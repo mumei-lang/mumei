@@ -82,11 +82,37 @@ pub struct CanonicalContractAtom {
 pub struct SurfaceContract {
     pub requires: String,
     pub ensures: String,
+    pub clause_labels: Vec<SurfaceClauseLabel>,
+    pub clause_modes: Vec<SurfaceClauseMode>,
+    pub forall_constraints: Vec<SurfaceForallConstraint>,
     pub covers: Vec<SurfaceCover>,
     pub decreases: Option<String>,
     pub effects: Vec<SurfaceEffect>,
     pub effect_pre: BTreeMap<String, String>,
     pub effect_post: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SurfaceClauseLabel {
+    pub kind: String,
+    pub clause: String,
+    pub label: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SurfaceClauseMode {
+    pub kind: String,
+    pub clause: String,
+    pub mode: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SurfaceForallConstraint {
+    pub kind: String,
+    pub var: String,
+    pub start: String,
+    pub end: String,
+    pub condition: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -440,6 +466,35 @@ fn build_canonical_contract_atom(
     let surface = SurfaceContract {
         requires: atom.requires.clone(),
         ensures: atom.ensures.clone(),
+        clause_labels: atom
+            .clause_labels
+            .iter()
+            .map(|label| SurfaceClauseLabel {
+                kind: surface_clause_kind(&label.kind),
+                clause: label.clause.clone(),
+                label: label.label.clone(),
+            })
+            .collect(),
+        clause_modes: atom
+            .clause_modes
+            .iter()
+            .map(|mode| SurfaceClauseMode {
+                kind: surface_clause_kind(&mode.kind),
+                clause: mode.clause.clone(),
+                mode: surface_clause_trust_mode(&mode.mode),
+            })
+            .collect(),
+        forall_constraints: atom
+            .forall_constraints
+            .iter()
+            .map(|quantifier| SurfaceForallConstraint {
+                kind: surface_quantifier_kind(&quantifier.q_type),
+                var: quantifier.var.clone(),
+                start: quantifier.start.clone(),
+                end: quantifier.end.clone(),
+                condition: quantifier.condition.clone(),
+            })
+            .collect(),
         covers: atom
             .covers
             .iter()
@@ -481,6 +536,30 @@ fn build_canonical_contract_atom(
         obligation_ids,
         higher_order_transfers,
     }
+}
+
+fn surface_clause_kind(kind: &crate::parser::ClauseKind) -> String {
+    match kind {
+        crate::parser::ClauseKind::Requires => "requires",
+        crate::parser::ClauseKind::Ensures => "ensures",
+    }
+    .to_string()
+}
+
+fn surface_clause_trust_mode(mode: &crate::parser::ClauseTrustMode) -> String {
+    match mode {
+        crate::parser::ClauseTrustMode::Assume => "assume",
+        crate::parser::ClauseTrustMode::Check => "check",
+    }
+    .to_string()
+}
+
+fn surface_quantifier_kind(kind: &crate::parser::QuantifierType) -> String {
+    match kind {
+        crate::parser::QuantifierType::ForAll => "forall",
+        crate::parser::QuantifierType::Exists => "exists",
+    }
+    .to_string()
 }
 
 pub(crate) fn callback_query_id(query: &serde_json::Value) -> String {
@@ -728,6 +807,31 @@ fn validate_baseline_atom(atom: &Value, index: usize) -> Result<(), String> {
         return Err(format!(
             "baseline atom `{name}` has a malformed surface object"
         ));
+    }
+    for (field, string_fields) in [
+        ("clause_labels", &["kind", "clause", "label"][..]),
+        ("clause_modes", &["kind", "clause", "mode"][..]),
+        (
+            "forall_constraints",
+            &["kind", "var", "start", "end", "condition"][..],
+        ),
+    ] {
+        if let Some(rows) = surface.get(field) {
+            let valid = rows.as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    row.as_object().is_some_and(|object| {
+                        string_fields
+                            .iter()
+                            .all(|field| object.get(*field).is_some_and(Value::is_string))
+                    })
+                })
+            });
+            if !valid {
+                return Err(format!(
+                    "baseline atom `{name}` has a malformed surface `{field}` array"
+                ));
+            }
+        }
     }
     if let Some(surface_hash) = object.get("surface_contract_hash") {
         let hash = surface_hash.as_str().ok_or_else(|| {

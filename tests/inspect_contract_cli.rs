@@ -920,6 +920,90 @@ fn changed_ensures_is_surface_drift() {
 }
 
 #[test]
+fn quantifier_range_change_is_surface_drift() {
+    let dir = TestDir::new("baseline-quantifier-range");
+    dir.write(
+        "baseline.mm",
+        "atom quantified(x: i64) -> i64\n\
+         requires: x >= 0 && forall(i, 0, x, i >= 0);\n\
+         ensures: result == x;\n\
+         body: x;\n",
+    );
+    let baseline = dir.inspect_json("baseline.mm");
+    dir.write("baseline.json", &baseline.to_string());
+    dir.write(
+        "current.mm",
+        "atom quantified(x: i64) -> i64\n\
+         requires: x >= 0 && forall(i, 0, x + 1, i >= 0);\n\
+         ensures: result == x;\n\
+         body: x;\n",
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 1);
+    assert_eq!(
+        report["baseline_comparison"]["drift"][0]["kind"],
+        "surface_changed"
+    );
+    assert_ne!(
+        atom(&report, "quantified")["canonical_contract_hash"],
+        atom(&baseline, "quantified")["canonical_contract_hash"]
+    );
+}
+
+#[test]
+fn clause_mode_change_is_surface_drift() {
+    let dir = TestDir::new("baseline-clause-mode");
+    dir.write(
+        "baseline.mm",
+        "atom bounded(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         requires assume: x < 100;\n\
+         ensures: result >= x;\n\
+         body: x;\n",
+    );
+    let baseline = dir.inspect_json("baseline.mm");
+    dir.write("baseline.json", &baseline.to_string());
+    dir.write(
+        "current.mm",
+        "atom bounded(x: i64) -> i64\n\
+         requires: x >= 0;\n\
+         requires check: x < 100;\n\
+         ensures: result >= x;\n\
+         body: x;\n",
+    );
+
+    let output = dir.run(&[
+        "inspect-contract",
+        "current.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["baseline_comparison"]["drift_count"], 1);
+    assert_eq!(
+        report["baseline_comparison"]["drift"][0]["kind"],
+        "surface_changed"
+    );
+    assert_ne!(
+        atom(&report, "bounded")["canonical_contract_hash"],
+        atom(&baseline, "bounded")["canonical_contract_hash"]
+    );
+}
+
+#[test]
 fn core_semantics_version_and_admission_drift_are_reported_separately() {
     let dir = TestDir::new("baseline-core-semantics");
     dir.write(
