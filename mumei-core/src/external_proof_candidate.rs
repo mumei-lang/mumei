@@ -6,8 +6,8 @@
 //! or grade can be built from it.
 
 use crate::correspondence_export::{
-    self, CorrespondenceBundle, CONTRACT_MEMBER, CONTRACT_SCHEMA, MANIFEST_MEMBER, MANIFEST_SCHEMA,
-    MAX_CONTRACT_BYTES, MAX_MANIFEST_BYTES, MAX_SOLVER_INPUT_BYTES, MAX_SOURCE_BYTES, PROFILE,
+    export_source, CorrespondenceBundle, CONTRACT_MEMBER, MANIFEST_MEMBER, MAX_CONTRACT_BYTES,
+    MAX_MANIFEST_BYTES, MAX_PARAMETERS, MAX_SOLVER_INPUT_BYTES, MAX_SOURCE_BYTES, PROFILE,
     SOLVER_INPUT_MEMBER, SOURCE_MEMBER,
 };
 use crate::strict_json;
@@ -182,8 +182,10 @@ pub fn diagnose(current_source: &[u8], candidate: &CorrespondenceBundle) -> Cand
     };
     let current = std::str::from_utf8(current_source)
         .ok()
-        .and_then(|source| correspondence_export::export_source(source).ok())
+        .and_then(|source| export_source(source).ok())
         .and_then(Current::new);
+
+    let template = export_source(TEMPLATE_SOURCE).ok().and_then(Current::new);
 
     let expected = current.as_ref();
     let contract_field = |key: &str| {
@@ -193,15 +195,15 @@ pub fn diagnose(current_source: &[u8], candidate: &CorrespondenceBundle) -> Cand
         )
     };
     let checks = Checks {
-        manifest_representation: CheckStatus::from_match(declares(
+        manifest_representation: CheckStatus::from_match(is_closed_v1(
             manifest.as_ref(),
-            MANIFEST_SCHEMA,
-            "source_profile",
+            template.as_ref().map(|current| &current.manifest),
+            MANIFEST_VARIABLE_FIELDS,
         )),
-        contract_representation: CheckStatus::from_match(declares(
+        contract_representation: CheckStatus::from_match(is_closed_v1(
             contract.as_ref(),
-            CONTRACT_SCHEMA,
-            "profile",
+            template.as_ref().map(|current| &current.contract),
+            CONTRACT_VARIABLE_FIELDS,
         )),
         manifest_member_digests: manifest
             .as_ref()
@@ -307,13 +309,11 @@ impl Current {
     }
 }
 
-/// `None` on either side means the side could not be interpreted at all; an
-/// inner `None` is a missing field and never matches.
+/// An outer `None` means that side could not be interpreted at all. Core's own
+/// export always has the field, so a missing candidate field never matches.
 fn compare<T: PartialEq>(candidate: Option<Option<T>>, current: Option<Option<T>>) -> CheckStatus {
     match (candidate, current) {
-        (Some(candidate), Some(current)) => {
-            CheckStatus::from_match(candidate.is_some() && candidate == current)
-        }
+        (Some(candidate), Some(current)) => CheckStatus::from_match(candidate == current),
         _ => CheckStatus::NotEvaluated,
     }
 }
@@ -328,10 +328,95 @@ fn strict_document(bytes: &[u8], limit: usize) -> Option<Value> {
     serde_json::from_slice(bytes).ok()
 }
 
-fn declares(document: Option<&Value>, schema: &str, profile_key: &str) -> bool {
-    document.is_some_and(|value| {
-        value.get("schema_version").and_then(Value::as_str) == Some(schema)
-            && value.get(profile_key).and_then(Value::as_str) == Some(PROFILE)
+type VariableField = (&'static str, fn(&Value) -> bool);
+
+/// Any supported source works: its export supplies every fixed v1 key and value.
+const TEMPLATE_SOURCE: &str =
+    "atom template() -> i64\nrequires: true;\nensures: true;\nbody: { 0 };\n";
+
+const MANIFEST_VARIABLE_FIELDS: &[VariableField] = &[
+    ("/atom", is_text),
+    ("/obligation_id", is_text),
+    ("/source", |value| is_member(value, MAX_SOURCE_BYTES)),
+    ("/semantic_contract", |value| {
+        is_member(value, MAX_CONTRACT_BYTES)
+    }),
+    ("/solver_input", |value| {
+        is_member(value, MAX_SOLVER_INPUT_BYTES)
+    }),
+    ("/exporter/version", is_text),
+    ("/exporter/configuration_fingerprint", is_sha256),
+];
+
+const CONTRACT_VARIABLE_FIELDS: &[VariableField] = &[
+    ("/atom", is_text),
+    ("/source_sha256", is_sha256),
+    ("/specification_sha256", is_sha256),
+    ("/implementation_sha256", is_sha256),
+    ("/obligation_id", is_text),
+    ("/specification/binders", is_binders),
+    ("/specification/ensures", is_text),
+    ("/transformation/output_identity", is_sha256),
+];
+
+/// Whether `document` has exactly the template's keys and fixed values, and a
+/// well-formed value in every variable field. Independent of the current source.
+fn is_closed_v1(
+    document: Option<&Value>,
+    template: Option<&Value>,
+    variable_fields: &[VariableField],
+) -> bool {
+    let (Some(document), Some(template)) = (document, template) else {
+        return false;
+    };
+    let mut document = document.clone();
+    for (pointer, is_well_formed) in variable_fields {
+        match (document.pointer_mut(pointer), template.pointer(pointer)) {
+            (Some(value), Some(fixed)) if is_well_formed(value) => *value = fixed.clone(),
+            _ => return false,
+        }
+    }
+    document == *template
+}
+
+fn is_text(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty())
+}
+
+fn is_sha256(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn is_member(value: &Value, limit: usize) -> bool {
+    value.as_object().is_some_and(|member| {
+        member.len() == 2
+            && member.get("sha256").is_some_and(is_sha256)
+            && member
+                .get("size_bytes")
+                .and_then(Value::as_u64)
+                .is_some_and(|size| (1..=limit as u64).contains(&size))
+    })
+}
+
+fn is_binders(value: &Value) -> bool {
+    value.as_array().is_some_and(|binders| {
+        let mut names = std::collections::BTreeSet::new();
+        binders.len() <= MAX_PARAMETERS
+            && binders.iter().all(|binder| {
+                binder.as_object().is_some_and(|binder| {
+                    binder.len() == 2
+                        && binder.get("type").and_then(Value::as_str) == Some("i64")
+                        && binder
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|name| !name.is_empty() && names.insert(name))
+                })
+            })
     })
 }
 
@@ -350,7 +435,6 @@ fn digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::correspondence_export::export_source;
 
     const SOURCE: &str = "atom clamp(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: { if x < 0 { 0 } else { x } };\n";
 
@@ -480,7 +564,6 @@ mod tests {
             text.replace("(not (bvsge", "((bvsge"),
             format!("{text}\n"),
             text.replace('\n', "\r\n"),
-            String::new(),
         ] {
             let mut candidate = original.clone();
             candidate.solver_input = changed.into_bytes();
@@ -523,7 +606,11 @@ mod tests {
             let mut candidate = export_source(SOURCE).unwrap();
             edit_contract(&mut candidate, |contract| contract[key] = value.into());
             let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
-            assert_eq!(mismatched(&diagnostic), ["contract_content"], "{key}");
+            assert_eq!(
+                mismatched(&diagnostic),
+                ["contract_representation", "contract_content"],
+                "{key}"
+            );
             assert_non_promoting(&diagnostic);
 
             let mut candidate = export_source(SOURCE).unwrap();
@@ -531,7 +618,11 @@ mod tests {
             manifest[key] = value.into();
             candidate.manifest = serde_json::to_vec(&manifest).unwrap();
             let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
-            assert_eq!(mismatched(&diagnostic), ["manifest_content"], "{key}");
+            assert_eq!(
+                mismatched(&diagnostic),
+                ["manifest_representation", "manifest_content"],
+                "{key}"
+            );
             assert_non_promoting(&diagnostic);
         }
         let mut candidate = export_source(SOURCE).unwrap();
@@ -539,7 +630,10 @@ mod tests {
             contract["transformation"]["validation"] = "validated".into();
         });
         let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
-        assert_eq!(mismatched(&diagnostic), ["contract_content"]);
+        assert_eq!(
+            mismatched(&diagnostic),
+            ["contract_representation", "contract_content"]
+        );
     }
 
     #[test]
@@ -593,7 +687,7 @@ mod tests {
             });
             let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
             assert_eq!(diagnostic.outcome, Outcome::NotMatched);
-            assert_eq!(mismatched(&diagnostic).len(), 2, "{key}");
+            assert_eq!(mismatched(&diagnostic).len(), 3, "{key}");
         }
     }
 
@@ -617,14 +711,14 @@ mod tests {
             duplicate.into_bytes(),
             nested_duplicate.into_bytes(),
             format!("{contract}{contract}").into_bytes(),
-            vec![b' '; MAX_CONTRACT_BYTES + 1],
+            [contract.as_bytes(), &vec![b' '; MAX_CONTRACT_BYTES]].concat(),
         ] {
             let mut candidate = original.clone();
             candidate.semantic_contract = bytes;
             rebind(&mut candidate);
             let diagnostic = diagnose(SOURCE.as_bytes(), &candidate);
             assert_eq!(diagnostic.outcome, Outcome::NotMatched);
-            assert_eq!(mismatched(&diagnostic), ["contract_representation"]);
+            assert!(mismatched(&diagnostic).contains(&"contract_representation"));
             assert_eq!(
                 diagnostic.checks.obligation_identity,
                 CheckStatus::NotEvaluated
@@ -675,6 +769,116 @@ mod tests {
                 CheckStatus::Matched
             );
             assert_non_promoting(&diagnostic);
+        }
+    }
+
+    /// Every key path of an export, so each can be removed or replaced in turn.
+    fn pointers(value: &Value, prefix: &str, found: &mut Vec<String>) {
+        for (key, child) in value.as_object().into_iter().flatten() {
+            let pointer = format!("{prefix}/{key}");
+            pointers(child, &pointer, found);
+            found.push(pointer);
+        }
+    }
+
+    #[test]
+    fn representation_is_closed_even_when_the_current_source_is_unsupported() {
+        let original = export_source(SOURCE).unwrap();
+        let representation = |manifest: &Value, contract: &Value| {
+            let diagnostic = diagnose(
+                b"",
+                &CorrespondenceBundle {
+                    manifest: serde_json::to_vec(manifest).unwrap(),
+                    semantic_contract: serde_json::to_vec(contract).unwrap(),
+                    ..original.clone()
+                },
+            );
+            assert_eq!(diagnostic.outcome, Outcome::CurrentSourceUnsupported);
+            let matched = |status| status == CheckStatus::Matched;
+            (
+                matched(diagnostic.checks.manifest_representation),
+                matched(diagnostic.checks.contract_representation),
+            )
+        };
+        let manifest = json(&original.manifest);
+        let contract = json(&original.semantic_contract);
+        assert_eq!(representation(&manifest, &contract), (true, true));
+
+        let mut paths = Vec::new();
+        pointers(&manifest, "", &mut paths);
+        let manifest_paths = paths.len();
+        pointers(&contract, "", &mut paths);
+        assert!(manifest_paths > 12 && paths.len() > manifest_paths + 13);
+        for (index, pointer) in paths.iter().enumerate() {
+            let in_manifest = index < manifest_paths;
+            let (parent, key) = pointer.rsplit_once('/').unwrap();
+            for change in 0..4 {
+                let mut changed = if in_manifest {
+                    manifest.clone()
+                } else {
+                    contract.clone()
+                };
+                let object = changed
+                    .pointer_mut(parent)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap();
+                match change {
+                    0 => drop(object.remove(key)),
+                    1 => drop(object.insert(key.to_owned(), Value::Null)),
+                    2 => drop(object.insert(key.to_owned(), "".into())),
+                    _ => drop(object.insert(format!("{key}_extra"), true.into())),
+                }
+                let observed = if in_manifest {
+                    representation(&changed, &contract)
+                } else {
+                    representation(&manifest, &changed)
+                };
+                assert_eq!(
+                    observed,
+                    (!in_manifest, in_manifest),
+                    "{pointer} change {change}"
+                );
+            }
+        }
+
+        for size in [
+            0.into(),
+            (-1).into(),
+            1.5.into(),
+            (MAX_SOURCE_BYTES + 1).into(),
+        ] {
+            let mut changed = manifest.clone();
+            changed["source"]["size_bytes"] = size;
+            assert_eq!(representation(&changed, &contract), (false, true));
+        }
+        for digest in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
+            let mut changed = contract.clone();
+            changed["source_sha256"] = digest.into();
+            assert_eq!(representation(&manifest, &changed), (true, false));
+        }
+        let binder = |name: &str| serde_json::json!({"name": name, "type": "i64"});
+        let named = |count: usize| {
+            (0..count)
+                .map(|index| binder(&format!("x{index}")))
+                .collect::<Vec<_>>()
+        };
+        for (binders, valid) in [
+            (named(0), true),
+            (named(MAX_PARAMETERS), true),
+            (named(MAX_PARAMETERS + 1), false),
+            (vec![binder("x"), binder("x")], false),
+            (vec![binder("")], false),
+            (vec![serde_json::json!({"name": "x", "type": "u64"})], false),
+            (vec![serde_json::json!({"name": "x"})], false),
+            (
+                vec![serde_json::json!({"name": "x", "type": "i64", "proof": true})],
+                false,
+            ),
+        ] {
+            let mut changed = contract.clone();
+            changed["specification"]["binders"] = binders.into();
+            assert_eq!(representation(&manifest, &changed), (true, valid));
         }
     }
 

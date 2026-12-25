@@ -242,7 +242,9 @@ member: its recheck is a separate step that this command does not perform.
 
 The diagnostic checks:
 
-- the strict JSON form, schema and profile of the manifest and contract;
+- the closed v1 form of the manifest and contract: strict JSON, exactly the v1
+  keys, the fixed v1 values and well-formed variable fields. This is checked
+  even when the current source is unsupported;
 - the manifest's digests and sizes against the member bytes;
 - the source bytes, atom, specification, implementation and obligation
   identities against the current source;
