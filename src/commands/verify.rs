@@ -1280,6 +1280,61 @@ fn verify_single_atom_inner(atom: &parser::Atom, name: &str, ctx: &mut VerifyCon
     {
         ctx.diagnostics.push(diagnostic);
     }
+    if let Some(ffi_name) =
+        mumei_core::noreturn_ffi::unconditional_noreturn_ffi_call(atom, ctx.module_env)
+    {
+        let message = format!(
+            "atom calls `{ffi_name}` unconditionally, so its return point is unreachable and ensures/covers are vacuous"
+        );
+        if !ctx.quiet_output {
+            eprintln!("  ❌  '{name}': {message}");
+        }
+        *ctx.failed += 1;
+        ctx.verification_cache.remove(name);
+        if ctx.emit_structured_feedback || ctx.json_output {
+            let mut feedback = StructuredFeedback::verification_failed(
+                Some("unconditional_noreturn_ffi_call".to_string()),
+                Location::from_span(&atom.span),
+                None,
+                None,
+            );
+            feedback.outcome_class = OutcomeClass::Vacuous;
+            feedback.raw_reason = Some(message.clone());
+            ctx.structured_feedbacks.push(feedback.into());
+        }
+        ctx.diagnostics.push(verification::Diagnostic {
+            code: "unconditional_noreturn_ffi_call".to_string(),
+            severity: "error".to_string(),
+            atom: name.to_string(),
+            message,
+            failure_type: Some("unconditional_noreturn_ffi_call".to_string()),
+            violation_type: None,
+            tags: vec!["vacuous".to_string()],
+            escalation_reason: None,
+        });
+        return;
+    }
+    let noreturn_ffi_names =
+        mumei_core::noreturn_ffi::noreturn_ffi_in_closure(atom, ctx.module_env);
+    if !noreturn_ffi_names.is_empty() {
+        let message = format!(
+            "known no-return extern call(s) in the atom closure: {}; extern contracts cannot express non-return",
+            noreturn_ffi_names.join(", ")
+        );
+        if !ctx.quiet_output {
+            eprintln!("  ⚠️  '{name}': {message}");
+        }
+        ctx.diagnostics.push(verification::Diagnostic {
+            code: "noreturn_ffi_call".to_string(),
+            severity: "warning".to_string(),
+            atom: name.to_string(),
+            message,
+            failure_type: None,
+            violation_type: None,
+            tags: Vec::new(),
+            escalation_reason: None,
+        });
+    }
     if (ctx.warn_untyped_arrays || ctx.strict_array_types) && !ctx.module_env.is_verified(name) {
         if let Some(diagnostic) =
             collect_untyped_array_access_diagnostic(atom, ctx.strict_array_types, ctx.json_output)

@@ -376,7 +376,7 @@ CLI values take precedence over environment values. `--intent-fidelity` accepts 
 | `effects` | `Vec<String>` | Declared effect names |
 | `requires` | `String` | Precondition contract text |
 | `ensures` | `String` | Postcondition contract text |
-| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and out-of-model runtime resource/panic claims. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
+| `assurance_classification` | `Option<AssuranceClassification>` | Conservative `mumei.assurance-classification/v2` classification of partial correctness, schema-versioned structural termination evidence, progress/cover evidence, vacuity evidence, and runtime resource/panic-abort boundaries. It never upgrades the verification verdict; see [Assurance Classification](ASSURANCE_CLASSIFICATION.md). |
 | `encoding` | `ProofEncoding` | Legacy bridge-compatible integer encoding selector (`int` or `bv64`). Consumers must not treat this field alone as complete generation-mode evidence; current certificates keep it consistent with `evidence_generation.semantic_model.integer_encoding`. |
 | `evidence_generation` | `Option<EvidenceGenerationMetadata>` | Structured `mumei.evidence-generation/v1` record of semantic-model and checking-mode dimensions used to generate the atom evidence. Absence means unknown-generation evidence, not default-mode evidence. |
 | `forall_constraints` | `Vec<QuantifierConstraint>` | Quantifier (`forall`/`exists`) constraints extracted from `requires` at parse time — `requires` renders each quantified conjunct as `true`, so this structured form (`{q_type, var, start, end, condition}`) is the only place the hypotheses survive. Lean-side consumers restore them (e.g. elementwise non-negativity a loop step verification condition needs). |
@@ -514,6 +514,14 @@ schema/boundary pair remains accepted for the non-positive evidence v1 already
 defined, but v1 never projects positive termination; a reserved v1
 `termination=proven` spelling is treated conservatively as unknown. Positive
 termination requires regenerating current v2 assurance evidence.
+
+For a declared known no-return FFI call in the static call closure,
+`panic_abort` is classified as `allowed`. A cover witness that otherwise yields
+`success_witness=exists` is downgraded to `unknown` because the extern model
+assumes the call returns. A direct unconditional top-level call is rejected as
+vacuous before solver verification; conditional or nested calls warn and
+continue. These classifications do not themselves change the solver's
+acceptance policy.
 
 Dependency freshness remains contract-oriented: it does not claim that every
 callee body byte is part of the caller's proof dependency. Positive structural
