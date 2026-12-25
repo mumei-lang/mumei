@@ -21,7 +21,12 @@
   ],
   "properties": {
     "schema_version": {"const": "mumei.semantic-correspondence-manifest/v1"},
-    "source_profile": {"const": "mumei.pure-i64-comparison-bitvector/v1"},
+    "source_profile": {
+      "enum": [
+        "mumei.pure-i64-comparison-bitvector/v1",
+        "mumei.pure-i64-arithmetic-bitvector/v1"
+      ]
+    },
     "validation_method": {"const": "independent-structural-reencoding/v1"},
     "atom": {"type": "string", "minLength": 1},
     "obligation_id": {"type": "string", "minLength": 1},

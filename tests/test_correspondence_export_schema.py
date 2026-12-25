@@ -37,6 +37,34 @@ def test_fixture_records_conform_to_closed_shapes() -> None:
     CONTRACT_VALIDATOR.validate(CONTRACT)
 
 
+def p2_records() -> tuple[dict, dict]:
+    manifest = deepcopy(MANIFEST)
+    manifest["source_profile"] = "mumei.pure-i64-arithmetic-bitvector/v1"
+    contract = deepcopy(CONTRACT)
+    contract["profile"] = "mumei.pure-i64-arithmetic-bitvector/v1"
+    contract["specification"]["requires"] = "y != 0"
+    contract["numeric_semantics"]["arithmetic"] = "wrapping_bitvector_64"
+    contract["numeric_semantics"]["division"] = (
+        "signed_truncating_bitvector_64_definedness_obligation"
+    )
+    contract["transformation"]["relation"] = (
+        "requires_and_negated_definedness_and_postcondition_after_result_substitution"
+    )
+    contract["digest_algorithms"]["specification_identity"] = (
+        "mumei.pure-i64-arithmetic-specification-identity-json-sha256/v1"
+    )
+    contract["assumptions"].append("requires_clause_is_a_trusted_caller_precondition")
+    return manifest, contract
+
+
+def test_p2_manifest_and_contract_conform_without_changing_v1_fixture() -> None:
+    manifest, contract = p2_records()
+    MANIFEST_VALIDATOR.validate(manifest)
+    CONTRACT_VALIDATOR.validate(contract)
+    MANIFEST_VALIDATOR.validate(MANIFEST)
+    CONTRACT_VALIDATOR.validate(CONTRACT)
+
+
 def test_fixture_manifest_binds_exact_member_bytes() -> None:
     assert MANIFEST["source"]["sha256"] == digest(FIXTURES / "source.mm")
     assert MANIFEST["semantic_contract"]["sha256"] == digest(
@@ -110,6 +138,34 @@ def test_contract_cannot_claim_wider_or_validated_semantics(path: str, value: ob
     for part in parts[:-1]:
         target = target[part]
     target[parts[-1]] = value
+    assert not CONTRACT_VALIDATOR.is_valid(record)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("numeric_semantics.arithmetic", "not_in_profile"),
+        ("numeric_semantics.division", "not_in_profile"),
+        ("transformation.relation", "literal_true_requires_and_negated_postcondition_after_result_substitution"),
+        (
+            "digest_algorithms.specification_identity",
+            "mumei.pure-i64-specification-identity-json-sha256/v1",
+        ),
+    ],
+)
+def test_p2_contract_requires_p2_semantic_vocabulary(path: str, value: str) -> None:
+    _, record = p2_records()
+    target = record
+    parts = path.split(".")
+    for part in parts[:-1]:
+        target = target[part]
+    target[parts[-1]] = value
+    assert not CONTRACT_VALIDATOR.is_valid(record)
+
+
+def test_v1_profile_still_requires_the_v1_contract_shape() -> None:
+    _, record = p2_records()
+    record["profile"] = "mumei.pure-i64-comparison-bitvector/v1"
     assert not CONTRACT_VALIDATOR.is_valid(record)
 
 

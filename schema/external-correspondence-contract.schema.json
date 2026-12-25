@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mumei-lang.org/schema/external-correspondence-contract.schema.json",
   "title": "Mumei External Correspondence Contract v1",
-  "description": "External semantic-correspondence contract for the narrow pure-i64 comparison/bitvector fragment. Representation only; transformation validation, solver execution, Evidence acceptance and proof authority are absent.",
+  "description": "External semantic-correspondence contract for the narrow pure-i64 comparison or arithmetic/bitvector fragment. Representation only; transformation validation, solver execution, Evidence acceptance and proof authority are absent.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,12 @@
   ],
   "properties": {
     "schema_version": {"const": "mumei.external-correspondence-contract/v1"},
-    "profile": {"const": "mumei.pure-i64-comparison-bitvector/v1"},
+    "profile": {
+      "enum": [
+        "mumei.pure-i64-comparison-bitvector/v1",
+        "mumei.pure-i64-arithmetic-bitvector/v1"
+      ]
+    },
     "atom": {"type": "string", "minLength": 1},
     "source_sha256": {"$ref": "#/$defs/sha256"},
     "specification_sha256": {"$ref": "#/$defs/sha256"},
@@ -49,7 +54,7 @@
           }
         },
         "return_type": {"const": "i64"},
-        "requires": {"const": "true"},
+        "requires": {"type": "string", "minLength": 1},
         "ensures": {"type": "string", "minLength": 1}
       }
     },
@@ -70,8 +75,13 @@
         "source_integer": {"const": "signed_i64"},
         "solver_integer": {"const": "bitvector_64"},
         "comparisons": {"const": "signed_bitvector_64"},
-        "arithmetic": {"const": "not_in_profile"},
-        "division": {"const": "not_in_profile"},
+        "arithmetic": {"enum": ["not_in_profile", "wrapping_bitvector_64"]},
+        "division": {
+          "enum": [
+            "not_in_profile",
+            "signed_truncating_bitvector_64_definedness_obligation"
+          ]
+        },
         "shifts": {"const": "not_in_profile"},
         "bitwise": {"const": "not_in_profile"},
         "conversions": {"const": "not_in_profile"}
@@ -84,7 +94,12 @@
       "properties": {
         "from": {"const": "specification"},
         "to": {"const": "canonical_smt_counterexample_input"},
-        "relation": {"const": "literal_true_requires_and_negated_postcondition_after_result_substitution"},
+        "relation": {
+          "enum": [
+            "literal_true_requires_and_negated_postcondition_after_result_substitution",
+            "requires_and_negated_definedness_and_postcondition_after_result_substitution"
+          ]
+        },
         "output_identity": {"$ref": "#/$defs/sha256"},
         "validation": {"const": "not_executed_by_exporter"}
       }
@@ -95,7 +110,12 @@
       "required": ["canonical_json", "specification_identity", "implementation_identity"],
       "properties": {
         "canonical_json": {"const": "json-utf8-compact-sorted-object-keys/v1"},
-        "specification_identity": {"const": "mumei.pure-i64-specification-identity-json-sha256/v1"},
+        "specification_identity": {
+          "enum": [
+            "mumei.pure-i64-specification-identity-json-sha256/v1",
+            "mumei.pure-i64-arithmetic-specification-identity-json-sha256/v1"
+          ]
+        },
         "implementation_identity": {"const": "mumei.body-expression-utf8-sha256/v1"}
       }
     },
@@ -112,6 +132,109 @@
       "uniqueItems": true
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile": {"const": "mumei.pure-i64-comparison-bitvector/v1"}
+        },
+        "required": ["profile"]
+      },
+      "then": {
+        "properties": {
+          "specification": {
+            "properties": {
+              "requires": {"const": "true"}
+            }
+          },
+          "numeric_semantics": {
+            "properties": {
+              "arithmetic": {"const": "not_in_profile"},
+              "division": {"const": "not_in_profile"}
+            }
+          },
+          "transformation": {
+            "properties": {
+              "relation": {
+                "const": "literal_true_requires_and_negated_postcondition_after_result_substitution"
+              }
+            }
+          },
+          "digest_algorithms": {
+            "properties": {
+              "specification_identity": {
+                "const": "mumei.pure-i64-specification-identity-json-sha256/v1"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile": {"const": "mumei.pure-i64-arithmetic-bitvector/v1"}
+        },
+        "required": ["profile"]
+      },
+      "then": {
+        "properties": {
+          "assumptions": {
+            "items": {
+              "enum": [
+                "inputs_range_over_all_signed_bitvector_64_values",
+                "validator_implementation_and_runtime_remain_host_trusted_computing_base",
+                "requires_clause_is_a_trusted_caller_precondition"
+              ]
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "exclusions": {
+            "items": {
+              "enum": [
+                "exporter_does_not_validate_semantic_correspondence",
+                "no_solver_or_proof_artifact_executed_by_exporter",
+                "no_evidence_acceptance_or_proof_authority",
+                "no_full_mumei_language_semantics",
+                "no_llvm_ir_object_machine_or_abi_correspondence",
+                "no_producer_authenticity_or_freshness"
+              ]
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "specification": {
+            "properties": {
+              "requires": {"type": "string", "minLength": 1}
+            }
+          },
+          "numeric_semantics": {
+            "properties": {
+              "arithmetic": {"const": "wrapping_bitvector_64"},
+              "division": {
+                "const": "signed_truncating_bitvector_64_definedness_obligation"
+              }
+            }
+          },
+          "transformation": {
+            "properties": {
+              "relation": {
+                "const": "requires_and_negated_definedness_and_postcondition_after_result_substitution"
+              }
+            }
+          },
+          "digest_algorithms": {
+            "properties": {
+              "specification_identity": {
+                "const": "mumei.pure-i64-arithmetic-specification-identity-json-sha256/v1"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "sha256": {
       "type": "string",

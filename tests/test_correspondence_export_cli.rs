@@ -4,6 +4,7 @@ use std::{fs, path::Path, process::Command};
 
 const SOURCE: &str = "atom clamp_positive(x: i64) -> i64\nrequires: true;\nensures: result >= 0;\nbody: { if x < 0 { 0 } else { x } };\n";
 const EXPECTED_INPUT: &str = "(set-logic QF_BV)\n(declare-fun input_0 () (_ BitVec 64))\n(assert (and true (not (bvsge (ite (bvslt input_0 #x0000000000000000) #x0000000000000000 input_0) #x0000000000000000))))\n(check-sat)\n";
+const P2_DIVISION_SOURCE: &str = "atom divide(x: i64, y: i64) -> i64\nrequires: y != 0;\nensures: result == x;\nbody: { x / y };\n";
 
 fn command(input: &Path, output_dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mumei"));
@@ -16,8 +17,12 @@ fn command(input: &Path, output_dir: &Path) -> Command {
 }
 
 fn write_source(dir: &Path) -> std::path::PathBuf {
+    write_source_text(dir, SOURCE)
+}
+
+fn write_source_text(dir: &Path, source: &str) -> std::path::PathBuf {
     let input = dir.join("input.mm");
-    fs::write(&input, SOURCE).unwrap();
+    fs::write(&input, source).unwrap();
     input
 }
 
@@ -136,6 +141,55 @@ fn exported_fixture_bundle_matches_the_checked_in_golden() {
 }
 
 #[test]
+fn exports_p2_division_profile_and_guarded_solver_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = write_source_text(dir.path(), P2_DIVISION_SOURCE);
+    let output_dir = dir.path().join("bundle");
+    let output = command(&input, &output_dir).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(output_dir.join("correspondence-manifest.json")).unwrap())
+            .unwrap();
+    let contract: Value =
+        serde_json::from_slice(&fs::read(output_dir.join("semantic-contract.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        manifest["source_profile"],
+        "mumei.pure-i64-arithmetic-bitvector/v1"
+    );
+    assert_eq!(
+        contract["profile"],
+        "mumei.pure-i64-arithmetic-bitvector/v1"
+    );
+    assert_eq!(
+        contract["specification_sha256"],
+        "f25d58c0d56572ca207670e067f3d63f78e2b3a14f8d9057dbfd1fb2f7a13566"
+    );
+    let solver_input = fs::read_to_string(output_dir.join("solver-input.smt2")).unwrap();
+    assert!(solver_input.contains(
+        "(not (and (and (not (= input_1 #x0000000000000000)) (not (and (= input_0 #x8000000000000000) (= input_1 #xffffffffffffffff)))) (= (bvsdiv input_0 input_1) input_0)))"
+    ));
+
+    let guarded_source = "atom guarded_divide(x: i64, y: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { if x > 0 { x / y } else { 0 } };\n";
+    let guarded_input = write_source_text(dir.path(), guarded_source);
+    let guarded_dir = dir.path().join("guarded-bundle");
+    let guarded_output = command(&guarded_input, &guarded_dir).output().unwrap();
+    assert!(
+        guarded_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&guarded_output.stderr)
+    );
+    let guarded_solver_input = fs::read_to_string(guarded_dir.join("solver-input.smt2")).unwrap();
+    assert!(guarded_solver_input.contains(
+        "(=> (bvsgt input_0 #x0000000000000000) (and (not (= input_1 #x0000000000000000)) (not (and (= input_0 #x8000000000000000) (= input_1 #xffffffffffffffff)))))"
+    ));
+}
+
+#[test]
 fn repeated_exports_are_byte_identical_and_existing_members_are_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let input = write_source(dir.path());
@@ -206,7 +260,7 @@ fn unsupported_source_fails_closed_without_bundle() {
     let input = dir.path().join("bad.mm");
     fs::write(
         &input,
-        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x + 1 };\n",
+        "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x + 1;\nbody: { x + 1 };\n",
     )
     .unwrap();
     let output_dir = dir.path().join("bundle");

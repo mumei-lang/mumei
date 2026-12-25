@@ -674,6 +674,16 @@ mod tests {
     }
 
     #[test]
+    fn p2_bundle_is_not_admitted_by_the_v1_candidate_diagnostic() {
+        const P2_SOURCE: &str = "atom divide(x: i64, y: i64) -> i64\nrequires: y != 0;\nensures: result == x;\nbody: { x / y };\n";
+        let candidate = export_source(P2_SOURCE).unwrap();
+        let diagnostic = diagnose(P2_SOURCE.as_bytes(), &candidate);
+        assert_ne!(diagnostic.outcome, Outcome::IdentityMatched);
+        assert_eq!(diagnostic.profile, PROFILE);
+        assert_non_promoting(&diagnostic);
+    }
+
+    #[test]
     fn missing_identity_fields_never_match() {
         for key in [
             "atom",
@@ -755,9 +765,11 @@ mod tests {
             vec![0xff],
             format!("{SOURCE}{second}").into_bytes(),
             SOURCE
-                .replace("requires: true", "requires: x > 0")
+                .replace("requires: true", "requires: x + 1 > 0")
                 .into_bytes(),
-            SOURCE.replace("{ x }", "{ x + 1 }").into_bytes(),
+            SOURCE
+                .replace("ensures: result >= 0", "ensures: result >= x + 1")
+                .into_bytes(),
             vec![b' '; MAX_SOURCE_BYTES + 1],
         ] {
             let diagnostic = diagnose(&current, &candidate);
