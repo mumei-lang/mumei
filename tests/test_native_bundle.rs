@@ -3770,6 +3770,7 @@ fn runtime_observations_are_accepted_on_one_invocation() {
         "mumei.native-evidence-acceptance/v1"
     );
     assert_eq!(descriptor["accepted"], true);
+    assert_eq!(descriptor["evidence_fingerprint"], id);
     assert_eq!(descriptor["pin_envelope"], "recorded");
     assert_eq!(
         descriptor["scope"],

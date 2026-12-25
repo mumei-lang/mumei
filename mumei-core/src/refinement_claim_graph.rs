@@ -42,6 +42,7 @@ pub enum ClaimEdgeSource {
     VerifierEncoding,
     IndependentKernel,
     ChainCoverageMatrix,
+    NativeRuntimeObservation,
     NotSupplied,
 }
 
@@ -52,6 +53,7 @@ impl ClaimEdgeSource {
             Self::VerifierEncoding => "verifier_encoding",
             Self::IndependentKernel => "independent_kernel",
             Self::ChainCoverageMatrix => "chain_coverage_matrix",
+            Self::NativeRuntimeObservation => "native_runtime_observation",
             Self::NotSupplied => "not_supplied",
         }
     }
@@ -108,12 +110,33 @@ pub struct ChainCoverageInput {
 
 pub type PinnedInput = ChainCoverageInput;
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RuntimeObservationInput {
+    pub record_path: String,
+    pub build_id: String,
+    pub descriptor_path: String,
+    pub descriptor_sha256: String,
+    pub object_sha256: String,
+    pub symbol: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelEvidenceProjection {
     pub status: EdgeStatus,
     pub reason: String,
     pub bounded_profile: Option<String>,
     pub evidence: Option<EvidenceReference>,
+    pub assumptions: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeObservationProjection {
+    pub status: EdgeStatus,
+    pub reason: String,
+    pub bounded_profile: Option<String>,
+    pub input_domain: Option<String>,
+    pub evidence: Option<EvidenceReference>,
+    pub excluded_behavior: Vec<String>,
     pub assumptions: Vec<String>,
 }
 
@@ -133,6 +156,8 @@ pub struct RefinementClaimGraphReport {
     pub chain_coverage: Option<ChainCoverageInput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof_cert: Option<PinnedInput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_observation: Option<RuntimeObservationInput>,
     pub atoms: Vec<ClaimGraphAtom>,
     pub summary: ClaimGraphSummary,
 }
@@ -142,6 +167,16 @@ impl RefinementClaimGraphReport {
         file: &str,
         chain_coverage: Option<ChainCoverageInput>,
         proof_cert: Option<PinnedInput>,
+        atoms: Vec<ClaimGraphAtom>,
+    ) -> Self {
+        Self::new_with_runtime_observation(file, chain_coverage, proof_cert, None, atoms)
+    }
+
+    pub fn new_with_runtime_observation(
+        file: &str,
+        chain_coverage: Option<ChainCoverageInput>,
+        proof_cert: Option<PinnedInput>,
+        runtime_observation: Option<RuntimeObservationInput>,
         atoms: Vec<ClaimGraphAtom>,
     ) -> Self {
         let total_atoms = atoms.len();
@@ -177,6 +212,7 @@ impl RefinementClaimGraphReport {
                 .collect(),
             chain_coverage,
             proof_cert,
+            runtime_observation,
             atoms,
             summary: ClaimGraphSummary {
                 total_atoms,
@@ -201,6 +237,24 @@ pub fn build_atom_with_kernel_evidence(
     display_name: String,
     chain_row: Option<&[ChainCellInput]>,
     kernel_evidence: Option<&KernelEvidenceProjection>,
+) -> ClaimGraphAtom {
+    build_atom_with_runtime_observation(
+        atom,
+        module_env,
+        display_name,
+        chain_row,
+        kernel_evidence,
+        None,
+    )
+}
+
+pub fn build_atom_with_runtime_observation(
+    atom: &Atom,
+    module_env: &ModuleEnv,
+    display_name: String,
+    chain_row: Option<&[ChainCellInput]>,
+    kernel_evidence: Option<&KernelEvidenceProjection>,
+    runtime_observation: Option<&RuntimeObservationProjection>,
 ) -> ClaimGraphAtom {
     let source_hir =
         check_atom_with_name(atom, module_env, display_name.clone()).transformation_edge;
@@ -320,20 +374,37 @@ pub fn build_atom_with_kernel_evidence(
     ] {
         edges.push(chain_cell_edge(&display_name, cell_name, chain_row));
     }
-    edges.push(ClaimEdge {
-        edge_id: edge_id(&display_name, "object_code", "runtime_observation"),
-        path: ClaimPath::Execution,
-        from: "object_code".to_owned(),
-        to: "runtime_observation".to_owned(),
-        relation_kind: RelationKind::Observation,
-        status: EdgeStatus::Unchecked,
-        source: ClaimEdgeSource::NotSupplied,
-        reason: "claim graph v1 consumes no runtime observation evidence; loader, OS and hardware remain in the trusted base".to_owned(),
-        bounded_profile: None,
-        input_domain: None,
-        evidence: None,
-        excluded_behavior: Vec::new(),
-        assumptions: Vec::new(),
+    edges.push(match runtime_observation {
+        Some(runtime_observation) => ClaimEdge {
+            edge_id: edge_id(&display_name, "object_code", "runtime_observation"),
+            path: ClaimPath::Execution,
+            from: "object_code".to_owned(),
+            to: "runtime_observation".to_owned(),
+            relation_kind: RelationKind::Observation,
+            status: runtime_observation.status,
+            source: ClaimEdgeSource::NativeRuntimeObservation,
+            reason: runtime_observation.reason.clone(),
+            bounded_profile: runtime_observation.bounded_profile.clone(),
+            input_domain: runtime_observation.input_domain.clone(),
+            evidence: runtime_observation.evidence.clone(),
+            excluded_behavior: runtime_observation.excluded_behavior.clone(),
+            assumptions: runtime_observation.assumptions.clone(),
+        },
+        None => ClaimEdge {
+            edge_id: edge_id(&display_name, "object_code", "runtime_observation"),
+            path: ClaimPath::Execution,
+            from: "object_code".to_owned(),
+            to: "runtime_observation".to_owned(),
+            relation_kind: RelationKind::Observation,
+            status: EdgeStatus::Unchecked,
+            source: ClaimEdgeSource::NotSupplied,
+            reason: "claim graph v1 consumes no runtime observation evidence; loader, OS and hardware remain in the trusted base".to_owned(),
+            bounded_profile: None,
+            input_domain: None,
+            evidence: None,
+            excluded_behavior: Vec::new(),
+            assumptions: Vec::new(),
+        },
     });
 
     let weakest = ClaimPathSummary {

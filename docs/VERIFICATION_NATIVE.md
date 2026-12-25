@@ -3416,6 +3416,11 @@ authenticity, historical execution, raw argv reproduction,
 optimizer/ABI/runtime semantics, grade promotion and Lean checks; the
 canonical-argv check is also not performed when its pin is absent.
 
+With `--json`, this descriptor also contains `evidence_fingerprint`, the
+SHA-256 of the raw `native-bundle.json` bytes whose build ID was checked during
+artifact recheck. Per-channel `accept-exit-status`, `accept-stdout` and
+`accept-stderr` descriptors do not add this field.
+
 This is the only acceptance descriptor that performs
 `runtime_observation_semantics`: each per-channel `accept-*` command runs
 its channel observation separately, so those descriptors cannot claim

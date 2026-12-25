@@ -5929,6 +5929,38 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "PATH"
+        },
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Reference a native bundle record pinned by its build ID",
+          "help_heading": null,
+          "id": "native_bundle_record",
+          "kind": "option",
+          "long": "native-bundle-record",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
+        },
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Reference a runtime-observation descriptor pinned by its SHA-256",
+          "help_heading": null,
+          "id": "runtime_observation",
+          "kind": "option",
+          "long": "runtime-observation",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
         }
       ],
       "name": "inspect-claim-graph",
