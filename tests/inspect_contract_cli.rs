@@ -874,6 +874,45 @@ fn text_output_is_human_readable_and_directory_input_is_rejected() {
 }
 
 #[test]
+fn text_output_lists_definedness_obligations_only_when_present() {
+    let dir = TestDir::new("text_definedness");
+    dir.write(
+        "division.mm",
+        "atom quotient(x: i64, y: i64) -> i64\n\
+         requires: y != 0;\n\
+         ensures: true;\n\
+         body: x / y;\n",
+    );
+    let output = dir.run(&["inspect-contract", "division.mm"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    let semantics_line = text.find("  core semantics:").unwrap();
+    let obligations_line = text
+        .find("  definedness obligations: divisor_nonzero, signed_division_no_overflow")
+        .unwrap();
+    assert!(semantics_line < obligations_line);
+
+    dir.write(
+        "identity.mm",
+        "atom identity(x: i64) -> i64\n\
+         requires: true;\n\
+         ensures: true;\n\
+         body: x;\n",
+    );
+    let output = dir.run(&["inspect-contract", "identity.mm"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("definedness obligations:"));
+}
+
+#[test]
 fn inspection_does_not_write_project_files() {
     let dir = TestDir::new("readonly");
     dir.write(
