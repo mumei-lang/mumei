@@ -661,8 +661,7 @@ pub fn compare_contract_baseline(
         let baseline_surface_hash = baseline_atom
             .get("surface_contract_hash")
             .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| canonical_json_hash(&baseline_atom["surface"]));
+            .map(str::to_owned);
         let baseline_canonical_hash = baseline_atom["canonical_contract_hash"]
             .as_str()
             .expect("validated baseline canonical hash");
@@ -677,12 +676,35 @@ pub fn compare_contract_baseline(
                 });
             }
 
-            if baseline_surface_hash != current_atom.surface_contract_hash {
+            let (baseline_surface_hash, current_surface_hash) =
+                if let Some(baseline_surface_hash) = baseline_surface_hash {
+                    (
+                        baseline_surface_hash,
+                        current_atom.surface_contract_hash.clone(),
+                    )
+                } else {
+                    let baseline_surface = &baseline_atom["surface"];
+                    let baseline_surface_object = baseline_surface
+                        .as_object()
+                        .expect("validated baseline surface object");
+                    let mut current_surface = serde_json::to_value(&current_atom.surface)
+                        .expect("current surface serializes");
+                    current_surface
+                        .as_object_mut()
+                        .expect("serialized current surface is an object")
+                        .retain(|key, _| baseline_surface_object.contains_key(key));
+                    (
+                        canonical_json_hash(baseline_surface),
+                        canonical_json_hash(&current_surface),
+                    )
+                };
+
+            if baseline_surface_hash != current_surface_hash {
                 drift.push(CanonicalContractDrift {
                     atom: name.clone(),
                     kind: "surface_changed".to_string(),
                     baseline: Value::String(baseline_surface_hash),
-                    current: Value::String(current_atom.surface_contract_hash.clone()),
+                    current: Value::String(current_surface_hash),
                 });
             } else if baseline_canonical_hash != current_atom.canonical_contract_hash {
                 drift.push(CanonicalContractDrift {

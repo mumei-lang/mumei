@@ -1159,17 +1159,23 @@ fn malformed_and_wrong_schema_baselines_fail_with_input_error() {
 }
 
 #[test]
-fn old_baseline_without_bindings_fails_closed_as_drift() {
+fn legacy_baseline_without_bindings_compares_common_surface_fields() {
     let dir = TestDir::new("baseline-old");
-    dir.write(
-        "contract.mm",
-        "atom f(x: i64) -> i64 requires: true; ensures: true; body: x;",
-    );
+    let source = "atom f(x: i64) -> i64 requires: x >= 0; ensures: result >= x; body: x;";
+    dir.write("contract.mm", source);
     let mut baseline = dir.inspect_json("contract.mm");
     for atom in baseline["atoms"].as_array_mut().unwrap() {
         let object = atom.as_object_mut().unwrap();
         object.remove("surface_contract_hash");
+        object.remove("surface_contract_hash_algorithm");
         object.remove("core_semantics");
+        let surface = object
+            .get_mut("surface")
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        for field in ["clause_labels", "clause_modes", "forall_constraints"] {
+            surface.remove(field);
+        }
     }
     dir.write("baseline.json", &baseline.to_string());
 
@@ -1188,4 +1194,24 @@ fn old_baseline_without_bindings_fails_closed_as_drift() {
         report["baseline_comparison"]["drift"][0]["kind"],
         "baseline_missing_binding"
     );
+
+    dir.write(
+        "contract.mm",
+        &source.replace("ensures: result >= x;", "ensures: result > x;"),
+    );
+    let changed = dir.run(&[
+        "inspect-contract",
+        "contract.mm",
+        "--format",
+        "json",
+        "--baseline",
+        "baseline.json",
+    ]);
+    assert_eq!(changed.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&changed.stdout).unwrap();
+    let drift = report["baseline_comparison"]["drift"].as_array().unwrap();
+    assert!(drift
+        .iter()
+        .any(|item| item["kind"] == "baseline_missing_binding"));
+    assert!(drift.iter().any(|item| item["kind"] == "surface_changed"));
 }
