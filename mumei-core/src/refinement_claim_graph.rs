@@ -1057,6 +1057,11 @@ mod tests {
                 "f_correct",
             ),
             (
+                "atom f(x: i64) -> i64 requires: x - 2 != 0; ensures: true; body: x;",
+                "theorem f_correct (x : Int) :\n    (x - 2 ≠ 0) → (True)",
+                "f_correct",
+            ),
+            (
                 "atom f(x: i64) -> i64 requires: true; ensures: result == x - -1; body: x - -1;",
                 "def fResult (x : Int) : Int :=\n  x - -1\n\ntheorem f_correct (x : Int) (result : Int) (h_body : result = fResult x) :\n    (True) → (result = x - -1)",
                 "f_correct",
@@ -1080,6 +1085,8 @@ mod tests {
             "atom f(x: i64) -> i64 requires: -x > 0; ensures: true; body: x;",
             "atom f(x: i64) -> i64 requires: true; ensures: result > -x; body: x;",
             "atom f(x: i64) -> i64 requires: result > 0; ensures: true; body: x;",
+            "atom f(x: i64) -> i64 requires: 1 - 2 != 0; ensures: true; body: x;",
+            "atom f(x: i64, y: i64) -> i64 requires: true; ensures: true; body: { if 0 - 1 > 0 { x } else { y } };",
         ] {
             let (atom, env) = parse_fixture(source);
             let baseline =

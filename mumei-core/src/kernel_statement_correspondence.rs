@@ -251,6 +251,9 @@ fn admit(atom: &Atom, cert_atom: &AtomCertificate) -> Option<CoreObligation> {
         || infer_sort(&ensures) != Some(Sort::Bool)
         || infer_sort(&body) != Some(Sort::Int)
         || !body_expr_supported(&body)
+        || !comparisons_have_anchors(&requires)
+        || !comparisons_have_anchors(&ensures)
+        || !comparisons_have_anchors(&body)
         || contains_unreduced_ite(&requires)
         || contains_unreduced_ite(&ensures)
     {
@@ -406,6 +409,57 @@ fn body_expr_supported(expr: &Canon) -> bool {
                 && body_expr_supported(else_branch)
         }
         _ => false,
+    }
+}
+
+fn comparisons_have_anchors(expr: &Canon) -> bool {
+    match expr {
+        Canon::Eq(a, b)
+        | Canon::Ne(a, b)
+        | Canon::Lt(a, b)
+        | Canon::Le(a, b)
+        | Canon::Gt(a, b)
+        | Canon::Ge(a, b) => {
+            (arithmetic_has_variable(a) || arithmetic_has_variable(b))
+                && comparisons_have_anchors(a)
+                && comparisons_have_anchors(b)
+        }
+        Canon::Add(a, b)
+        | Canon::Sub(a, b)
+        | Canon::Mul(a, b)
+        | Canon::And(a, b)
+        | Canon::Or(a, b)
+        | Canon::Implies(a, b) => comparisons_have_anchors(a) && comparisons_have_anchors(b),
+        Canon::Not(inner) => comparisons_have_anchors(inner),
+        Canon::Ite(condition, then_branch, else_branch) => {
+            comparisons_have_anchors(condition)
+                && comparisons_have_anchors(then_branch)
+                && comparisons_have_anchors(else_branch)
+        }
+        Canon::Lit(_) | Canon::Var(_) | Canon::Result | Canon::True | Canon::False => true,
+    }
+}
+
+fn arithmetic_has_variable(expr: &Canon) -> bool {
+    match expr {
+        Canon::Var(_) | Canon::Result => true,
+        Canon::Add(a, b) | Canon::Sub(a, b) | Canon::Mul(a, b) => {
+            arithmetic_has_variable(a) || arithmetic_has_variable(b)
+        }
+        Canon::Lit(_)
+        | Canon::Eq(_, _)
+        | Canon::Ne(_, _)
+        | Canon::Lt(_, _)
+        | Canon::Le(_, _)
+        | Canon::Gt(_, _)
+        | Canon::Ge(_, _)
+        | Canon::And(_, _)
+        | Canon::Or(_, _)
+        | Canon::Not(_)
+        | Canon::Implies(_, _)
+        | Canon::True
+        | Canon::False
+        | Canon::Ite(_, _, _) => false,
     }
 }
 
