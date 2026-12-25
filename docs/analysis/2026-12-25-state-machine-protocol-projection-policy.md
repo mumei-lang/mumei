@@ -156,7 +156,7 @@ This comparison covers contract fit only. No tool was run.
 | TLA+ | Mature explicit-state model checking and direct expression of fairness and liveness. It fits best for finite interleaving and "always finishes" questions. | Existence-of-path properties need the inverted encoding above. A TLC run is model-checking evidence, not a proof artifact. |
 | Quint | A typed syntax on the same logic as TLA+, with a simulator and model-checking backends. It fits best as a readable generated model. | A simulation run is finite execution, not exhaustive checking. The backend is a separate identity to pin. |
 
-Veil remains the first candidate **if** the need is an unbounded proof, as the roadmap says. Lean alignment alone is not a reason to choose it. If the need is finite interleaving or liveness under fairness, evaluate TLA+ or Quint first.
+The roadmap says to assess Veil first when a Lean-aligned protocol pilot is demanded. This policy narrows that demand to a protocol that needs an unbounded proof; Lean alignment alone is not a reason to choose it. If the need is finite interleaving or liveness under fairness, evaluate TLA+ or Quint first.
 
 ## Pilot admission criteria
 
