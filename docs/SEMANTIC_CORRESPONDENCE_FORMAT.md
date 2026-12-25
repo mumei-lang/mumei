@@ -234,7 +234,10 @@ arithmetic in the clause. `requires` uses the same Boolean contract-position
 grammar: `true`/`false`, comparisons over integer literals and parameter
 names, `&&`, `||`, `=>`, logical `!`, parentheses and the checked parser's
 comparison-chain normalization. It cannot refer to `result` or contain
-arithmetic. Its clause is recorded as a trusted caller precondition.
+arithmetic. Only a parsed literal `false` is rejected structurally; semantic
+unsatisfiability of `requires` is not detected by correspondence export or
+recheck and remains the Core verifier's vacuity check. Its clause is recorded
+as a trusted caller precondition.
 
 The implementation-body integer grammar extends v1 with binary `+`, `-`, `*`,
 `/` and `%`. Core's parser precedence and associativity are preserved:

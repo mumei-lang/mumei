@@ -790,6 +790,9 @@ fn encode_solver_input_p2(atom: &Atom) -> Result<String, CorrespondenceExportErr
     let requires = parse_expression_checked(&atom.requires)
         .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
     reject_result_reference(&requires)?;
+    if is_boolean_literal_with_parentheses(&requires, "false") {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
     if ensures_surface_contains_conditional(&atom.ensures) {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
@@ -1180,6 +1183,13 @@ fn is_boolean_literal(expr: &Expr, expected: &str) -> bool {
     matches!(expr, Expr::Variable(name) if name == expected)
 }
 
+fn is_boolean_literal_with_parentheses(expr: &Expr, expected: &str) -> bool {
+    match expr {
+        Expr::Paren(inner) => is_boolean_literal_with_parentheses(inner, expected),
+        _ => is_boolean_literal(expr, expected),
+    }
+}
+
 fn is_true_statement(stmt: &Stmt) -> bool {
     single_statement_expr(stmt).is_ok_and(|expr| is_boolean_literal(expr, "true"))
 }
@@ -1481,6 +1491,24 @@ mod tests {
                 Err(CorrespondenceExportError::UnsupportedSource)
             ));
         }
+    }
+
+    #[test]
+    fn p2_rejects_literal_false_requires_but_does_not_check_satisfiability() {
+        let literal_false_cases = [
+            "atom false_precondition(x: i64) -> i64\nrequires: false;\nensures: result == x;\nbody: { x };\n",
+            "atom false_precondition(x: i64) -> i64\nrequires: (false);\nensures: result == x;\nbody: { x };\n",
+        ];
+        for source in literal_false_cases {
+            assert!(matches!(
+                export_source(source),
+                Err(CorrespondenceExportError::UnsupportedSource)
+            ));
+        }
+
+        let semantically_unsatisfiable =
+            "atom unsatisfiable_precondition(x: i64) -> i64\nrequires: x > 0 && x <= 0;\nensures: result == x;\nbody: { x };\n";
+        assert!(export_source(semantically_unsatisfiable).is_ok());
     }
 
     #[test]
