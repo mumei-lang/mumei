@@ -5859,6 +5859,66 @@
       "path": "inspect-source-hir"
     },
     {
+      "about": "Inspect the read-only refinement claim graph without changing verification decisions",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Input .mm file",
+          "help_heading": null,
+          "id": "input",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "INPUT"
+        },
+        {
+          "action": "Set",
+          "default_values": [
+            "text"
+          ],
+          "help": "Output format: text or json (default: text)",
+          "help_heading": null,
+          "id": "format",
+          "kind": "option",
+          "long": "format",
+          "long_aliases": [],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "FORMAT"
+        },
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Reference a chain-coverage matrix pinned by its SHA-256",
+          "help_heading": null,
+          "id": "chain_coverage",
+          "kind": "option",
+          "long": "chain-coverage",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
+        }
+      ],
+      "name": "inspect-claim-graph",
+      "path": "inspect-claim-graph"
+    },
+    {
       "about": "Download and configure Z3 + LLVM toolchain into ~/.mumei/",
       "arguments": [
         {

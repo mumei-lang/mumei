@@ -1,0 +1,97 @@
+# Refinement Claim Graph v1
+
+## Purpose and boundary
+
+`mumei.refinement-claim-graph/v1` is a read-only projection of disclosed
+per-layer evidence. It makes the claim boundaries from source through
+verification and execution inspectable without treating them as an end-to-end
+compiler proof.
+
+The report does not rerun or upgrade verification, establish semantic
+equivalence or compiler correctness, validate certificates, or promote Proof
+Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing. It
+does not change a verdict or any verification, caching, grading or routing
+decision. Its schema is
+[`schema/refinement-claim-graph.schema.json`](../schema/refinement-claim-graph.schema.json).
+
+The trusted base is exactly:
+
+- mumei parser, resolver and elaborator
+- verifier SMT encoding of HIR obligations
+- SMT solver
+- LLVM code generation outside checked chain-coverage cells
+- linker, loader, operating system and hardware
+
+## Nodes and edges
+
+Each atom has two paths: `verification` and `execution`. The graph always emits
+these nine edges in this order:
+
+| # | Path | From → to | Relation | Disclosed source and status |
+| --- | --- | --- | --- | --- |
+| 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
+| 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v1`; otherwise `unsupported`. |
+| 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked`; v1 consumes no independent kernel recheck evidence. |
+| 4 | execution | `hir` → `mir` | `identity` | The `hir_mir` chain-coverage cell. |
+| 5 | execution | `source_atom` → `llvm_ir` | `equivalence` | The `llvm_tv` chain-coverage cell. |
+| 6 | execution | `llvm_ir` → `object_code` | `refinement` | The `native_acceptance` chain-coverage cell. |
+| 7 | execution | `source_atom` → `machine_code` | `equivalence` | The `machine_lift` chain-coverage cell. |
+| 8 | execution | `machine_code` → `instruction_observables` | `observation` | The `independent_semantics` chain-coverage cell. |
+| 9 | execution | `object_code` → `runtime_observation` | `observation` | `unchecked`; v1 consumes no runtime observation evidence. |
+
+The report reuses `RelationKind`, `EdgeStatus` and `EvidenceReference` from the
+transformation-edge vocabulary. It does not define a second relation, status or
+evidence vocabulary.
+
+For edge 2, the two disclosed assumptions for an admitted atom are:
+
+- verifier SMT encoding of HIR is trusted without an independent
+  encoding-soundness proof;
+- the obligation is interpreted under the core semantics' mathematical
+  `Int`/`bool` model; 64-bit wrapping runtime arithmetic is not preserved.
+
+An excluded atom's edge 2 reason begins
+`outside mumei.core-source-semantics/v1:` and lists its classifier exclusions.
+This is an explicit limitation, not a new verification result.
+
+## Chain-coverage input
+
+`mumei inspect-claim-graph <INPUT> [--format text|json]` emits the report
+without changing verification decisions. JSON includes the schema, package
+version, input file, boundary, trusted base, one graph per atom and a summary.
+The text form prints the schema and boundary, each edge, and the weakest status
+for each path.
+
+An optional matrix can be supplied as a path and digest:
+
+```text
+mumei inspect-claim-graph program.mm --format json \
+  --chain-coverage chain-coverage.json <SHA256>
+```
+
+The CLI uses the existing pinned chain-coverage reference helper. Invalid,
+unreadable or incorrectly pinned input exits with the input-error code. When a
+matrix is supplied but has no row for an atom, its five chain-cell edges are
+`unchecked` and identify the matrix as the source. When no matrix is supplied,
+those edges are `unchecked` with source `not_supplied`. An unrecognized cell
+status is fail-closed as `unchecked`.
+
+Each path's `weakest` status is the maximum-ranked status among its edges:
+`checked < assumed < unchecked < unsupported < inconsistent`. It summarizes
+only that path's disclosed edges; it does not infer a verdict for the whole
+program. `summary.edges_by_status` counts the emitted edge statuses.
+
+## Status meanings and non-goals
+
+- `checked`: the referenced producer projection reports a checked edge within
+  its recorded scope; this is not a claim about the complete compiler.
+- `assumed`: the edge depends on an explicit trusted assumption.
+- `unchecked`: no qualifying evidence is consumed for that edge.
+- `unsupported`: the source is outside the declared semantic boundary.
+- `inconsistent`: disclosed inputs conflict under the existing projection.
+
+In particular, `checked` cells do not imply semantic equivalence across the
+entire chain. An edge status is not a proof-certificate verdict, acceptance
+receipt, Seal Grade, Trust Inventory entry or routing instruction. Runtime
+observation remains unchecked, and loader, OS and hardware remain in the
+trusted base.

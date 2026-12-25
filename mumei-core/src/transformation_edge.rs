@@ -1061,7 +1061,7 @@ pub struct ChainCoverageContext {
     pub bundle_profile: String,
 }
 
-fn chain_edge_spec(
+pub(crate) fn chain_edge_spec(
     cell_name: &str,
 ) -> Result<(&'static str, &'static str, RelationKind), ProjectionError> {
     match cell_name {
