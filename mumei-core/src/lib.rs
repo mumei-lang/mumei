@@ -53,6 +53,7 @@ pub mod structural_termination;
 pub mod structured_feedback;
 pub mod transformation_edge;
 pub mod trust_boundary;
+pub mod url_display;
 pub mod verification;
 pub mod verification_evidence;
 pub mod wake_debt;
