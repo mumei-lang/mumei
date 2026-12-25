@@ -136,6 +136,9 @@ pub fn export_source(source: &str) -> Result<CorrespondenceBundle, Correspondenc
     if !lexical_surface_within_bounds(source) {
         return Err(CorrespondenceExportError::UnsupportedSource);
     }
+    if !strict_module_surface_shape(source) {
+        return Err(CorrespondenceExportError::UnsupportedSource);
+    }
     let mut items =
         parse_module_checked(source).map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
     if items.len() != 1 {
@@ -145,9 +148,6 @@ pub fn export_source(source: &str) -> Result<CorrespondenceBundle, Correspondenc
         return Err(CorrespondenceExportError::UnsupportedSource);
     };
     validate_atom_surface(&atom)?;
-    if !strict_module_surface_shape(source) {
-        return Err(CorrespondenceExportError::UnsupportedSource);
-    }
 
     let source_sha256 = digest(source.as_bytes());
     let specification_identity_bytes =
@@ -429,7 +429,10 @@ fn strict_module_surface_shape(source: &str) -> bool {
                     index += 1;
                 }
                 Some(Token::RParen) => {
-                    parens = parens.saturating_sub(1);
+                    if parens == 0 {
+                        return false;
+                    }
+                    parens -= 1;
                     index += 1;
                 }
                 Some(
@@ -454,29 +457,40 @@ fn strict_module_surface_shape(source: &str) -> bool {
     }
     index += 2;
     let start = index;
-    let (mut parens, mut braces) = (0usize, 0usize);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BodyDelimiter {
+        Paren,
+        Brace,
+    }
+    let mut delimiters: Vec<BodyDelimiter> = Vec::new();
     loop {
         match token_at(index) {
             Some(Token::LParen) => {
-                parens += 1;
+                delimiters.push(BodyDelimiter::Paren);
                 index += 1;
             }
             Some(Token::RParen) => {
-                parens = parens.saturating_sub(1);
+                if delimiters.pop() != Some(BodyDelimiter::Paren) {
+                    return false;
+                }
                 index += 1;
             }
             Some(Token::LBrace) => {
-                braces += 1;
+                delimiters.push(BodyDelimiter::Brace);
                 index += 1;
             }
             Some(Token::RBrace) => {
-                braces = braces.saturating_sub(1);
+                if delimiters.pop() != Some(BodyDelimiter::Brace) {
+                    return false;
+                }
                 index += 1;
             }
-            Some(Token::Semicolon) if parens == 0 && braces == 0 => {
+            Some(Token::Semicolon) if delimiters.is_empty() => {
                 return index > start && matches!(token_at(index + 1), Some(Token::Eof));
             }
-            Some(Token::Semicolon) if parens > 0 && braces == 0 => return false,
+            Some(Token::Semicolon) if delimiters.last() == Some(&BodyDelimiter::Paren) => {
+                return false;
+            }
             Some(Token::Comma | Token::Colon) | Some(Token::Eof) | None => return false,
             Some(_) => index += 1,
         }
@@ -1176,6 +1190,19 @@ body: { x };
             "atom f(x: i64) -> i64\nrequires: true;\nensures: if x < 0 { false } else { true };\nbody: { x };\n",
             "atom f(x: i64) -> i64\nensures: result == x;\nbody: { x };\n",
             "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x };\neffect IO;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: );\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: ((x;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (x));\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { (; };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { ); };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { ( } );\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: if x < 0 { 0\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x } };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: (result == x;\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x);\nbody: { x };\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: );\nbody: { x };\n",
         ];
         for source in cases {
             assert!(

@@ -3391,4 +3391,24 @@ atom h(x: i64) -> i64
             "expected a duplicate-decreases failure, got {err:?}"
         );
     }
+
+    #[test]
+    fn test_parse_atom_unmatched_body_delimiters_terminate_and_fail_checked() {
+        let cases = [
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: );\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: ((x;\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (x));\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: if x > 0 { 1\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: { x\n",
+            "atom f(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: (x } ;\n",
+        ];
+        for source in cases {
+            let _ = parse_module(source);
+            assert!(
+                item::parse_module_from_source_checked(source).is_err(),
+                "expected checked parse failure for: {source}"
+            );
+        }
+    }
 }
