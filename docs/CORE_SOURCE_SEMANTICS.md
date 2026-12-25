@@ -94,10 +94,11 @@ operation.
 
 The classifier reports `i64_arithmetic_no_overflow` if it finds `+`, `-`, or
 `*` in the scanned clauses, body, covers, or refined signature predicates.
-The verifier discharges this obligation for body arithmetic only when run with
-`--check-i64-overflow`; that flag does not change unbounded arithmetic in
-contracts. Admission itself never claims that the obligation holds. The
-flag's scope is documented at
+The verifier checks body arithmetic only when verification runs with
+`--check-i64-overflow`; contract-clause arithmetic is interpreted over
+unbounded `Int` and is not checked by that flag. The claim-graph projection
+does not establish that verification ran or passed. Admission itself never
+claims that the obligation holds. The flag's scope is documented at
 `verification/translator/context.rs::VCtx::check_i64_overflow`, and its
 Int arithmetic gate is the `Op::Add | Op::Sub | Op::Mul` arm of
 `Expr::BinaryOp` in `verification/translator/expr.rs`.
@@ -120,7 +121,7 @@ The definedness obligations are:
 
 | Obligation | Operators | Meaning and current verifier boundary |
 | --- | --- | --- |
-| `divisor_nonzero` | `/`, `%` | The divisor must be nonzero. The default verifier division-safety check discharges this obligation when it proves the divisor is nonzero. |
+| `divisor_nonzero` | `/`, `%` | The divisor must be nonzero. The verifier's division-safety check checks it only when verification runs and passes; the claim graph does not establish that it did. |
 | `signed_division_no_overflow` | `/` only | The quotient must be in the signed `i64` range; this rules out `i64::MIN / -1`. The current Int verifier does not discharge it, even with `--check-i64-overflow`, so it remains an explicit assumption. |
 
 Outside these definedness conditions, v2 assigns no source meaning; it does
@@ -171,8 +172,8 @@ obligations are:
 
 | Obligation | Added when | Discharge boundary |
 | --- | --- | --- |
-| `divisor_nonzero` | Any `/` or `%` occurs. | The default verifier division-safety check discharges it when proven. |
-| `i64_arithmetic_no_overflow` | Any `+`, `-`, or `*` occurs. | `--check-i64-overflow` checks body arithmetic only; contracts retain unbounded arithmetic. |
+| `divisor_nonzero` | Any `/` or `%` occurs. | `definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did` |
+| `i64_arithmetic_no_overflow` | Any `+`, `-`, or `*` occurs. | `definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved` |
 | `signed_division_no_overflow` | Any `/` occurs. | Not discharged by current Int verification, even with `--check-i64-overflow`; it remains an assumption. |
 
 Other exclusions remain fail-closed: bit-vector semantics and bitwise

@@ -69,7 +69,7 @@
           "excluded_behavior": [],
           "assumptions": [
             "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof",
-            "definedness obligation i64_arithmetic_no_overflow holds only when verification ran with --check-i64-overflow; otherwise 64-bit wrapping runtime arithmetic is not preserved"
+            "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved"
           ]
         },
         {

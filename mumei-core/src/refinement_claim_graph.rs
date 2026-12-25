@@ -237,11 +237,11 @@ pub fn build_atom_with_kernel_evidence(
         for obligation in &core_semantics.definedness_obligations {
             match obligation.as_str() {
                 "divisor_nonzero" => assumptions.push(
-                    "definedness obligation divisor_nonzero is discharged by the verifier's division-safety check"
+                    "definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did"
                         .to_owned(),
                 ),
                 "i64_arithmetic_no_overflow" => assumptions.push(
-                    "definedness obligation i64_arithmetic_no_overflow holds only when verification ran with --check-i64-overflow; otherwise 64-bit wrapping runtime arithmetic is not preserved"
+                    "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved"
                         .to_owned(),
                 ),
                 "signed_division_no_overflow" => assumptions.push(
@@ -702,8 +702,23 @@ mod tests {
             graph.edges[1].assumptions,
             vec![
                 "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
-                "definedness obligation divisor_nonzero is discharged by the verifier's division-safety check".to_owned(),
+                "definedness obligation divisor_nonzero is checked by the verifier's division-safety check only when verification runs and passes; this graph does not establish that it did".to_owned(),
                 "definedness obligation signed_division_no_overflow (i64::MIN / -1) is not discharged by the Int verifier encoding, even with --check-i64-overflow; it remains an assumption".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn body_arithmetic_assumption_discloses_check_scope() {
+        let (atom, env) =
+            parse_fixture("atom f(x: i64) -> i64 requires: true; ensures: true; body: x + 1;");
+        let graph = build_atom(&atom, &env, "f".to_owned(), None);
+
+        assert_eq!(
+            graph.edges[1].assumptions,
+            vec![
+                "verifier SMT encoding of HIR is trusted without an independent encoding-soundness proof".to_owned(),
+                "definedness obligation i64_arithmetic_no_overflow is checked only for body arithmetic and only when verification runs with --check-i64-overflow; contract-clause arithmetic is interpreted over unbounded Int and is not checked; otherwise 64-bit wrapping runtime arithmetic is not preserved".to_owned()
             ]
         );
     }
