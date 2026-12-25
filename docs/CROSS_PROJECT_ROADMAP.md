@@ -131,6 +131,23 @@ This section fixes their relative order only. No external verifier is adopted;
 default routing, Seal Grade promotion and Core typed acceptance remain
 separate adoption-gate decisions.
 
+#### Layer switching and CLI interface policy
+
+Tool selection is bounded by assurance layer and fixed-policy profiles rather
+than unconstrained CLI switching:
+
+| Layer | Switching policy | Rationale |
+| --- | --- | --- |
+| Implementation contracts (Mumei `.mm` / Core) | Not swappable | Mumei is the source of truth for `.mm` contracts, Proof Certificates, Claim Book, Seal Grade and Trust Inventory. Replacing this layer breaks provenance and invites specification duplication. |
+| SMT solving and external proof checkers (Z3 / cvc5, Ethos / Logos) | Opt-in `--policy` / `--checker-profile` only | Switch only through versioned policy profiles that pin tool identity, binary/manifest digests, supported fragments and time/memory limits. Do not expose unconstrained `--tool=<name>` flags. |
+| State-machine / protocol verifiers (Veil, TLA+, Quint, Ivy) | Deferred behind `mumei.protocol-projection/v1` | Keep `.mm` and Mumei-generated versioned projections as the sole source of truth. Add tool-specific exporters under the projection contract only when a concrete use case justifies it; never hand-maintain duplicate models across tools. |
+| Proof kernels (Lean 4 / Coq / Isabelle) | Deferred; no empty abstraction | `mumei-lean` is tightly coupled to Lean 4 translation, kernel-axiom audits and certificate schemas. Do not add generic kernel-switching CLI flags without a concrete, offline-recheckable backend. |
+
+External tool outputs remain pilot-only and fail-closed: selecting an alternate
+policy or checker profile never alters default routing or promotes results into
+Core typed acceptance, Proof Certificates, Claim Book, Seal Grade or Trust
+Inventory.
+
 The initial C03 scalar implementation is an opt-in library profile over the
 existing parser/HIR/MIR, with a real Z3/LLVM/native finite-regression slice.
 It does not complete general obligation decomposition, default producer/consumer
