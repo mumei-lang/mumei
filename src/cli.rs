@@ -406,6 +406,9 @@ pub(crate) enum Command {
         /// Reference a chain-coverage matrix pinned by its SHA-256
         #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
         chain_coverage: Vec<String>,
+        /// Reference a proof certificate pinned by its SHA-256
+        #[arg(long, num_args = 2, value_names = ["PATH", "SHA256"])]
+        proof_cert: Vec<String>,
     },
     /// Download and configure Z3 + LLVM toolchain into ~/.mumei/
     Setup {

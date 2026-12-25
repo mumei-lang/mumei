@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.option-surface-annotations/v1",
-  "annotation_revision": "2026-12-20.3",
+  "annotation_revision": "2026-12-20.4",
   "annotations": {
     "mumei.cli.build": {
       "capabilities": [
@@ -5481,6 +5481,27 @@
       "applicability": {
         "state": "applicable",
         "condition": "selects the text or JSON serialization of the read-only claim graph",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      }
+    },
+    "mumei.cli.inspect_claim_graph.proof_cert": {
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads a caller-pinned proof certificate and projects eligible fresh Lean kernel evidence as an assumption",
         "applicable_capabilities": [
           "conformance_traceability"
         ],

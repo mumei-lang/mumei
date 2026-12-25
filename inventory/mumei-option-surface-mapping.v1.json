@@ -1,6 +1,6 @@
 {
   "schema_version": "mumei.option-surface-mapping/v1",
-  "mapping_revision": "2026-12-20.3",
+  "mapping_revision": "2026-12-20.4",
   "producer_repo": "mumei-lang/mumei",
   "taxonomy_ref": {
     "schema_version": "mumei.option-taxonomy/v1",
@@ -17159,6 +17159,54 @@
       "source": {
         "kind": "clap_introspection",
         "detail": "inspect-claim-graph chain_coverage"
+      },
+      "command_path": "inspect-claim-graph",
+      "value_shape": {
+        "required": false,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:inspect-claim-graph:option:proof_cert",
+      "canonical_id": "mumei.cli.inspect_claim_graph.proof_cert",
+      "surface_kind": "cli_option",
+      "spelling": "--proof-cert",
+      "surface_spellings": [
+        "--proof-cert"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "conformance_traceability"
+      ],
+      "effect_facets": [
+        "integration_injection.provenance_metadata",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "integration_provenance",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "reads a caller-pinned proof certificate and projects eligible fresh Lean kernel evidence as an assumption",
+        "applicable_capabilities": [
+          "conformance_traceability"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "inspect-claim-graph proof_cert"
       },
       "command_path": "inspect-claim-graph",
       "value_shape": {

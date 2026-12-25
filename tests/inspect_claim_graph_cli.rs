@@ -65,6 +65,49 @@ fn inspect_json(dir: &TestDir, source: &Path) -> Value {
     serde_json::from_slice(&output.stdout).expect("valid JSON report")
 }
 
+fn generate_certificate(
+    dir: &TestDir,
+    source: &Path,
+) -> (PathBuf, mumei_core::proof_cert::ProofCertificate) {
+    let certificate = dir.path().join("proof-cert.json");
+    let output = dir.run(&[
+        "verify",
+        source.to_str().unwrap(),
+        "--json",
+        "--proof-cert",
+        "--output",
+        certificate.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "verification failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cert = serde_json::from_slice(
+        &std::fs::read(&certificate).expect("read generated proof certificate"),
+    )
+    .expect("parse generated proof certificate");
+    (certificate, cert)
+}
+
+fn inspect_with_proof_cert(
+    dir: &TestDir,
+    source: &Path,
+    certificate: &Path,
+    digest: &str,
+) -> Output {
+    dir.run(&[
+        "inspect-claim-graph",
+        source.to_str().unwrap(),
+        "--format",
+        "json",
+        "--proof-cert",
+        certificate.to_str().unwrap(),
+        digest,
+    ])
+}
+
 #[test]
 fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     let dir = TestDir::new("json");
@@ -72,10 +115,10 @@ fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     let report = inspect_json(&dir, &source);
 
     assert_eq!(report["schema"], "mumei.refinement-claim-graph/v1");
-    assert!(report["boundary"]
-        .as_str()
-        .unwrap()
-        .contains("read-only claim-graph projection"));
+    assert_eq!(
+        report["boundary"].as_str().unwrap(),
+        mumei_core::refinement_claim_graph::REFINEMENT_CLAIM_GRAPH_BOUNDARY
+    );
     assert_eq!(report["trusted_base"].as_array().unwrap().len(), 5);
     assert_eq!(report["summary"]["total_atoms"], 1);
     let atom = &report["atoms"][0];
@@ -90,6 +133,13 @@ fn json_report_contains_boundary_trusted_base_and_nine_edges() {
     assert_eq!(atom["weakest"]["verification"], "unchecked");
     assert_eq!(atom["weakest"]["execution"], "unchecked");
     assert_eq!(report["chain_coverage"], Value::Null);
+    assert!(!report.as_object().unwrap().contains_key("proof_cert"));
+    let mut pre_proof_cert: Value = serde_json::from_str(include_str!(
+        "fixtures/refinement-claim-graph/scalar_report.json"
+    ))
+    .unwrap();
+    pre_proof_cert["file"] = source.to_str().unwrap().into();
+    assert_eq!(report, pre_proof_cert);
 }
 
 #[test]
@@ -268,4 +318,127 @@ fn pinned_chain_coverage_matrix_supplies_the_matching_claim_edges() {
         }
         assert_eq!(edge["source"], "chain_coverage_matrix", "{cell}");
     }
+}
+
+#[test]
+fn pinned_proof_certificate_without_dual_check_leaves_kernel_edge_unchecked() {
+    let dir = TestDir::new("proof-cert-absent");
+    let source = dir.write("scalar.mm", scalar_source());
+    let (certificate, _) = generate_certificate(&dir, &source);
+    let bytes = std::fs::read(&certificate).unwrap();
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+
+    let output = inspect_with_proof_cert(&dir, &source, &certificate, &digest);
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["proof_cert"]["path"], certificate.to_str().unwrap());
+    assert_eq!(report["proof_cert"]["sha256"], digest);
+    let kernel = &report["atoms"][0]["edges"][2];
+    assert_eq!(kernel["status"], "unchecked");
+    assert!(kernel["reason"].as_str().unwrap().contains("absent"));
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+}
+
+#[test]
+fn pinned_current_dual_check_projects_assumed_kernel_edge() {
+    let dir = TestDir::new("proof-cert-dual-check");
+    let source = dir.write("scalar.mm", scalar_source());
+    let (certificate, mut cert) = generate_certificate(&dir, &source);
+    let atom = &mut cert.atoms[0];
+    atom.lean_dual_check = Some(mumei_core::proof_cert::LeanResultMetadata {
+        status: "lean_verified".to_owned(),
+        theorem_name: "inc_recheck".to_owned(),
+        translator_version: mumei_core::verification::LEAN_TRANSLATOR_VERSION.to_owned(),
+        bridge_lemma_hash: mumei_core::verification::LEAN_BRIDGE_LEMMA_HASH.to_owned(),
+        kernel_axioms: Some(vec!["propext".to_owned()]),
+        axiom_audit: Some("passed".to_owned()),
+        ..mumei_core::proof_cert::LeanResultMetadata::default()
+    });
+    mumei_core::proof_cert::refresh_certificate_integrity(&mut cert);
+    let bytes = serde_json::to_vec_pretty(&cert).unwrap();
+    std::fs::write(&certificate, &bytes).unwrap();
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+
+    let output = inspect_with_proof_cert(&dir, &source, &certificate, &digest);
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let kernel = &report["atoms"][0]["edges"][2];
+    assert_eq!(kernel["status"], "assumed");
+    assert!(kernel["reason"].as_str().unwrap().contains("inc_recheck"));
+    assert_eq!(
+        kernel["bounded_profile"],
+        format!(
+            "lean translator {}/{}",
+            mumei_core::verification::LEAN_TRANSLATOR_VERSION,
+            mumei_core::verification::LEAN_BRIDGE_LEMMA_HASH
+        )
+    );
+    assert_eq!(kernel["evidence"]["kind"], "proof_cert");
+    assert_eq!(kernel["evidence"]["sha256"], digest);
+    assert_eq!(kernel["evidence"]["entry"], "inc");
+    assert_eq!(
+        kernel["assumptions"],
+        serde_json::json!([
+            "Lean translator correspondence between the solver obligation and the Lean theorem is trusted (see mumei-lean translator-profile-boundary audit)",
+            "Lean kernel and allowed axioms (axiom audit passed)"
+        ])
+    );
+    assert_eq!(report["atoms"][0]["edges"][8]["status"], "unchecked");
+}
+
+#[test]
+fn wrong_proof_certificate_digest_exits_with_input_error() {
+    let dir = TestDir::new("proof-cert-wrong-digest");
+    let source = dir.write("scalar.mm", scalar_source());
+    let (certificate, _) = generate_certificate(&dir, &source);
+
+    let output = inspect_with_proof_cert(
+        &dir,
+        &source,
+        &certificate,
+        "0000000000000000000000000000000000000000000000000000000000000000",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn stale_proof_certificate_leaves_kernel_edge_unchecked() {
+    let dir = TestDir::new("proof-cert-stale");
+    let source = dir.write("scalar.mm", scalar_source());
+    let (certificate, _) = generate_certificate(&dir, &source);
+    let bytes = std::fs::read(&certificate).unwrap();
+    let digest = mumei_core::native_bundle::sha256(&bytes);
+    std::fs::write(
+        &source,
+        scalar_source().replace("result > x", "result > x + 1"),
+    )
+    .unwrap();
+
+    let output = inspect_with_proof_cert(&dir, &source, &certificate, &digest);
+    assert!(
+        output.status.success(),
+        "claim graph failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let kernel = &report["atoms"][0]["edges"][2];
+    assert_eq!(kernel["status"], "unchecked");
+    assert!(kernel["reason"].as_str().unwrap().contains("changed"));
 }

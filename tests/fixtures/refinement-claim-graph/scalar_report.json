@@ -1,6 +1,6 @@
 {
   "schema": "mumei.refinement-claim-graph/v1",
-  "version": "0.1.0",
+  "version": "0.7.7",
   "file": "scalar.mm",
   "boundary": "read-only claim-graph projection of disclosed per-layer evidence; it does not rerun or upgrade verification, establish semantic equivalence or compiler correctness, validate certificates, or promote Proof Certificates, Claim Book entries, Seal Grade, Trust Inventory or routing",
   "trusted_base": [
@@ -31,7 +31,7 @@
           "relation_kind": "identity",
           "status": "checked",
           "source": "source_hir_correspondence",
-          "reason": "bounded source-HIR correspondence checked",
+          "reason": "deterministic bounded source-to-HIR comparison passed",
           "bounded_profile": "mumei.source-hir-pure-scalar/v1",
           "input_domain": "individual atoms with explicit scalar i64/bool or resolved scalar refined types, plain requires/ensures/cover clauses and refinement predicates composed only of numeric literals, variables, and supported arithmetic/comparison/boolean binary operators, and bodies composed only of numeric literals, variables, supported arithmetic/comparison/boolean binary operators, let bindings, nested blocks, and if expressions",
           "evidence": null,
@@ -48,7 +48,11 @@
             "quantifiers_invariants_decreases_and_trusted_or_unverified_atoms",
             "scalar_numeric_widths_other_than_i64"
           ],
-          "assumptions": []
+          "assumptions": [
+            "comparison is representation correspondence, not semantic equivalence",
+            "canonical contract hashes and HIR fingerprints are representation identities only",
+            "the compiler parser, resolver environment, and lowering input are shared trusted inputs"
+          ]
         },
         {
           "edge_id": "inc:hir->solver_obligation",

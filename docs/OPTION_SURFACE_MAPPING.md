@@ -10,7 +10,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | Surface kind | Count |
 |---|---:|
 | `cli_command` | 80 |
-| `cli_option` | 301 |
+| `cli_option` | 302 |
 | `cli_positional` | 90 |
 | `config_key` | 25 |
 | `environment_variable` | 55 |
@@ -188,6 +188,7 @@ This is static producer-local mapping, not runtime effective configuration evide
 | `mumei.cli.inspect_contract.baseline` | `--baseline` | `execution_behavior.filesystem_read` | reads the supplied prior JSON report only when --baseline is present |
 | `mumei.cli.inspect_claim_graph.format` | `--format` | `artifact_output.format_selection` | selects the text or JSON serialization of the read-only claim graph |
 | `mumei.cli.inspect_claim_graph.chain_coverage` | `--chain-coverage` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads a caller-pinned chain coverage matrix and projects its matching row into the report |
+| `mumei.cli.inspect_claim_graph.proof_cert` | `--proof-cert` | `integration_injection.provenance_metadata`, `execution_behavior.filesystem_read` | reads a caller-pinned proof certificate and projects eligible fresh Lean kernel evidence as an assumption |
 | `mumei.cli.publish.proof_only` | `--proof-only` | `artifact_output.evidence_emission`, `artifact_output.format_selection` | proof-only publication changes package content to proof-cache evidence rather than source distribution |
 | `mumei.cli.publish.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |
 | `mumei.cli.verify_cert.allow_lean_verified` | `--allow-lean-verified` | `trust_admission.lean_verified_acceptance` | applies whenever the owning capability executes |

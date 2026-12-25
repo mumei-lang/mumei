@@ -5913,6 +5913,22 @@
           "short_aliases": [],
           "takes_value": true,
           "value_name": "PATH"
+        },
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Reference a proof certificate pinned by its SHA-256",
+          "help_heading": null,
+          "id": "proof_cert",
+          "kind": "option",
+          "long": "proof-cert",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "PATH"
         }
       ],
       "name": "inspect-claim-graph",
