@@ -114,6 +114,12 @@ without a generated projection and correspondence status. Every projection
 must identify its source of truth, transformation, unsupported cases and
 validation method. Hand-duplicated invariants are out of scope.
 
+The [state-machine and protocol projection policy](analysis/2026-12-25-state-machine-protocol-projection-policy.md)
+defines that contract for Veil, TLA+ and Quint: the owner of each fact, the
+projection fields, rejected input, freshness keys and pilot admission criteria.
+It concludes that no external tool pilot is justified now and names the
+conditions for revisiting that decision.
+
 Current design records already own parts of this policy:
 [solver measurement debt](https://github.com/mumei-lang/mumei/issues/2517),
 [external artifact recheck](https://github.com/mumei-lang/mumei/issues/2519),
