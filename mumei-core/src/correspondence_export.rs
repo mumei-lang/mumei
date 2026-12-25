@@ -799,9 +799,9 @@ fn encode_solver_input_p2(atom: &Atom) -> Result<String, CorrespondenceExportErr
     reject_result_reference(body)?;
 
     let mut body_validator = Encoder::new_p2(atom, body, true);
-    let body_smt = body_validator.int_expr(body, 0)?;
+    body_validator.int_expr(body, 0)?;
     let definedness = body_validator.definedness_obligations.clone();
-    let mut encoder = Encoder::new_p2(atom, body, false).with_encoded_body(body_smt);
+    let mut encoder = Encoder::new_p2(atom, body, false);
     let requires_smt = encoder.bool_expr(&requires, 0, false)?;
     let ensures = parse_expression_checked(&atom.ensures)
         .map_err(|_| CorrespondenceExportError::UnsupportedSource)?;
@@ -842,7 +842,6 @@ struct Encoder<'a> {
     collect_definedness: bool,
     definedness_obligations: Vec<String>,
     path_conditions: Vec<String>,
-    encoded_body: Option<String>,
 }
 
 impl<'a> Encoder<'a> {
@@ -855,7 +854,6 @@ impl<'a> Encoder<'a> {
             collect_definedness: false,
             definedness_obligations: Vec::new(),
             path_conditions: Vec::new(),
-            encoded_body: None,
         }
     }
 
@@ -868,13 +866,7 @@ impl<'a> Encoder<'a> {
             collect_definedness,
             definedness_obligations: Vec::new(),
             path_conditions: Vec::new(),
-            encoded_body: None,
         }
-    }
-
-    fn with_encoded_body(mut self, encoded_body: String) -> Self {
-        self.encoded_body = Some(encoded_body);
-        self
     }
 
     fn enter_node(&mut self, depth: usize) -> Result<(), CorrespondenceExportError> {
@@ -1037,9 +1029,6 @@ impl<'a> Encoder<'a> {
         implementation_condition: bool,
     ) -> Result<String, CorrespondenceExportError> {
         if is_result_reference(expr) {
-            if let Some(body) = &self.encoded_body {
-                return Ok(body.clone());
-            }
             return self.int_expr(self.body, depth);
         }
         if implementation_condition {
@@ -1395,6 +1384,38 @@ mod tests {
 (check-sat)\n"
         );
         assert_eq!(String::from_utf8(bundle.solver_input).unwrap(), expected);
+    }
+
+    #[test]
+    fn p2_repeated_result_substitution_counts_against_emitted_node_limit() {
+        fn balanced_and(terms: &[&str]) -> String {
+            if terms.len() == 1 {
+                return terms[0].to_owned();
+            }
+            let mid = terms.len() / 2;
+            format!(
+                "({} && {})",
+                balanced_and(&terms[..mid]),
+                balanced_and(&terms[mid..])
+            )
+        }
+
+        let condition = vec!["x > 0"; 20].join(" && ");
+        let body = format!("if {condition} {{ x + 1 }} else {{ 0 }}");
+        let one_result = format!(
+            "atom bounded(x: i64) -> i64\nrequires: true;\nensures: result == x;\nbody: {{ {body} }};\n"
+        );
+        assert!(export_source(&one_result).is_ok());
+
+        let result_terms = vec!["result == x"; 50];
+        let ensures = balanced_and(&result_terms);
+        let many_results = format!(
+            "atom bounded(x: i64) -> i64\nrequires: true;\nensures: {ensures};\nbody: {{ {body} }};\n"
+        );
+        assert!(matches!(
+            export_source(&many_results),
+            Err(CorrespondenceExportError::UnsupportedSource)
+        ));
     }
 
     #[test]
