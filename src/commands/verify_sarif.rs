@@ -244,10 +244,14 @@ fn collect_atom(results: &mut Vec<Value>, findings: AtomFindings<'_>) {
     if report_is_current {
         let report = report.expect("checked report");
         let status = report["status"].as_str().unwrap_or_default();
-        let temporal_merge_skipped = cert_result.is_some_and(|(z3_result, _)| {
-            z3_result == mumei_core::verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+        let temporal_skipped = cert_result.is_some_and(|(z3_result, _)| {
+            matches!(
+                z3_result.as_str(),
+                mumei_core::verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+                    | mumei_core::verification::TEMPORAL_STATE_LIMIT_EXCEEDED
+            )
         });
-        if status == "failed" || temporal_merge_skipped {
+        if status == "failed" || temporal_skipped {
             let rule_id = nonempty(report["failure_type"].as_str()).unwrap_or("failed");
             let failed_clause = report["failed_clause"].as_str();
             let label = report["failed_clause_label"].as_str();
@@ -262,7 +266,7 @@ fn collect_atom(results: &mut Vec<Value>, findings: AtomFindings<'_>) {
             properties.insert("failure_type".to_string(), json!(rule_id));
             properties.insert(
                 "outcome".to_string(),
-                json!(if temporal_merge_skipped {
+                json!(if temporal_skipped {
                     "inconclusive"
                 } else {
                     status
@@ -302,16 +306,8 @@ fn collect_atom(results: &mut Vec<Value>, findings: AtomFindings<'_>) {
             let message = format_failure_message(description, name, label, failed_clause);
             results.push(result(
                 rule_id,
-                if temporal_merge_skipped {
-                    "warning"
-                } else {
-                    "error"
-                },
-                if temporal_merge_skipped {
-                    "review"
-                } else {
-                    "fail"
-                },
+                if temporal_skipped { "warning" } else { "error" },
+                if temporal_skipped { "review" } else { "fail" },
                 message,
                 Some(span),
                 properties,

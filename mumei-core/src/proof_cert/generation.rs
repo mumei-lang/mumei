@@ -371,7 +371,11 @@ pub fn generate_certificate_with_reconstruction_losses(
             let cover_solver_unknown = z3_result == verification::COVER_SOLVER_UNKNOWN;
             let certificate_z3_result = if cover_solver_unknown {
                 status::Z3_UNKNOWN.to_string()
-            } else if z3_result == verification::TEMPORAL_MERGE_BUDGET_EXCEEDED {
+            } else if matches!(
+                z3_result.as_str(),
+                verification::TEMPORAL_MERGE_BUDGET_EXCEEDED
+                    | verification::TEMPORAL_STATE_LIMIT_EXCEEDED
+            ) {
                 status::Z3_SKIPPED.to_string()
             } else {
                 z3_result.clone()

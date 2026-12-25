@@ -197,7 +197,9 @@ use std::path::Path;
 /// Version 94 validates unconstrained effect perform signatures and fixed-width domains.
 /// Version 95 checks while-condition obligations with solver backing and scopes
 /// repeated condition facts to the loop invariant.
-pub const VERIFIER_POLICY_VERSION: u32 = 95;
+/// Version 96 fails closed on oversized (> MAX_EFFECT_STATES) and malformed
+/// (duplicate transition / undeclared state) temporal effect state machines.
+pub const VERIFIER_POLICY_VERSION: u32 = 96;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3734,7 +3736,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "af08a6a8438fafaa5169e4a6cc992ba98a2768564cffee5027b02788e319e7b5"
+            "9b7d8ff45096c7dcaddf9814dd29ea5db6fc226e52088ecaabd35de1c91ec1de"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3786,7 +3788,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_95() {
+    fn effect_free_proof_hash_matches_policy_version_96() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3795,7 +3797,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "14e40af95fc974cc8027491be4b0fc3d802b8f96b44339a8ec83bd9bd939674f"
+            "0451c6753d54f8758e6760b2a9a32ebb8f8ce002fa2caba4086e3d30e828d50a"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
