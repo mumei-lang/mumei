@@ -498,11 +498,15 @@ pub struct SecondCheckerRefutation {
 
 impl SecondCheckerRefutation {
     pub fn is_concrete(&self) -> bool {
-        !self.assignments.is_empty()
-            || self
-                .refutation_theorem
-                .as_deref()
-                .is_some_and(|theorem| !theorem.trim().is_empty())
+        if !self.assignments.is_empty() {
+            return self
+                .assignments
+                .iter()
+                .all(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty());
+        }
+        self.refutation_theorem
+            .as_deref()
+            .is_some_and(|theorem| !theorem.trim().is_empty())
     }
 }
 

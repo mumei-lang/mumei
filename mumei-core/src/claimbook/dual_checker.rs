@@ -342,7 +342,10 @@ fn compare(
                     return (Incomparable, StaleLeanProof);
                 }
                 if refutation.assignments.is_empty() {
-                    if !proof_cert::lean_dual_check_audit_passed(proof) {
+                    // The audit must describe the refuting theorem, not a different proof.
+                    if refutation.refutation_theorem.as_deref() != Some(proof.theorem_name.as_str())
+                        || !proof_cert::lean_dual_check_audit_passed(proof)
+                    {
                         return (Incomparable, LeanAuditNotPassed);
                     }
                     if proof.known_witness_used != Some(false) {
@@ -671,6 +674,8 @@ mod tests {
         for (reason, change) in [
             (Reason::UnboundEvidence, "no binding"),
             (Reason::UncheckableRefutation, "no refutation"),
+            (Reason::UncheckableRefutation, "blank assignment name"),
+            (Reason::UncheckableRefutation, "blank assignment value"),
             (
                 Reason::UncheckableRefutation,
                 "blank theorem and digest only",
@@ -683,6 +688,15 @@ mod tests {
             match change {
                 "no binding" => metadata.obligation_binding = None,
                 "no refutation" => metadata.refutation = None,
+                "blank assignment name" => {
+                    metadata.refutation.as_mut().unwrap().assignments =
+                        BTreeMap::from([(" ".into(), "0".into())]);
+                }
+                "blank assignment value" => {
+                    let refutation = metadata.refutation.as_mut().unwrap();
+                    refutation.assignments.insert("y".into(), " ".into());
+                    refutation.refutation_theorem = Some("sample_counterexample".into());
+                }
                 "blank theorem and digest only" => {
                     metadata.refutation = Some(SecondCheckerRefutation {
                         refutation_theorem: Some("  ".into()),
@@ -708,7 +722,9 @@ mod tests {
         let source = atom();
         let original = discharged();
         let mut bridge = with_explicit_outcome(&original, SecondCheckerOutcome::Refuted);
-        bridge.lean_dual_check.as_mut().unwrap().refutation = Some(SecondCheckerRefutation {
+        let metadata = bridge.lean_dual_check.as_mut().unwrap();
+        metadata.theorem_name = "sample_counterexample".into();
+        metadata.refutation = Some(SecondCheckerRefutation {
             refutation_theorem: Some("sample_counterexample".into()),
             ..Default::default()
         });
@@ -717,6 +733,8 @@ mod tests {
             (Comparison::Disagreement, Reason::OppositeDecisions)
         );
         for (reason, change) in [
+            (Reason::LeanAuditNotPassed, "different theorem"),
+            (Reason::LeanAuditNotPassed, "missing theorem"),
             (Reason::LeanAuditNotPassed, "failed audit"),
             (Reason::LeanAuditNotPassed, "no axioms record"),
             (Reason::LeanAuditNotPassed, "disallowed axiom"),
@@ -726,6 +744,8 @@ mod tests {
             let mut bridge = bridge.clone();
             let metadata = bridge.lean_dual_check.as_mut().unwrap();
             match change {
+                "different theorem" => metadata.theorem_name = "sample_correct".into(),
+                "missing theorem" => metadata.theorem_name.clear(),
                 "failed audit" => metadata.axiom_audit = Some("rejected".into()),
                 "no axioms record" => metadata.kernel_axioms = None,
                 "disallowed axiom" => metadata.kernel_axioms = Some(vec!["sorryAx".into()]),
