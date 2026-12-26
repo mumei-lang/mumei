@@ -314,10 +314,49 @@ finish a child. The [receive warning](#channel-receives-during-cancellation) and
 [per-exit postconditions](#checked-task-exits-and-copy-and-commit) still cover
 how the caller handles an exit; they do not prove that it occurs.
 
-This model does not instrument production, derive events from arbitrary runtime
-logs, or change verifier verdicts. It covers the generated group wait, not the
-pointer-based runtime helper, and does not cover arbitrary extern blocking,
-all internal mutex acquisition points, or general scheduler fairness.
+The model also accounts for two waits that cooperative cancellation cannot
+wake: `resource_lock` (entering an `acquire` section, discharged by
+`resource_unlocked`) and `extern_call` (discharged by `extern_returned`).
+Neither records `rechecked_pending`.
+
+#### Runtime wait trace
+
+Set `MUMEI_WAIT_TRACE` to a file path when running a compiled program (including
+through `mumei run`) to have the runtime append one `mumei.wait-trace/v1` JSON
+line per event: `entered`, `blocked`, `rechecked_pending`, `exited`. It is off
+when unset. Lines carry process, invocation and channel or group ids, never
+payload values. Only a regular file is accepted; a new one is created with mode
+`0600`. Use a fresh file per run.
+
+`reconcile_trace` accounts for each invocation and rejects the whole trace on a
+malformed line or a sequence gap. An invocation without `exited` is reported as
+observed so far. An invocation whose lines were all lost cannot be detected.
+The runtime cannot see `acquire` sections or the lock-order result, so traced
+reports say `scope_unobserved` and `not_checked`. Only channel send/receive and
+the generated `task_group:any` wait are traced. Join, resource locks and extern
+calls are made directly by generated code and are not.
+
+A trace describes the one run that produced it. It is not proof that a wake
+source occurs, and it changes no verifier verdict.
+
+#### Extern blocking classification
+
+`classify_extern` lists the `std` Rust backends that are known from their
+implementation to block without a cancellation wakeup:
+
+| Extern | Returns when |
+|---|---|
+| `http_get`, `http_post`, `http_put`, `http_delete` | The response is read, the request fails, or the client's 30 second timeout takes effect. |
+| `http_server_accept` | A client connects and sends a request line or closes, or a socket operation fails. It sets no timeout. |
+
+Every other extern is `unclassified`, which is not a claim that it returns
+without blocking. The classification matches ABI and name, so it says nothing
+about a different implementation linked under one of these names. The return
+conditions are not premises the verifier uses.
+
+This model does not cover arbitrary extern blocking, the runtime's internal
+initialization and bookkeeping mutexes, the pointer-based group wait helper, or
+general scheduler fairness.
 Consumers should use the typed fields in `WaitReport` and exact premise IDs,
 not match the prose in `WakeRule` or treat the serialized report as a versioned
 proof or interchange schema.

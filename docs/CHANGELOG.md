@@ -1,5 +1,12 @@
 ## Unreleased
 
+- **Wake debt accounting** (#2110): compiled programs can record channel and
+  `task_group:any` wait events with `MUMEI_WAIT_TRACE`, and
+  `wake_debt::reconcile_trace` accounts for each invocation. The model adds
+  resource-lock and extern-call waits, and `classify_extern` lists the `std`
+  HTTP backends that block without a cancellation wakeup. No verifier verdict
+  changes. The embedded runtime source changed, so artifact rechecks of native
+  bundles recorded with the earlier runtime report inconclusive.
 - **Higher-order contract fail-closed handling**: callback contract parsing now
   rejects trailing or malformed expressions as inconclusive instead of
   accepting a truncated formula. Inspection rows use

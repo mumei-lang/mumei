@@ -23,6 +23,7 @@ Variables are grouped by how they are used. Integration and build variables are 
 | `MUMEI_LEAN_PATH` | auto-detected when unset | Overrides `mumei verify`'s bridge discovery and accepts `bridge.py` itself or a checkout with `scripts/bridge.py`; unset searches current and adjacent checkouts plus `$HOME/repos/mumei-lean`. |
 | `MUMEI_PROOF_STORE` | $HOME/.mumei/proof-store | Selects the proof-store directory when a store is opened without an explicit path; it does not enable store use, and the fallback requires `HOME` to be set. |
 | `MUMEI_QUERY_CACHE` | off | Enables the content-addressed SMT query cache when set case-insensitively to `1`, `true`, or `on`; only `unsat` results are cached. |
+| `MUMEI_WAIT_TRACE` | unset | Read by the C runtime of compiled Mumei programs, not by the `mumei` CLI: appends channel and `task_group:any` wait events (ids only, no payloads) as JSON lines to this regular file. |
 | `MUMEI_REGISTRY_ALLOW_PLAINTEXT` | off | Allows non-loopback registry URLs using HTTP only when set exactly to `1` or case-insensitively to `true` without surrounding whitespace; loopback HTTP is allowed without it. |
 | `MUMEI_REGISTRY_URL` | unset | Overrides the remote package registry URL from mumei.toml when non-empty. |
 | `MUMEI_STD_PATH` | unset | Additional directory searched for Mumei standard-library modules. |
