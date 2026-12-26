@@ -228,19 +228,28 @@ round-1 anchor and bumped `VERIFIER_POLICY_VERSION` where a verdict changed.
 | R2-4 | **Chained comparison lowering for kernel correspondence** | `mumei-lean` | S5 / C09 | `a <= x < b` lowers to the explicit conjunction the Core desugars to, so N2 kernel statement correspondence no longer reports `unchecked` for chains. | Landed: [mumei-lean#206](https://github.com/mumei-lang/mumei-lean/pull/206) |
 | R2-5 | **Lane D opt-in LLM arm** | `mumei-demo` | C13 | Same 6 pairs / 12 variants, separate from the deterministic arm: real-bug detection 0/6 (unchanged), standalone `extract-spec` 12/12 (was 0/12), 440.9 s and 73,550 tokens; digest-pinned. | Landed: [mumei-demo#987](https://github.com/mumei-lang/mumei-demo/pull/987) |
 
+#### Semantic depth follow-up stages: round 3
+
+| Order | Item | Primary owner | Deepens | Result | Status |
+| --- | --- | --- | --- | --- | --- |
+| R3-1 | **Lane D automatic `.mm` generation arm** | `mumei-demo` | C13 | Opt-in `--llm-generate` runs `extract-spec --generate`: 10/12 variants emit `.mm`; direct `mumei verify` 9 proven / 1 inconclusive / 0 refuted. `proven` checks an LLM-authored reimplementation, not the original code; transplanting generated contracts onto handwritten projections was 0/4 (signature mismatch), real-bug detection stays 0/6; digest-pinned. | Landed: [mumei-demo#989](https://github.com/mumei-lang/mumei-demo/pull/989) |
+| R3-2 | **`expr_to_z3` stack frame** | `mumei` | S1 (verifier robustness) | Heavy arms moved to `#[inline(never)]` helpers: debug frame 281,608 → 63,624 B, nonlinear test minimum stack 2,013,760 → 662,592 B (debug); no verdict change, no policy bump. Public `mumei-core` verification APIs document that they run on the caller's stack (CLI uses a 256 MiB worker). | Landed: [#3213](https://github.com/mumei-lang/mumei/pull/3213) |
+
+**Contract-clause arithmetic (design decision, not scheduled)**: In the
+default `Int` mode, contract clauses use unbounded mathematical `Int`; the
+opt-in bitvector mode uses fixed-width semantics. Spec validation rejects
+contract-clause division whose divisor may be zero under `requires`
+(`division_by_zero`), and in bitvector mode also rejects signed
+`i64::MIN / -1` (`division_overflow`). `--check-i64-overflow` intentionally
+covers body arithmetic only. The claim graph keeps
+`signed_division_no_overflow` as an assumption because it cannot establish
+which verification flags were used.
+
 **Next candidates (not yet scheduled)**:
-- Lane D: LLM-extracted clauses use model-invented helper notation and no
-  `.mm` module is emitted, so direct `mumei verify` of automatic specs is still
-  0 attempted. Projecting extracted clauses to checkable `.mm` (or classifying
-  them out of profile) is the next C13 measurement gap.
-- `expr_to_z3` stack headroom: the default 2 MiB test stack is within about
-  20 KiB of the minimum `hard_nonlinear_spec_validation_respects_timeout`
-  needs. New work on that recursive path should move logic into
-  `#[inline(never)]` helpers; reducing the frame size is a candidate hardening
-  item.
-- Contract-clause arithmetic definedness: `--check-i64-overflow` covers body
-  arithmetic only, and contract clauses remain unbounded `Int`; the claim graph
-  keeps `signed_division_no_overflow` as an assumption until that is checked.
+- Lane D signature-anchored generation — pass the original function's
+  signature to `--generate` so generated contracts can be transplanted onto
+  handwritten projections and measured for discriminative power (buggy
+  refuted / fixed proven).
 
 Already covered elsewhere: state-machine analyses that exceed their state
 bound fail closed as inconclusive rather than exiting successfully;
