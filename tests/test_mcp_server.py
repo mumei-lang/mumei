@@ -886,6 +886,32 @@ class TestVerifyWithOrchestration:
         assert _task_registry._tasks[payload["task_id"]].status == "cancelled"
 
 
+def test_assurance_matrix_returns_cli_projection_verbatim(tmp_path, monkeypatch) -> None:
+    import mcp_server
+
+    monkeypatch.setattr(mcp_server, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(mcp_server, "_resolve_mumei_invocation", lambda: ["mumei"])
+    (tmp_path / "example.mm").touch()
+    matrix = {
+        "schema": "mumei.assurance-matrix/v1",
+        "rows": [{"state": state} for state in ("unknown", "stale", "unsupported", "unchecked")],
+        "by_state": {state: 1 for state in ("unknown", "stale", "unsupported", "unchecked")},
+    }
+
+    def claims(args, **kwargs):
+        assert args[:5] == ["mumei", "claims", "example.mm", "--format", "json"]
+        assert kwargs["cwd"] == tmp_path
+        (Path(args[-1]) / "claimbook.json").write_text(json.dumps({"assurance_matrix": matrix}))
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(mcp_server.subprocess, "run", claims)
+    assert json.loads(mcp_server.get_assurance_matrix("example.mm")) == {"assurance_matrix": matrix}
+    assert "error" in json.loads(mcp_server.get_assurance_matrix("../example.mm"))
+
+    matrix["schema"] = "future/v2"
+    assert "error" in json.loads(mcp_server.get_assurance_matrix("example.mm"))
+
+
 class TestMcpHarnessMetadata:
     @patch.dict(
         "os.environ",

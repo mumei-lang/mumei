@@ -1599,6 +1599,17 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         .as_array()
         .is_none_or(Vec::is_empty));
     let llvm_cell = &layers["llvm_ir"]["transformation_cells"][0];
+    let matrix_rows = book["assurance_matrix"]["rows"].as_array().unwrap();
+    let llvm_row = matrix_rows
+        .iter()
+        .find(|row| row["subject"] == "main" && row["claim"] == "llvm_tv")
+        .unwrap();
+    assert_eq!(llvm_row["state"], "bounded");
+    assert_eq!(&llvm_row["correspondence"], llvm_cell);
+    assert!(llvm_row["correspondence"]["input_domain"].is_string());
+    assert!(matrix_rows.iter().any(|row| row["claim"]
+        == "native_executable_to_runtime_observation"
+        && row["state"] == "unchecked"));
     assert_eq!(llvm_cell["row_key"], "main");
     assert_eq!(llvm_cell["cell"], "llvm_tv");
     assert_eq!(llvm_cell["status"], "checked");

@@ -1,4 +1,5 @@
 use crate::pipeline::{read_source_file, try_load_and_prepare_with_full_options_and_persistence};
+use mumei_core::claimbook::assurance_matrix;
 use mumei_core::claimbook::dual_checker::{self, Blocker};
 use mumei_core::claimbook::external_check::{
     CurrentInputs, ExternalCheckClaim, ExternalCheckProjection,
@@ -7,8 +8,8 @@ use mumei_core::claimbook::trust_gate::TrustGate;
 use mumei_core::claimbook::trust_inventory::TrustInventory;
 use mumei_core::claimbook::{
     attach_controls, attach_observations, attach_transformation_cells, create_claimbook,
-    fails_discrimination_gate, limiting_premises_text, refresh_upper_summary, render_markdown,
-    SealGrade,
+    fails_discrimination_gate, limiting_premises_text, refresh_upper_summary,
+    render_markdown_with_matrix, SealGrade,
 };
 use mumei_core::native_bundle::{is_digest, sha256};
 use mumei_core::parser::Item;
@@ -19,6 +20,13 @@ use mumei_core::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+#[derive(serde::Serialize)]
+struct ClaimBookReport<'a> {
+    #[serde(flatten)]
+    book: &'a mumei_core::claimbook::ClaimBook,
+    assurance_matrix: &'a assurance_matrix::AssuranceMatrix,
+}
 
 const MAX_IMPORTED_CERTIFICATE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TRUST_GATE_INPUT_BYTES: u64 = 32 * 1024 * 1024;
@@ -544,6 +552,7 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
         attach_controls(&mut book, &report.atoms);
     }
     refresh_upper_summary(&mut book);
+    let matrix = assurance_matrix::project(&book);
     if let Err(error) = fs::create_dir_all(output_dir) {
         eprintln!(
             "❌ Could not create output directory '{}': {error}",
@@ -554,7 +563,10 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
 
     if write_json {
         let path = output_dir.join(CLAIMBOOK_JSON);
-        let json = match serde_json::to_string_pretty(&book) {
+        let json = match serde_json::to_string_pretty(&ClaimBookReport {
+            book: &book,
+            assurance_matrix: &matrix,
+        }) {
             Ok(json) => json,
             Err(error) => {
                 eprintln!("❌ Could not serialize Claim Book: {error}");
@@ -578,12 +590,13 @@ pub(crate) fn cmd_claims(input: &str, options: ClaimsOptions<'_>) {
     }
     if write_markdown {
         let path = output_dir.join(CLAIMBOOK_MARKDOWN);
-        if let Err(error) = fs::write(&path, render_markdown(&book)) {
+        if let Err(error) = fs::write(&path, render_markdown_with_matrix(&book, &matrix)) {
             eprintln!("❌ Could not write '{}': {error}", path.display());
             std::process::exit(super::verify::EXIT_INTERNAL_ERROR);
         }
     }
 
+    println!("Assurance Matrix rows: {}", matrix.counts());
     let grades = book
         .summary
         .by_effective_grade

@@ -171,6 +171,9 @@ semantic correspondence gaps. No consumer-facing summary may promote finite
 execution, hash identity, external-tool completion or model-checking evidence
 into unrestricted deductive proof.
 
+See [Assurance Matrix](ASSURANCE_MATRIX.md) for the versioned Claim Book
+projection and its CLI, MCP, and report consumer rules.
+
 ### Non-goals
 
 The strategy explicitly rejects the following expansions unless a later,

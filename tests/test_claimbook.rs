@@ -82,6 +82,103 @@ fn json_report(path: &Path) -> Value {
         .expect("parse claimbook JSON")
 }
 
+fn matrix_row<'a>(matrix: &'a Value, subject: &str, claim: &str) -> &'a Value {
+    matrix["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subject"] == subject && row["claim"] == claim)
+        .expect("matrix row")
+}
+
+#[test]
+fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
+    let dir = fresh_dir("assurance_matrix");
+    let source = copy_fixture(&dir, "claimbook_upper_states.mm", "main.mm");
+    let report = || {
+        let output = claims(&dir, &source, &["--out-dir", "report"]);
+        assert!(output.status.success(), "{output:?}");
+        let matrix = json_report(&dir.join("report/claimbook.json"))["assurance_matrix"].clone();
+        let markdown = std::fs::read_to_string(dir.join("report/CLAIMBOOK.md")).unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(matrix["schema"], "mumei.assurance-matrix/v1");
+        for (state, count) in matrix["by_state"].as_object().unwrap() {
+            assert!(markdown.contains(&format!("{state}={count}")));
+            assert!(stdout.contains(&format!("{state}={count}")));
+            assert_eq!(
+                count.as_u64().unwrap() as usize,
+                matrix["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["state"] == *state)
+                    .count()
+            );
+        }
+        matrix
+    };
+    let proof_row = "source_to_solver_or_kernel_obligation";
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "verified_value", proof_row)["state"],
+        "unchecked"
+    );
+    assert_eq!(
+        matrix_row(
+            &matrix,
+            "module",
+            "native_executable_to_runtime_observation"
+        )["state"],
+        "unchecked"
+    );
+
+    certify(&dir, &source);
+    let matrix = report();
+    let verified = matrix_row(&matrix, "verified_value", proof_row);
+    assert_eq!(verified["state"], "deductively_established");
+    assert_eq!(
+        verified["semantic_profile"]["semantic_model"]["integer_encoding"],
+        "int"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "unsupported_semantics", proof_row)["state"],
+        "unsupported"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "trusted_value", proof_row)["state"],
+        "assumed"
+    );
+
+    let source_text = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, source_text.replacen("body: x;", "body: x + 1;", 1)).unwrap();
+    let matrix = report();
+    let stale = matrix_row(&matrix, "verified_value", proof_row);
+    assert_eq!(stale["state"], "stale");
+    assert!(stale.get("semantic_profile").is_none());
+
+    std::fs::write(
+        &source,
+        "atom limited(x: i64) -> i64 ensures: result == x + 1; body: x + 1;",
+    )
+    .unwrap();
+    let output = run_in(
+        &dir,
+        &[
+            "verify",
+            "--proof-cert",
+            "--verifier-resource-limit",
+            "1",
+            "main.mm",
+        ],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "limited", proof_row)["state"],
+        "unknown"
+    );
+}
+
 fn dual_checker_pin(path: &Path) -> String {
     mumei_core::native_bundle::sha256(&std::fs::read(path).expect("read bridge output"))
 }
@@ -525,6 +622,22 @@ fn external_check_claim_reports_freshness_without_upgrading_verdict() {
             .unwrap()
             .remove("external_check")
             .unwrap();
+        let matrix = &mut value["assurance_matrix"];
+        let expected_state = if projection["status"] == "stale" {
+            "stale"
+        } else {
+            "identity_only"
+        };
+        assert_eq!(
+            matrix_row(matrix, "module", "external_check")["state"],
+            expected_state
+        );
+        matrix["rows"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["claim"] != "external_check");
+        matrix["by_state"][expected_state] =
+            baseline["assurance_matrix"]["by_state"][expected_state].clone();
         assert_eq!(value, baseline);
         let markdown = std::fs::read_to_string(dir.join("report/CLAIMBOOK.md")).unwrap();
         (
@@ -787,6 +900,12 @@ fn without_discrimination(mut report: Value) -> Value {
         .as_object_mut()
         .expect("summary object")
         .remove("by_discrimination");
+    let matrix = &mut report["assurance_matrix"];
+    matrix["rows"]
+        .as_array_mut()
+        .expect("assurance matrix rows")
+        .retain(|row| row["claim"] != "negative_controls");
+    matrix["by_state"]["heuristic"] = json!(0);
     report
 }
 
@@ -1734,6 +1853,14 @@ fn controls_results_attach_to_claims_and_render_summary() {
 
     let report = json_report(&out_dir.join("claimbook.json"));
     assert_eq!(without_discrimination(report.clone()), plain_report);
+    for name in ["strong", "weak"] {
+        let row = matrix_row(&report["assurance_matrix"], name, "negative_controls");
+        assert_eq!(row["state"], "heuristic");
+        assert_eq!(
+            row["negative_controls"],
+            atom(&report, name)["discrimination"]
+        );
+    }
     let strong = atom(&report, "strong")["discrimination"].clone();
     assert_eq!(strong["status"], "discriminating");
     assert_eq!(strong["survived"], 0);

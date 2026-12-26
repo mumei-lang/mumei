@@ -163,6 +163,9 @@ finite observations into deductive proof.
 
 ## Certificate Format
 
+The [Assurance Matrix](ASSURANCE_MATRIX.md) projects checked source and
+certificate metadata through the Claim Book without changing this format.
+
 A proof certificate (`.proof-cert.json`) is a JSON file containing cryptographically verifiable records of atom verification results.
 
 ### ProofCertificate (top-level)
