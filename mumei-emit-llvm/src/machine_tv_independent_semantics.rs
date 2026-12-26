@@ -148,6 +148,11 @@ pub struct IndependentSemanticsReport {
     pub checked: Vec<IndependentSemanticsCheckedInstruction>,
     pub unchecked: Vec<IndependentSemanticsUncheckedInstruction>,
     pub mismatches: Vec<IndependentSemanticsMismatch>,
+    /// Transition relation each checked offset was compared against. An
+    /// offset without an entry supports no profile claim.
+    pub relations: BTreeMap<u64, StepRelation>,
+    /// Offsets of jumps relocated to another function, which leave this one.
+    pub relocated_jumps: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +170,15 @@ pub enum ProfileEvidenceLevel {
 }
 
 impl ProfileEvidenceLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unverified => "unverified",
+            Self::Assumed => "assumed",
+            Self::Checked => "checked",
+            Self::Proven => "proven",
+        }
+    }
+
     pub fn le(self, other: Self) -> bool {
         self <= other
     }
@@ -232,6 +246,17 @@ pub enum ProfileTransferClaim {
     ClosureOnly,
     /// Equivalence only for programs entirely within the narrow scope.
     SubsetSufficientEquivalenceOnNarrow,
+}
+
+impl ProfileTransferClaim {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotEstablished => "not_established",
+            Self::InclusionOnly => "inclusion_only",
+            Self::ClosureOnly => "closure_only",
+            Self::SubsetSufficientEquivalenceOnNarrow => "subset_sufficient_equivalence_on_narrow",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -771,6 +796,13 @@ fn double_check_decoded(
     };
     let tamper = tampers.window;
     let mut report = IndependentSemanticsReport::default();
+    if let Some(input) = boundary_input {
+        report.relocated_jumps = instructions
+            .iter()
+            .filter(|instruction| is_relocated_jump(instruction, input.call_targets))
+            .map(|instruction| instruction.offset)
+            .collect();
+    }
     let f0_memory_class_lane = matches!(
         layout.return_shape,
         ReturnShape::Sret {
@@ -816,7 +848,7 @@ fn double_check_decoded(
         let boundary_verdict = boundary_verdicts.remove(&index);
         if form.op.is_boundary() {
             let verdict = boundary_verdict.unwrap_or(Verdict::Unchecked("boundary_not_checked"));
-            report.record(instruction, form.family, verdict);
+            report.record_step(instruction, &form, verdict);
             continue;
         }
         let producer = form
@@ -868,12 +900,26 @@ fn double_check_decoded(
             }
             (verdict, _) => verdict,
         };
-        report.record(instruction, form.family, verdict);
+        report.record_step(instruction, &form, verdict);
+        // A relocated jump is checked as a local jump, which is not the
+        // transition the object performs.
+        if report.relocated_jumps.contains(&instruction.offset) {
+            report.relations.remove(&instruction.offset);
+        }
     }
     report
 }
 
 impl IndependentSemanticsReport {
+    fn record_step(&mut self, instruction: &Instruction, form: &Form, verdict: Verdict) {
+        let partial = matches!(verdict, Verdict::Agree) && form.op.compares_partial_successor();
+        self.record(instruction, form.family, verdict);
+        if partial {
+            self.relations
+                .insert(instruction.offset, StepRelation::Partial);
+        }
+    }
+
     fn record(
         &mut self,
         instruction: &Instruction,
@@ -884,12 +930,22 @@ impl IndependentSemanticsReport {
         let mnemonic = instruction.mnemonic.clone();
         let operands = instruction.operands.clone();
         match verdict {
-            Verdict::Agree => self.checked.push(IndependentSemanticsCheckedInstruction {
-                offset,
-                mnemonic,
-                operands,
-                family,
-            }),
+            Verdict::Agree | Verdict::AgreeOpen => {
+                self.relations.insert(
+                    offset,
+                    if matches!(verdict, Verdict::AgreeOpen) {
+                        StepRelation::Open
+                    } else {
+                        StepRelation::Exact
+                    },
+                );
+                self.checked.push(IndependentSemanticsCheckedInstruction {
+                    offset,
+                    mnemonic,
+                    operands,
+                    family,
+                })
+            }
             Verdict::Disagree(observables) => self.mismatches.push(IndependentSemanticsMismatch {
                 offset,
                 mnemonic,
@@ -1606,6 +1662,24 @@ enum Op {
 }
 
 impl Op {
+    /// Return steps compare leaves and ABI preservation; the others leave
+    /// flags (some or all of them) the reference does not model.
+    fn compares_partial_successor(&self) -> bool {
+        matches!(
+            self,
+            Self::Ret
+                | Self::Multiply { .. }
+                | Self::WideMultiply { .. }
+                | Self::Division { .. }
+                | Self::Shift { .. }
+                | Self::DoubleShift { .. }
+                | Self::Unary {
+                    op: UnaryOp::Inc | UnaryOp::Dec,
+                    ..
+                }
+        )
+    }
+
     /// Forms checked against the real stack layout of the whole function.
     fn is_boundary(&self) -> bool {
         matches!(
@@ -2141,6 +2215,9 @@ impl<'ctx> LiftObserver<'ctx> for WindowObserver<'ctx> {
 
 enum Verdict {
     Agree,
+    /// Agreement with a reference relation that leaves part of the successor
+    /// state unconstrained.
+    AgreeOpen,
     Disagree(Vec<String>),
     Unchecked(&'static str),
 }
@@ -2519,6 +2596,10 @@ fn check_instruction(
             }
             for state in &finals {
                 consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+                observables.push((
+                    "input_memory".to_owned(),
+                    state.input_memory._eq(&input_memory),
+                ));
                 if let Err(label) =
                     compare_flags(&context, prefix_flags, &state.flags, &mut observables)
                 {
@@ -2550,6 +2631,10 @@ fn check_instruction(
                 return Verdict::Disagree(vec!["path_shape".to_owned()]);
             }
             consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+            observables.push((
+                "input_memory".to_owned(),
+                state.input_memory._eq(&input_memory),
+            ));
             if let Err(label) =
                 compare_flags(&context, prefix_flags, &state.flags, &mut observables)
             {
@@ -3569,8 +3654,27 @@ fn compare_flags<'ctx>(
     }
 }
 
+/// The displacement follows a one-byte (`jmp`) or two-byte (`jcc`) opcode.
+fn is_relocated_jump(instruction: &Instruction, call_targets: &BTreeMap<u64, CallTarget>) -> bool {
+    instruction.mnemonic.starts_with('j')
+        && (1..=2).any(|opcode| {
+            instruction
+                .offset
+                .checked_add(opcode)
+                .is_some_and(|offset| call_targets.contains_key(&offset))
+        })
+}
+
 #[path = "machine_tv_independent_boundary_semantics.rs"]
 mod boundary;
+
+#[path = "machine_tv_profile_derivation.rs"]
+mod profile_derivation;
+
+pub use profile_derivation::{
+    judge_observed_profile_extension, observed_profile_families, ObservedProfileJudgment,
+    ProfileInstructionFamily, StepRelation,
+};
 
 #[cfg(test)]
 #[path = "machine_tv_independent_semantics_tests.rs"]
@@ -3724,6 +3828,7 @@ mod exact_step_tests {
                     observables: vec!["register %rax".to_owned()],
                 },
             ],
+            ..Default::default()
         }
         .exact_step_observation();
         assert_eq!((view.exact_steps, view.unsupported_steps), (1, 5));
@@ -3910,5 +4015,190 @@ mod exact_step_tests {
             ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
         );
         assert!(result.missing_side_conditions.is_empty());
+    }
+
+    fn report_of(
+        steps: &[(&str, &str, StepRelation)],
+        failed: &[(u64, &str, &str)],
+    ) -> IndependentSemanticsReport {
+        let mut report = IndependentSemanticsReport::default();
+        for (index, (mnemonic, operands, relation)) in steps.iter().enumerate() {
+            let offset = 4 * index as u64;
+            report.checked.push(checked(
+                offset,
+                mnemonic,
+                operands,
+                IndependentSemanticsFamily::IntegerAlu,
+            ));
+            report.relations.insert(offset, *relation);
+        }
+        for (offset, mnemonic, operands) in failed {
+            report
+                .unchecked
+                .push(IndependentSemanticsUncheckedInstruction {
+                    offset: *offset,
+                    mnemonic: (*mnemonic).to_owned(),
+                    operands: (*operands).to_owned(),
+                    reason: "test",
+                });
+        }
+        report
+    }
+
+    #[test]
+    fn instruction_families_are_classified_from_the_instruction() {
+        use ProfileInstructionFamily::*;
+        for (mnemonic, operands, family) in [
+            ("addq", "%rsi, %rax", FiniteAlu),
+            ("cmpq", "%rsi, %rax", FiniteAlu),
+            ("leaq", "(%rdi,%rsi), %rax", FiniteAlu),
+            ("cmovlq", "%rsi, %rax", FiniteAlu),
+            ("sete", "%al", FiniteAlu),
+            ("idivq", "%rsi", FiniteAlu),
+            ("idivq", "8(%rsp)", MemoryAccess),
+            ("movq", "(%rdi,%rsi,8), %rax", MemoryAccess),
+            ("movq", "%rax, 8(%rsp)", MemoryAccess),
+            ("pushq", "%rbx", MemoryAccess),
+            ("popq", "%rbx", MemoryAccess),
+            ("jmp", "8", Branch),
+            ("je", "8", Branch),
+            ("callq", "0", CallBoundary),
+            ("retq", "", CallBoundary),
+            ("ud2", "", Other),
+        ] {
+            let report = report_of(&[(mnemonic, operands, StepRelation::Exact)], &[]);
+            assert_eq!(
+                observed_profile_families(&report),
+                BTreeSet::from([family]),
+                "{mnemonic} {operands}"
+            );
+        }
+    }
+
+    #[test]
+    fn judgments_follow_the_relation_of_every_family() {
+        use ProfileEvidenceLevel::{Assumed, Checked, Unverified};
+        use ProfileNondetWidth::{Deterministic, Unbounded};
+        use ProfileTransferClaim::{InclusionOnly, SubsetSufficientEquivalenceOnNarrow};
+        for (mnemonic, operands) in [
+            ("addq", "%rsi, %rax"),
+            ("movq", "(%rdi), %rax"),
+            ("jne", "8"),
+            ("callq", "0"),
+        ] {
+            for (relation, width, evidence, claim) in [
+                (
+                    StepRelation::Exact,
+                    Deterministic,
+                    Checked,
+                    SubsetSufficientEquivalenceOnNarrow,
+                ),
+                (StepRelation::Partial, Deterministic, Checked, InclusionOnly),
+                (StepRelation::Open, Unbounded, Assumed, InclusionOnly),
+            ] {
+                let report = report_of(&[(mnemonic, operands, relation)], &[]);
+                let families = observed_profile_families(&report);
+                let judgment = judge_observed_profile_extension(&report, &families, &families);
+                let conformance = judgment.conformance;
+                assert_eq!(conformance.claim, claim, "{mnemonic} {relation:?}");
+                assert_eq!(conformance.narrow.nondet_width, width);
+                assert_eq!(conformance.narrow.premise_evidence, evidence);
+                assert_eq!(judgment.narrow_instructions, 1);
+                assert!(judgment.program_in_narrow_scope);
+            }
+            // An unchecked record overrides an agreement at the same offset.
+            let report = report_of(
+                &[(mnemonic, operands, StepRelation::Exact)],
+                &[(0, mnemonic, operands)],
+            );
+            let families = observed_profile_families(&report);
+            let conformance =
+                judge_observed_profile_extension(&report, &families, &families).conformance;
+            assert_eq!(conformance.claim, ProfileTransferClaim::NotEstablished);
+            assert_eq!(conformance.narrow.premise_evidence, Unverified);
+        }
+    }
+
+    #[test]
+    fn extension_weakens_the_wide_promise_without_changing_the_narrow_one() {
+        let report = report_of(
+            &[
+                ("addq", "%rsi, %rax", StepRelation::Exact),
+                ("callq", "0", StepRelation::Open),
+            ],
+            &[(8, "movq", "%rax, (%rdi)")],
+        );
+        let alu = BTreeSet::from([ProfileInstructionFamily::FiniteAlu]);
+        let mut with_call = alu.clone();
+        with_call.insert(ProfileInstructionFamily::CallBoundary);
+        let all = observed_profile_families(&report);
+
+        for (wide, width, evidence) in [
+            (
+                &alu,
+                ProfileNondetWidth::Deterministic,
+                ProfileEvidenceLevel::Checked,
+            ),
+            (
+                &with_call,
+                ProfileNondetWidth::Unbounded,
+                ProfileEvidenceLevel::Assumed,
+            ),
+            (
+                &all,
+                ProfileNondetWidth::Unbounded,
+                ProfileEvidenceLevel::Unverified,
+            ),
+        ] {
+            let judgment = judge_observed_profile_extension(&report, &alu, wide);
+            let conformance = judgment.conformance;
+            assert_eq!(
+                conformance.claim,
+                ProfileTransferClaim::SubsetSufficientEquivalenceOnNarrow
+            );
+            assert_eq!(conformance.wide.nondet_width, width);
+            assert_eq!(conformance.wide.premise_evidence, evidence);
+            assert_eq!(
+                conformance.narrow.nondet_width,
+                ProfileNondetWidth::Deterministic
+            );
+            assert!(!judgment.program_in_narrow_scope);
+        }
+
+        // The reverse direction is not an inclusion.
+        let reversed = judge_observed_profile_extension(&report, &with_call, &alu).conformance;
+        assert!(!reversed.side_conditions.scope_subset);
+        assert!(!reversed.side_conditions.nondet_width_monotonic);
+        assert_eq!(reversed.claim, ProfileTransferClaim::NotEstablished);
+    }
+
+    #[test]
+    fn empty_scopes_and_missing_relations_establish_nothing() {
+        let branch = BTreeSet::from([ProfileInstructionFamily::Branch]);
+        let mut unrelated = report_of(&[("addq", "%rsi, %rax", StepRelation::Exact)], &[]);
+        for (narrow, report) in [
+            (&BTreeSet::new(), &unrelated),
+            (&branch, &unrelated),
+            (&branch, &IndependentSemanticsReport::default()),
+        ] {
+            let judgment = judge_observed_profile_extension(report, narrow, narrow);
+            assert_eq!(judgment.narrow_instructions, 0);
+            assert_eq!(
+                judgment.conformance.claim,
+                ProfileTransferClaim::NotEstablished
+            );
+            assert_eq!(
+                judgment.conformance.narrow.premise_evidence,
+                ProfileEvidenceLevel::Unverified
+            );
+        }
+        unrelated.relations.clear();
+        let families = observed_profile_families(&unrelated);
+        assert_eq!(
+            judge_observed_profile_extension(&unrelated, &families, &families)
+                .conformance
+                .claim,
+            ProfileTransferClaim::NotEstablished
+        );
     }
 }

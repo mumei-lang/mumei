@@ -6928,6 +6928,43 @@ fn production_admission_json(
     })
 }
 
+/// One judgment per instruction family of the function, as the narrow profile
+/// against every family the function uses.
+fn profile_conformance_json(report: &machine_tv::IndependentSemanticsReport) -> serde_json::Value {
+    let wide = machine_tv::observed_profile_families(report);
+    let families = wide
+        .iter()
+        .map(|family| {
+            let judgment = machine_tv::judge_observed_profile_extension(
+                report,
+                &BTreeSet::from([*family]),
+                &wide,
+            );
+            let conformance = &judgment.conformance;
+            (
+                family.as_str().to_owned(),
+                serde_json::json!({
+                    "instruction_count": judgment.narrow_instructions,
+                    "nondet_width": profile_nondet_width_json(conformance.narrow.nondet_width),
+                    "premise_evidence": conformance.narrow.premise_evidence.as_str(),
+                    "claim": conformance.claim.as_str(),
+                    "missing_side_conditions": conformance.missing_side_conditions,
+                    "program_in_narrow_scope": judgment.program_in_narrow_scope,
+                }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    serde_json::Value::Object(families)
+}
+
+fn profile_nondet_width_json(width: machine_tv::ProfileNondetWidth) -> serde_json::Value {
+    match width {
+        machine_tv::ProfileNondetWidth::Deterministic => serde_json::json!("deterministic"),
+        machine_tv::ProfileNondetWidth::Bounded(bound) => serde_json::json!({ "bounded": bound }),
+        machine_tv::ProfileNondetWidth::Unbounded => serde_json::json!("unbounded"),
+    }
+}
+
 fn independent_semantics_json(
     mode: machine_tv::IndependentSemanticsMode,
     reports: &BTreeMap<String, machine_tv::IndependentSemanticsReport>,
@@ -6963,6 +7000,7 @@ fn independent_semantics_json(
                     "unsupported_steps": exact.unsupported_steps,
                     "is_exact": exact.is_exact,
                 },
+                "profile_conformance": profile_conformance_json(report),
                 "unchecked_forms": report.unchecked.iter().map(|unchecked| serde_json::json!({
                     "offset": unchecked.offset,
                     "instruction": independent_semantics_instruction(&unchecked.mnemonic, &unchecked.operands),
@@ -10518,6 +10556,21 @@ entry:
         assert_eq!(exact["hardware_observation"], "not_observed");
         assert_eq!(exact["is_exact"], false);
         assert!(exact["unsupported_steps"].as_u64().unwrap() > 0);
+        let profiles = &descriptor["functions"]["add"]["profile_conformance"];
+        assert_eq!(profiles["finite_alu"]["nondet_width"], "deterministic");
+        assert_eq!(profiles["finite_alu"]["premise_evidence"], "checked");
+        assert_eq!(
+            profiles["finite_alu"]["claim"],
+            "subset_sufficient_equivalence_on_narrow"
+        );
+        assert_eq!(profiles["call_boundary"]["claim"], "inclusion_only");
+        assert_eq!(
+            profiles["call_boundary"]["missing_side_conditions"],
+            serde_json::json!(["narrow_closed"])
+        );
+        let division = &descriptor["functions"]["quot"]["profile_conformance"]["finite_alu"];
+        assert_eq!(division["claim"], "inclusion_only", "{division}");
+        assert_eq!(division["premise_evidence"], "checked");
 
         // Required: signed and unsigned division, `add` and `diff` all stay
         // proved once the unsigned wide division boundary is covered.

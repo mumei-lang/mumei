@@ -208,6 +208,26 @@ interchangeable with constant-displacement forms. Non-8 scales fall back
 to free input memory, and the negative controls show that these reads can
 differ from array elements.
 
+## Profile conformance
+
+Each function report carries `profile_conformance`, keyed by the instruction
+families the function uses (`finite_alu`, `memory_access`, `branch`,
+`call_boundary`, `other`). Each entry judges that family as the narrow profile
+against all of the function's families. `nondet_width` and `premise_evidence`
+come from the relation each instruction was checked against:
+
+| Relation | `nondet_width` | `premise_evidence` | Narrow-closed |
+| --- | --- | --- | --- |
+| modeled successor state compared | `deterministic` | `checked` | yes |
+| partial comparison: `retq`, multiplication, division, shifts, `inc`/`dec` | `deterministic` | `checked` | no |
+| unconstrained state: calls, popping a released argument word | `unbounded` | `assumed` | no |
+| mismatch, unchecked, or relocated jump | `unbounded` | `unverified` | no, and no inclusion |
+
+A relocated jump leaves the function, so it belongs to `call_boundary`.
+
+A judgment covers only the instructions of that function and does not change
+verdicts or acceptance.
+
 ## Admitted SIB forms inventory
 
 The read-only input-memory path supports these operand shapes:

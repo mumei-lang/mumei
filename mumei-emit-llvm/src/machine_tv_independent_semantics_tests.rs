@@ -3265,6 +3265,14 @@ fn signed_and_unsigned_division_boundaries_pass_on_their_defined_domain() {
         );
     }
     assert!(report.unchecked.is_empty(), "{listing:?}: {report:?}");
+    // Division leaves the flags undefined, so it supports inclusion only.
+    for mnemonic in ["idivq", "divl"] {
+        assert_eq!(
+            relation_of(&report, mnemonic),
+            Some(StepRelation::Partial),
+            "{mnemonic}: {report:?}"
+        );
+    }
 }
 
 #[test]
@@ -4298,4 +4306,239 @@ fn transfer_shaped_sret_signature_checks_the_spilled_amount_load() {
             .any(|unchecked| unchecked.reason == "stack_argument_outside_reference"),
         "{report:?}"
     );
+}
+
+fn relation_of(report: &IndependentSemanticsReport, prefix: &str) -> Option<StepRelation> {
+    let checked = report
+        .checked
+        .iter()
+        .find(|checked| checked.mnemonic.starts_with(prefix))
+        .unwrap_or_else(|| panic!("{prefix} not checked: {report:?}"));
+    report.relations.get(&checked.offset).copied()
+}
+
+#[test]
+fn window_checks_record_the_relation_each_step_was_compared_against() {
+    let (instructions, size) = synthetic(&[
+        "movq %rdi, %rax",
+        "addq %rsi, %rax",
+        "imulq %rsi, %rax",
+        "movq %rsi, %rcx",
+        "shlq $3, %rax",
+        "shrq %cl, %rax",
+        "incq %rax",
+        "decq %rax",
+        "negq %rax",
+        "notq %rax",
+        "xorq %rsi, %rax",
+        "retq",
+    ]);
+    let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+    assert!(report.mismatches.is_empty(), "{report:?}");
+    for (mnemonic, relation) in [
+        ("movq", StepRelation::Exact),
+        ("addq", StepRelation::Exact),
+        ("imulq", StepRelation::Partial),
+        ("shlq", StepRelation::Partial),
+        ("shrq", StepRelation::Partial),
+        ("incq", StepRelation::Partial),
+        ("decq", StepRelation::Partial),
+        ("negq", StepRelation::Exact),
+        ("notq", StepRelation::Exact),
+        ("xorq", StepRelation::Exact),
+    ] {
+        assert_eq!(relation_of(&report, mnemonic), Some(relation), "{mnemonic}");
+    }
+}
+
+#[test]
+fn llvm17_objects_derive_open_calls_and_partial_returns() {
+    let mut released_argument_pops = 0;
+    for (source, ir) in STAGE3_IR {
+        let (address, bytes, targets) = compiled_function_with_targets(ir, "helper");
+        let report = check_with_boundary(&bytes, address, source, &targets, Tampers::default());
+        assert_eq!(report.status(), "checked_all", "{report:?}");
+        assert_eq!(report.relations.len(), report.checked.len(), "{report:?}");
+        assert_eq!(relation_of(&report, "retq"), Some(StepRelation::Partial));
+        let families = observed_profile_families(&report);
+        let has_call = report.checked.iter().any(|c| c.mnemonic == "callq");
+        if has_call {
+            assert_eq!(relation_of(&report, "callq"), Some(StepRelation::Open));
+        }
+        // Popping an outgoing argument word the callee may have overwritten.
+        let released = report.checked.iter().any(|c| {
+            c.mnemonic == "popq" && report.relations.get(&c.offset) == Some(&StepRelation::Open)
+        });
+        released_argument_pops += usize::from(released);
+        for family in &families {
+            let judgment =
+                judge_observed_profile_extension(&report, &BTreeSet::from([*family]), &families);
+            let conformance = judgment.conformance;
+            assert!(conformance.side_conditions.inclusion_holds(), "{family:?}");
+            let calls = *family == ProfileInstructionFamily::CallBoundary;
+            assert_eq!(
+                conformance.narrow.nondet_width,
+                if (calls && has_call)
+                    || (*family == ProfileInstructionFamily::MemoryAccess && released)
+                {
+                    ProfileNondetWidth::Unbounded
+                } else {
+                    ProfileNondetWidth::Deterministic
+                },
+                "{family:?} {report:?}"
+            );
+            if calls {
+                assert_eq!(conformance.claim, ProfileTransferClaim::InclusionOnly);
+            }
+        }
+    }
+    assert!(released_argument_pops > 0);
+}
+
+#[test]
+fn mismatched_or_unchecked_steps_derive_no_promise() {
+    let (instructions, size) = synthetic(&["movq %rdi, %rax", "addq %rsi, %rax", "retq"]);
+    let tamper = |instruction: &Instruction, state: &mut MachineState<'_>| {
+        if instruction.mnemonic == "addq" {
+            state.registers[0] = flip(&state.registers[0]);
+        }
+    };
+    let tampered = double_check_decoded(
+        &instructions,
+        size,
+        SCALAR,
+        None,
+        Tampers {
+            window: Some(&tamper),
+            boundary: None,
+            boundary_before: None,
+        },
+    );
+    assert!(!tampered.mismatches.is_empty());
+    // Without a boundary input the return is unchecked.
+    let unbounded = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
+    assert!(!unbounded.unchecked.is_empty());
+    for (report, family) in [
+        (&tampered, ProfileInstructionFamily::FiniteAlu),
+        (&unbounded, ProfileInstructionFamily::CallBoundary),
+    ] {
+        let judgment = judge_observed_profile_extension(
+            report,
+            &BTreeSet::from([family]),
+            &observed_profile_families(report),
+        );
+        assert_eq!(
+            judgment.conformance.claim,
+            ProfileTransferClaim::NotEstablished
+        );
+        assert_eq!(
+            judgment.conformance.narrow.premise_evidence,
+            ProfileEvidenceLevel::Unverified
+        );
+        assert_eq!(
+            judgment.conformance.narrow.nondet_width,
+            ProfileNondetWidth::Unbounded
+        );
+    }
+}
+
+#[test]
+fn relocated_jumps_support_no_profile_claim() {
+    let target = CallTarget {
+        name: "callee".to_owned(),
+        relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+        relocation_size: 32,
+        addend: -4,
+    };
+    for (jump, operand_offset) in [("jmp 0", 1), ("je 0", 2)] {
+        let instruction = Instruction {
+            offset: 8,
+            mnemonic: jump.split_once(' ').unwrap().0.to_owned(),
+            operands: "0".to_owned(),
+        };
+        let relocated = BTreeMap::from([(8 + operand_offset, target.clone())]);
+        assert!(is_relocated_jump(&instruction, &relocated), "{jump}");
+        assert!(!is_relocated_jump(&instruction, &BTreeMap::new()), "{jump}");
+    }
+    let (instructions, size) = synthetic(&["jmp 0", "retq"]);
+    let targets = BTreeMap::from([(1, target)]);
+    let context = Context::new(&Config::new());
+    let model = scalar_model(&context, 1);
+    let boundary_model = independent_boundary_model(|context| Some(scalar_model(context, 1)));
+    let boundary = IndependentBoundaryInput {
+        call_targets: &targets,
+        model: &boundary_model,
+    };
+    let report = double_check_decoded(
+        &instructions,
+        size,
+        Layout::of(&model),
+        Some(&boundary),
+        Tampers::default(),
+    );
+    assert!(
+        report.checked.iter().any(|c| c.mnemonic == "jmp"),
+        "{report:?}"
+    );
+    // The tail jump is a call boundary, so the agreeing `retq` cannot
+    // carry that family alone.
+    let families = observed_profile_families(&report);
+    assert_eq!(
+        families,
+        BTreeSet::from([ProfileInstructionFamily::CallBoundary]),
+        "{report:?}"
+    );
+    let judgment = judge_observed_profile_extension(&report, &families, &families);
+    assert_eq!(judgment.narrow_instructions, 2);
+    assert_eq!(
+        judgment.conformance.claim,
+        ProfileTransferClaim::NotEstablished
+    );
+}
+
+#[test]
+fn branches_that_write_input_memory_are_mismatches() {
+    for (assembly, jump) in [
+        (&["jmp 0", "retq"][..], "jmp"),
+        (
+            &["cmpq %rsi, %rdi", "je 4", "movq %rdi, %rax", "retq"][..],
+            "je",
+        ),
+    ] {
+        let (instructions, size) = synthetic(assembly);
+        let tamper = |instruction: &Instruction, state: &mut MachineState<'_>| {
+            if instruction.mnemonic == jump {
+                let context = state.input_memory.get_ctx();
+                state.input_memory = state
+                    .input_memory
+                    .store(&BV::from_u64(context, 0, 64), &BV::from_u64(context, 1, 64));
+            }
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            SCALAR,
+            None,
+            Tampers {
+                window: Some(&tamper),
+                boundary: None,
+                boundary_before: None,
+            },
+        );
+        assert!(
+            report
+                .mismatches
+                .iter()
+                .any(|mismatch| mismatch.mnemonic == jump
+                    && mismatch
+                        .observables
+                        .iter()
+                        .all(|label| label == "input_memory")),
+            "{jump}: {report:?}"
+        );
+        assert!(report
+            .checked
+            .iter()
+            .all(|checked| checked.mnemonic != jump));
+    }
 }
