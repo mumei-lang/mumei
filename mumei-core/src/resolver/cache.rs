@@ -203,7 +203,9 @@ use std::path::Path;
 /// in the `Int` verifier encoding.
 /// Version 98 fails closed on malformed higher-order contract expressions.
 /// Version 99 resolves capability performs with lexical scope, not textual substitution.
-pub const VERIFIER_POLICY_VERSION: u32 = 99;
+/// Version 100 rejects vacuous contracts when all branches or non-recursive
+/// helper calls establish an unconditional no-return FFI call.
+pub const VERIFIER_POLICY_VERSION: u32 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3849,7 +3851,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "9f501c4441960a1919728377ac9d04af3595c0b8813ad16104fe01c344f96a00"
+            "3c0ae848eae06317b458955b48d220ef03554f6ad2103feb1233b08d49bd5f04"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3901,7 +3903,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_99() {
+    fn effect_free_proof_hash_matches_policy_version_100() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3910,7 +3912,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "12c8d9a5f7ac65009f0d9513b68be286fe309f8ddaa63fc25757dfe1aa8a920a"
+            "df3baaca228e769ab73792c1e1dda3021e4ef51082e39f782eba9004dd1ada37"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

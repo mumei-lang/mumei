@@ -180,11 +180,22 @@ program runtime resources.
 | `ruled_out` | Reserved vocabulary for evidence that panic/abort is impossible; no current producer emits it. |
 | `outside_model` | Panic and abort behavior are outside the current verification model. |
 
-Verification rejects a known no-return FFI call used directly as a top-level
-expression statement, `let` initializer, or body tail expression: the atom's
-return point is unreachable and its `ensures`/`covers` are vacuous. Calls nested
-under control flow or another expression are not classified as unconditional;
-they emit a `noreturn_ffi_call` warning and verification continues.
+CLI verification rejects an atom when every path to its return point would
+have to pass a known no-return FFI call. The check follows unconditionally
+evaluated expressions, joins both branches of an `if` or all arms of a
+syntactically exhaustive `match` (an unguarded catch-all or simple exhaustive
+patterns on an unshadowed enum parameter), and follows statically resolved,
+non-recursive, non-async verified helper atoms up to a bounded depth. The
+branches can call different no-return externs. An
+`unconditional_noreturn_ffi_call` error means the return point is unreachable
+and the atom's `ensures`/`covers` are vacuous.
+
+A call found only on some branches, inside a loop, on the right of a
+short-circuit operator, in a match guard, in a lambda or async body, or through
+a recursive helper does not by itself establish must-no-return. If a known
+no-return FFI call is found in the static closure without a must-no-return
+finding, the CLI emits a `noreturn_ffi_call` warning and continues
+verification. Neither diagnostic promises that execution reaches the call.
 
 ### `covers`
 
