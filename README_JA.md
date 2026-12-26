@@ -58,18 +58,25 @@ counter_example: {"amount": Number(1), "balance": Number(0)}
 
 `ensures: false;` は証明を試みる前に `ensures_unsat` として拒否されます。
 
-**既存コードからmumei-agentで試す:** `mumei` を `PATH` に置き、[Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go)を監査します。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
+**既存コードからmumei-agentで試す:** `mumei` と [`uv`](https://docs.astral.sh/uv/) があれば、次を `nth.go` として保存して監査できます。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
+
+```go
+// nth.go
+package lists
+
+func nth(values []int, idx int) int {
+	return values[idx]
+}
+```
 
 ```bash
-git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
-curl -fsSLo nth.go https://raw.githubusercontent.com/mumei-lang/mumei-demo/main/scenarios/no_mm_audit/buggy_nth.go
-MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
-jq -r '.verification_status, .verification_violations[]' report.json
+uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
+mumei-agent audit --code-file buggy_nth.go --format text
 ```
 
 ```text
-refuted
-Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+verification_status: refuted
+verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
 ```
 
 ## インストール
