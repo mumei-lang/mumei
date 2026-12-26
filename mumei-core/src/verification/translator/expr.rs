@@ -10322,18 +10322,29 @@ fn check_function_param_call_domains<'a>(
         .with_verdict(crate::verification::VerdictKind::Rejected));
     }
     let mut callback_env = env.clone();
-    for (index, (param_type, value)) in param_types.iter().zip(arg_vals).enumerate() {
+    // Measured before any `arg{i}` is bound: an argument may name a caller's `arg{i}`.
+    let lengths: Vec<_> = arg_vals
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            value.as_array().is_some().then(|| {
+                super::z3_types::array_len_for_expr(
+                    vc,
+                    &mut callback_env,
+                    args.get(index),
+                    value,
+                    solver_opt,
+                )
+            })
+        })
+        .collect();
+    for (index, ((param_type, value), length)) in
+        param_types.iter().zip(arg_vals).zip(lengths).enumerate()
+    {
         let arg_name = format!("arg{index}");
         callback_env.insert(arg_name.clone(), value.clone());
         alias_struct_fields(&mut callback_env, &arg_name, value);
-        if value.as_array().is_some() {
-            let length = super::z3_types::array_len_for_expr(
-                vc,
-                &mut callback_env,
-                args.get(index),
-                value,
-                solver_opt,
-            );
+        if let Some(length) = length {
             callback_env.insert(super::z3_types::array_len_key(&arg_name), length);
         }
         check_lambda_call_argument_domain(

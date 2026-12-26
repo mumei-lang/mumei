@@ -708,3 +708,20 @@ fn a_callee_is_resolved_before_its_arguments_reassign_it() {
         }
     }
 }
+
+#[test]
+fn callback_argument_names_do_not_clobber_the_callers() {
+    for (case, body) in [
+        ("direct", "call(f, [0, 0], arg0)"),
+        ("aliased", "{ let g = f; call(g, [0, 0], arg0) }"),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref([u32], [u32]) -> i64, arg0: [u32]) -> i64\n\
+             requires: len(arg0) == 1 && arg0[0] >= 0 && arg0[0] <= 10;\n\
+             ensures: true;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert!(output.status.success(), "{case}: {}", text(&output));
+    }
+}
