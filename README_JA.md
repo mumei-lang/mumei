@@ -12,7 +12,37 @@ Mumei はモデル化された意味論に基づき `.mm` 契約を Z3 で検証
 
 ## エコシステム
 
-![Mumei ecosystem: mumei-agentが提案し、mumeiとmumei-leanが判断し、mumei-demoが測定する](docs/assets/ecosystem.svg)
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
+  subgraph eco["Mumei ecosystem [Software System]"]
+    agent["<b>mumei-agent</b><br/>[Container: Python CLI, MCP]<br/>Proposes: audit, extract-spec, migrate, heal"]
+    core["<b>mumei</b><br/>[Container: Rust CLI, Z3]<br/>Decides .mm contracts"]
+    lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]<br/>Decides selected Z3 unknowns"]
+    demo["<b>mumei-demo</b><br/>[Container: scenarios, benchmarks]<br/>Measures; never strengthens evidence"]
+  end
+  llm["<b>LLM provider</b><br/>[External System, optional]"]
+  ci["<b>Consumer or CI</b><br/>[External System]<br/>verify-cert, claims"]
+  dev -- "existing code or spec" --> agent
+  dev -- ".mm contracts" --> core
+  agent -- "candidate .mm" --> core
+  agent -. "generation, repair" .-> llm
+  core -- "unknown obligations" --> lean
+  lean -- "lean_verified" --> core
+  core -- "counterexample → heal" --> agent
+  core -- "proof certificate" --> ci
+  demo -. "measures" .-> core
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
+  class dev person
+  class agent,core,lean,demo container
+  class llm,ci ext
+  style eco fill:none,stroke:#444,stroke-dasharray:5 5
+```
+
+全体像から内部構成まで: [C4 の context / container / component 図](https://github.com/mumei-lang/mumei/blob/develop/docs/ARCHITECTURE.md#c4-views)
 
 agent は提案し、Core + Z3、Lean、明示的な受け入れ規則が判断します。demo は evidence を強化せずに測定します。正規の境界は [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
 
