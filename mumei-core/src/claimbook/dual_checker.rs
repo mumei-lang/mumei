@@ -266,6 +266,11 @@ fn compare(
     if binding.is_some_and(|binding| !binding.matches(original)) {
         return (Incomparable, ObligationBindingMismatch);
     }
+    if binding.is_none()
+        && metadata.is_some_and(|proof| proof.outcome == Some(SecondCheckerOutcome::Discharged))
+    {
+        return (Incomparable, UnboundEvidence);
+    }
     match original.z3_check_result.as_str() {
         status::Z3_UNKNOWN => return (Incomparable, Unknown),
         status::Z3_RESOURCE_LIMIT => return (Incomparable, ResourceLimit),
@@ -315,6 +320,10 @@ fn compare(
     {
         return (Incomparable, UnsupportedAtom);
     }
+    // The specification checker reads the residual `requires` text,
+    // not the quantifiers the parser extracted from it.
+    let unchecked_quantified_precondition =
+        !source.forall_constraints.is_empty() || !original.forall_constraints.is_empty();
     if let Some(proof) = metadata {
         match proof.outcome {
             Some(SecondCheckerOutcome::Nondecision) => {
@@ -352,6 +361,9 @@ fn compare(
                         return (Incomparable, NotLiveLean);
                     }
                 }
+                if unchecked_quantified_precondition {
+                    return (Incomparable, UncheckedQuantifiedPrecondition);
+                }
                 // The pinned producer supplies refutation evidence; this gate
                 // checks its identity and shape, not the counterexample itself.
                 return if original.z3_check_result == status::Z3_SAT {
@@ -381,6 +393,9 @@ fn compare(
         {
             (Incomparable, NotLiveLean)
         }
+        LeanDualCheck::Passed if unchecked_quantified_precondition => {
+            (Incomparable, UncheckedQuantifiedPrecondition)
+        }
         LeanDualCheck::Passed if original.z3_check_result == status::Z3_SAT => {
             (Disagreement, OppositeDecisions)
         }
@@ -389,13 +404,6 @@ fn compare(
                 || original.status != status::VERIFIED =>
         {
             (Incomparable, NotFreshZ3)
-        }
-        // The specification checker reads the residual `requires` text,
-        // not the quantifiers the parser extracted from it.
-        LeanDualCheck::Passed
-            if !source.forall_constraints.is_empty() || !original.forall_constraints.is_empty() =>
-        {
-            (Incomparable, UncheckedQuantifiedPrecondition)
         }
         LeanDualCheck::Passed => match original.spec_validation_result.as_ref() {
             // A successful query alone does not establish that the primary
@@ -668,6 +676,69 @@ mod tests {
     }
 
     #[test]
+    fn explicit_discharge_requires_binding_but_legacy_discharge_does_not() {
+        let source = atom();
+        let results = std::collections::HashMap::from([(
+            source.name.clone(),
+            (status::Z3_UNSAT.to_owned(), status::VERIFIED.to_owned()),
+        )]);
+        let mut original = proof_cert::generate_certificate(
+            "sample.mm",
+            &[&source],
+            &results,
+            &verification::ModuleEnv::new(),
+            None,
+            None,
+            None,
+        );
+        let fixture = discharged();
+        original.atoms[0].spec_validation_result = fixture.spec_validation_result;
+        original.atoms[0].evidence_generation = fixture.evidence_generation;
+        original.atoms[0].acceptance_path = fixture.acceptance_path;
+        proof_cert::refresh_certificate_integrity(&mut original);
+        let book = super::super::create_claimbook(
+            "sample.mm",
+            "sample.proof.json",
+            Some(&original),
+            &[&source],
+            false,
+            None,
+        );
+        let source = [Item::Atom(source)];
+        let mut bridge = original.clone();
+        bridge.atoms[0] = with_lean_proof(&original.atoms[0]);
+        for (outcome, expected_status, comparison, reason, accepted) in [
+            (
+                None,
+                LeanDualCheck::Passed,
+                Comparison::Agreement,
+                Reason::BothDischarged,
+                true,
+            ),
+            (
+                Some(SecondCheckerOutcome::Discharged),
+                LeanDualCheck::Stale,
+                Comparison::Incomparable,
+                Reason::UnboundEvidence,
+                false,
+            ),
+        ] {
+            bridge.atoms[0].lean_dual_check.as_mut().unwrap().outcome = outcome;
+            assert_eq!(
+                proof_cert::lean_dual_check_status(&bridge.atoms[0]),
+                expected_status
+            );
+            let report = evaluate(&book, &source, Some(&original), Ok(&bridge));
+            assert!(report.blockers.is_empty(), "{:?}", report.blockers);
+            assert_eq!(
+                (report.atoms[0].comparison, report.atoms[0].reason),
+                (comparison, reason)
+            );
+            assert_eq!(report.accepted(), accepted);
+        }
+    }
+
+    #[test]
     fn explicit_refutation_requires_binding_concrete_evidence_and_current_translation() {
         let source = atom();
         let original = discharged();
@@ -886,6 +957,40 @@ mod tests {
                     Reason::UncheckedQuantifiedPrecondition
                 ),
             );
+        }
+    }
+
+    #[test]
+    fn hoisted_quantified_preconditions_are_incomparable_with_bound_refutations() {
+        let primary_discharge = discharged();
+        let primary_refutation = entry(status::Z3_SAT, status::FAILED);
+        for quantifier in ["forall", "exists"] {
+            let items = parser::parse_module_checked(&format!(
+                "atom sample(x: i64) -> i64
+                 requires: {quantifier}(i, 0, 2, i >= 0);
+                 ensures: result == x;
+                 body: x;"
+            ))
+            .unwrap();
+            let Item::Atom(source) = &items[0] else {
+                panic!("expected atom")
+            };
+            assert_eq!(source.requires, "true");
+            assert_eq!(source.forall_constraints.len(), 1);
+            for (original, outcome) in [
+                (&primary_discharge, SecondCheckerOutcome::Refuted),
+                (&primary_refutation, SecondCheckerOutcome::Refuted),
+                (&primary_refutation, SecondCheckerOutcome::Discharged),
+            ] {
+                let bridge = with_explicit_outcome(original, outcome);
+                assert_eq!(
+                    compare(source, true, original, &bridge),
+                    (
+                        Comparison::Incomparable,
+                        Reason::UncheckedQuantifiedPrecondition
+                    ),
+                );
+            }
         }
     }
 

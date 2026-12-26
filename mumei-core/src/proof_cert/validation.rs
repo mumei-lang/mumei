@@ -395,10 +395,10 @@ pub fn lean_dual_check_status(atom: &AtomCertificate) -> LeanDualCheck {
         return LeanDualCheck::NotVerified;
     }
     if !lean_result_metadata_is_current(metadata)
-        || metadata
-            .obligation_binding
-            .as_ref()
-            .is_some_and(|binding| !binding.matches(atom))
+        || match &metadata.obligation_binding {
+            Some(binding) => !binding.matches(atom),
+            None => metadata.outcome == Some(SecondCheckerOutcome::Discharged),
+        }
     {
         return LeanDualCheck::Stale;
     }
