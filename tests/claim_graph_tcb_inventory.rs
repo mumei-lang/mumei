@@ -12,6 +12,19 @@ const STATUSES: [&str; 5] = [
     "inconsistent",
 ];
 
+// Edge 1 calls the source-HIR projection in refinement_claim_graph.rs,
+// whose status set has no Assumed variant. Edges 4–8 use
+// project_chain_coverage_cell in transformation_edge.rs, which also cannot
+// produce Assumed.
+const UNREACHABLE_STATUSES: [(&str, &str, &str); 6] = [
+    ("source_atom", "hir", "assumed"),
+    ("hir", "mir", "assumed"),
+    ("source_atom", "llvm_ir", "assumed"),
+    ("llvm_ir", "object_code", "assumed"),
+    ("source_atom", "machine_code", "assumed"),
+    ("machine_code", "instruction_observables", "assumed"),
+];
+
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -105,6 +118,31 @@ fn claim_graph_tcb_inventory_matches_projection_and_schema_budget() {
         }
     }
     assert_eq!(used_components, component_ids, "unused inventory component");
+    for (from, to, status) in UNREACHABLE_STATUSES {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["from"] == from && edge["to"] == to)
+            .unwrap_or_else(|| panic!("missing edge {from}->{to}"));
+        assert!(
+            edge["statuses"][status]
+                .as_array()
+                .expect("unreachable status component list")
+                .is_empty(),
+            "{from}->{to} cannot emit {status}"
+        );
+    }
+    let kernel_checked = edges
+        .iter()
+        .find(|edge| edge["from"] == "solver_obligation" && edge["to"] == "kernel_obligation")
+        .expect("kernel-obligation edge")["statuses"]["checked"]
+        .as_array()
+        .expect("checked component list");
+    assert!(
+        kernel_checked
+            .iter()
+            .any(|id| id.as_str() == Some("mumei.parser")),
+        "kernel-statement matching depends on the parsed atom"
+    );
 
     let fixture = root().join("tests/fixtures/refinement-claim-graph/scalar.mm");
     let output = Command::new(env!("CARGO_BIN_EXE_mumei"))

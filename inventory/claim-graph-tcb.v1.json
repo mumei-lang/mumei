@@ -232,12 +232,7 @@
           "mumei.hir_lowering",
           "mumei.source_hir_checker"
         ],
-        "assumed": [
-          "mumei.parser",
-          "mumei.resolver",
-          "mumei.hir_lowering",
-          "mumei.source_hir_checker"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
@@ -266,6 +261,7 @@
       "to": "kernel_obligation",
       "statuses": {
         "checked": [
+          "mumei.parser",
           "mumei.proof_cert_loader",
           "mumei.kernel_statement_matcher",
           "lean.exporter",
@@ -292,12 +288,7 @@
           "producer.chain_coverage_matrix",
           "producer.hir_mir"
         ],
-        "assumed": [
-          "mumei.chain_coverage_loader",
-          "mumei.native_bundle_record",
-          "producer.chain_coverage_matrix",
-          "producer.hir_mir"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
@@ -315,14 +306,7 @@
           "tool.llvm",
           "tool.z3"
         ],
-        "assumed": [
-          "mumei.chain_coverage_loader",
-          "mumei.llvm_emitter",
-          "producer.chain_coverage_matrix",
-          "producer.llvm_tv",
-          "tool.llvm",
-          "tool.z3"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
@@ -341,15 +325,7 @@
           "tool.llvm",
           "tool.z3"
         ],
-        "assumed": [
-          "mumei.chain_coverage_loader",
-          "mumei.llvm_emitter",
-          "platform.linker_loader_os_hardware",
-          "producer.chain_coverage_matrix",
-          "producer.native_acceptance",
-          "tool.llvm",
-          "tool.z3"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
@@ -368,15 +344,7 @@
           "tool.llvm",
           "tool.z3"
         ],
-        "assumed": [
-          "mumei.chain_coverage_loader",
-          "mumei.llvm_emitter",
-          "platform.linker_loader_os_hardware",
-          "producer.chain_coverage_matrix",
-          "producer.machine_lift",
-          "tool.llvm",
-          "tool.z3"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
@@ -392,12 +360,7 @@
           "producer.chain_coverage_matrix",
           "producer.independent_semantics"
         ],
-        "assumed": [
-          "mumei.chain_coverage_loader",
-          "platform.linker_loader_os_hardware",
-          "producer.chain_coverage_matrix",
-          "producer.independent_semantics"
-        ],
+        "assumed": [],
         "unchecked": [],
         "unsupported": [],
         "inconsistent": []
