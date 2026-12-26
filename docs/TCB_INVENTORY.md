@@ -64,7 +64,7 @@ schema count alongside the previous release's values.
 
 ```text
 Inventory: mumei.claim-graph-tcb-inventory/v1
-Commit: 8ab2a4d1422c5c8c91e2b7610b289fc0670f5b9e
+Commit: 21b9639b67ae3410385f8f3ff966b4657a1bc01a
 Components:
   lean.exporter: external_repo
   lean.translator: external_repo
