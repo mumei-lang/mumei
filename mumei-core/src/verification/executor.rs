@@ -161,6 +161,9 @@ pub fn write_body_skip_report(
 /// mumei.toml の [proof]/[build] 設定を反映した verify
 /// timeout_ms: Z3 ソルバのタイムアウト（ミリ秒）
 /// global_max_unroll: BMC のグローバル展開深度
+///
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_with_config(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -189,6 +192,8 @@ pub fn verify_with_config(
     .map(|(inferred_invariants, _, _)| inferred_invariants)
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_with_verification_config(
     hir_atom: &HirAtom,
     output_dir: &Path,
@@ -219,6 +224,8 @@ pub fn verify_with_verification_config(
     )
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn verify_module(
     module_env: &ModuleEnv,
     config: &VerificationConfig,

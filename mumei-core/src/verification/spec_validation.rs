@@ -225,6 +225,8 @@ pub fn solver_timeout_is_hard() -> bool {
     (major, minor) >= MIN_HARD_TIMEOUT_Z3_VERSION
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn check_spec_satisfiability(
     atom: &Atom,
     module_env: &ModuleEnv,
@@ -312,6 +314,8 @@ fn check_with_deadline_once(
     result
 }
 
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn check_spec_satisfiability_with_property_based(
     atom: &Atom,
     module_env: &ModuleEnv,
@@ -463,6 +467,9 @@ pub(crate) fn unknown_type_error(
 /// Same as [`check_spec_satisfiability_with_property_based`], but bounds every
 /// solver call by `timeout_ms` so that `--solver-timeout` also applies to the
 /// spec-health phase instead of only to the proof phase.
+///
+/// Runs on the caller's thread; recursive lowering depth is bounded by the caller's stack.
+/// The `mumei` CLI runs verification on a 256 MiB worker (`MUMEI_WORKER_STACK_SIZE`).
 pub fn check_spec_satisfiability_with_timeout(
     atom: &Atom,
     module_env: &ModuleEnv,
