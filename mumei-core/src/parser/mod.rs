@@ -599,6 +599,93 @@ mod tests {
     }
 
     #[test]
+    fn test_capability_receivers_in_match_guards_and_for_loops() {
+        let atom = capability_atom(
+            "match perform cap.read(p) {
+                Outer(Inner(cap)) if perform cap.read(p) => perform cap.read(p),
+                _ if perform cap.read(p) => perform cap.read(p),
+                _ => 0
+             };
+             for cap in perform cap.read(p)..perform cap.read(p)
+                 invariant: perform cap.read(p)
+                 decreases: perform cap.read(p)
+             { perform cap.read(p); };
+             perform cap.read(p)",
+        );
+        fn assert_site(expr: &Expr, resolved: bool) {
+            assert!(
+                matches!(expr, Expr::Perform { effect, receiver, .. }
+                if effect == if resolved { "SafeFileRead" } else { "cap" }
+                    && receiver.as_deref() == resolved.then_some("cap")),
+                "{expr:?}"
+            );
+        }
+
+        let Stmt::Block(stmts, _) = parse_atom_body_checked(&atom).unwrap() else {
+            panic!("expected atom block");
+        };
+        let [Stmt::Expr(Expr::Match { target, arms }, _), Stmt::Block(loop_stmts, _), Stmt::Expr(after, _)] =
+            stmts.as_slice()
+        else {
+            panic!("expected match, desugared for, and final perform");
+        };
+        assert_site(target, true);
+        for (arm, resolved) in arms.iter().zip([false, true]) {
+            assert_site(arm.guard.as_deref().unwrap(), resolved);
+            let Stmt::Expr(expr, _) = arm.body.as_ref() else {
+                panic!("expected match arm expression");
+            };
+            assert_site(expr, resolved);
+        }
+        let [Stmt::Let { value: lo, .. }, Stmt::Let { value: hi, .. }, _, Stmt::While {
+            invariant,
+            decreases,
+            body,
+            ..
+        }] = loop_stmts.as_slice()
+        else {
+            panic!("expected desugared loop bindings and while");
+        };
+        assert_site(lo, true);
+        assert_site(hi, true);
+        let Expr::BinaryOp(_, Op::And, user_invariant) = invariant.as_ref() else {
+            panic!("expected user invariant");
+        };
+        assert_site(user_invariant, false);
+        assert_site(decreases.as_deref().unwrap(), false);
+        let Stmt::Block(body_stmts, _) = body.as_ref() else {
+            panic!("expected loop body");
+        };
+        let Stmt::Expr(inner, _) = &body_stmts[0] else {
+            panic!("expected loop perform");
+        };
+        assert_site(inner, false);
+        assert_site(after, true);
+    }
+
+    #[test]
+    fn test_perform_span_uses_character_columns_on_first_body_line() {
+        let body = "let label = \"é漢\"; perform cap.read(p)";
+        let atom = capability_atom(body);
+        let Stmt::Block(stmts, _) = parse_atom_body_checked(&atom).unwrap() else {
+            panic!("expected atom block");
+        };
+        let Stmt::Expr(
+            Expr::Perform {
+                span: Some(span), ..
+            },
+            _,
+        ) = &stmts[1]
+        else {
+            panic!("expected perform with a source span");
+        };
+        assert_eq!(
+            (span.line, span.col, span.len),
+            (7, "body: { let label = \"é漢\"; ".chars().count() + 1, 7)
+        );
+    }
+
+    #[test]
     fn test_checked_capability_body_rejects_malformed_perform() {
         let atom = capability_atom("perform cap read(p); 1");
         assert!(parse_atom_body_checked(&atom).is_err());

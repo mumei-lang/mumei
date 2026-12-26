@@ -2195,6 +2195,38 @@ pub fn collect_written_callees_from_body(body_expr: &str) -> HashSet<String> {
     callees
 }
 
+fn callee_scan_body(atom: &Atom) -> std::borrow::Cow<'_, str> {
+    if atom.body_span.is_none() {
+        return std::borrow::Cow::Borrowed(&atom.body_expr);
+    }
+
+    let tokens = Lexer::new(&atom.body_expr).tokenize();
+    let mut source = String::with_capacity(atom.body_expr.len());
+    let mut tokens = tokens.iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token.token {
+            Token::Eof => break,
+            Token::StringLit(_) => source.push_str("\"\""),
+            Token::Perform => {
+                source.push_str("perform");
+                while tokens
+                    .peek()
+                    .is_some_and(|tok| matches!(tok.token, Token::Ident(_) | Token::Dot))
+                {
+                    tokens.next();
+                }
+            }
+            _ => source.push_str(&atom.body_expr[token.byte_range.clone()]),
+        }
+        source.push(' ');
+    }
+    std::borrow::Cow::Owned(source)
+}
+
+pub(crate) fn collect_callees_from_atom_body(atom: &Atom) -> HashSet<String> {
+    collect_callees_from_body(&callee_scan_body(atom))
+}
+
 /// Collect callee names from every clause of an atom.
 ///
 /// A callee is a cache dependency wherever it appears, not only in the body:
@@ -2202,7 +2234,7 @@ pub fn collect_written_callees_from_body(body_expr: &str) -> HashSet<String> {
 /// another atom imports that atom's contract — and its semantic mode — into
 /// its own proof, so a change there has to invalidate the cached proof.
 pub fn collect_callees_from_atom(atom: &Atom) -> HashSet<String> {
-    let mut callees = collect_callees_from_body(&atom.body_expr);
+    let mut callees = collect_callees_from_atom_body(atom);
     callees.extend(collect_callees_from_body(&atom.requires));
     callees.extend(collect_callees_from_body(&atom.ensures));
     if let Some(invariant) = atom.invariant.as_deref() {
@@ -2218,7 +2250,7 @@ pub fn collect_callees_from_atom(atom: &Atom) -> HashSet<String> {
 
 /// Collect call names as written from every clause of an atom.
 pub fn collect_written_callees_from_atom(atom: &Atom) -> HashSet<String> {
-    let mut callees = collect_written_callees_from_body(&atom.body_expr);
+    let mut callees = collect_written_callees_from_body(&callee_scan_body(atom));
     callees.extend(collect_written_callees_from_body(&atom.requires));
     callees.extend(collect_written_callees_from_body(&atom.ensures));
     if let Some(invariant) = atom.invariant.as_deref() {
@@ -2852,6 +2884,45 @@ atom run(x: i64) -> i64 body: apply(atom_ref(target), x);
         assert_eq!(
             collect_written_callees_from_body(clause),
             names(&["lower", "upper", "lib::forall", "test"])
+        );
+    }
+
+    #[test]
+    fn preserved_capability_body_does_not_add_false_callees() {
+        let source = r#"
+effect Work;
+type WorkCap = capability Work;
+atom root(cap: WorkCap) effects: [Work]; body: {
+    let message = "quoted()";
+    // phantom()
+    perform cap.read(helper());
+    helper // real call separated from its arguments
+    ()
+}
+atom helper() ensures: result == 1; body: 1;
+atom phantom() ensures: result == 2; body: 2;
+"#;
+        let items = parse_module(source);
+        let root = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Atom(atom) if atom.name == "root" => Some(atom),
+                _ => None,
+            })
+            .unwrap();
+        assert!(root.body_expr.contains("// phantom()"));
+        let expected = HashSet::from(["helper".to_owned()]);
+        assert_eq!(collect_callees_from_atom(root), expected);
+        assert_eq!(collect_written_callees_from_atom(root), expected);
+
+        let baseline = proof_hash_for(source, "root");
+        assert_eq!(
+            baseline,
+            proof_hash_for(&source.replace("result == 2", "result >= 2"), "root")
+        );
+        assert_ne!(
+            baseline,
+            proof_hash_for(&source.replace("result == 1", "result >= 1"), "root")
         );
     }
 
