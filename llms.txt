@@ -1,36 +1,23 @@
 # Mumei
 
-> Mumei (無銘) is a formal verification toolchain and proof-driven programming language. It verifies existing code (Python, Rust, Go, TypeScript), natural-language specifications, and `.mm` modules using Z3, proof certificates, and AI-agent workflows.
+> Mumei is a formal-verification toolchain and proof-driven language for checking contracts in `.mm` programs. It provides Z3-backed verification, inspectable evidence, and optional native-code artifacts.
 
-## What Mumei does
+## Trust boundary
 
-- Finds bugs and spec drift in existing code without requiring `.mm` migration
-- Verifies `.mm` source files using Z3 SMT solver
-- Emits LLVM IR, Rust/Python FFI bindings, and proof certificates
-- Provides MCP tools for integration with Claude Code, Devin, and other AI agents
-- Supports gradual migration from existing code to formally verified `.mm` modules
+LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; mumei-demo measures results and never strengthens evidence. Read the [canonical Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
-## Key links
+## Capabilities
 
-- [GitHub Repository](https://github.com/mumei-lang/mumei)
-- [GitHub Pages / Documentation](https://mumei-lang.github.io/mumei)
-- [Language Reference](https://mumei-lang.github.io/mumei/docs/LANGUAGE)
-- [Onboarding Guide](https://mumei-lang.github.io/mumei/docs/ONBOARDING)
-- [Architecture](https://mumei-lang.github.io/mumei/docs/ARCHITECTURE)
-- [MCP Integration](https://mumei-lang.github.io/mumei/docs/MCP)
-- [Roadmap](https://mumei-lang.github.io/mumei/docs/ROADMAP)
-- [Language Tutorial (instruction.md)](https://github.com/mumei-lang/mumei/blob/develop/docs/instruction.md)
-- [Technical Paper](https://github.com/mumei-lang/mumei/tree/develop/paper)
-- [Medium article – Verified Local Agents: When AI Code Generation Meets Formal Proof](https://medium.com/@a_t_mosphere/verified-local-agents-when-ai-code-generation-meets-formal-proof-c317f16a7242)
-- [Mumei Agent](https://github.com/mumei-lang/mumei-agent)
+- Verify supported `.mm` contracts with Z3.
+- Inspect elaborated contracts, bounded source-to-HIR correspondence, and read-only claim graphs.
+- Emit LLVM and proof artifacts; recheck certificates and explicitly scoped native bundles.
+- Integrate through CLI, MCP, language-server, standard-library, and agent workflows.
 
-## Install
+## Documentation
 
-```bash
-curl -fsSL https://mumei-lang.github.io/mumei/install.sh | bash
-# or: brew install mumei-lang/mumei/mumei
-```
-
-## License
-
-Apache-2.0
+- [Documentation hub](https://mumei-lang.github.io/mumei/docs/README)
+- [Onboarding](https://mumei-lang.github.io/mumei/docs/ONBOARDING)
+- [CLI](https://mumei-lang.github.io/mumei/docs/CLI)
+- [Language reference](https://mumei-lang.github.io/mumei/docs/LANGUAGE)
+- [Proof certificate format](https://mumei-lang.github.io/mumei/docs/PROOF_CERTIFICATE)
+- [Roadmap](https://mumei-lang.github.io/mumei/docs/CROSS_PROJECT_ROADMAP)
