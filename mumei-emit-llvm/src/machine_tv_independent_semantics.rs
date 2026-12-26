@@ -898,9 +898,9 @@ fn double_check_decoded(
                 .relations
                 .insert(instruction.offset, StepRelation::Partial);
         }
-        // A relocated tail jump is checked as a local jump, which is not the
+        // A relocated jump is checked as a local jump, which is not the
         // transition the object performs.
-        if boundary_input.is_some_and(|input| is_tail_call(instruction, input.call_targets)) {
+        if boundary_input.is_some_and(|input| is_relocated_jump(instruction, input.call_targets)) {
             report.relations.remove(&instruction.offset);
         }
     }
@@ -1650,9 +1650,8 @@ enum Op {
 }
 
 impl Op {
-    /// Forms checked against the real stack layout of the whole function.
     /// Return steps compare leaves and ABI preservation; the others leave
-    /// flags the reference does not model.
+    /// flags (some or all of them) the reference does not model.
     fn compares_partial_successor(&self) -> bool {
         matches!(
             self,
@@ -1660,17 +1659,16 @@ impl Op {
                 | Self::Multiply { .. }
                 | Self::WideMultiply { .. }
                 | Self::Division { .. }
-                | Self::Shift {
-                    count: Count::Cl,
-                    ..
-                }
-                | Self::DoubleShift {
-                    count: Count::Cl,
+                | Self::Shift { .. }
+                | Self::DoubleShift { .. }
+                | Self::Unary {
+                    op: UnaryOp::Inc | UnaryOp::Dec,
                     ..
                 }
         )
     }
 
+    /// Forms checked against the real stack layout of the whole function.
     fn is_boundary(&self) -> bool {
         matches!(
             self,
@@ -3634,6 +3632,17 @@ fn compare_flags<'ctx>(
         }
         _ => Err(label()),
     }
+}
+
+/// The displacement follows a one-byte (`jmp`) or two-byte (`jcc`) opcode.
+fn is_relocated_jump(instruction: &Instruction, call_targets: &BTreeMap<u64, CallTarget>) -> bool {
+    instruction.mnemonic.starts_with('j')
+        && (1..=2).any(|opcode| {
+            instruction
+                .offset
+                .checked_add(opcode)
+                .is_some_and(|offset| call_targets.contains_key(&offset))
+        })
 }
 
 #[path = "machine_tv_independent_boundary_semantics.rs"]

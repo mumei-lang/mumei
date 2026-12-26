@@ -10512,6 +10512,9 @@ entry:
             profiles["call_boundary"]["missing_side_conditions"],
             serde_json::json!(["narrow_closed"])
         );
+        let division = &descriptor["functions"]["quot"]["profile_conformance"]["finite_alu"];
+        assert_eq!(division["claim"], "inclusion_only", "{division}");
+        assert_eq!(division["premise_evidence"], "checked");
 
         // Required: signed and unsigned division, `add` and `diff` all stay
         // proved once the unsigned wide division boundary is covered.

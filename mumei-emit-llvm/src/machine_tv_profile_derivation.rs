@@ -18,9 +18,11 @@ const OBSERVATION: &str = "independent_reference_modeled_state_and_step_location
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepRelation {
     /// The modeled successor state is determined, and the lifter's equals it.
+    /// Straight-line and branch steps model registers, flags and input memory;
+    /// stack and frame forms also compare slots and frame memory.
     Exact,
     /// Only part of the successor state is compared (return leaves and ABI
-    /// preservation, or everything but unmodeled flags).
+    /// preservation, or everything but flags the reference leaves unmodeled).
     Partial,
     /// Part of the successor state is unconstrained (call results in
     /// caller-saved registers, released outgoing argument words).

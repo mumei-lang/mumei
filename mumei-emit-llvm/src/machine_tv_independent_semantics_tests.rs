@@ -4318,6 +4318,11 @@ fn window_checks_record_the_relation_each_step_was_compared_against() {
         "movq %rsi, %rcx",
         "shlq $3, %rax",
         "shrq %cl, %rax",
+        "incq %rax",
+        "decq %rax",
+        "negq %rax",
+        "notq %rax",
+        "xorq %rsi, %rax",
         "retq",
     ]);
     let report = double_check_decoded(&instructions, size, SCALAR, None, Tampers::default());
@@ -4326,8 +4331,13 @@ fn window_checks_record_the_relation_each_step_was_compared_against() {
         ("movq", StepRelation::Exact),
         ("addq", StepRelation::Exact),
         ("imulq", StepRelation::Partial),
-        ("shlq", StepRelation::Exact),
+        ("shlq", StepRelation::Partial),
         ("shrq", StepRelation::Partial),
+        ("incq", StepRelation::Partial),
+        ("decq", StepRelation::Partial),
+        ("negq", StepRelation::Exact),
+        ("notq", StepRelation::Exact),
+        ("xorq", StepRelation::Exact),
     ] {
         assert_eq!(relation_of(&report, mnemonic), Some(relation), "{mnemonic}");
     }
@@ -4425,17 +4435,25 @@ fn mismatched_or_unchecked_steps_derive_no_promise() {
 }
 
 #[test]
-fn relocated_tail_jumps_support_no_profile_claim() {
+fn relocated_jumps_support_no_profile_claim() {
+    let target = CallTarget {
+        name: "callee".to_owned(),
+        relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
+        relocation_size: 32,
+        addend: -4,
+    };
+    for (jump, operand_offset) in [("jmp 0", 1), ("je 0", 2)] {
+        let instruction = Instruction {
+            offset: 8,
+            mnemonic: jump.split_once(' ').unwrap().0.to_owned(),
+            operands: "0".to_owned(),
+        };
+        let relocated = BTreeMap::from([(8 + operand_offset, target.clone())]);
+        assert!(is_relocated_jump(&instruction, &relocated), "{jump}");
+        assert!(!is_relocated_jump(&instruction, &BTreeMap::new()), "{jump}");
+    }
     let (instructions, size) = synthetic(&["jmp 0", "retq"]);
-    let targets = BTreeMap::from([(
-        1,
-        CallTarget {
-            name: "callee".to_owned(),
-            relocation_kind: crate::machine_tv::CallRelocationKind::ElfX86_64Plt32,
-            relocation_size: 32,
-            addend: -4,
-        },
-    )]);
+    let targets = BTreeMap::from([(1, target)]);
     let context = Context::new(&Config::new());
     let model = scalar_model(&context, 1);
     let boundary_model = independent_boundary_model(|context| Some(scalar_model(context, 1)));
