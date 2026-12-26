@@ -8789,9 +8789,29 @@ pub(crate) fn expr_to_z3<'a>(
         // =================================================================
         Expr::Perform {
             effect,
+            receiver,
             operation,
             args: perform_args,
+            span,
         } => {
+            let source_receiver = receiver.as_deref().unwrap_or(effect);
+            let at_perform_site = |mut error| {
+                if let MumeiError::VerificationError {
+                    msg, original_span, ..
+                } = &mut error
+                {
+                    if let Some(receiver) = receiver {
+                        msg.push_str(&format!(" (capability receiver '{receiver}')"));
+                    }
+                    if let Some(span) = span
+                        .as_ref()
+                        .filter(|_| vc.current_atom.is_some_and(|atom| atom.body_span.is_some()))
+                    {
+                        original_span.clone_from(span);
+                    }
+                }
+                error
+            };
             // The coverage pass lowers each guard a second time only to build
             // its coverage condition. The arm pass remains authoritative for
             // effect admission and obligations, so coverage must not record
@@ -8815,11 +8835,11 @@ pub(crate) fn expr_to_z3<'a>(
                 // symbolic arguments are validated via Z3 constraints in verify_effect_params.
                 if let Some(ref policy) = vc.module_env.security_policy {
                     if !policy.is_effect_allowed(effect) {
-                        return Err(MumeiError::verification(format!(
+                        return Err(at_perform_site(MumeiError::verification(format!(
                             "Security policy violation: effect '{}' is not permitted by the \
                              current security policy",
                             effect
-                        )));
+                        ))));
                     }
                 }
 
@@ -8827,16 +8847,18 @@ pub(crate) fn expr_to_z3<'a>(
                 let allowed_name = format!("__effect_allowed_{}", effect);
                 if env.get(&allowed_name).is_none() {
                     // Effect not in allowed set — immediate violation
-                    return Err(MumeiError::verification(format!(
-                        "Effect violation: 'perform {}.{}' requires [{}] effect, \
+                    return Err(at_perform_site(
+                        MumeiError::verification(format!(
+                            "Effect violation: 'perform {}.{}' requires [{}] effect, \
                              but it is not declared in the current atom's effects set.",
-                        effect, operation, effect
-                    ))
-                    .with_help(format!(
-                        "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
+                            source_receiver, operation, effect
+                        ))
+                        .with_help(format!(
+                            "Fix option 1: Add '{}' to the effects declaration: effects: [{}];\n\
                              Fix option 2: Remove the call to 'perform {}.{}'.",
-                        effect, effect, effect, operation
-                    )));
+                            effect, effect, source_receiver, operation
+                        )),
+                    ));
                 }
 
                 // If solver is available, assert the Z3 containment constraint
@@ -8868,10 +8890,8 @@ pub(crate) fn expr_to_z3<'a>(
                 .get(effect.as_str())
                 .or_else(|| vc.module_env.effects.get(effect.as_str()))
                 .cloned();
-            // `perform cap.op(x)` is parsed as the backing effect, so collect
-            // the declarations of capability-typed parameters that resolve to
-            // the same effect. Their formal parameters, not the backing
-            // effect's, are used for substitution.
+            // Preserve Stage 1's effect-wide constraint semantics. The receiver is
+            // available for diagnostics, not for selecting the proof obligations.
             let capability_defs: Vec<crate::parser::CapabilityDef> = vc
                 .current_atom
                 .map(|current| {
@@ -8909,7 +8929,8 @@ pub(crate) fn expr_to_z3<'a>(
                             operation,
                             &def.params,
                             &arg_z3_values,
-                        )?;
+                        )
+                        .map_err(at_perform_site)?;
                         for formal_params in capability_params {
                             validate_effect_perform_signature_and_domains(
                                 vc,
@@ -8918,7 +8939,8 @@ pub(crate) fn expr_to_z3<'a>(
                                 operation,
                                 formal_params,
                                 &arg_z3_values,
-                            )?;
+                            )
+                            .map_err(at_perform_site)?;
                         }
                     } else {
                         validate_effect_perform_without_solver(
@@ -8927,7 +8949,8 @@ pub(crate) fn expr_to_z3<'a>(
                             operation,
                             &def.params,
                             &arg_z3_values,
-                        )?;
+                        )
+                        .map_err(at_perform_site)?;
                         for formal_params in capability_params {
                             validate_effect_perform_without_solver(
                                 vc,
@@ -8935,7 +8958,8 @@ pub(crate) fn expr_to_z3<'a>(
                                 operation,
                                 formal_params,
                                 &arg_z3_values,
-                            )?;
+                            )
+                            .map_err(at_perform_site)?;
                         }
                     }
                 }
@@ -8975,13 +8999,14 @@ pub(crate) fn expr_to_z3<'a>(
                                 constraint,
                                 formal_params,
                                 &arg_z3_values,
-                            )?;
+                            )
+                            .map_err(at_perform_site)?;
                         }
                     } else if !vc.in_match_guard_coverage.get() {
-                        return Err(MumeiError::verification(format!(
+                        return Err(at_perform_site(MumeiError::verification(format!(
                             "Effect constraint for perform '{effect}.{operation}' requires solver-backed verification"
                         ))
-                        .with_verdict(crate::verification::VerdictKind::Inconclusive));
+                        .with_verdict(crate::verification::VerdictKind::Inconclusive)));
                     }
                 }
             }
@@ -11150,8 +11175,10 @@ mod perform_coverage_suppression_tests {
         };
         let perform = |effect: &str| Expr::Perform {
             effect: effect.to_string(),
+            receiver: None,
             operation: "write".to_string(),
             args: Vec::new(),
+            span: None,
         };
         let mut env = HashMap::new();
         env.insert(

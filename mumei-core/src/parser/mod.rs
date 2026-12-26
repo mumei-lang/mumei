@@ -11,6 +11,7 @@
 //   pattern.rs — Pattern parsing
 
 pub mod ast;
+mod capability;
 pub mod expr;
 pub mod item;
 pub mod lexer;
@@ -20,6 +21,7 @@ pub mod token;
 // Re-export all AST types for backward compatibility
 // (callers use `use crate::parser::*`)
 pub use ast::*;
+pub use capability::{parse_atom_body, parse_atom_body_checked};
 
 // Re-export item helpers that other modules need
 pub use item::parse_type_ref;
@@ -37,6 +39,18 @@ pub struct ParseContext {
     expect_failures: Vec<String>,
     track_parens: bool,
     checked: bool,
+    source: Option<ModuleSource>,
+}
+
+struct ModuleSource {
+    text: String,
+    bodies: std::collections::HashMap<(usize, usize), OriginalBody>,
+}
+
+struct OriginalBody {
+    range: std::ops::Range<usize>,
+    span: Span,
+    has_perform: bool,
 }
 
 impl ParseContext {
@@ -47,6 +61,65 @@ impl ParseContext {
             expect_failures: Vec::new(),
             track_parens: false,
             checked: false,
+            source: None,
+        }
+    }
+
+    fn with_source(mut self, source: &str) -> Self {
+        self.source = Some(ModuleSource {
+            text: source.to_owned(),
+            bodies: std::collections::HashMap::new(),
+        });
+        self
+    }
+
+    fn record_body_source(&mut self, atom_start: &SpannedToken, start: usize) {
+        let Some(source) = &mut self.source else {
+            return;
+        };
+        let Some(body) = self
+            .tokens
+            .get(start..self.pos)
+            .filter(|body| !body.is_empty())
+        else {
+            return;
+        };
+        let first = &body[0];
+        let range = first.byte_range.start..body.last().unwrap().byte_range.end;
+        let span = Span::new("", first.line, first.col, range.len());
+        let has_perform = body.iter().any(|tok| tok.token == Token::Perform);
+        source.bodies.insert(
+            (atom_start.line, atom_start.col),
+            OriginalBody {
+                range,
+                span,
+                has_perform,
+            },
+        );
+    }
+
+    fn preserve_perform_body(&mut self, atom: &mut Atom) {
+        let Some(source) = &mut self.source else {
+            return;
+        };
+        let Some(OriginalBody {
+            range,
+            span,
+            has_perform,
+        }) = source.bodies.remove(&(atom.span.line, atom.span.col))
+        else {
+            return;
+        };
+        if has_perform
+            || atom.params.iter().any(|param| {
+                param
+                    .type_ref
+                    .as_ref()
+                    .is_some_and(|ty| ty.capability.is_some())
+            })
+        {
+            atom.body_expr = source.text[range].to_owned();
+            atom.body_span = Some(span);
         }
     }
 
@@ -108,17 +181,20 @@ impl ParseContext {
             return;
         }
         let (line, col) = (self.tokens[self.pos].line, self.tokens[self.pos].col);
+        let offset = self.tokens[self.pos].byte_range.start;
         let first = SpannedToken {
             token: Token::Gt,
             line,
             col,
             len: 1,
+            byte_range: offset..offset + 1,
         };
         let second = SpannedToken {
             token: Token::Gt,
             line,
             col: col + 1,
             len: 1,
+            byte_range: offset + 1..offset + 2,
         };
         self.tokens
             .splice(self.pos..=self.pos, [first, second])
@@ -322,15 +398,224 @@ mod tests {
     #[test]
     fn test_capability_perform_is_resolved_to_underlying_effect() {
         let atom = capability_atom("perform cap.read(p); 1");
-        assert!(atom.body_expr.contains("perform SafeFileRead.read(p)"));
-        assert!(!atom.body_expr.contains("perform cap.read"));
+        assert_eq!(atom.body_expr, "{ perform cap.read(p); 1 }");
+        assert_perform_statements(&atom, &[Some("cap")]);
     }
 
     #[test]
-    fn test_capability_rewrite_preserves_string_literals() {
-        let atom = capability_atom("let msg = \"perform cap.read(p)\"; perform cap.read(p); 1");
-        assert!(atom.body_expr.contains("\"perform cap.read(p)\""));
-        assert!(atom.body_expr.contains("perform SafeFileRead.read(p)"));
+    fn test_capability_body_preserves_source() {
+        let body = "let msg = \"é: perform cap.read(p)\"; // perform cap.read(p)\n    perform cap.read(p); 1";
+        let atom = capability_atom(body);
+        assert_eq!(atom.body_expr, format!("{{ {body} }}"));
+        let Stmt::Block(stmts, _) = parse_atom_body_checked(&atom).unwrap() else {
+            panic!("expected block");
+        };
+        assert!(matches!(&stmts[0], Stmt::Let { value, .. }
+            if matches!(value.as_ref(), Expr::StringLit(s) if s == "é: perform cap.read(p)")));
+        let Stmt::Expr(
+            Expr::Perform {
+                span: Some(span), ..
+            },
+            _,
+        ) = &stmts[1]
+        else {
+            panic!("expected perform with source span");
+        };
+        assert_eq!((span.line, span.col, span.len), (8, 5, 7));
+    }
+
+    fn assert_perform_statements(atom: &Atom, expected: &[Option<&str>]) {
+        use crate::hir::{lower_atom_to_hir, HirExpr, HirStmt};
+
+        let hir = lower_atom_to_hir(atom);
+        let Stmt::Block(ast_stmts, _) = parse_atom_body_checked(atom).unwrap() else {
+            panic!("expected AST block");
+        };
+        let HirStmt::Block {
+            stmts: hir_stmts, ..
+        } = &hir.body
+        else {
+            panic!("expected HIR block");
+        };
+        assert_eq!(hir_stmts.len(), expected.len());
+        for ((ast, hir), expected_receiver) in ast_stmts.iter().zip(hir_stmts).zip(expected) {
+            let Stmt::Expr(
+                Expr::Perform {
+                    effect,
+                    receiver,
+                    span,
+                    ..
+                },
+                _,
+            ) = ast
+            else {
+                panic!("expected AST perform");
+            };
+            let HirStmt::Expr(HirExpr::Perform {
+                effect: hir_effect,
+                receiver: hir_receiver,
+                span: hir_span,
+                effect_usage,
+                ..
+            }) = hir
+            else {
+                panic!("expected HIR perform");
+            };
+            assert_eq!(effect, "SafeFileRead");
+            assert_eq!(receiver.as_deref(), *expected_receiver);
+            assert!(span.is_some());
+            assert_eq!(
+                (hir_effect, hir_receiver, hir_span),
+                (effect, receiver, span)
+            );
+            assert_eq!(effect_usage.as_ref().unwrap().receiver, *receiver);
+        }
+    }
+
+    #[test]
+    fn test_performs_preserve_same_type_and_distinct_type_receivers() {
+        for second_type in ["FileCap", "OtherCap"] {
+            let source = format!(
+                "effect SafeFileRead(path: Str);\n\
+                 type FileCap = capability SafeFileRead(path: Str);\n\
+                 type OtherCap = capability SafeFileRead(path: Str);\n\
+                 atom read(cap1: FileCap, cap2: {second_type}, p: Str)\n\
+                 body: {{ perform cap1.read(p); perform cap2.read(p); perform SafeFileRead.read(p); 1 }}"
+            );
+            let items = parse_module_checked(&source).unwrap();
+            let Item::Atom(atom) = &items[3] else {
+                panic!("expected atom");
+            };
+            assert_perform_statements(atom, &[Some("cap1"), Some("cap2"), None]);
+        }
+    }
+
+    #[test]
+    fn test_capability_perform_in_impl_method() {
+        let items = parse_module_checked(
+            "effect SafeFileRead(path: Str);\n\
+             type FileCap = capability SafeFileRead(path: Str);\n\
+             impl Reader { atom read(cap: FileCap, p: Str) body: { perform cap.read(p); 1 } }",
+        )
+        .unwrap();
+        let Item::ImplBlock(implementation) = &items[2] else {
+            panic!("expected impl");
+        };
+        assert_perform_statements(&implementation.methods[0], &[Some("cap")]);
+    }
+
+    #[test]
+    fn test_capability_perform_nested_and_shadowed() {
+        let atom = capability_atom(
+            "let callback = |cap| perform cap.read(p);\n\
+             let capture = |x| perform cap.read(x);\n\
+             let nested = if true { let cap = perform cap.read(p); perform cap.read(p) }\n\
+             else { match p { cap => perform cap.read(p), _ => perform cap.read(p) } };\n\
+             while false invariant: true { consume_arg(perform cap.read(p), 1 + perform cap.read(p)); };\n\
+             perform cap.read(perform cap.read(p))",
+        );
+        fn assert_site(expr: &Expr, resolved: bool) -> &[Expr] {
+            let Expr::Perform {
+                effect,
+                receiver,
+                args,
+                ..
+            } = expr
+            else {
+                panic!("expected perform, found {expr:?}");
+            };
+            assert_eq!(effect, if resolved { "SafeFileRead" } else { "cap" });
+            assert_eq!(receiver.as_deref(), resolved.then_some("cap"));
+            args
+        }
+        let stmt = parse_atom_body_checked(&atom).unwrap();
+        let Stmt::Block(stmts, _) = stmt else {
+            panic!("expected block")
+        };
+        let [callback, capture, nested, while_loop, outer] = stmts.as_slice() else {
+            panic!("expected five statements");
+        };
+        for (stmt, resolved) in [(callback, false), (capture, true)] {
+            let Stmt::Let { value, .. } = stmt else {
+                panic!("expected let")
+            };
+            let Expr::Lambda { body, .. } = value.as_ref() else {
+                panic!("expected lambda")
+            };
+            let Stmt::Expr(expr, _) = body.as_ref() else {
+                panic!("expected lambda expression")
+            };
+            assert_site(expr, resolved);
+        }
+        let Stmt::Let { value, .. } = nested else {
+            panic!("expected let")
+        };
+        let Expr::IfThenElse {
+            then_branch,
+            else_branch,
+            ..
+        } = value.as_ref()
+        else {
+            panic!("expected if");
+        };
+        let Stmt::Block(then_stmts, _) = then_branch.as_ref() else {
+            panic!("expected then block")
+        };
+        let [Stmt::Let { value, .. }, Stmt::Expr(shadowed_expr, _)] = then_stmts.as_slice() else {
+            panic!("expected shadowing let");
+        };
+        assert_site(value, true);
+        assert_site(shadowed_expr, false);
+        let Stmt::Block(else_stmts, _) = else_branch.as_ref() else {
+            panic!("expected else block")
+        };
+        let [Stmt::Expr(Expr::Match { arms, .. }, _)] = else_stmts.as_slice() else {
+            panic!("expected match");
+        };
+        for (arm, resolved) in arms.iter().zip([false, true]) {
+            let Stmt::Expr(expr, _) = arm.body.as_ref() else {
+                panic!("expected match expression")
+            };
+            assert_site(expr, resolved);
+        }
+        let Stmt::While { body, .. } = while_loop else {
+            panic!("expected loop")
+        };
+        let Stmt::Block(loop_stmts, _) = body.as_ref() else {
+            panic!("expected loop block")
+        };
+        let [Stmt::Expr(Expr::Call(_, args), _)] = loop_stmts.as_slice() else {
+            panic!("expected call")
+        };
+        assert_site(&args[0], true);
+        let Expr::BinaryOp(_, _, rhs) = &args[1] else {
+            panic!("expected binary operation")
+        };
+        assert_site(rhs, true);
+        let Stmt::Expr(expr, _) = outer else {
+            panic!("expected outer expression")
+        };
+        assert_site(&assert_site(expr, true)[0], true);
+    }
+
+    #[test]
+    fn test_checked_capability_body_rejects_malformed_perform() {
+        let atom = capability_atom("perform cap read(p); 1");
+        assert!(parse_atom_body_checked(&atom).is_err());
+    }
+
+    #[test]
+    fn test_capability_body_with_only_comment_and_string_containing_perform() {
+        let body = "// perform cap.read(p)\n    \"perform cap.read(p)\"";
+        let atom = capability_atom(body);
+        assert_eq!(atom.body_expr, format!("{{ {body} }}"));
+        let Stmt::Block(stmts, _) = parse_atom_body(&atom) else {
+            panic!("expected block");
+        };
+        assert!(
+            matches!(stmts.as_slice(), [Stmt::Expr(Expr::StringLit(s), _)]
+            if s == "perform cap.read(p)")
+        );
     }
 
     #[test]

@@ -118,6 +118,7 @@ mod tests {
             forall_constraints: vec![],
             ensures: ensures.to_string(),
             body_expr: body.to_string(),
+            body_span: None,
             consumed_params: vec![],
             resources: vec![],
             is_async: false,
@@ -798,7 +799,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "05d6cad83fbc98789251558fc511b718e769d98339a8a2a3fca570b75ca8236d"
+            "f6f70201f66bee89b2b002bc051edf47c0f587ce9098666f845d24e52704609b"
         );
     }
 

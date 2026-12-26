@@ -2736,6 +2736,7 @@ mod tests {
             forall_constraints: vec![],
             ensures: "true".to_string(),
             body_expr: "0".to_string(),
+            body_span: None,
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

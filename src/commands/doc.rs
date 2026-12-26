@@ -1136,6 +1136,7 @@ atom main() -> i64
                             forall_constraints: vec![],
                             ensures: "true".to_string(),
                             body_expr: String::new(),
+                            body_span: None,
                             consumed_params: vec![],
                             resources: vec![],
                             is_async: false,

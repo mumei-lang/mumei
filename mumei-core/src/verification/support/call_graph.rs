@@ -717,7 +717,7 @@ pub(crate) fn detect_call_cycle(atom_name: &str, module_env: &ModuleEnv) -> Opti
         path.push(current.to_string());
 
         if let Some(callee_atom) = module_env.get_atom(current) {
-            let body_stmt = parse_body_expr(&callee_atom.body_expr);
+            let body_stmt = parse_atom_body(callee_atom);
             let callees = collect_callees_stmt(&body_stmt);
             for callee_name in &callees {
                 if module_env.get_atom(callee_name).is_some() {
@@ -738,7 +738,7 @@ pub(crate) fn detect_call_cycle(atom_name: &str, module_env: &ModuleEnv) -> Opti
 
     // atom_name の呼び出し先から DFS 開始
     if let Some(atom) = module_env.get_atom(atom_name) {
-        let body_stmt = parse_body_expr(&atom.body_expr);
+        let body_stmt = parse_atom_body(atom);
         let callees = collect_callees_stmt(&body_stmt);
         for callee_name in &callees {
             if module_env.get_atom(callee_name).is_some() {

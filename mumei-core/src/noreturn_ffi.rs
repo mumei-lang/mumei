@@ -1,4 +1,4 @@
-use crate::parser::{parse_body_expr_checked, Atom, Expr, Stmt};
+use crate::parser::{parse_atom_body_checked, Atom, Expr, Stmt};
 use crate::structural_termination::assess_structural_termination;
 use crate::trust_boundary::is_alias_of_extern;
 use crate::verification::ModuleEnv;
@@ -61,7 +61,7 @@ fn top_level_noreturn_call(stmt: &Stmt, env: &ModuleEnv) -> Option<String> {
 }
 
 pub fn unconditional_noreturn_ffi_call(atom: &Atom, env: &ModuleEnv) -> Option<String> {
-    let body = parse_body_expr_checked(&atom.body_expr).ok()?;
+    let body = parse_atom_body_checked(atom).ok()?;
     match &body {
         Stmt::Block(statements, _) => statements
             .iter()

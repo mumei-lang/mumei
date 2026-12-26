@@ -5,6 +5,7 @@ use std::process::Command;
 
 struct VerifyOutcome {
     success: bool,
+    exit_code: Option<i32>,
     stdout: String,
     stderr: String,
 }
@@ -23,6 +24,7 @@ fn verify(source_path: &Path, report_dir: &Path) -> VerifyOutcome {
 
     VerifyOutcome {
         success: output.status.success(),
+        exit_code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
@@ -53,6 +55,104 @@ fn capability_parameter_fixture_verifies() {
         outcome.stdout, outcome.stderr
     );
     std::fs::remove_dir_all(report_dir).expect("remove scratch dir");
+}
+
+#[test]
+fn capabilities_with_the_same_backing_effect_verify_in_nested_blocks() {
+    const SOURCE: &str = r#"
+effect SafeFileRead(path: Str) where starts_with(path, "/tmp/");
+type FileCap = capability SafeFileRead(path: Str);
+type OtherCap = capability SafeFileRead(path: Str);
+
+atom read_logs(cap: FileCap, same: FileCap, other: OtherCap) -> i64
+    effects: [SafeFileRead];
+    requires: true;
+    ensures: result == 1;
+    body: {
+        let msg = "perform cap.read(p)";
+        // perform cap.read(p) should be neither resolved nor evaluated.
+        perform cap.read("/tmp/first");
+        if msg == "perform cap.read(p)" {
+            perform same.read("/tmp/second");
+            {
+                perform other.read({ perform same.read("/tmp/third"); "/tmp/fourth" });
+                1
+            }
+        } else {
+            0
+        }
+    }
+"#;
+    let dir = scratch_dir("nested_receivers");
+    let source = write_source(&dir, "nested_receivers.mm", SOURCE);
+    let outcome = verify(&source, &dir);
+    assert_eq!(
+        outcome.exit_code,
+        Some(0),
+        "nested capability performs should verify\n{}\n{}",
+        outcome.stdout,
+        outcome.stderr
+    );
+    std::fs::remove_dir_all(dir).expect("remove scratch dir");
+}
+
+#[test]
+fn capability_failure_points_at_original_receiver_and_source() {
+    const SOURCE: &str = r#"effect SafeFileRead(path: Str) where starts_with(path, "/tmp/");
+type FileCap = capability SafeFileRead(path: Str);
+
+atom read_logs(cap1: FileCap, cap2: FileCap) -> i64
+    effects: [SafeFileRead];
+    requires: true;
+    ensures: result == 1;
+    body: {
+        perform cap1.read("/tmp/ok");
+        perform cap2.read("/outside");
+        1
+    }
+"#;
+    let dir = scratch_dir("receiver_diagnostic");
+    let source = write_source(&dir, "receiver_diagnostic.mm", SOURCE);
+    let outcome = verify(&source, &dir);
+    let combined = format!("{}\n{}", outcome.stdout, outcome.stderr);
+    assert_eq!(outcome.exit_code, Some(1), "{combined}");
+    assert!(
+        combined.contains("capability receiver 'cap2'"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("receiver_diagnostic.mm:10:9"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("perform cap2.read(\"/outside\")"),
+        "{combined}"
+    );
+    std::fs::remove_dir_all(dir).expect("remove scratch dir");
+}
+
+#[test]
+fn shadowed_capability_is_not_admitted_by_its_backing_effect() {
+    const SOURCE: &str = r#"effect SafeFileRead(path: Str);
+type FileCap = capability SafeFileRead(path: Str);
+
+atom shadowed(cap: FileCap)
+    effects: [SafeFileRead];
+    requires: true;
+    ensures: result == 1;
+    body: {
+        let cap = 0;
+        perform cap.read("/tmp/log");
+        1
+    }
+"#;
+    let dir = scratch_dir("shadowed_receiver");
+    let source = write_source(&dir, "shadowed.mm", SOURCE);
+    let outcome = verify(&source, &dir);
+    let combined = format!("{}\n{}", outcome.stdout, outcome.stderr);
+    assert_eq!(outcome.exit_code, Some(1), "{combined}");
+    assert!(combined.contains("cap"), "{combined}");
+    std::fs::remove_dir_all(dir).expect("remove scratch dir");
 }
 
 #[test]

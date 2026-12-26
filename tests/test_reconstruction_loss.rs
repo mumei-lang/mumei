@@ -22,6 +22,7 @@ fn atom(name: &str) -> Atom {
         forall_constraints: Vec::new(),
         ensures: "result > 10".to_string(),
         body_expr: "0".to_string(),
+        body_span: None,
         consumed_params: Vec::new(),
         resources: Vec::new(),
         is_async: false,

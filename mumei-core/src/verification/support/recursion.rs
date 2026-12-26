@@ -395,7 +395,7 @@ fn contract_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
 /// All call edges of an atom: body plus every contract clause text.
 fn all_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
     let mut edges = contract_call_edges(module_env, atom);
-    let body = parse_body_expr(&atom.body_expr);
+    let body = parse_atom_body(atom);
     for name in collect_call_edges_stmt(&body) {
         if let Some(resolved) = resolve_edge_name(module_env, &name) {
             edges.push(resolved);
@@ -423,7 +423,7 @@ pub fn unproven_import_dependencies(
         let mut edges = Vec::new();
         if atom.trust_level != TrustLevel::Trusted {
             edges.extend(
-                collect_edges_stmt(&parse_body_expr(&atom.body_expr), Some(&walk))
+                collect_edges_stmt(&parse_atom_body(atom), Some(&walk))
                     .into_iter()
                     .filter_map(resolve),
             );
@@ -1573,7 +1573,7 @@ pub fn structural_descent_position(module_env: &ModuleEnv, scc: &RecursiveScc) -
     for member in &scc.members {
         let atom = module_env.get_atom(member)?;
         min_arity = min_arity.min(atom.params.len());
-        let body = parse_body_expr(&atom.body_expr);
+        let body = parse_atom_body(atom);
         let mut sites = Vec::new();
         collect_recursive_calls_stmt(
             &body,

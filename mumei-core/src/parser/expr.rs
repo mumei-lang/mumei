@@ -433,12 +433,16 @@ fn normalize_expr(expr: Expr) -> Expr {
         },
         Expr::Perform {
             effect,
+            receiver,
             operation,
             args,
+            span,
         } => Expr::Perform {
             effect,
+            receiver,
             operation,
             args: args.into_iter().map(normalize_expr).collect(),
+            span,
         },
         Expr::ChanSend { channel, value } => Expr::ChanSend {
             channel: Box::new(normalize_expr(*channel)),
@@ -642,6 +646,7 @@ fn parse_prefix(ctx: &mut ParseContext) -> Expr {
         }
 
         Token::Perform => {
+            let span = Some(ctx.current_span());
             ctx.advance();
             let effect = ctx.expect_ident();
             ctx.expect(Token::Dot);
@@ -659,8 +664,10 @@ fn parse_prefix(ctx: &mut ParseContext) -> Expr {
             }
             Expr::Perform {
                 effect,
+                receiver: None,
                 operation,
                 args,
+                span,
             }
         }
 

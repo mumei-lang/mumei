@@ -52,8 +52,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::parser::{
-    parse_body_expr, parse_expression, parse_expression_checked, Atom, ClauseKind, ClauseTrustMode,
-    Expr, JoinSemantics, Op, Pattern, Stmt, TrustLevel,
+    parse_atom_body, parse_body_expr, parse_expression, parse_expression_checked, Atom, ClauseKind,
+    ClauseTrustMode, Expr, JoinSemantics, Op, Pattern, Stmt, TrustLevel,
 };
 
 /// Effect set attached to HIR nodes.
@@ -74,6 +74,7 @@ pub struct HirEffectSet {
 #[allow(dead_code)]
 pub struct HirEffectUsage {
     pub effect_name: String,
+    pub receiver: Option<String>,
     pub operation: String,
     pub param_values: Vec<String>,
 }
@@ -396,8 +397,10 @@ pub enum HirExpr {
     /// perform Effect.operation(args)
     Perform {
         effect: String,
+        receiver: Option<String>,
         operation: String,
         args: Vec<HirExpr>,
+        span: Option<crate::parser::Span>,
         /// Structured effect usage info (consumed by future LSP/diagnostic passes)
         // NOTE: effect_usage is populated during lowering. Consumed by future LSP/diagnostic passes.
         #[allow(dead_code)]
@@ -656,7 +659,7 @@ pub fn lower_atom_to_hir_with_env(
     atom: &Atom,
     module_env: Option<&crate::verification::ModuleEnv>,
 ) -> HirAtom {
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
     let body = lower_stmt_with_env(&body_stmt, module_env);
     let (mut signature, contract, meta) = lower_atom_metadata(atom, &body, module_env);
     // `signature.inferred_return_type` must equal `mir::infer_atom_return_type`,
@@ -679,6 +682,7 @@ pub fn lower_atom_to_hir_with_env(
             .filter(|e| !e.params.is_empty())
             .map(|e| HirEffectUsage {
                 effect_name: e.name.clone(),
+                receiver: None,
                 operation: String::new(),
                 param_values: e.params.iter().map(|p| p.value.clone()).collect(),
             })
@@ -910,6 +914,7 @@ pub fn lower_expr_with_env(
                         .filter(|e| !e.params.is_empty())
                         .map(|e| HirEffectUsage {
                             effect_name: e.name.clone(),
+                            receiver: None,
                             operation: String::new(),
                             param_values: e.params.iter().map(|p| p.value.clone()).collect(),
                         })
@@ -974,22 +979,27 @@ pub fn lower_expr_with_env(
         },
         Expr::Perform {
             effect,
+            receiver,
             operation,
             args,
+            span,
         } => {
             let effect_usage = Some(HirEffectUsage {
                 effect_name: effect.clone(),
+                receiver: receiver.clone(),
                 operation: operation.clone(),
                 param_values: Vec::new(),
             });
             HirExpr::Perform {
                 effect: effect.clone(),
+                receiver: receiver.clone(),
                 operation: operation.clone(),
                 args: args
                     .iter()
                     .map(|a| lower_expr_with_env(a, module_env))
                     .collect(),
                 effect_usage,
+                span: span.clone(),
             }
         }
         Expr::Lambda {

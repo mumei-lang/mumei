@@ -270,8 +270,8 @@ impl std::fmt::Display for TypeRef {
 // - 実行時の型消去やオーバーヘッドがない
 
 use crate::parser::{
-    parse_body_expr_checked, parse_expression, parse_type_ref, Atom, Effect, EnumDef, EnumVariant,
-    Expr, Item, Param, Stmt, StructDef, StructField,
+    lexer::Lexer, parse_atom_body_checked, parse_expression, parse_type_ref, token::Token, Atom,
+    Effect, EnumDef, EnumVariant, Expr, Item, Param, Stmt, StructDef, StructField,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -344,7 +344,7 @@ impl Monomorphizer {
                     }
                     // body 内の文から収集。構文エラーは回復せず呼び出し元に
                     // 伝える（panics させない fail-closed 経路）。
-                    match parse_body_expr_checked(&atom.body_expr) {
+                    match parse_atom_body_checked(atom) {
                         Ok(body_stmt) => self.collect_from_stmt(&body_stmt, &atom.type_params),
                         Err(failures) => {
                             for failure in failures {
@@ -822,14 +822,28 @@ impl Monomorphizer {
             .collect();
 
         // body_expr 内のエフェクト変数を置換
-        let mut mono_body = generic.body_expr.clone();
+        let mut effect_substitutions = std::collections::HashMap::new();
         for bound in &generic.where_bounds {
             if bound.bounds.contains(&"Effect".to_string()) {
                 if let Some(concrete_type_ref) = type_map.get(&bound.param) {
-                    // "perform E." → "perform FileWrite." のように置換
-                    let from = format!("perform {}.", bound.param);
-                    let to = format!("perform {}.", concrete_type_ref.name);
-                    mono_body = mono_body.replace(&from, &to);
+                    effect_substitutions
+                        .insert(bound.param.as_str(), concrete_type_ref.name.as_str());
+                }
+            }
+        }
+        let mut mono_body = generic.body_expr.clone();
+        if !effect_substitutions.is_empty() {
+            let tokens = Lexer::new(&generic.body_expr).tokenize();
+            for window in tokens.windows(3).rev() {
+                let [perform, name, dot] = window else {
+                    continue;
+                };
+                if let (Token::Perform, Token::Ident(name_str), Token::Dot) =
+                    (&perform.token, &name.token, &dot.token)
+                {
+                    if let Some(concrete) = effect_substitutions.get(name_str.as_str()) {
+                        mono_body.replace_range(name.byte_range.clone(), concrete);
+                    }
                 }
             }
         }
@@ -860,6 +874,11 @@ impl Monomorphizer {
             }
         }
 
+        let body_span = if mono_body == generic.body_expr {
+            generic.body_span.clone()
+        } else {
+            None
+        };
         Some(Atom {
             name: mono_name,
             type_params: vec![],
@@ -874,6 +893,7 @@ impl Monomorphizer {
             forall_constraints: generic.forall_constraints.clone(),
             ensures: mono_ensures,
             body_expr: mono_body,
+            body_span,
             consumed_params: generic.consumed_params.clone(),
             resources: generic.resources.clone(),
             is_async: generic.is_async,
