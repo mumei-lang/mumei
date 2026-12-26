@@ -58,17 +58,25 @@ Add `amount <= balance` to `requires` and rerun:
 
 `ensures: false;` is rejected as `ensures_unsat` before any proof attempt.
 
-**Start from existing code with mumei-agent:** with `mumei` on `PATH`, save the [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) as `nth.go`; see the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
+**Start from existing code with mumei-agent:** with `mumei` and [`uv`](https://docs.astral.sh/uv/) installed, save this as `nth.go` and audit it; see the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
+
+```go
+// nth.go
+package lists
+
+func nth(values []int, idx int) int {
+	return values[idx]
+}
+```
 
 ```bash
-git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
-MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
-jq -r '.verification_status, .verification_violations[]' report.json
+uv tool install git+https://github.com/mumei-lang/mumei-agent   # once
+mumei-agent audit --code-file nth.go --format text
 ```
 
 ```text
-refuted
-Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+verification_status: refuted
+verification_violations: ['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']
 ```
 
 ## Install
