@@ -22,9 +22,9 @@ The completed P11/P14 integration established docs-sync and harness-contract reg
 
 ## Strategic position and adoption priorities (2026-12-26)
 
-Mumei's strategic position is not to win a general-purpose language race on syntax,
-runtime breadth, package volume, hot update, or application-platform features. Its
-position is to be the **verification-native assurance substrate for agent-written
+Mumei does not strategically compete as a general-purpose language on syntax,
+runtime breadth, package volume, hot update, or application-platform features.
+Its position is to be the **verification-native assurance substrate for agent-written
 software**: AI agents and adapters propose implementations, specifications,
 repairs and observations; Mumei's canonical contract layer, trusted checkers and
 explicit acceptance rules decide what becomes independently recheckable verified
@@ -112,18 +112,40 @@ not initial beachheads.
 | Semantic Depth | The mathematical-depth layer: what is proved and across which representations becomes explicit | Continue S1–S5 and claim-graph work without discarding evidence-centered architecture or attempting an all-at-once verified compiler rewrite |
 | Field Measurement | The truth mechanism: practical effectiveness is measured instead of asserted | Expand practical-program corpora, digest-pin raw artifacts, report failures and out-of-profile cases, and use mutation/vacuity discrimination as core evidence |
 
-### Phase order
+### Product-layer framing
 
-| Phase | Focus | Exit expectation |
+The public architecture should remain explainable as five cooperating layers rather
+than as a single undifferentiated language tool:
+
+1. **Mumei Language** — `.mm` as the canonical contract and implementation layer;
+2. **Mumei Verifier** — obligation checking through the standard verifier and
+   selected independent-kernel paths;
+3. **Mumei Evidence** — certificates, Claim Book, correspondence, freshness,
+   Trust Inventory and TCB visibility;
+4. **Mumei Agent** — specification discovery, audit, migration, repair and
+   verification planning; and
+5. **Mumei Consumer** — independent CI, artifact, certificate and proof-bundle
+   rechecking.
+
+This framing preserves the language while making the assurance infrastructure
+legible. The initial adopters are teams using AI agents to modify
+security-critical deterministic business logic, security reviewers who need
+recheckable evidence, and CI/agent workflows that consume verification as a
+machine-checkable gate rather than as prose.
+
+### Adoption horizons
+
+| Horizon | Focus | Exit expectation |
 | --- | --- | --- |
 | 0–3 months | Practical field effectiveness | A fixed real-world corpus measures extraction success, signature fidelity, non-vacuity, discrimination, human edits, verification time and out-of-profile cases. Zero false `proven` remains a hard invariant. |
 | 3–9 months | Semantic and evidence depth | Versioned semantics, canonical elaborated contracts, progress/vacuity/failure separation, refinement claim graph, high-value independent-kernel anchors and TCB inventory are consumable rather than only design text. |
-| 9–18 months | Assurance infrastructure | Stable evidence schemas, pinned policy/checker profiles, consumer CI gates, proof-bundle distribution and tightly scoped protocol/state-machine projections may expand only after the first two phases demonstrate useful evidence. |
+| 9–18 months | Assurance infrastructure | Stable evidence schemas, pinned policy/checker profiles, consumer CI gates, proof-bundle distribution and tightly scoped protocol/state-machine projections may expand only after the first two horizons demonstrate useful evidence. |
 
-This ordering does not replace the Verification-Native waves below. It clarifies
-their adoption priority: practical contract usefulness and honest semantic depth
-gate expansion. A feature that increases claim breadth while weakening either
-field usefulness or evidence honesty is out of order.
+These horizons do not replace or compete with the Verification-Native waves
+below. They clarify adoption expectations around that implementation order:
+practical contract usefulness and honest semantic depth gate expansion. A feature
+that increases claim breadth while weakening either field usefulness or evidence
+honesty is out of order.
 
 ### Assurance matrix as product surface
 
