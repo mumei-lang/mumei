@@ -477,6 +477,39 @@ fn callback_allowances_follow_lock_order_at_calls_to_higher_order_atoms() {
 }
 
 #[test]
+fn callback_resources_accept_keyword_names() {
+    let source = "resource shared priority: 1 mode: exclusive;\n\
+        atom target(x: i64) -> i64 resources: [shared]; body: { acquire shared { x } };\n\
+        atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64 resources: [shared];\n\
+        contract(f): resources: [shared]; body: call(f, x);\n\
+        atom run(x: i64) -> i64 body: apply(atom_ref(target), x);";
+    assert_verification(source, None);
+    let transfer = inspected_transfer(source);
+    assert_eq!(
+        transfer["expected"]["resources"],
+        serde_json::json!(["shared"])
+    );
+    assert_eq!(
+        transfer["actual"]["resources"],
+        serde_json::json!(["shared"])
+    );
+
+    assert_verification(
+        &source.replace(
+            "contract(f): resources: [shared]",
+            "contract(f): resources: []",
+        ),
+        Some("resource set is not contained"),
+    );
+    assert_rejected(
+        "contract(f): resources: [shared, +]",
+        true,
+        4,
+        "expected resources: [Name, ...]",
+    );
+}
+
+#[test]
 fn component_only_contracts_enable_transfer_checks() {
     let source = "atom target(n: i64) -> i64 body: n;\n\
         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\

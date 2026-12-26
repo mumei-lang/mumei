@@ -2648,7 +2648,7 @@ fn parse_callback_resources(tokens: &[&Token]) -> Result<Vec<String>, String> {
     names
         .split(|token| **token == Token::Comma)
         .map(|name| match name {
-            [Token::Ident(name)] => Ok(name.clone()),
+            [token] if is_clause_argument(token) => Ok(token.to_string()),
             _ => Err(invalid()),
         })
         .collect()
