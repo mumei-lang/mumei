@@ -102,6 +102,10 @@ beachhead. UI-heavy applications, broad actor runtimes, FFI/OS-heavy paths,
 distributed-system-wide liveness, hot update, and whole-compiler correctness are
 not initial beachheads.
 
+The [initial deterministic-logic adoption profile](BEACHHEAD_PROFILE.md) gives
+the five audit languages' measurement tiers, admission boundaries and Lane D
+evidence. Go and Rust are the primary baseline, not an exclusive language list.
+
 ### Strategic work pillars
 
 | Pillar | Strategic role | Near-term requirement |
