@@ -1,5 +1,9 @@
 ## Unreleased
 
+- **Lean cross-check of the line-read classifier** (#2117): mumei-lean models
+  the effect trace classifier and its world parameters in Lean, and
+  `tests/effect_trace_cli.rs` replays the shared conformance corpus against the
+  Rust checker. No checker behavior or verdict changes.
 - **Link closure for independently built objects** (#2124):
   `mumei native-bundle build-unit` and `link-units` produce per-module objects
   with pinned interface records, and `accept-link` checks their type and
