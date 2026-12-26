@@ -252,7 +252,14 @@ which verification flags were used.
   Measure whether vacuity/mutation feedback during `--generate` strengthens
   them without using the fixed variant. This does not address contracts that
   encode the buggy behavior: strengthening a buggy-source contract makes it
-  describe the bug more precisely.
+  describe the bug more precisely. Mutation here perturbs one atom body and
+  checks whether the contract still proves; it belongs to the SMT /
+  implementation-contract layer and does not trigger the deferred
+  state-machine / protocol verifiers (Veil, TLA+, Quint, Ivy). All Lane D
+  in-profile cases are stateless functions. That layer becomes relevant
+  only when the corpus gains multi-call state, concurrency or protocol-order
+  defects, and then starts with a `mumei.protocol-projection/v1` contract,
+  not a tool adoption.
 - Lane D buggy behavior encoded as intent — independent intent helps only
   where it was written before the fix (R3-4: 1/4). Candidates are surfacing
   `underspecified_intent` when the documentation is silent on a behavior the
