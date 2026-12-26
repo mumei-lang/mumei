@@ -1,0 +1,578 @@
+{
+  "inventory": "mumei.claim-graph-tcb-inventory/v1",
+  "boundary": "maps each claim-graph edge status to the verification-infrastructure components its claim relies on; descriptive inventory only, not a verdict or promotion",
+  "components": [
+    {
+      "id": "mumei.parser",
+      "kind": "mumei_code",
+      "description": "Parser and lexer for Mumei source atoms.",
+      "paths": ["mumei-core/src/parser/"]
+    },
+    {
+      "id": "mumei.resolver",
+      "kind": "mumei_code",
+      "description": "Import, dependency, and symbol resolution used while preparing source.",
+      "paths": ["mumei-core/src/resolver.rs", "mumei-core/src/resolver/"]
+    },
+    {
+      "id": "mumei.hir_lowering",
+      "kind": "mumei_code",
+      "description": "Surface-type lowering, HIR lowering, module elaboration, and the parse/resolve preparation pipeline.",
+      "paths": [
+        "mumei-core/src/hir.rs",
+        "mumei-core/src/lowering.rs",
+        "mumei-core/src/verification/module_env.rs",
+        "src/pipeline.rs"
+      ]
+    },
+    {
+      "id": "mumei.source_hir_checker",
+      "kind": "mumei_code",
+      "description": "Read-only source-to-HIR structural correspondence and its canonical contract identity.",
+      "paths": [
+        "mumei-core/src/source_hir_correspondence.rs",
+        "mumei-core/src/canonical_contract.rs"
+      ]
+    },
+    {
+      "id": "mumei.core_semantics_classifier",
+      "kind": "mumei_code",
+      "description": "Admission classifier for the declared Core source-semantics subset.",
+      "paths": ["mumei-core/src/core_semantics.rs"]
+    },
+    {
+      "id": "mumei.smt_encoding",
+      "kind": "mumei_code",
+      "description": "Verifier obligation construction and HIR/expression/statement translation into Z3 terms.",
+      "paths": [
+        "mumei-core/src/verification/contract_view.rs",
+        "mumei-core/src/verification/executor.rs",
+        "mumei-core/src/verification/translator.rs",
+        "mumei-core/src/verification/translator/constraints.rs",
+        "mumei-core/src/verification/translator/context.rs",
+        "mumei-core/src/verification/translator/expr.rs",
+        "mumei-core/src/verification/translator/pattern.rs",
+        "mumei-core/src/verification/translator/stmt.rs",
+        "mumei-core/src/verification/translator/z3_types.rs",
+        "mumei-core/src/verification/types.rs"
+      ]
+    },
+    {
+      "id": "tool.z3",
+      "kind": "external_tool",
+      "description": "Linked Z3 solver library used for verifier and translation-validation queries.",
+      "paths": []
+    },
+    {
+      "id": "mumei.proof_cert_loader",
+      "kind": "mumei_code",
+      "description": "Proof-certificate decoding, identity and freshness validation, and Lean metadata validation.",
+      "paths": ["mumei-core/src/proof_cert.rs", "mumei-core/src/proof_cert/"]
+    },
+    {
+      "id": "mumei.kernel_statement_matcher",
+      "kind": "mumei_code",
+      "description": "Bounded structural comparison between Core obligations and recorded Lean theorem statements.",
+      "paths": ["mumei-core/src/kernel_statement_correspondence.rs"]
+    },
+    {
+      "id": "lean.translator",
+      "kind": "external_repo",
+      "description": "mumei-lean ingestion and translation of Mumei proof-certificate obligations into Lean.",
+      "paths": [
+        "mumei-lean:scripts/ingest_cert.py",
+        "mumei-lean:scripts/expr_translator.py"
+      ]
+    },
+    {
+      "id": "lean.exporter",
+      "kind": "external_repo",
+      "description": "mumei-lean theorem export and bridge orchestration that produces certificate metadata.",
+      "paths": [
+        "mumei-lean:scripts/export_cert.py",
+        "mumei-lean:scripts/bridge.py"
+      ]
+    },
+    {
+      "id": "tool.lean_kernel",
+      "kind": "external_tool",
+      "description": "Lean kernel that checks generated theorem declarations.",
+      "paths": []
+    },
+    {
+      "id": "mumei.chain_coverage_loader",
+      "kind": "mumei_code",
+      "description": "Pinned chain-coverage matrix loading, source/build binding, cell projection, and transformation-edge status conversion.",
+      "paths": [
+        "src/commands/native_bundle/chain_coverage.rs",
+        "mumei-core/src/transformation_edge.rs"
+      ]
+    },
+    {
+      "id": "producer.hir_mir",
+      "kind": "mumei_code",
+      "description": "HIR/MIR identities and the chain-matrix HIR/MIR cell assembly; the current builder labels identity-only matches unchecked.",
+      "paths": [
+        "mumei-core/src/hir.rs",
+        "mumei-core/src/mir.rs",
+        "mumei-core/src/native_bundle.rs",
+        "src/commands/native_bundle/chain_coverage.rs"
+      ]
+    },
+    {
+      "id": "producer.llvm_tv",
+      "kind": "mumei_code",
+      "description": "Native-consumer evidence production and source-to-LLVM translation validation.",
+      "paths": [
+        "src/commands/native_bundle/evidence.rs",
+        "mumei-emit-llvm/src/translation_validation.rs"
+      ]
+    },
+    {
+      "id": "producer.native_acceptance",
+      "kind": "mumei_code",
+      "description": "Object-acceptance command and its object, link, and machine-TV acceptance gates.",
+      "paths": [
+        "src/commands/native_bundle.rs",
+        "src/commands/native_bundle/object_acceptance.rs",
+        "mumei-core/src/object_acceptance.rs"
+      ]
+    },
+    {
+      "id": "producer.machine_lift",
+      "kind": "mumei_code",
+      "description": "Machine translation-validation models and per-function machine-TV results.",
+      "paths": [
+        "src/commands/native_bundle.rs",
+        "mumei-emit-llvm/src/machine_tv.rs"
+      ]
+    },
+    {
+      "id": "producer.independent_semantics",
+      "kind": "mumei_code",
+      "description": "Independent instruction-observable semantics checks and their report generation.",
+      "paths": [
+        "src/commands/native_bundle.rs",
+        "mumei-emit-llvm/src/machine_tv_independent_semantics.rs",
+        "mumei-emit-llvm/src/machine_tv_independent_boundary_semantics.rs"
+      ]
+    },
+    {
+      "id": "producer.chain_coverage_matrix",
+      "kind": "external_tool",
+      "description": "Provenance of the supplied chain-coverage matrix is not authenticated by the claim-graph consumer; cell projections disclose matrix_producer_authenticity_unverified.",
+      "paths": []
+    },
+    {
+      "id": "tool.llvm",
+      "kind": "external_tool",
+      "description": "LLVM toolchain used to compile, link, and inspect emitted LLVM/object artifacts.",
+      "paths": []
+    },
+    {
+      "id": "mumei.llvm_emitter",
+      "kind": "mumei_code",
+      "description": "Mumei LLVM emission, translation-validation integration, and machine/object verification support.",
+      "paths": ["mumei-emit-llvm/"]
+    },
+    {
+      "id": "mumei.native_bundle_record",
+      "kind": "mumei_code",
+      "description": "Native bundle record creation and the source SHA-256/atom-content-hash binding.",
+      "paths": [
+        "mumei-core/src/native_bundle.rs",
+        "src/commands/native_bundle.rs",
+        "mumei-core/src/semantic_contract.rs"
+      ]
+    },
+    {
+      "id": "mumei.claim_graph_projection",
+      "kind": "mumei_code",
+      "description": "claim-graph CLI input validation and per-edge status projection",
+      "paths": [
+        "mumei-core/src/refinement_claim_graph.rs",
+        "src/commands/inspect_claim_graph.rs"
+      ]
+    },
+    {
+      "id": "platform.linker_loader_os_hardware",
+      "kind": "platform",
+      "description": "Linker, loader, operating system, and hardware boundary relied on by native/runtime observations.",
+      "paths": []
+    }
+  ],
+  "trusted_base_mapping": {
+    "mumei parser, resolver and elaborator": [
+      "mumei.parser",
+      "mumei.resolver",
+      "mumei.hir_lowering"
+    ],
+    "verifier SMT encoding of HIR obligations": [
+      "mumei.parser",
+      "mumei.resolver",
+      "mumei.hir_lowering",
+      "mumei.core_semantics_classifier",
+      "mumei.smt_encoding",
+      "tool.z3"
+    ],
+    "SMT solver": ["tool.z3"],
+    "LLVM code generation outside checked chain-coverage cells": [
+      "mumei.llvm_emitter",
+      "tool.llvm"
+    ],
+    "linker, loader, operating system and hardware": [
+      "platform.linker_loader_os_hardware"
+    ]
+  },
+  "edges": [
+    {
+      "from": "source_atom",
+      "to": "hir",
+      "statuses": {
+        "checked": [
+          "mumei.parser",
+          "mumei.resolver",
+          "mumei.hir_lowering",
+          "mumei.source_hir_checker",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "hir",
+      "to": "solver_obligation",
+      "statuses": {
+        "checked": [],
+        "assumed": [
+          "mumei.parser",
+          "mumei.resolver",
+          "mumei.hir_lowering",
+          "mumei.core_semantics_classifier",
+          "mumei.smt_encoding",
+          "tool.z3",
+          "mumei.claim_graph_projection"
+        ],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "solver_obligation",
+      "to": "kernel_obligation",
+      "statuses": {
+        "checked": [
+          "mumei.parser",
+          "mumei.proof_cert_loader",
+          "mumei.kernel_statement_matcher",
+          "mumei.claim_graph_projection",
+          "lean.exporter",
+          "tool.lean_kernel"
+        ],
+        "assumed": [
+          "mumei.proof_cert_loader",
+          "mumei.claim_graph_projection",
+          "lean.translator",
+          "lean.exporter",
+          "tool.lean_kernel"
+        ],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "hir",
+      "to": "mir",
+      "statuses": {
+        "checked": [
+          "mumei.chain_coverage_loader",
+          "mumei.native_bundle_record",
+          "producer.chain_coverage_matrix",
+          "producer.hir_mir",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "source_atom",
+      "to": "llvm_ir",
+      "statuses": {
+        "checked": [
+          "mumei.chain_coverage_loader",
+          "mumei.llvm_emitter",
+          "producer.chain_coverage_matrix",
+          "producer.llvm_tv",
+          "tool.llvm",
+          "tool.z3",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "llvm_ir",
+      "to": "object_code",
+      "statuses": {
+        "checked": [
+          "mumei.chain_coverage_loader",
+          "mumei.llvm_emitter",
+          "platform.linker_loader_os_hardware",
+          "producer.chain_coverage_matrix",
+          "producer.native_acceptance",
+          "tool.llvm",
+          "tool.z3",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "source_atom",
+      "to": "machine_code",
+      "statuses": {
+        "checked": [
+          "mumei.chain_coverage_loader",
+          "mumei.llvm_emitter",
+          "platform.linker_loader_os_hardware",
+          "producer.chain_coverage_matrix",
+          "producer.machine_lift",
+          "tool.llvm",
+          "tool.z3",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "machine_code",
+      "to": "instruction_observables",
+      "statuses": {
+        "checked": [
+          "mumei.chain_coverage_loader",
+          "platform.linker_loader_os_hardware",
+          "producer.chain_coverage_matrix",
+          "producer.independent_semantics",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    },
+    {
+      "from": "object_code",
+      "to": "runtime_observation",
+      "statuses": {
+        "checked": [
+          "mumei.native_bundle_record",
+          "platform.linker_loader_os_hardware",
+          "mumei.claim_graph_projection"
+        ],
+        "assumed": [],
+        "unchecked": [],
+        "unsupported": [],
+        "inconsistent": []
+      }
+    }
+  ],
+  "schema_budget": {
+    "max_active": 34,
+    "budget_history": [
+      {
+        "max_active": 34,
+        "reason": "initial baseline (R5)"
+      }
+    ],
+    "schemas": [
+      {
+        "file": "schema/capability-contract.schema.json",
+        "family": "capability-contract",
+        "status": "active"
+      },
+      {
+        "file": "schema/effect-trace-check.schema.json",
+        "family": "effect-trace-check",
+        "status": "active"
+      },
+      {
+        "file": "schema/effect-trace-profile.schema.json",
+        "family": "effect-trace-profile",
+        "status": "active"
+      },
+      {
+        "file": "schema/effect-trace.schema.json",
+        "family": "effect-trace",
+        "status": "active"
+      },
+      {
+        "file": "schema/environment-premise-ledger.schema.json",
+        "family": "environment-premise-ledger",
+        "status": "active"
+      },
+      {
+        "file": "schema/evidence-consumer-trust-inputs.schema.json",
+        "family": "evidence-consumer-trust-inputs",
+        "status": "active"
+      },
+      {
+        "file": "schema/evidence-consumer-trust-policy.schema.json",
+        "family": "evidence-consumer-trust-policy",
+        "status": "active"
+      },
+      {
+        "file": "schema/evidence-outcome-mapping.schema.json",
+        "family": "evidence-outcome-mapping",
+        "status": "active"
+      },
+      {
+        "file": "schema/evidence-outcome-projection.schema.json",
+        "family": "evidence-outcome-projection",
+        "status": "active"
+      },
+      {
+        "file": "schema/evidence-pin.schema.json",
+        "family": "evidence-pin",
+        "status": "active"
+      },
+      {
+        "file": "schema/extern-memory-footprint.schema.json",
+        "family": "extern-memory-footprint",
+        "status": "active"
+      },
+      {
+        "file": "schema/external-check-claim.schema.json",
+        "family": "external-check-claim",
+        "status": "active"
+      },
+      {
+        "file": "schema/external-correspondence-contract.schema.json",
+        "family": "external-correspondence-contract",
+        "status": "active"
+      },
+      {
+        "file": "schema/external-proof-candidate-diagnostic.schema.json",
+        "family": "external-proof-candidate-diagnostic",
+        "status": "active"
+      },
+      {
+        "file": "schema/native-link-closure.schema.json",
+        "family": "native-link-closure",
+        "status": "active"
+      },
+      {
+        "file": "schema/native-object-acceptance.schema.json",
+        "family": "native-object-acceptance",
+        "status": "active"
+      },
+      {
+        "file": "schema/native-sret-runtime-evidence.schema.json",
+        "family": "native-sret-runtime-evidence",
+        "status": "active"
+      },
+      {
+        "file": "schema/option-applicability-fixtures.schema.json",
+        "family": "option-applicability-fixtures",
+        "status": "active"
+      },
+      {
+        "file": "schema/option-mapping-negative-fixtures.schema.json",
+        "family": "option-mapping-negative-fixtures",
+        "status": "active"
+      },
+      {
+        "file": "schema/option-surface-annotations.schema.json",
+        "family": "option-surface-annotations",
+        "status": "active"
+      },
+      {
+        "file": "schema/option-surface-mapping.schema.json",
+        "family": "option-surface-mapping",
+        "status": "active"
+      },
+      {
+        "file": "schema/option-taxonomy.schema.json",
+        "family": "option-taxonomy",
+        "status": "active"
+      },
+      {
+        "file": "schema/producer-signature.schema.json",
+        "family": "producer-signature",
+        "status": "active"
+      },
+      {
+        "file": "schema/proof-cert.schema.json",
+        "family": "proof-cert",
+        "status": "active"
+      },
+      {
+        "file": "schema/refinement-claim-graph.schema.json",
+        "family": "refinement-claim-graph",
+        "status": "active"
+      },
+      {
+        "file": "schema/runtime-consumer-policy.schema.json",
+        "family": "runtime-consumer-policy",
+        "status": "active"
+      },
+      {
+        "file": "schema/runtime-effective-configuration.schema.json",
+        "family": "runtime-effective-configuration",
+        "status": "active"
+      },
+      {
+        "file": "schema/runtime-scheduler-report.schema.json",
+        "family": "runtime-scheduler-report",
+        "status": "active"
+      },
+      {
+        "file": "schema/semantic-correspondence-manifest.schema.json",
+        "family": "semantic-correspondence-manifest",
+        "status": "active"
+      },
+      {
+        "file": "schema/source-hir-correspondence.schema.json",
+        "family": "source-hir-correspondence",
+        "status": "active"
+      },
+      {
+        "file": "schema/toolchain-pin.schema.json",
+        "family": "toolchain-pin",
+        "status": "active"
+      },
+      {
+        "file": "schema/transformation-edge.schema.json",
+        "family": "transformation-edge",
+        "status": "active"
+      },
+      {
+        "file": "schema/trust-approvals.schema.json",
+        "family": "trust-approvals",
+        "status": "active"
+      },
+      {
+        "file": "schema/verification-evidence.schema.json",
+        "family": "verification-evidence",
+        "status": "active"
+      }
+    ]
+  }
+}

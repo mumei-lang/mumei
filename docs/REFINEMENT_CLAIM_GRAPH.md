@@ -23,6 +23,10 @@ The trusted base is exactly:
 - LLVM code generation outside checked chain-coverage cells
 - linker, loader, operating system and hardware
 
+The per-edge component paths and schema-family budget are recorded in the
+[claim-graph TCB inventory](TCB_INVENTORY.md) and its
+[versioned JSON inventory](../inventory/claim-graph-tcb.v1.json).
+
 ## Nodes and edges
 
 Each atom has two paths: `verification` and `execution`. The graph always emits
@@ -32,7 +36,7 @@ these nine edges in this order:
 | --- | --- | --- | --- | --- |
 | 1 | verification | `source_atom` → `hir` | copied from source-HIR correspondence | Status, bounded profile, input domain, excluded behavior, evidence and assumptions are copied from the existing source-HIR projection; the reason is its disclosed legacy reason. |
 | 2 | verification | `hir` → `solver_obligation` | `refinement` | `assumed` only for atoms admitted by `mumei.core-source-semantics/v2`; otherwise `unsupported`. |
-| 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked` without eligible proof-certificate evidence; `assumed` for a fresh passed Lean dual check or current Lean proof with passed axiom audit. Never `checked`. |
+| 3 | verification | `solver_obligation` → `kernel_obligation` | `equivalence` | `unchecked` without eligible proof-certificate evidence; `assumed` for a fresh passed Lean dual check or current Lean proof with passed axiom audit; `checked` only under the kernel-statement correspondence profile described below. |
 | 4 | execution | `hir` → `mir` | `identity` | The `hir_mir` chain-coverage cell. |
 | 5 | execution | `source_atom` → `llvm_ir` | `equivalence` | The `llvm_tv` chain-coverage cell. |
 | 6 | execution | `llvm_ir` → `object_code` | `refinement` | The `native_acceptance` chain-coverage cell. |
