@@ -128,7 +128,7 @@ than as a single undifferentiated language tool:
    rechecking.
 
 This framing preserves the language while making the assurance infrastructure
-legible. The initial adopters are teams using AI agents to modify
+legible. The target initial adopters are teams using AI agents to modify
 security-critical deterministic business logic, security reviewers who need
 recheckable evidence, and CI/agent workflows that consume verification as a
 machine-checkable gate rather than as prose.
