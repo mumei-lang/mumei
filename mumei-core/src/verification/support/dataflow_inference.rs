@@ -260,7 +260,7 @@ fn trace_eval_atom_call(
     if !trace_eval_bool_clause(&caller_requires, &mut call_env, module_env, depth)? {
         return None;
     }
-    let body = parse_body_expr(&callee.body_expr);
+    let body = parse_atom_body(callee);
     let result = trace_stmt(&body, &mut call_env, module_env, &mut Vec::new(), depth)?;
     match &result {
         TraceValue::Int(value) => {
@@ -483,7 +483,7 @@ pub fn infer_effects_json(items: &[Item], module_env: &ModuleEnv) -> serde_json:
     for item in items {
         if let Item::Atom(atom) = item {
             let declared: Vec<String> = atom.effects.iter().map(|e| e.name.clone()).collect();
-            let body_stmt = parse_body_expr(&atom.body_expr);
+            let body_stmt = parse_atom_body(atom);
             let inferred = infer_effects(atom, &body_stmt, module_env);
             let inferred_names: Vec<String> = inferred.iter().map(|e| e.name.clone()).collect();
             let missing: Vec<String> = inferred_names
@@ -638,7 +638,7 @@ pub(crate) fn collect_divisors_stmt(stmt: &Stmt) -> Vec<String> {
 pub(crate) fn infer_requires(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
     let mut requires = Vec::new();
     let mut seen = HashSet::new();
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
 
     // 1. Divisor tracking
     let divisors = collect_divisors_stmt(&body_stmt);
@@ -756,7 +756,7 @@ pub(crate) fn infer_ensures(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> 
 
     if is_simple && !body_expr_str.is_empty() {
         // Check if the body is a simple arithmetic expression
-        let body_stmt = parse_body_expr(&atom.body_expr);
+        let body_stmt = parse_atom_body(atom);
         if let Stmt::Let { .. } = &body_stmt {
             // Skip complex let bindings
         } else {

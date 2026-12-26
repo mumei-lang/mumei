@@ -980,7 +980,7 @@ pub fn build_translator_binder_mapping(atom: &Atom) -> HashMap<String, String> {
 }
 
 pub fn build_translator_ir_metadata(atom: &Atom, module_env: &ModuleEnv) -> TranslatorIRMetadata {
-    let body_stmt = parse_body_expr(&atom.body_expr);
+    let body_stmt = parse_atom_body(atom);
     let tags = detect_logic_fragment_tags(atom, module_env);
     let sort = if atom.invariant.is_some() || stmt_has_while(&body_stmt) {
         "loop_invariant"

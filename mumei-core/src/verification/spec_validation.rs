@@ -602,7 +602,7 @@ pub fn check_spec_satisfiability_with_timeout(
     // rebinds (`q.f = v`), so contradiction checking must havoc those
     // slots — an input formal would make a post-state clause like
     // `q.f == 1` look contradictory to `requires q.f == 0`.
-    let body_stmt = crate::parser::parse_body_expr_checked(&atom.body_expr).ok();
+    let body_stmt = crate::parser::parse_atom_body_checked(atom).ok();
     let ensure_clauses = split_top_level_conjunctions(&atom.ensures);
     let mut checked_ensures = 0usize;
     for (index, clause) in ensure_clauses.iter().enumerate() {

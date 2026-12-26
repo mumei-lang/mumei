@@ -8,7 +8,7 @@
 //! equivalence remain outside the claim even when this assessment is positive.
 
 use crate::parser::{
-    parse_body_expr_checked, parse_expression_checked, Atom, Expr, Pattern, Stmt, TrustLevel,
+    parse_atom_body_checked, parse_expression_checked, Atom, Expr, Pattern, Stmt, TrustLevel,
 };
 use crate::trust_boundary::classify_trust_boundaries;
 use crate::verification::ModuleEnv;
@@ -247,7 +247,7 @@ fn scan_atom_surface(atom: &Atom, module_env: &ModuleEnv) -> Scan {
         scan.binders.insert(param.name.clone());
     }
 
-    match parse_body_expr_checked(&atom.body_expr) {
+    match parse_atom_body_checked(atom) {
         Ok(body) => scan_stmt(&body, &mut scan),
         Err(_) => scan.reason("unparseable_body"),
     }

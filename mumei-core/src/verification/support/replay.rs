@@ -144,6 +144,7 @@ fn check_perform_result_use_expr(
             effect,
             operation,
             args,
+            ..
         } => {
             if result_used && nondeterministic_root(module_env, effect).is_none() {
                 *violation = Some((effect.clone(), operation.clone()));
@@ -510,6 +511,7 @@ impl<'a> PerformCollector<'a> {
                 effect,
                 operation,
                 args,
+                ..
             } => {
                 let witnesses = args.iter().flat_map(|arg| self.carried_by(arg)).collect();
                 self.sites.push(PerformSite {

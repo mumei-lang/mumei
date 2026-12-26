@@ -44,6 +44,7 @@ pub(crate) use imports::{
     verify_import_certificate, ResolverContext,
 };
 
+pub(crate) use cache::collect_callees_from_atom_body;
 pub use cache::{
     collect_callees_from_atom, collect_callees_from_body, collect_written_callees_from_atom,
     collect_written_callees_from_body, compute_atom_hash, compute_contract_hash,

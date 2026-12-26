@@ -2,7 +2,7 @@ use crate::ast::TypeRef;
 use crate::cross_spec::{CrossSpecResult, CrossSpecVerifier};
 use crate::hir::HirAtom;
 use crate::parser::{
-    parse_body_expr, parse_expression, Atom, EffectDef, EnumDef, Expr, ImplDef, JoinSemantics,
+    parse_atom_body, parse_expression, Atom, EffectDef, EnumDef, Expr, ImplDef, JoinSemantics,
     MatchArm, Op, Pattern, QuantifierType, RefinedType, ResourceDef, Span, Stmt, StructDef,
     TraitDef, TraitMethod, TrustLevel,
 };

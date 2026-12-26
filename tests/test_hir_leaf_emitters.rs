@@ -49,6 +49,8 @@ fn rich_atom() -> Atom {
         forall_constraints: vec![],
         ensures: "result >= a && result >= amount".to_string(),
         body_expr: "a".to_string(),
+        body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: vec![],
         resources: vec!["ledger".to_string()],
         is_async: true,
