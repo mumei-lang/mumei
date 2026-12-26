@@ -230,6 +230,10 @@ pub struct CanonicalParam {
     pub reference: String,
     pub fn_contract_requires: Option<String>,
     pub fn_contract_ensures: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fn_contract_resources: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fn_contract_termination: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -432,6 +436,10 @@ fn build_canonical_contract_atom(
                         .and_then(|source| source.fn_contract_requires.clone()),
                     fn_contract_ensures: source_param
                         .and_then(|source| source.fn_contract_ensures.clone()),
+                    fn_contract_resources: source_param
+                        .and_then(|source| source.fn_contract_resources.clone()),
+                    fn_contract_termination: source_param
+                        .and_then(|source| source.fn_contract_termination.clone()),
                 }
             })
             .collect(),
@@ -980,22 +988,33 @@ fn is_valid_higher_order_transfer(value: &Value) -> bool {
 }
 
 fn is_valid_higher_order_contract(value: &Value, v2: bool) -> bool {
-    has_exact_keys(
-        value,
-        &[
-            "owner",
-            "parameter",
-            "inputs",
-            "output",
-            "requires",
-            "ensures",
-            "effects",
-            "ownership",
-            "termination",
-            "termination_status",
-            "cancellation",
-        ],
-    ) && value["owner"].is_string()
+    let keys = [
+        "owner",
+        "parameter",
+        "inputs",
+        "output",
+        "requires",
+        "ensures",
+        "effects",
+        "ownership",
+        "termination",
+        "termination_status",
+        "cancellation",
+    ];
+    let extended_keys = ["resolved_effects", "resources"];
+    let valid_extension = v2
+        && value.as_object().is_some_and(|object| {
+            object.len() == keys.len() + extended_keys.len()
+                && keys.iter().all(|key| object.contains_key(*key))
+                && extended_keys.iter().all(|key| {
+                    object
+                        .get(*key)
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| items.iter().all(Value::is_string))
+                })
+        });
+    (has_exact_keys(value, &keys) || valid_extension)
+        && value["owner"].is_string()
         && (value["parameter"].is_null() || value["parameter"].is_u64())
         && value["inputs"]
             .as_array()
@@ -1630,6 +1649,17 @@ mod tests {
     fn higher_order_baseline_accepts_valid_v2_transfer() {
         let transfer = baseline_transfer("mumei.higher-order-contract/v2", true);
         assert!(is_valid_higher_order_transfer(&transfer));
+    }
+
+    #[test]
+    fn higher_order_baseline_validates_extended_v2_components() {
+        let mut transfer = baseline_transfer("mumei.higher-order-contract/v2", true);
+        transfer["expected"]["resolved_effects"] = serde_json::json!(["Audit"]);
+        assert!(!is_valid_higher_order_transfer(&transfer));
+        transfer["expected"]["resources"] = serde_json::json!([]);
+        assert!(is_valid_higher_order_transfer(&transfer));
+        transfer["expected"]["resources"] = serde_json::json!([false]);
+        assert!(!is_valid_higher_order_transfer(&transfer));
     }
 
     #[test]

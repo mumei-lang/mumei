@@ -114,6 +114,15 @@ pub fn compute_atom_content_hash_v2(atom: &crate::parser::Atom) -> String {
             param.push_str(ens);
         }
         hash_section(&mut hasher, "param", &param);
+        if let Some(resources) = &p.fn_contract_resources {
+            hash_section(&mut hasher, "callback_resources", &p.name);
+            for resource in resources {
+                hash_section(&mut hasher, "callback_resource", resource);
+            }
+        }
+        if let Some(termination) = &p.fn_contract_termination {
+            hash_section(&mut hasher, "callback_termination", termination);
+        }
     }
     hash_section(
         &mut hasher,

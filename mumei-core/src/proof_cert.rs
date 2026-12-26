@@ -802,7 +802,7 @@ mod tests {
         let (_, root, env) = enum_dependency_fixture("enum E { A(v: i64), B }");
         assert_eq!(
             crate::resolver::compute_proof_hash(&root, &env),
-            "d86def9cdd8e30e59d0f347f22c3d05f914d7315d40aeef4ea596b449baf229a"
+            "e61b9254d0d5df4a78e01990f3a4b61b4ac23105f53c8e99d6eb5bd38f4e757d"
         );
     }
 
@@ -1549,6 +1549,8 @@ mod tests {
             consume: false,
             fn_contract_requires: None,
             fn_contract_ensures: None,
+            fn_contract_resources: None,
+            fn_contract_termination: None,
         });
         let mut b = a.clone();
         b.params[0].type_name = Some("u8".to_string());

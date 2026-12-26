@@ -4,6 +4,7 @@ use super::super::*;
 use super::context::UnfoldCall;
 use super::*;
 use crate::lowering::{lower, LoweredType};
+use crate::parser::Param;
 use crate::verification::higher_order::CallbackTarget;
 use crate::verification::raising::{
     mark_abstract_call_result_unraisable, references_call_result, resolve_source_base_type,
@@ -12,6 +13,23 @@ use crate::verification::translator::may_write::CalleeRef;
 use serde_json::json;
 use z3::ast::Ast as _;
 use z3::{FuncDecl, Sort};
+
+fn check_callback_resources(vc: &VCtx<'_>, callback_name: &str, param: &Param) -> MumeiResult<()> {
+    for held_name in vc.held_resources.borrow().keys() {
+        for resource in param.fn_contract_resources.iter().flatten() {
+            let lower_priority = vc.module_env.get_resource(held_name);
+            let higher_priority = vc.module_env.get_resource(resource);
+            if !matches!((lower_priority, higher_priority),
+                (Some(held), Some(acquired)) if held.priority < acquired.priority)
+            {
+                return Err(MumeiError::verification(format!(
+                    "Callback resource hierarchy violation: '{callback_name}' may acquire '{resource}' while '{held_name}' is held"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 
 fn check_callback_argument<'a>(
     vc: &VCtx<'a>,
@@ -40,6 +58,7 @@ fn check_callback_argument<'a>(
             ))
             .with_verdict(verdict));
         }
+        check_callback_resources(vc, &format!("{}.{}", callee.name, param.name), param)?;
         let target = target.expect("a coherent transfer has a resolved target");
         let _subsumption = vc
             .enter_callback_subsumption(&callee.name, index, &target.name)
@@ -2246,21 +2265,15 @@ fn function_type_of_param(
         })
 }
 
-/// The parameter a callee name stands for: the function-typed one whose value it
-/// currently holds (`let g = f;`), else the parameter of that name.
-fn callback_param_of_local<'p, 'a>(
+fn callback_param_of_value<'p, 'a>(
     vc: &VCtx<'a>,
     atom: &'p Atom,
-    name: &str,
-    env: &Env<'a>,
+    value: &Dynamic<'a>,
 ) -> Option<&'p crate::parser::ast::Param> {
-    let held = env.get(name).and_then(|value| {
-        atom.params.iter().find(|p| {
-            function_type_of_param(vc, p).is_some()
-                && *value == datatype::param_z3_value_for_vc(vc, &p.name, p.type_name.as_deref())
-        })
-    });
-    held.or_else(|| atom.params.iter().find(|p| p.name == name))
+    atom.params.iter().find(|p| {
+        function_type_of_param(vc, p).is_some()
+            && *value == datatype::param_z3_value_for_vc(vc, &p.name, p.type_name.as_deref())
+    })
 }
 
 fn bind_pattern_int_types(
@@ -2916,9 +2929,12 @@ pub(crate) fn expr_to_z3_with_domain_obligations<'a>(
     env: &mut Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<Dynamic<'a>> {
+    // Calls in specification clauses do not run under the caller's locks.
+    let held_resources = vc.held_resources.take();
     vc.begin_spec_domain_clause();
     let lowered = expr_to_z3(vc, expr, env, solver_opt);
     let obligations = vc.finish_spec_domain_clause();
+    vc.held_resources.replace(held_resources);
     let value = lowered?;
     if obligations.is_empty() {
         return Ok(value);
@@ -8315,7 +8331,7 @@ fn call_ref_expr_to_z3<'a>(
     }
 
     // callee を評価
-    let _callee_val = expr_to_z3(vc, callee, env, solver_opt)?;
+    let callee_val = expr_to_z3(vc, callee, env, solver_opt)?;
 
     // callee が AtomRef の場合、参照先の atom 名を取得
     if let CallbackTarget::AtomRef(ref callee_name) = target {
@@ -8837,18 +8853,30 @@ fn call_ref_expr_to_z3<'a>(
     // これにより trusted マーカーなしで高階関数を検証できる。
 
     // Resolved before the arguments run, which may reassign the callee.
-    let callback = match (callee, vc.current_atom) {
-        (Expr::Variable(name), Some(atom)) => {
-            callback_param_of_local(vc, atom, name.as_str(), env).map(|param| (name, param))
-        }
-        _ => None,
-    };
+    let callback = vc.current_atom.and_then(|atom| {
+        let param = callback_param_of_value(vc, atom, &callee_val)?;
+        let name = match callee {
+            Expr::Variable(name) => name,
+            _ => &param.name,
+        };
+        Some((name, param))
+    });
 
     let mut arg_vals = Vec::new();
     for arg in args {
         arg_vals.push(expr_to_z3(vc, arg, env, solver_opt)?);
     }
     vc.reject_quantifier_dependent_call("call", &arg_vals)?;
+    if !vc.held_resources.borrow().is_empty() {
+        let Some((callee_var_name, param)) =
+            callback.filter(|(_, param)| param.has_callback_contract())
+        else {
+            return Err(MumeiError::verification(
+                "Callback resource hierarchy violation: indirect call has no known resource allowance while a resource is held",
+            ));
+        };
+        check_callback_resources(vc, callee_var_name, param)?;
+    }
     if let Some((callee_var_name, param)) = callback {
         check_function_param_call_domains(
             vc,

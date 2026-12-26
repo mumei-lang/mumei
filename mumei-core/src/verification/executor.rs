@@ -1126,6 +1126,19 @@ fn verify_inner_impl(
 
     // Phase 1a: リソース階層検証（デッドロック防止）
     let phase_start = std::time::Instant::now();
+    for param in &atom.params {
+        for resource in param.fn_contract_resources.iter().flatten() {
+            if !atom.resources.contains(resource) {
+                return Err(MumeiError::verification_at(
+                    format!(
+                        "Callback contract for {}.{} allows resource '{}' not declared by the atom",
+                        atom.name, param.name, resource,
+                    ),
+                    atom.span.clone(),
+                ));
+            }
+        }
+    }
     verify_resource_hierarchy(atom, module_env)?;
     metrics.record_phase("Phase 1a: resource hierarchy", phase_start.elapsed());
 

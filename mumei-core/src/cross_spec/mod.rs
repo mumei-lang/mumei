@@ -786,6 +786,8 @@ mod tests {
                 consume: false,
                 fn_contract_requires: None,
                 fn_contract_ensures: None,
+                fn_contract_resources: None,
+                fn_contract_termination: None,
             }],
             trace_id: None,
             spec_metadata: std::collections::HashMap::new(),

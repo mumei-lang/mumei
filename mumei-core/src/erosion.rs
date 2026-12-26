@@ -709,6 +709,8 @@ fn callback_contracts_unchanged(baseline: &Atom, candidate: &Atom) -> bool {
                     == normalize_optional_contract(candidate.fn_contract_requires.as_deref())
                     && normalize_optional_contract(baseline.fn_contract_ensures.as_deref())
                         == normalize_optional_contract(candidate.fn_contract_ensures.as_deref())
+                    && callback_resource_set(baseline) == callback_resource_set(candidate)
+                    && baseline.fn_contract_termination == candidate.fn_contract_termination
             })
 }
 
@@ -724,8 +726,21 @@ fn callback_contract_difference(baseline: &Atom, candidate: &Atom) -> Option<&'s
         {
             return Some("callback contract differs: fn_contract_ensures");
         }
+        if callback_resource_set(baseline) != callback_resource_set(candidate) {
+            return Some("callback contract differs: fn_contract_resources");
+        }
+        if baseline.fn_contract_termination != candidate.fn_contract_termination {
+            return Some("callback contract differs: fn_contract_termination");
+        }
     }
     None
+}
+
+fn callback_resource_set(param: &crate::parser::Param) -> Option<BTreeSet<&str>> {
+    param
+        .fn_contract_resources
+        .as_ref()
+        .map(|resources| resources.iter().map(String::as_str).collect())
 }
 
 fn normalize_optional_contract(value: Option<&str>) -> Option<String> {
@@ -1359,6 +1374,32 @@ mod tests {
         assert_eq!(body_only.status, "pass");
         assert_eq!(atom_status(&body_only, "apply"), "preserved");
         assert_eq!(body_only.atoms[0].detail, "contract text unchanged");
+    }
+
+    #[test]
+    fn callback_resource_reordering_preserves_the_contract() {
+        let fixture = |resources: &str| {
+            format!(
+                "atom apply(x: i64, f: atom_ref(i64) -> i64) -> i64 \
+                 contract(f): resources: [{resources}]; body: x;"
+            )
+        };
+        let baseline = fixture("A, B");
+        let reordered = compare(&baseline, &fixture("B, A"));
+        assert_eq!(reordered.status, "pass");
+        assert_eq!(atom_status(&reordered, "apply"), "preserved");
+        assert_eq!(reordered.atoms[0].detail, "contract text unchanged");
+
+        let empty = fixture("");
+        assert_eq!(atom_status(&compare(&empty, &empty), "apply"), "preserved");
+        for resources in ["A", ""] {
+            let changed = compare(&baseline, &fixture(resources));
+            assert_inconclusive_reason(&changed, "callback_contract_changed");
+            assert_eq!(
+                changed.atoms[0].detail,
+                "callback contract differs: fn_contract_resources"
+            );
+        }
     }
 
     #[test]

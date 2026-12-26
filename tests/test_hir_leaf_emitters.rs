@@ -23,6 +23,8 @@ fn param(name: &str, type_name: Option<&str>, is_ref: bool, is_ref_mut: bool) ->
         is_ref_mut,
         fn_contract_requires: None,
         fn_contract_ensures: None,
+        fn_contract_resources: None,
+        fn_contract_termination: None,
     }
 }
 

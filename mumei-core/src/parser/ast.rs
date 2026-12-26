@@ -905,6 +905,17 @@ pub struct Param {
     /// Higher-Order Function contract: ensures clause for function parameter.
     /// Used by call_with_contract to constrain the symbolic result of `call(f, args...)` in Z3.
     pub fn_contract_ensures: Option<String>,
+    pub fn_contract_resources: Option<Vec<String>>,
+    pub fn_contract_termination: Option<String>,
+}
+
+impl Param {
+    pub(crate) fn has_callback_contract(&self) -> bool {
+        self.fn_contract_requires.is_some()
+            || self.fn_contract_ensures.is_some()
+            || self.fn_contract_resources.is_some()
+            || self.fn_contract_termination.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

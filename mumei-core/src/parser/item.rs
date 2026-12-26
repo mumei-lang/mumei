@@ -759,10 +759,13 @@ fn collect_atom_clause(ctx: &mut ParseContext) -> String {
 
 fn collect_callback_clause(ctx: &mut ParseContext) -> String {
     let start = ctx.pos();
-    let starts_with_callback_condition = matches!(ctx.peek(), Token::Requires | Token::Ensures)
+    let starts_with_callback_key = (matches!(
+        ctx.peek(),
+        Token::Requires | Token::Ensures | Token::Resources
+    ) || matches!(ctx.peek(), Token::Ident(key) if key == "effect_pre" || key == "effect_post"))
         && ctx.peek_at(1) == Some(&Token::Colon);
     collect_until_semicolon_or(ctx, |ctx| {
-        !(starts_with_callback_condition && ctx.pos() == start) && starts_atom_clause(ctx)
+        !(starts_with_callback_key && ctx.pos() == start) && starts_atom_clause(ctx)
     })
 }
 
@@ -2157,6 +2160,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                     is_ref_mut,
                     fn_contract_requires: None,
                     fn_contract_ensures: None,
+                    fn_contract_resources: None,
+                    fn_contract_termination: None,
                 }
             } else {
                 Param {
@@ -2168,6 +2173,8 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                     is_ref_mut,
                     fn_contract_requires: None,
                     fn_contract_ensures: None,
+                    fn_contract_resources: None,
+                    fn_contract_termination: None,
                 }
             }
         })
@@ -2203,7 +2210,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
     let mut invariant: Option<String> = None;
     let mut decreases: Option<String> = None;
     let mut effects: Vec<Effect> = Vec::new();
-    let mut contracts: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut contracts = Vec::new();
     let mut effect_pre: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut effect_post: std::collections::HashMap<String, String> =
@@ -2390,8 +2397,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
                 ctx.expect(Token::Colon);
                 let clauses = collect_callback_clause(ctx);
                 ctx.expect(Token::Semicolon);
-                let (fn_req, fn_ens) = parse_contract_clauses(&clauses);
-                contracts.push((param_name, fn_req, fn_ens));
+                contracts.push((param_name, parse_contract_clauses(&clauses)));
             }
             Token::Ident(ref s) if s == "effect_pre" || s == "effect_post" => {
                 let is_pre = s == "effect_pre";
@@ -2448,29 +2454,27 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
 
     let mut params = params;
     let mut seen_contracts = HashSet::new();
-    for (param_name, fn_req, fn_ens) in &contracts {
-        if !seen_contracts.insert(param_name) {
+    for (param_name, clauses) in contracts {
+        if !seen_contracts.insert(param_name.clone()) {
             ctx.syntax_failure(format!(
                 "ambiguous callback contract for '{param_name}' in '{name}'"
             ));
             continue;
         }
-        let mut targets = params.iter_mut().filter(|p| p.name == *param_name);
+        let mut targets = params.iter_mut().filter(|p| p.name == param_name);
         match (targets.next(), targets.next()) {
             (Some(p), None) if p.type_ref.as_ref().is_some_and(TypeRef::is_fn_type) => {
-                if fn_req.is_none() && fn_ens.is_none() {
-                    ctx.syntax_failure(format!("missing callback contract clauses for '{param_name}' in '{name}'"));
-                }
-                for clause in [fn_req, fn_ens].into_iter().flatten() {
-                    if let Err(errors) = super::parse_expression_checked(clause) {
-                        ctx.syntax_failure(format!(
-                            "invalid callback contract for '{param_name}' in '{name}': {}",
-                            errors.join("; ")
-                        ));
+                match clauses {
+                    Ok(clauses) => {
+                        p.fn_contract_requires = clauses.requires;
+                        p.fn_contract_ensures = clauses.ensures;
+                        p.fn_contract_resources = clauses.resources;
+                        p.fn_contract_termination = clauses.termination;
                     }
+                    Err(error) => ctx.syntax_failure(format!(
+                        "invalid callback contract for '{param_name}' in '{name}': {error}"
+                    )),
                 }
-                p.fn_contract_requires = fn_req.clone();
-                p.fn_contract_ensures = fn_ens.clone();
             }
             _ => ctx.syntax_failure(format!("callback contract for '{param_name}' in '{name}' requires a unique atom_ref parameter")),
         }
@@ -2562,54 +2566,92 @@ fn conjoin_clause(existing: &str, addition: &str) -> String {
     format!("({existing}) && ({addition})")
 }
 
-fn parse_contract_clauses(clauses: &str) -> (Option<String>, Option<String>) {
+#[derive(Default)]
+struct CallbackClauses {
+    requires: Option<String>,
+    ensures: Option<String>,
+    resources: Option<Vec<String>>,
+    termination: Option<String>,
+}
+
+fn parse_contract_clauses(clauses: &str) -> Result<CallbackClauses, String> {
     let tokens = Lexer::new(clauses).tokenize();
     let tokens: Vec<_> = tokens.iter().map(|token| &token.token).collect();
-    let [first @ (Token::Requires | Token::Ensures), Token::Colon, rest @ .., Token::Eof] =
-        tokens.as_slice()
-    else {
-        return (None, None);
+    let [_, Token::Colon, ..] = tokens.as_slice() else {
+        return Err("missing callback contract clauses".to_string());
     };
-    let other = if **first == Token::Requires {
-        Token::Ensures
-    } else {
-        Token::Requires
-    };
+    let mut result = CallbackClauses::default();
+    let mut seen = HashSet::new();
+    let mut start = 0;
     let mut depth = 0;
-    let split = rest.iter().enumerate().find_map(|(index, token)| {
+    let mut lambda_parameters = false;
+    for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::LParen | Token::LBrace | Token::LBracket => depth += 1,
             Token::RParen | Token::RBrace | Token::RBracket => depth -= 1,
-            Token::Comma
+            Token::Bar if depth == 0 && (index == start + 2 || lambda_parameters) => {
+                lambda_parameters = !lambda_parameters;
+            }
+            Token::Comma | Token::Eof
                 if depth == 0
-                    && rest.get(index + 1) == Some(&&other)
-                    && rest.get(index + 2) == Some(&&Token::Colon) =>
+                    && !lambda_parameters
+                    && (**token == Token::Eof || tokens.get(index + 2) == Some(&&Token::Colon)) =>
             {
-                return Some(index)
+                let [key, Token::Colon, value @ ..] = &tokens[start..index] else {
+                    return Err("expected a callback clause of the form key: value".to_string());
+                };
+                start = index + 1;
+                let key = key.to_string();
+                if !seen.insert(key.clone()) {
+                    return Err(format!("duplicate clause '{key}'"));
+                }
+                match key.as_str() {
+                    "requires" | "ensures" => {
+                        let mut source = String::new();
+                        for token in value {
+                            append_token(&mut source, token);
+                        }
+                        super::parse_expression_checked(&source)
+                            .map_err(|errors| errors.join("; "))?;
+                        if key == "requires" {
+                            result.requires = Some(source);
+                        } else {
+                            result.ensures = Some(source);
+                        }
+                    }
+                    "resources" => result.resources = Some(parse_callback_resources(value)?),
+                    "termination" if matches!(value, [Token::Ident(name)] if name == "total") => {
+                        result.termination = Some("total".to_string());
+                    }
+                    "termination" => return Err("expected termination: total".to_string()),
+                    _ => return Err(format!("unknown clause '{key}'")),
+                }
             }
             _ => {}
         }
-        None
-    });
-    let source = |tokens: &[&Token]| {
-        let mut text = String::new();
-        for token in tokens {
-            append_token(&mut text, token);
-        }
-        text
-    };
-    let (first_clause, second_clause) = match split {
-        Some(index) => (
-            Some(source(&rest[..index])),
-            Some(source(&rest[index + 3..])),
-        ),
-        None => (Some(source(rest)), None),
-    };
-    if **first == Token::Requires {
-        (first_clause, second_clause)
-    } else {
-        (second_clause, first_clause)
     }
+    if start == tokens.len() {
+        Ok(result)
+    } else {
+        Err("unbalanced callback clause".to_string())
+    }
+}
+
+fn parse_callback_resources(tokens: &[&Token]) -> Result<Vec<String>, String> {
+    let invalid = || "expected resources: [Name, ...]".to_string();
+    let [Token::LBracket, names @ .., Token::RBracket] = tokens else {
+        return Err(invalid());
+    };
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    names
+        .split(|token| **token == Token::Comma)
+        .map(|name| match name {
+            [token] if is_clause_argument(token) => Ok(token.to_string()),
+            _ => Err(invalid()),
+        })
+        .collect()
 }
 
 fn parse_trait_method_from_str(line: &str) -> Option<TraitMethod> {

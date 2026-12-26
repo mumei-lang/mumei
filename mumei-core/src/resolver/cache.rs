@@ -210,7 +210,15 @@ use std::path::Path;
 /// through local aliases.
 /// Version 102 tracks concrete callbacks across lexical bindings and joins,
 /// and checks transfers at calls through a resolved local atom reference.
-pub const VERIFIER_POLICY_VERSION: u32 = 102;
+/// Version 103 checks callback resource and termination allowances and
+/// supports hierarchical effects at callback transfers.
+/// Version 104 refuses unknown indirect-call resource footprints at callback
+/// transfers, checks indirect calls under a lock, and tracks callee resource
+/// declarations in callers' proof hashes.
+/// Version 105 checks callback allowances against locks held at calls to
+/// higher-order atoms.
+/// Version 106 excludes caller locks when translating specification clauses.
+pub const VERIFIER_POLICY_VERSION: u32 = 106;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -315,6 +323,7 @@ pub fn compute_atom_hash(atom: &crate::parser::Atom) -> String {
             hasher.update(b"=");
             hasher.update(ens.as_bytes());
         }
+        hash_callback_components(&mut hasher, p);
         // capability パラメータの静的型も含める。capability 宣言は atom の外にあるため、
         // 宣言側の constraint 変更をハッシュに反映しないと古い証明が再利用される。
         if let Some(capability) = p.type_ref.as_ref().and_then(|ty| ty.capability.as_ref()) {
@@ -508,6 +517,7 @@ pub fn compute_proof_hash_with_policy(
             hasher.update(b"=");
             hasher.update(ens.as_bytes());
         }
+        hash_callback_components(&mut hasher, p);
         // capability パラメータの静的型も含める。capability 宣言は atom の外にあるため、
         // 宣言側の constraint 変更をハッシュに反映しないと古い証明が再利用される。
         if let Some(ty) = p.type_ref.as_ref() {
@@ -761,9 +771,26 @@ fn atom_effect_names(atom: &Atom) -> BTreeSet<String> {
 }
 
 fn annotated_callback_type(param: &crate::parser::Param) -> Option<&TypeRef> {
-    (param.fn_contract_requires.is_some() || param.fn_contract_ensures.is_some())
+    param
+        .has_callback_contract()
         .then_some(param.type_ref.as_ref())
         .flatten()
+}
+
+fn hash_callback_components(hasher: &mut Sha256, param: &crate::parser::Param) {
+    if let Some(resources) = &param.fn_contract_resources {
+        hash_field(hasher, "callback.resources.param", &param.name);
+        let mut resources: Vec<_> = resources.iter().collect();
+        resources.sort_unstable();
+        resources.dedup();
+        for resource in resources {
+            hash_field(hasher, "callback.resources", resource);
+        }
+    }
+    if let Some(termination) = &param.fn_contract_termination {
+        hash_field(hasher, "callback.termination.param", &param.name);
+        hash_field(hasher, "callback.termination", termination);
+    }
 }
 
 fn callback_contract_clauses(atom: &Atom) -> impl Iterator<Item = &String> {
@@ -819,16 +846,25 @@ fn hash_atom_reference_targets(
     module_env: &ModuleEnv,
 ) {
     for target in targets.iter().filter_map(|name| module_env.get_atom(name)) {
-        hash_atom_reference_target(hasher, target);
+        hash_atom_reference_target(hasher, target, module_env);
     }
 }
 
-fn hash_atom_reference_target(hasher: &mut Sha256, target: &Atom) {
-    // Callback coherence reads direct control constructs in the body and declared resources.
+fn hash_atom_reference_target(hasher: &mut Sha256, target: &Atom, module_env: &ModuleEnv) {
     hash_field(hasher, "atom_ref.name", &target.name);
     hash_field(hasher, "atom_ref.body", &target.body_expr);
     for resource in &target.resources {
         hash_field(hasher, "atom_ref.resource", resource);
+    }
+    let (resources, unresolved) =
+        crate::verification::higher_order::reachable_resources(target, module_env);
+    if unresolved {
+        hash_field(hasher, "atom_ref.unresolved_resource_calls", "true");
+    }
+    for resource in resources {
+        if !target.resources.contains(&resource) {
+            hash_field(hasher, "atom_ref.reachable_resource", &resource);
+        }
     }
     for param in &target.params {
         hash_field(hasher, "atom_ref.param", &param.name);
@@ -984,6 +1020,9 @@ fn hash_callee_contract(
     hasher.update(callee_atom.requires.as_bytes());
     hasher.update(b":");
     hasher.update(callee_atom.ensures.as_bytes());
+    for resource in &callee_atom.resources {
+        hash_field(hasher, "callee.resource", resource);
+    }
     if let Some(ref dec) = callee_atom.decreases {
         hasher.update(b"|decreases:");
         hasher.update(dec.as_bytes());
@@ -1051,6 +1090,7 @@ fn hash_callee_contract(
             if let Some(ensures) = &p.fn_contract_ensures {
                 hash_field(hasher, "callback.ensures", ensures);
             }
+            hash_callback_components(hasher, p);
         }
         hasher.update(b",param_type:");
         hasher.update(p.type_name.as_deref().unwrap_or("").as_bytes());
@@ -1275,7 +1315,7 @@ fn compute_dependency_hashes_with_names(
         for name in refs {
             if let Some(target) = module_env.get_atom(&name) {
                 let mut hasher = Sha256::new();
-                hash_atom_reference_target(&mut hasher, target);
+                hash_atom_reference_target(&mut hasher, target, module_env);
                 hashes.insert(format!("atom_ref:{name}"), hex::encode(hasher.finalize()));
             }
         }
@@ -1710,7 +1750,7 @@ fn body_acquired_resource_names(atom: &Atom) -> BTreeSet<String> {
     names
 }
 
-fn collect_acquired_resource_names_stmt(stmt: &Stmt, names: &mut BTreeSet<String>) {
+pub(crate) fn collect_acquired_resource_names_stmt(stmt: &Stmt, names: &mut BTreeSet<String>) {
     match stmt {
         Stmt::Let { value, .. } | Stmt::Assign { value, .. } => {
             collect_acquired_resource_names_expr(value, names);
@@ -2066,6 +2106,7 @@ pub fn compute_contract_hash(atom: &crate::parser::Atom) -> String {
             hash_field(&mut hasher, "fn_contract.param", &p.name);
             hash_field(&mut hasher, "fn_contract.ensures", ens);
         }
+        hash_callback_components(&mut hasher, p);
     }
     hash_string_map(&mut hasher, "effect_pre", &atom.effect_pre);
     hash_string_map(&mut hasher, "effect_post", &atom.effect_post);
@@ -3856,7 +3897,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "232b1ad0973cd7caae1a60474985c5f12590803bd27efcde4176852212beb684"
+            "f46b88c5315a2baad5d6d7bb54ce1f58bbdacc155b402eae1fe9813a49c41f74"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3908,7 +3949,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_102() {
+    fn effect_free_proof_hash_matches_policy_version_106() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3917,7 +3958,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "4bd9910abd9d87d33d24e1718f3909fe7313e69203959d674b896598e17c8498"
+            "fdc7ecddefdba75c85d98dbf01e0b559eb19481d596ffa7520bb587dad149bdb"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
