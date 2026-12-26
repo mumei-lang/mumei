@@ -102,6 +102,117 @@ fn certificate_atom<'a>(certificate: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("missing atom {name}: {certificate}"))
 }
 
+const ABORT_EXTERN: &str = r#"extern "C" {
+    fn abort() -> void requires: true; ensures: true;
+    fn exit(status: i64) -> void requires: true; ensures: true;
+}
+"#;
+
+fn test_atom(name: &str, body: &str) -> String {
+    format!(
+        "atom {name}(x: i64) -> i64\nrequires: x >= 0 && x < 100;\nensures: result == x;\nbody: {body};\n"
+    )
+}
+
+#[test]
+fn branch_joins_and_nonrecursive_helpers_fail_as_vacuous() {
+    for (label, helpers, params, body, externs) in [
+        ("if_join", "", "", "if x > 0 { abort(); x } else { exit(1); x }", "`abort` or `exit`"),
+        ("match_join", "", "", "match x { 0 => { abort(); x }, _ => { abort(); x } }", "abort"),
+        ("enum_join", "enum Choice { Left, Right }\n", ", choice: Choice", "match choice { Choice::Left => { abort(); x }, Choice::Right => { abort(); x } }", "abort"),
+        ("helper_join", "atom stop(x: i64) -> i64\nrequires: true; ensures: true; body: { abort(); x };\n", "", "stop(x)", "abort"),
+        ("relay_join", "atom stop(x: i64) -> i64\nrequires: true; ensures: true; body: { abort(); x };\natom relay(x: i64) -> i64\nrequires: true; ensures: true; body: stop(x);\n", "", "relay(x)", "abort"),
+    ] {
+        let dir = TestDir::new(label);
+        let root = test_atom("root", body).replace("root(x: i64)", &format!("root(x: i64{params})"));
+        dir.write(&format!("{ABORT_EXTERN}{helpers}{root}"));
+
+        let (output, payload, certificate) = dir.verify_json_with_certificate(&[]);
+        assert_eq!(output.status.code(), Some(1), "{label}: {payload:#}");
+        assert_eq!(payload["exit_code"], 1, "{label}");
+        assert_eq!(payload["outcome_class"], "vacuous", "{label}");
+        let diagnostic = payload["diagnostics"].as_array().unwrap().iter().find(|diagnostic| {
+            diagnostic["atom"] == "root" && diagnostic["code"] == "unconditional_noreturn_ffi_call"
+        }).unwrap_or_else(|| panic!("{label}: {payload:#}"));
+        assert_eq!(diagnostic["severity"], "error");
+        assert!(diagnostic["message"].as_str().unwrap().contains(externs), "{diagnostic}");
+        let root = certificate_atom(&certificate, "root");
+        assert_ne!(root["status"], "verified", "{label}");
+        assert_eq!(root["assurance_classification"]["panic_abort"]["status"], "allowed", "{label}");
+    }
+}
+
+#[test]
+fn conditional_positions_warn_without_rejecting_the_return_point() {
+    for (label, body) in [
+        ("partial_match", "match x { 0 => { abort(); x }, _ => x }"),
+        ("guard", "match x { _ if { abort(); x > 0 } => x, _ => x }"),
+        ("while_body", "{ let i = 0; while i < x invariant: i >= 0 && i <= x decreases: x - i { abort(); i = i + 1 }; x }"),
+        ("and_rhs", "{ let b = x > 0 && { abort(); true }; x }"),
+        ("or_rhs", "{ let b = x > 0 || { abort(); true }; x }"),
+    ] {
+        let dir = TestDir::new(label);
+        dir.write(&format!("{ABORT_EXTERN}{}", test_atom("root", body)));
+        let (output, payload) = dir.verify_json(&[]);
+        assert_eq!(output.status.code(), Some(0), "{label}: {payload:#}");
+        assert_eq!(payload["exit_code"], 0, "{label}");
+        assert_may_noreturn(&payload);
+    }
+}
+
+fn assert_may_noreturn(payload: &Value) {
+    let diagnostics = payload["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["atom"] == "root"
+                && diagnostic["code"] == "noreturn_ffi_call"
+                && diagnostic["severity"] == "warning"),
+        "{payload:#}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["atom"] == "root"
+                && diagnostic["code"] == "unconditional_noreturn_ffi_call"),
+        "{payload:#}"
+    );
+}
+
+#[test]
+fn recursive_helpers_do_not_propagate_must_noreturn() {
+    for (label, helpers) in [
+        (
+            "self_cycle",
+            test_atom(
+                "stop",
+                "{ if x > 0 { stop(x - 1) } else { x }; abort(); x }",
+            ),
+        ),
+        (
+            "mutual_cycle",
+            format!(
+                "{}{}",
+                test_atom(
+                    "stop",
+                    "{ if x > 0 { relay(x - 1) } else { x }; abort(); x }"
+                ),
+                test_atom("relay", "stop(x)")
+            ),
+        ),
+    ] {
+        let dir = TestDir::new(label);
+        dir.write(&format!(
+            "{ABORT_EXTERN}{helpers}{}",
+            test_atom("root", "stop(x)")
+        ));
+        let (output, payload) = dir.verify_json(&[]);
+        assert_eq!(output.status.code(), Some(1), "{label}: {payload:#}");
+        assert_eq!(payload["exit_code"], 1, "{label}");
+        assert_may_noreturn(&payload);
+    }
+}
+
 #[test]
 fn immediate_noreturn_call_fails_as_vacuous_with_proof_certificate() {
     let dir = TestDir::new("immediate_abort");
