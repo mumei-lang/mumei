@@ -51,13 +51,15 @@ pub use models::{
     CoreBuildIdentity, CostSuccessMetrics, CounterexampleValidationMetadata, EscalationBundle,
     EscalationBundleSummary, EscalationCandidate, HarnessCertificateMetadata, HumanReviewEntry,
     HumanReviewPriority, HumanReviewQueue, IntentFidelity, IntentFidelityMetadata,
-    LeanResultMetadata, ProofBundle, ProofCertificate, ProofEncoding, QuantifierConstraint,
-    SelfCorrectionMetadata, SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata,
-    UnusedHypothesisMetadata, VerificationReuse, ESCALATION_BUNDLE_SCHEMA_VERSION,
+    LeanResultMetadata, ObligationBinding, ProofBundle, ProofCertificate, ProofEncoding,
+    QuantifierConstraint, SecondCheckerOutcome, SecondCheckerRefutation, SelfCorrectionMetadata,
+    SelfCorrectionSummary, SolverProcessMetadata, TacticSearchMetadata, UnusedHypothesisMetadata,
+    VerificationReuse, ESCALATION_BUNDLE_SCHEMA_VERSION,
 };
 
 pub use review::{generate_escalation_bundle, generate_human_review_queue};
 pub use toolchain_pin::{ObservedToolchain, ToolchainPin, ToolchainPinMismatch};
+pub(crate) use validation::{lean_dual_check_audit_passed, lean_result_translator_is_current};
 
 pub fn pin_reproducible_timestamp(cert: &mut ProofCertificate) -> String {
     let original_timestamp = std::mem::replace(

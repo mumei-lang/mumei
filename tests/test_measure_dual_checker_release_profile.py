@@ -23,7 +23,7 @@ def book(*atoms, blockers=()):
         "summary": {"total": len(atoms)},
         "dual_checker_release": {
             "profile": "closed-integer-contracts/v1",
-            "accepted": not blockers and bool(atoms) and agreement == len(atoms),
+            "accepted": not blockers and bool(atoms) and all(reason == "both_discharged" for _, _, reason in atoms),
             "agreement": agreement,
             "comparable": agreement + disagreement,
             "incomparable": len(atoms) - agreement - disagreement,
@@ -130,6 +130,47 @@ def test_empty_cohort_and_empty_scope_cannot_pass():
     assert not measure.decision(empty, empty, [])["cost"]
     report = measure.valid_report(book(blockers=["empty_scope"]))
     assert not report["accepted"]
+
+
+def test_explicit_outcomes_do_not_promote_refuted_obligations():
+    payload = book(("a", "agreement", "both_refuted"))
+    atom = payload["dual_checker_release"]["atoms"][0]
+    atom.update(second_checker_outcome="refuted", obligation_bound=True)
+    atom["refutation"] = {"assignments": {"x": "fake-dual-checker-witness-sentinel"}}
+    report = measure.valid_report(payload)
+    assert report["agreement"] == report["comparable"] == 1
+    assert not report["accepted"]
+    assert report["atoms"][0]["second_checker_outcome"] == "refuted"
+    assert report["atoms"][0]["obligation_bound"] is True
+    assert "fake-dual-checker-witness-sentinel" not in json.dumps(report)
+    payload["dual_checker_release"]["accepted"] = True
+    with pytest.raises(ValueError, match="inconsistent acceptance"):
+        measure.valid_report(payload)
+
+
+@pytest.mark.parametrize("reason", [
+    "second_checker_nondecision", "obligation_binding_mismatch", "uncheckable_refutation",
+])
+def test_explicit_incomparable_reasons_are_recognized(reason):
+    report = measure.valid_report(book(("a", "incomparable", reason)))
+    assert report["atoms"][0]["reason"] == reason
+    assert not report["accepted"]
+
+
+@pytest.mark.parametrize(("comparison", "reason", "fields"), [
+    ("agreement", "both_discharged", {"second_checker_outcome": "nondecision"}),
+    ("disagreement", "opposite_decisions", {"second_checker_outcome": "refuted", "obligation_bound": False}),
+    ("agreement", "both_discharged", {"second_checker_outcome": "refuted", "obligation_bound": True}),
+    ("agreement", "both_refuted", {}),
+    ("incomparable", "obligation_binding_mismatch", {"obligation_bound": True}),
+    ("incomparable", "timeout", {"second_checker_outcome": "unknown"}),
+    ("incomparable", "timeout", {"obligation_bound": "true"}),
+])
+def test_measurement_rejects_invalid_or_inconsistent_explicit_atom_fields(comparison, reason, fields):
+    payload = book(("a", comparison, reason))
+    payload["dual_checker_release"]["atoms"][0].update(fields)
+    with pytest.raises(ValueError, match="invalid dual-checker report"):
+        measure.valid_report(payload)
 
 
 def test_repeat_failures_and_stage_drift_are_not_ignored():

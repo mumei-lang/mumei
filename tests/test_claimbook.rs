@@ -1,5 +1,6 @@
 use mumei_core::proof_cert::{
-    refresh_certificate_integrity, status, LeanResultMetadata, ProofCertificate,
+    refresh_certificate_integrity, status, LeanResultMetadata, ObligationBinding, ProofCertificate,
+    SecondCheckerOutcome, SecondCheckerRefutation,
 };
 use mumei_core::verification;
 use serde_json::{json, Value};
@@ -83,6 +84,144 @@ fn json_report(path: &Path) -> Value {
 
 fn dual_checker_pin(path: &Path) -> String {
     mumei_core::native_bundle::sha256(&std::fs::read(path).expect("read bridge output"))
+}
+
+#[test]
+fn dual_checker_release_compares_explicit_outcomes_bound_to_the_original_obligation() {
+    use SecondCheckerOutcome::{Discharged, Nondecision, Refuted};
+
+    for primary_refuted in [false, true] {
+        let dir = fresh_dir("dual_checker_explicit");
+        let source = copy_fixture(&dir, "dual_checker_release.mm", "dual_checker_release.mm");
+        if primary_refuted {
+            let text = std::fs::read_to_string(&source).unwrap();
+            std::fs::write(&source, text.replace("body: { x + 1 }", "body: { x + 2 }")).unwrap();
+        }
+        let cert_path = certify(&dir, &source);
+        let original: ProofCertificate = serde_json::from_value(json_report(&cert_path)).unwrap();
+        let atom = &original.atoms[0];
+        assert_eq!(
+            atom.z3_check_result,
+            if primary_refuted {
+                status::Z3_SAT
+            } else {
+                status::Z3_UNSAT
+            }
+        );
+        let bridge_path = dir.join("bridge.json");
+        let cases: &[_] = if primary_refuted {
+            &[(Some(Refuted), false, "agreement", "both_refuted")]
+        } else {
+            &[
+                (None, false, "agreement", "both_discharged"),
+                (Some(Discharged), false, "agreement", "both_discharged"),
+                (Some(Refuted), false, "disagreement", "opposite_decisions"),
+                (
+                    Some(Nondecision),
+                    false,
+                    "incomparable",
+                    "second_checker_nondecision",
+                ),
+                (
+                    Some(Discharged),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+                (
+                    Some(Refuted),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+                (
+                    Some(Nondecision),
+                    true,
+                    "incomparable",
+                    "obligation_binding_mismatch",
+                ),
+            ]
+        };
+        for &(outcome, different, comparison, reason) in cases {
+            let mut checked_atom = atom.clone();
+            if different {
+                checked_atom.name.push_str("_different");
+            }
+            let binding = outcome.map(|_| ObligationBinding::for_atom(&checked_atom));
+            let mut bridge = original.clone();
+            bridge.atoms[0].lean_dual_check = Some(LeanResultMetadata {
+                status: if outcome == Some(Refuted) {
+                    "refuted"
+                } else {
+                    status::LEAN_STATUS_VERIFIED
+                }
+                .into(),
+                theorem_name: "increment_correct".into(),
+                translator_version: verification::LEAN_TRANSLATOR_VERSION.into(),
+                bridge_lemma_hash: verification::LEAN_BRIDGE_LEMMA_HASH.into(),
+                axiom_audit: Some("passed".into()),
+                kernel_axioms: Some(vec![]),
+                known_witness_used: Some(false),
+                outcome,
+                obligation_binding: binding,
+                refutation: (outcome == Some(Refuted)).then(|| SecondCheckerRefutation {
+                    assignments: [("x".into(), "0".into())].into(),
+                    violated_clause: Some("ensures".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            std::fs::write(&bridge_path, serde_json::to_vec(&bridge).unwrap()).unwrap();
+            let output = claims(
+                &dir,
+                &source,
+                &[
+                    "--require-dual-checker",
+                    bridge_path.to_str().unwrap(),
+                    &dual_checker_pin(&bridge_path),
+                ],
+            );
+            let accepted = reason == "both_discharged";
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(!accepted)),
+                "{reason}: {output:?}"
+            );
+            let report = &json_report(&dir.join("claimbook.json"))["dual_checker_release"];
+            let atom_report = &report["atoms"][0];
+            let bound = outcome.is_some() && !different;
+            assert_eq!(report["accepted"], accepted);
+            assert_eq!(report["blockers"], json!([]));
+            assert_eq!(report["agreement"], u32::from(comparison == "agreement"));
+            assert_eq!(
+                report["comparable"],
+                u32::from(comparison != "incomparable")
+            );
+            assert_eq!(
+                report["incomparable"],
+                u32::from(comparison == "incomparable")
+            );
+            assert_eq!(atom_report["comparison"], comparison);
+            assert_eq!(atom_report["reason"], reason);
+            assert_eq!(atom_report["obligation_bound"], bound);
+            if let Some(outcome) = outcome {
+                let wire_outcome = match outcome {
+                    Discharged => "discharged",
+                    Refuted => "refuted",
+                    Nondecision => "nondecision",
+                };
+                assert_eq!(atom_report["second_checker_outcome"], wire_outcome);
+                let markdown = std::fs::read_to_string(dir.join("CLAIMBOOK.md")).unwrap();
+                let binding_text = if bound { "yes" } else { "no" };
+                assert!(markdown.contains(&format!(
+                    "| `increment` | `{comparison}` | `{reason}` | `{wire_outcome}` | {binding_text} |"
+                )));
+            } else {
+                assert!(atom_report.get("second_checker_outcome").is_none());
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]

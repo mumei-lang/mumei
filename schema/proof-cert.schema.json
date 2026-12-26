@@ -388,9 +388,34 @@
         },
         "lean_dual_check": {
           "type": ["object", "null"],
-          "description": "Independent Lean re-proof of an obligation Z3 already discharged. This metadata does not affect certificate proof status.",
+          "description": "Independent Lean result for the obligation recorded by Z3. This metadata does not affect certificate proof status.",
           "properties": {
-            "kernel_statement": { "type": "string" }
+            "kernel_statement": { "type": "string" },
+            "outcome": { "enum": ["discharged", "refuted", "nondecision", null] },
+            "obligation_binding": {
+              "type": ["object", "null"],
+              "description": "Obligation identity, not proof of execution.",
+              "required": ["atom", "content_hash", "proof_hash", "obligation_digest"],
+              "properties": {
+                "atom": { "type": "string" },
+                "content_hash": { "type": "string" },
+                "proof_hash": { "type": "string" },
+                "encoding": { "enum": ["int", "bv64"], "default": "int" },
+                "obligation_digest": {
+                  "type": "string",
+                  "description": "Lowercase SHA-256 over the bytes of mumei:second-checker:obligation:v1 followed by a NUL and the compact UTF-8 JSON array [atom, content_hash, proof_hash, encoding]."
+                }
+              }
+            },
+            "refutation": {
+              "type": ["object", "null"],
+              "properties": {
+                "assignments": { "type": "object", "additionalProperties": { "type": "string" } },
+                "violated_clause": { "type": ["string", "null"] },
+                "refutation_theorem": { "type": ["string", "null"] },
+                "witness_digest": { "type": ["string", "null"] }
+              }
+            }
           },
           "additionalProperties": true
         },

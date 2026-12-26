@@ -46,8 +46,10 @@ STAGES = {
 }
 PHASES = ("verify", "bridge", "claims")
 VERIFY_DECISIONS = (0, 1, 3)  # Verified, rejected, or inconclusive (can emit a certificate).
+SECOND_CHECKER_OUTCOMES = ("discharged", "refuted", "nondecision")
 INCOMPARABLE_REASONS = {
     "unbound_evidence", "unknown", "resource_limit", "timeout", "no_solver_decision",
+    "obligation_binding_mismatch", "uncheckable_refutation", "second_checker_nondecision",
     "stale_source", "unsupported_atom", "not_fresh_z3", "unchecked_quantified_precondition",
     "specification_not_validated", "unsatisfiable_specification", "no_lean_proof",
     "stale_lean_proof", "lean_audit_not_passed", "lean_not_verified", "not_live_lean",
@@ -221,9 +223,16 @@ def valid_report(book: dict) -> dict:
             not isinstance(atom["atom"], str)
             or atom["comparison"] not in {"agreement", "disagreement", "incomparable"}
             or not isinstance(atom["reason"], str)
-            or (atom["reason"] == "both_discharged") != (atom["comparison"] == "agreement")
+            or (atom["reason"] in {"both_discharged", "both_refuted"}) != (atom["comparison"] == "agreement")
             or (atom["reason"] == "opposite_decisions") != (atom["comparison"] == "disagreement")
             or (atom["comparison"] == "incomparable" and atom["reason"] not in INCOMPARABLE_REASONS)
+            or atom.get("second_checker_outcome") not in (None, *SECOND_CHECKER_OUTCOMES)
+            or type(atom.get("obligation_bound", False)) is not bool
+            or (atom.get("second_checker_outcome") == "nondecision" and atom["comparison"] != "incomparable")
+            or (atom["reason"] == "obligation_binding_mismatch" and atom.get("obligation_bound"))
+            or (atom["reason"] == "both_refuted" and atom.get("second_checker_outcome") != "refuted")
+            or (atom.get("second_checker_outcome") == "refuted" and atom["comparison"] != "incomparable"
+                and (atom["reason"] == "both_discharged" or not atom.get("obligation_bound")))
             or (blockers and (atom["comparison"], atom["reason"]) != ("incomparable", "unbound_evidence"))
             for atom in atoms
         )
@@ -244,12 +253,19 @@ def valid_report(book: dict) -> dict:
     }
     if any(type(report[key]) is not int or report[key] != count for key, count in expected.items()):
         raise ValueError("inconsistent dual-checker counts")
-    if report["accepted"] != (not blockers and bool(atoms) and counts["agreement"] == len(atoms)):
+    if report["accepted"] != (
+        not blockers and bool(atoms) and all(atom["reason"] == "both_discharged" for atom in atoms)
+    ):
         raise ValueError("inconsistent acceptance")
     return {
         "profile": report["profile"], "accepted": report["accepted"], **expected,
         "blockers": blockers,
-        "atoms": [{key: atom[key] for key in ("atom", "comparison", "reason")} for atom in atoms],
+        "atoms": [
+            {key: atom[key] for key in (
+                "atom", "comparison", "reason", "second_checker_outcome", "obligation_bound",
+            ) if key in atom}
+            for atom in atoms
+        ],
         "stages": [{key: stage[key] for key in ("stage", "relationship", "guarantee", "added_trust", "recheck")}
                    for stage in stages],
     }

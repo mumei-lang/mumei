@@ -5,6 +5,7 @@ use crate::verification::{
     self, EscalationReason, LogicFragment, SymbolProvenance, TranslatorIRMetadata,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 // Certificate maps are ordered: `certificate_hash` is only re-derivable when
 // serialization is deterministic, and `HashMap` iteration order is not.
 use std::collections::{BTreeMap, HashMap};
@@ -254,7 +255,7 @@ pub struct AtomCertificate {
     /// field on `EscalationCandidate`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub escalation_evidence: BTreeMap<String, serde_json::Value>,
-    /// Independent Lean re-proof of an obligation Z3 already discharged.
+    /// Independent Lean check of the obligation recorded by Z3.
     /// Recorded beside `z3_check_result`; never changes proof status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lean_dual_check: Option<LeanResultMetadata>,
@@ -466,6 +467,91 @@ pub struct LeanResultMetadata {
     /// Exact declaration text for the theorem statement checked by the Lean kernel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kernel_statement: Option<String>,
+    // Optional so legacy producers and consumers keep the existing certificate representation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<SecondCheckerOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligation_binding: Option<ObligationBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refutation: Option<SecondCheckerRefutation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondCheckerOutcome {
+    Discharged,
+    Refuted,
+    Nondecision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SecondCheckerRefutation {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assignments: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub violated_clause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refutation_theorem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_digest: Option<String>,
+}
+
+impl SecondCheckerRefutation {
+    pub fn is_concrete(&self) -> bool {
+        if !self.assignments.is_empty() {
+            return self
+                .assignments
+                .iter()
+                .all(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty());
+        }
+        self.refutation_theorem
+            .as_deref()
+            .is_some_and(|theorem| !theorem.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ObligationBinding {
+    pub atom: String,
+    pub content_hash: String,
+    pub proof_hash: String,
+    #[serde(default)]
+    pub encoding: ProofEncoding,
+    pub obligation_digest: String,
+}
+
+impl ObligationBinding {
+    /// Identity only, not proof of execution. The digest is lowercase SHA-256
+    /// of the versioned prefix and compact UTF-8 JSON array of identity strings.
+    pub fn for_atom(atom: &AtomCertificate) -> Self {
+        let identity = serde_json::to_vec(&(
+            atom.name.as_str(),
+            atom.content_hash.as_str(),
+            atom.proof_hash.as_str(),
+            atom.encoding.as_str(),
+        ))
+        .expect("obligation identity strings are serializable");
+        let mut digest = Sha256::new();
+        digest.update(b"mumei:second-checker:obligation:v1\0");
+        digest.update(identity);
+        Self {
+            atom: atom.name.clone(),
+            content_hash: atom.content_hash.clone(),
+            proof_hash: atom.proof_hash.clone(),
+            encoding: atom.encoding,
+            obligation_digest: hex::encode(digest.finalize()),
+        }
+    }
+
+    pub fn matches(&self, atom: &AtomCertificate) -> bool {
+        !atom.content_hash.is_empty()
+            && !atom.proof_hash.is_empty()
+            && self.atom == atom.name
+            && self.content_hash == atom.content_hash
+            && self.proof_hash == atom.proof_hash
+            && self.encoding == atom.encoding
+            && self.obligation_digest == Self::for_atom(atom).obligation_digest
+    }
 }
 
 /// Automatic tactic search provenance emitted by the mumei-lean bridge.
