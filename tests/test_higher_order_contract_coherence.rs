@@ -186,8 +186,8 @@ const COHERENT: &str = "metadata_coherent";
 const INCOMPATIBLE: &str = "incompatible";
 const UNRESOLVED: &str = "unresolved";
 
-fn assert_tracked_transfer(body: &str, expected: &[&str]) {
-    let source = format!(
+fn tracked_source(body: &str) -> String {
+    format!(
         "{}
          atom bad(n: i64) -> i64 requires: n >= 0; ensures: result == n; decreases: n; body: n;
          atom outer(n: i64) -> i64 ensures: result == n; body: n;
@@ -196,8 +196,11 @@ fn assert_tracked_transfer(body: &str, expected: &[&str]) {
              ensures: result == x;
              body: {body};",
         pure_fixture()
-    );
-    let inspected = run("inspect-contract", &source);
+    )
+}
+
+fn assert_inspected_transfers(source: &str, body: &str, expected: &[&str]) {
+    let inspected = run("inspect-contract", source);
     assert!(inspected.status.success(), "{body}: {}", text(&inspected));
     let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
     let tracked = report["atoms"]
@@ -225,6 +228,11 @@ fn assert_tracked_transfer(body: &str, expected: &[&str]) {
             _ => unreachable!(),
         }
     }
+}
+
+fn assert_tracked_transfer(body: &str, expected: &[&str]) {
+    let source = tracked_source(body);
+    assert_inspected_transfers(&source, body, expected);
     let verified = run("verify", &source);
     let output = text(&verified);
     if let Some(status) = expected.iter().find(|&&status| status != COHERENT) {
@@ -305,19 +313,20 @@ fn local_lambda_calls_do_not_report_transfers_to_the_shadowed_atom() {
 }
 
 #[test]
-fn out_of_scope_lambdas_do_not_bypass_contracted_atom_calls() {
-    assert_tracked_transfer(
+fn verifier_prefers_local_lambdas_over_contracted_atoms() {
+    for body in [
         "{ { let apply = |f: i64, n: i64| n; x }; apply(0, x) }",
-        &[UNRESOLVED],
-    );
-    assert_tracked_transfer(
         "{ let apply = |f: i64, n: i64| n; match x { apply => apply(0, x) } }",
-        &[UNRESOLVED],
-    );
-    assert_tracked_transfer(
         "{ let apply = |f: i64, n: i64| n; match x { _ => { apply = atom_ref(publish); x } }; apply(0, x) }",
-        &[UNRESOLVED],
-    );
+        "{ if x == 0 { let apply = |f: i64, n: i64| n; x } else { x }; apply(0, x) }",
+        "{ let invoke = |apply, n: i64| apply(0, n); invoke(|f: i64, n: i64| n, x) }",
+    ] {
+        let source = tracked_source(body);
+        let verified = run("verify", &source);
+        assert!(verified.status.success(), "{body}: {}", text(&verified));
+        assert!(text(&verified).contains("'tracked': verified"), "{body}: {}", text(&verified));
+        assert_inspected_transfers(&source, body, &[UNRESOLVED]);
+    }
 }
 
 #[test]

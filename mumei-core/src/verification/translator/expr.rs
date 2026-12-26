@@ -9161,6 +9161,10 @@ fn user_defined_call_to_z3<'a>(
     // (call-by-value, a `let p_i = arg_i in body` step). A
     // local binding shadows a same-named atom, matching how
     // `Expr::Variable` shadows env entries.
+    let local_lambda = vc.local_lambdas.borrow().get(name).cloned();
+    if let Some(lambda) = local_lambda {
+        return apply_local_lambda(vc, name, &lambda, args, env, solver_opt);
+    }
     // ユーザー定義関数呼び出し: 契約による検証（Compositional Verification）
     // 呼び出し先の requires を現在のコンテキストで証明し、
     // 成功すれば ensures を事実として追加する
@@ -9174,26 +9178,6 @@ fn user_defined_call_to_z3<'a>(
         .get_atom(name)
         .cloned()
         .or_else(|| vc.module_env.get_atom(&fqn_name).cloned());
-    let contracted_atom = resolved_callee.as_ref().is_some_and(|atom| {
-        atom.params.iter().any(|param| {
-            param.fn_contract_requires.is_some() || param.fn_contract_ensures.is_some()
-        })
-    });
-    let lexical_lambda = matches!(
-        vc.callback_bindings.borrow().lookup(name),
-        CallbackTarget::LocalLambda(_)
-    );
-    if !contracted_atom || lexical_lambda {
-        let local_lambda = vc.local_lambdas.borrow().get(name).cloned();
-        if let Some(lambda) = local_lambda {
-            return apply_local_lambda(vc, name, &lambda, args, env, solver_opt);
-        }
-        if contracted_atom {
-            return Err(MumeiError::verification(format!(
-                "Cannot resolve local lambda '{name}' shadowing a contracted atom"
-            )));
-        }
-    }
     if let Some(callee) = resolved_callee {
         if callee.params.len() != args.len() {
             return Err(MumeiError::verification(format!(

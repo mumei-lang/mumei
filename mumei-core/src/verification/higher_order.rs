@@ -80,7 +80,7 @@ impl CallbackEnv {
         self.scopes[slot].insert(name.to_owned(), target);
     }
 
-    pub(crate) fn lookup(&self, name: &str) -> CallbackTarget {
+    fn lookup(&self, name: &str) -> CallbackTarget {
         self.binding_scope(name)
             .map_or(CallbackTarget::Unknown, |slot| {
                 self.scopes[slot][name].clone()
