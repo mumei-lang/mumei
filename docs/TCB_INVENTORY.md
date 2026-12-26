@@ -28,15 +28,15 @@ The table below is generated from the edge mappings in the inventory:
 
 | From → to | Checked components | Assumed components |
 | --- | --- | --- |
-| `source_atom` → `hir` | `mumei.parser`, `mumei.resolver`, `mumei.hir_lowering`, `mumei.source_hir_checker` | — (not emitted) |
-| `hir` → `solver_obligation` | — (not emitted) | `mumei.parser`, `mumei.resolver`, `mumei.hir_lowering`, `mumei.core_semantics_classifier`, `mumei.smt_encoding`, `tool.z3` |
-| `solver_obligation` → `kernel_obligation` | `mumei.parser`, `mumei.proof_cert_loader`, `mumei.kernel_statement_matcher`, `lean.exporter`, `tool.lean_kernel` | `mumei.proof_cert_loader`, `lean.translator`, `lean.exporter`, `tool.lean_kernel` |
-| `hir` → `mir` | `mumei.chain_coverage_loader`, `mumei.native_bundle_record`, `producer.chain_coverage_matrix`, `producer.hir_mir` | — (not emitted) |
-| `source_atom` → `llvm_ir` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `producer.chain_coverage_matrix`, `producer.llvm_tv`, `tool.llvm`, `tool.z3` | — (not emitted) |
-| `llvm_ir` → `object_code` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.native_acceptance`, `tool.llvm`, `tool.z3` | — (not emitted) |
-| `source_atom` → `machine_code` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.machine_lift`, `tool.llvm`, `tool.z3` | — (not emitted) |
-| `machine_code` → `instruction_observables` | `mumei.chain_coverage_loader`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.independent_semantics` | — (not emitted) |
-| `object_code` → `runtime_observation` | `mumei.native_bundle_record`, `mumei.runtime_observation_projection`, `platform.linker_loader_os_hardware` | — (not emitted) |
+| `source_atom` → `hir` | `mumei.parser`, `mumei.resolver`, `mumei.hir_lowering`, `mumei.source_hir_checker`, `mumei.claim_graph_projection` | — (not emitted) |
+| `hir` → `solver_obligation` | — (not emitted) | `mumei.parser`, `mumei.resolver`, `mumei.hir_lowering`, `mumei.core_semantics_classifier`, `mumei.smt_encoding`, `tool.z3`, `mumei.claim_graph_projection` |
+| `solver_obligation` → `kernel_obligation` | `mumei.parser`, `mumei.proof_cert_loader`, `mumei.kernel_statement_matcher`, `mumei.claim_graph_projection`, `lean.exporter`, `tool.lean_kernel` | `mumei.proof_cert_loader`, `mumei.claim_graph_projection`, `lean.translator`, `lean.exporter`, `tool.lean_kernel` |
+| `hir` → `mir` | `mumei.chain_coverage_loader`, `mumei.native_bundle_record`, `producer.chain_coverage_matrix`, `producer.hir_mir`, `mumei.claim_graph_projection` | — (not emitted) |
+| `source_atom` → `llvm_ir` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `producer.chain_coverage_matrix`, `producer.llvm_tv`, `tool.llvm`, `tool.z3`, `mumei.claim_graph_projection` | — (not emitted) |
+| `llvm_ir` → `object_code` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.native_acceptance`, `tool.llvm`, `tool.z3`, `mumei.claim_graph_projection` | — (not emitted) |
+| `source_atom` → `machine_code` | `mumei.chain_coverage_loader`, `mumei.llvm_emitter`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.machine_lift`, `tool.llvm`, `tool.z3`, `mumei.claim_graph_projection` | — (not emitted) |
+| `machine_code` → `instruction_observables` | `mumei.chain_coverage_loader`, `platform.linker_loader_os_hardware`, `producer.chain_coverage_matrix`, `producer.independent_semantics`, `mumei.claim_graph_projection` | — (not emitted) |
+| `object_code` → `runtime_observation` | `mumei.native_bundle_record`, `platform.linker_loader_os_hardware`, `mumei.claim_graph_projection` | — (not emitted) |
 
 The source-HIR projection emits `checked`, `unchecked`, `unsupported`, or
 `inconsistent`, so edge 1 has no `assumed` mapping. The HIR-to-solver edge is
@@ -44,8 +44,8 @@ never `checked`: the Core semantics classifier projects an admitted
 obligation as `assumed` and an excluded obligation as `unsupported`. Chain
 cells on edges 4–8 map `verified` to `checked`, `unknown`/`unchecked` to
 `unchecked`, and `not_applicable` to `unsupported`, so their `assumed`
-mapping lists are empty. Runtime-observation projection does not emit
-`assumed`, so edge 9 has no `assumed` mapping. The supplied matrix producer
+mapping lists are empty. The claim-graph projection does not emit `assumed`
+on edge 9. The supplied matrix producer
 is listed separately because its authenticity is not established by the
 projection. If a future projection can emit any currently unreachable
 status, update the inventory and its reachability assertions in the same PR.
