@@ -2494,6 +2494,7 @@ fn parse_atom_body(ctx: &mut ParseContext, start_tok: &SpannedToken) -> Atom {
         ensures,
         body_expr: body_raw,
         body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params,
         resources,
         is_async: false,

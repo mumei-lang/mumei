@@ -272,6 +272,7 @@ pub fn compute_atom_hash(atom: &crate::parser::Atom) -> String {
         hasher.update(dec.as_bytes());
     }
     hasher.update(atom.body_expr.as_bytes());
+    hash_perform_effect_substitutions(&mut hasher, atom);
     // consumed_params も含める（所有権制約の変更を検出）
     for cp in &atom.consumed_params {
         hasher.update(b"|consume:");
@@ -466,6 +467,7 @@ pub fn compute_proof_hash_with_policy(
         hasher.update(dec.as_bytes());
     }
     hasher.update(atom.body_expr.as_bytes());
+    hash_perform_effect_substitutions(&mut hasher, atom);
     for cp in &atom.consumed_params {
         hasher.update(b"|consume:");
         hasher.update(cp.as_bytes());
@@ -2070,6 +2072,13 @@ pub(crate) fn hash_field(hasher: &mut Sha256, label: &str, value: &str) {
     hasher.update(b";");
 }
 
+fn hash_perform_effect_substitutions(hasher: &mut Sha256, atom: &Atom) {
+    for (param, effect) in &atom.perform_effect_substitutions {
+        hash_field(hasher, "perform.effect_param", param);
+        hash_field(hasher, "perform.concrete_effect", effect);
+    }
+}
+
 pub(crate) fn hash_string_map(hasher: &mut Sha256, label: &str, values: &HashMap<String, String>) {
     let sorted: BTreeMap<&String, &String> = values.iter().collect();
     for (key, value) in sorted {
@@ -2202,18 +2211,17 @@ fn callee_scan_body(atom: &Atom) -> std::borrow::Cow<'_, str> {
 
     let tokens = Lexer::new(&atom.body_expr).tokenize();
     let mut source = String::with_capacity(atom.body_expr.len());
-    let mut tokens = tokens.iter().peekable();
+    let mut tokens = tokens.iter();
     while let Some(token) = tokens.next() {
         match token.token {
             Token::Eof => break,
             Token::StringLit(_) => source.push_str("\"\""),
             Token::Perform => {
                 source.push_str("perform");
-                while tokens
-                    .peek()
-                    .is_some_and(|tok| matches!(tok.token, Token::Ident(_) | Token::Dot))
+                if matches!(tokens.as_slice(), [_, dot, operation, ..]
+                    if dot.token == Token::Dot && operation.token != Token::Eof)
                 {
-                    tokens.next();
+                    tokens.nth(2);
                 }
             }
             _ => source.push_str(&atom.body_expr[token.byte_range.clone()]),
@@ -2922,6 +2930,36 @@ atom phantom() ensures: result == 2; body: 2;
         );
         assert_ne!(
             baseline,
+            proof_hash_for(&source.replace("result == 1", "result >= 1"), "root")
+        );
+    }
+
+    #[test]
+    fn call_after_unparenthesized_perform_invalidates_proof_hash() {
+        let source = r#"
+effect Work;
+atom root() effects: [Work]; body: {
+    perform Work.run
+    helper()
+}
+atom helper() ensures: result == 1; body: 1;
+"#;
+        let items = crate::parser::parse_module_checked(source).unwrap();
+        let Item::Atom(root) = &items[1] else {
+            panic!("expected root atom");
+        };
+        let Stmt::Block(stmts, _) = crate::parser::parse_atom_body_checked(root).unwrap() else {
+            panic!("expected block");
+        };
+        assert!(matches!(stmts.as_slice(), [
+            Stmt::Expr(Expr::Perform { args, .. }, _),
+            Stmt::Expr(Expr::Call(name, _), _),
+        ] if args.is_empty() && name == "helper"));
+        let expected = HashSet::from(["helper".to_owned()]);
+        assert_eq!(collect_callees_from_atom(root), expected);
+        assert_eq!(collect_written_callees_from_atom(root), expected);
+        assert_ne!(
+            proof_hash_for(source, "root"),
             proof_hash_for(&source.replace("result == 1", "result >= 1"), "root")
         );
     }

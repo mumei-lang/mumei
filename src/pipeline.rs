@@ -363,6 +363,7 @@ pub(crate) fn try_prepare_source(
                         ensures: ext_fn.ensures.clone().unwrap_or_else(|| "true".to_string()),
                         body_expr: String::new(),
                         body_span: None,
+                        perform_effect_substitutions: Default::default(),
                         consumed_params: vec![],
                         resources: vec![],
                         is_async: false,

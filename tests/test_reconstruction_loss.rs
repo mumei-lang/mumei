@@ -23,6 +23,7 @@ fn atom(name: &str) -> Atom {
         ensures: "result > 10".to_string(),
         body_expr: "0".to_string(),
         body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: Vec::new(),
         resources: Vec::new(),
         is_async: false,

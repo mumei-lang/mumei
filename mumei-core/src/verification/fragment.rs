@@ -2,6 +2,7 @@ use super::module_env::*;
 use super::nlae_reporter::*;
 use super::types::*;
 use super::*;
+use crate::parser::{lexer::Lexer, token::Token};
 
 pub fn detect_logic_fragment_tags(atom: &Atom, module_env: &ModuleEnv) -> Vec<String> {
     let mut tags = Vec::new();
@@ -896,7 +897,7 @@ pub(crate) fn push_unique_fragment(fragments: &mut Vec<LogicFragment>, fragment:
     }
 }
 
-pub(crate) fn atom_contract_text(atom: &Atom) -> String {
+fn atom_contract_parts(atom: &Atom) -> Vec<&str> {
     let mut parts = vec![
         atom.requires.as_str(),
         atom.ensures.as_str(),
@@ -910,7 +911,11 @@ pub(crate) fn atom_contract_text(atom: &Atom) -> String {
         parts.push(q.end.as_str());
         parts.push(q.condition.as_str());
     }
-    parts.join(" ")
+    parts
+}
+
+pub(crate) fn atom_contract_text(atom: &Atom) -> String {
+    atom_contract_parts(atom).join(" ")
 }
 
 /// True when the atom's contract or body uses a bitwise operator, i.e. its
@@ -1004,17 +1009,14 @@ fn stmt_has_bitwise_op(stmt: &Stmt) -> bool {
 }
 
 fn atom_uses_finite_field_semantics(atom: &Atom) -> bool {
-    let text = atom_contract_text(atom);
-    [
-        "ff_eq(",
-        "ff_zero(",
-        "ff_one(",
-        "ff_add(",
-        "ff_mul(",
-        "ff_in_field(",
-    ]
-    .iter()
-    .any(|needle| text.contains(needle))
+    atom_contract_parts(atom).into_iter().any(|part| {
+        Lexer::new(part).tokenize().windows(2).any(|tokens| {
+            matches!((&tokens[0].token, &tokens[1].token),
+                (Token::Ident(name), Token::LParen)
+                    if matches!(name.as_str(), "ff_eq" | "ff_zero" | "ff_one" |
+                        "ff_add" | "ff_mul" | "ff_in_field"))
+        })
+    })
 }
 
 pub(crate) fn outside_decidable_fragment_message(atom: &Atom, tags: &[String]) -> String {

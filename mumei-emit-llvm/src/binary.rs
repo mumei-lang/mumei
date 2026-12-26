@@ -309,6 +309,7 @@ mod tests {
             ensures: "true".to_string(),
             body_expr: body_expr.to_string(),
             body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

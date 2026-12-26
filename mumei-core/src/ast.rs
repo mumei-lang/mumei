@@ -270,8 +270,8 @@ impl std::fmt::Display for TypeRef {
 // - 実行時の型消去やオーバーヘッドがない
 
 use crate::parser::{
-    lexer::Lexer, parse_atom_body_checked, parse_expression, parse_type_ref, token::Token, Atom,
-    Effect, EnumDef, EnumVariant, Expr, Item, Param, Stmt, StructDef, StructField,
+    parse_atom_body_checked, parse_expression, parse_type_ref, Atom, Effect, EnumDef, EnumVariant,
+    Expr, Item, Param, Stmt, StructDef, StructField,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -821,29 +821,12 @@ impl Monomorphizer {
             })
             .collect();
 
-        // body_expr 内のエフェクト変数を置換
-        let mut effect_substitutions = std::collections::HashMap::new();
+        let mut perform_effect_substitutions = generic.perform_effect_substitutions.clone();
         for bound in &generic.where_bounds {
             if bound.bounds.contains(&"Effect".to_string()) {
                 if let Some(concrete_type_ref) = type_map.get(&bound.param) {
-                    effect_substitutions
-                        .insert(bound.param.as_str(), concrete_type_ref.name.as_str());
-                }
-            }
-        }
-        let mut mono_body = generic.body_expr.clone();
-        if !effect_substitutions.is_empty() {
-            let tokens = Lexer::new(&generic.body_expr).tokenize();
-            for window in tokens.windows(3).rev() {
-                let [perform, name, dot] = window else {
-                    continue;
-                };
-                if let (Token::Perform, Token::Ident(name_str), Token::Dot) =
-                    (&perform.token, &name.token, &dot.token)
-                {
-                    if let Some(concrete) = effect_substitutions.get(name_str.as_str()) {
-                        mono_body.replace_range(name.byte_range.clone(), concrete);
-                    }
+                    perform_effect_substitutions
+                        .insert(bound.param.clone(), concrete_type_ref.name.clone());
                 }
             }
         }
@@ -874,11 +857,6 @@ impl Monomorphizer {
             }
         }
 
-        let body_span = if mono_body == generic.body_expr {
-            generic.body_span.clone()
-        } else {
-            None
-        };
         Some(Atom {
             name: mono_name,
             type_params: vec![],
@@ -892,8 +870,9 @@ impl Monomorphizer {
             covers: generic.covers.clone(),
             forall_constraints: generic.forall_constraints.clone(),
             ensures: mono_ensures,
-            body_expr: mono_body,
-            body_span,
+            body_expr: generic.body_expr.clone(),
+            body_span: generic.body_span.clone(),
+            perform_effect_substitutions,
             consumed_params: generic.consumed_params.clone(),
             resources: generic.resources.clone(),
             is_async: generic.is_async,
@@ -1070,15 +1049,42 @@ atom main()
             .iter()
             .find(|a| a.name.contains("do_net"))
             .unwrap();
+        assert!(do_net_mono.body_expr.contains("perform E.call(x)"));
+        let Stmt::Block(stmts, _) = parse_atom_body_checked(do_net_mono).unwrap() else {
+            panic!("expected block");
+        };
         assert!(
-            do_net_mono.body_expr.contains("perform Network."),
-            "body_expr should contain 'perform Network.' but got: {}",
-            do_net_mono.body_expr
+            matches!(&stmts[0], Stmt::Expr(Expr::Perform { effect, receiver: None, .. }, _)
+            if effect == "Network")
         );
-        assert!(
-            !do_net_mono.body_expr.contains("perform E."),
-            "body_expr should NOT contain 'perform E.' after monomorphization"
-        );
+    }
+
+    #[test]
+    fn test_monomorphize_effect_does_not_capture_capability_receiver() {
+        let source = r#"effect Network;
+effect Storage;
+type StoreCap = capability Storage;
+atom use_effect<E: Effect>(Network: StoreCap) -> i64
+    effects: [E, Storage];
+    body: { perform E.send(); perform Network.write(); 1 };
+"#;
+        let items = setup_mono_with_instances(source, &["use_effect<Network>"]);
+        let atom = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Atom(atom) if atom.name == "use_effect<Network>" => Some(atom),
+                _ => None,
+            })
+            .expect("monomorphized atom");
+        let Stmt::Block(stmts, _) = parse_atom_body_checked(atom).unwrap() else {
+            panic!("expected block");
+        };
+        assert!(matches!(&stmts[0], Stmt::Expr(Expr::Perform {
+            effect, receiver: None, span: Some(span), ..
+        }, _) if effect == "Network" && span.line == 6));
+        assert!(matches!(&stmts[1], Stmt::Expr(Expr::Perform {
+            effect, receiver: Some(receiver), ..
+        }, _) if effect == "Storage" && receiver == "Network"));
     }
 
     #[test]

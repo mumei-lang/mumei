@@ -24,7 +24,10 @@ fn resolve_performs(stmt: &mut Stmt, atom: &Atom) {
             Some((param.name.as_str(), capability.effect.as_str()))
         })
         .collect();
-    if atom.body_span.is_some() || !capabilities.is_empty() {
+    if atom.body_span.is_some()
+        || !capabilities.is_empty()
+        || !atom.perform_effect_substitutions.is_empty()
+    {
         PerformResolver {
             atom,
             capabilities,
@@ -113,6 +116,11 @@ impl PerformResolver<'_> {
                 if receiver.is_none() && !self.shadowed.contains(effect) {
                     if let Some(backing_effect) = self.capabilities.get(effect.as_str()) {
                         *receiver = Some(std::mem::replace(effect, (*backing_effect).to_owned()));
+                    }
+                }
+                if receiver.is_none() {
+                    if let Some(concrete) = self.atom.perform_effect_substitutions.get(effect) {
+                        effect.clone_from(concrete);
                     }
                 }
                 if let (Some(span), Some(origin)) = (span, &self.atom.body_span) {

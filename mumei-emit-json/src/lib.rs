@@ -140,6 +140,7 @@ mod tests {
             ensures: "result == a / b".to_string(),
             body_expr: "a / b".to_string(),
             body_span: None,
+            perform_effect_substitutions: Default::default(),
             consumed_params: vec![],
             resources: vec![],
             is_async: false,

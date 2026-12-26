@@ -259,6 +259,7 @@ pub(crate) fn repl_register_extern_fn(
         ensures: ext_fn.ensures.clone().unwrap_or_else(|| "true".to_string()),
         body_expr: String::new(),
         body_span: None,
+        perform_effect_substitutions: Default::default(),
         consumed_params: vec![],
         resources: vec![],
         is_async: false,

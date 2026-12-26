@@ -97,6 +97,30 @@ atom read_logs(cap: FileCap, same: FileCap, other: OtherCap) -> i64
 }
 
 #[test]
+fn finite_field_text_in_capability_body_comment_does_not_skip_verification() {
+    const SOURCE: &str = r#"effect Log;
+type LogCap = capability Log;
+atom log_message(cap: LogCap) -> i64
+    effects: [Log];
+    requires: true;
+    ensures: result == 1;
+    body: {
+        // ff_add( is not a call.
+        perform cap.write();
+        1
+    }
+"#;
+    let dir = scratch_dir("receiver_comment_fragment");
+    let source = write_source(&dir, "receiver_comment_fragment.mm", SOURCE);
+    let outcome = verify(&source, &dir);
+    let combined = format!("{}\n{}", outcome.stdout, outcome.stderr);
+    assert_eq!(outcome.exit_code, Some(0), "{combined}");
+    assert!(combined.contains("Verification passed"), "{combined}");
+    assert!(!combined.contains("Z3 returned unknown"), "{combined}");
+    std::fs::remove_dir_all(dir).expect("remove scratch dir");
+}
+
+#[test]
 fn capability_failure_points_at_original_receiver_and_source() {
     const SOURCE: &str = r#"effect SafeFileRead(path: Str) where starts_with(path, "/tmp/");
 type FileCap = capability SafeFileRead(path: Str);
