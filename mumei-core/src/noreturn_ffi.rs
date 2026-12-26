@@ -534,7 +534,7 @@ mod tests {
             ("{ forall(i, 0, 0, { abort(); true }); x }", None),
         ] {
             let atom = with_body("root", source);
-            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
+            assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 expected,
@@ -562,7 +562,7 @@ mod tests {
             ("{ let a = [x]; a[{ abort(); 0 }] = x; x }", "abort"),
         ] {
             let atom = with_body("root", source);
-            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
+            assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 Some(expected),
@@ -593,7 +593,7 @@ mod tests {
             ),
         ] {
             let atom = with_body("root", source);
-            assert!(parse_body_expr_checked(&atom.body_expr).is_ok(), "{source}");
+            assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
             assert_eq!(
                 unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
                 expected,

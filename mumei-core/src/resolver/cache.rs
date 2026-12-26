@@ -203,7 +203,9 @@ use std::path::Path;
 /// in the `Int` verifier encoding.
 /// Version 98 fails closed on malformed higher-order contract expressions.
 /// Version 99 resolves capability performs with lexical scope, not textual substitution.
-pub const VERIFIER_POLICY_VERSION: u32 = 99;
+/// Version 100 rejects vacuous contracts when all branches or non-recursive
+/// helper calls establish an unconditional no-return FFI call.
+pub const VERIFIER_POLICY_VERSION: u32 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3901,7 +3903,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_99() {
+    fn effect_free_proof_hash_matches_policy_version_100() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
