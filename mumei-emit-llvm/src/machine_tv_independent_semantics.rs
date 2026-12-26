@@ -2587,6 +2587,10 @@ fn check_instruction(
             }
             for state in &finals {
                 consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+                observables.push((
+                    "input_memory".to_owned(),
+                    state.input_memory._eq(&input_memory),
+                ));
                 if let Err(label) =
                     compare_flags(&context, prefix_flags, &state.flags, &mut observables)
                 {
@@ -2618,6 +2622,10 @@ fn check_instruction(
                 return Verdict::Disagree(vec!["path_shape".to_owned()]);
             }
             consumer_reference.compare_registers(state, &producer_registers, &mut observables);
+            observables.push((
+                "input_memory".to_owned(),
+                state.input_memory._eq(&input_memory),
+            ));
             if let Err(label) =
                 compare_flags(&context, prefix_flags, &state.flags, &mut observables)
             {

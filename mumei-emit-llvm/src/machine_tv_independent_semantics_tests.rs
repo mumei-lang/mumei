@@ -4488,3 +4488,50 @@ fn relocated_jumps_support_no_profile_claim() {
         ProfileTransferClaim::NotEstablished
     );
 }
+
+#[test]
+fn branches_that_write_input_memory_are_mismatches() {
+    for (assembly, jump) in [
+        (&["jmp 0", "retq"][..], "jmp"),
+        (
+            &["cmpq %rsi, %rdi", "je 4", "movq %rdi, %rax", "retq"][..],
+            "je",
+        ),
+    ] {
+        let (instructions, size) = synthetic(assembly);
+        let tamper = |instruction: &Instruction, state: &mut MachineState<'_>| {
+            if instruction.mnemonic == jump {
+                let context = state.input_memory.get_ctx();
+                state.input_memory = state
+                    .input_memory
+                    .store(&BV::from_u64(context, 0, 64), &BV::from_u64(context, 1, 64));
+            }
+        };
+        let report = double_check_decoded(
+            &instructions,
+            size,
+            SCALAR,
+            None,
+            Tampers {
+                window: Some(&tamper),
+                boundary: None,
+                boundary_before: None,
+            },
+        );
+        assert!(
+            report
+                .mismatches
+                .iter()
+                .any(|mismatch| mismatch.mnemonic == jump
+                    && mismatch
+                        .observables
+                        .iter()
+                        .all(|label| label == "input_memory")),
+            "{jump}: {report:?}"
+        );
+        assert!(report
+            .checked
+            .iter()
+            .all(|checked| checked.mnemonic != jump));
+    }
+}
