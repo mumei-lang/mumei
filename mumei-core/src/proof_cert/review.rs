@@ -27,6 +27,7 @@ pub fn generate_escalation_bundle(cert: &ProofCertificate) -> EscalationBundle {
                 body_expr: atom.body_expr.clone(),
                 body_summary: atom.body_summary.clone(),
                 encoding: atom.encoding,
+                evidence_generation: atom.evidence_generation.clone(),
                 escalation_reason,
                 logic_fragment_tag: atom.logic_fragment_tag,
                 logic_fragment_tags: atom.logic_fragment_tags.clone(),
@@ -200,4 +201,46 @@ fn atom_spec_text(atom: &AtomCertificate) -> String {
         atom.requires.trim(),
         atom.ensures.trim()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generate_escalation_bundle;
+    use crate::proof_cert::{EvidenceGenerationMetadata, ProofCertificate, ProofEncoding};
+    use crate::verification::EscalationReason;
+    use serde_json::json;
+
+    fn certificate() -> ProofCertificate {
+        let mut cert: ProofCertificate = serde_json::from_value(json!({
+            "version": "1.0",
+            "timestamp": "",
+            "z3_version": "",
+            "file": "",
+            "atoms": [{
+                "name": "candidate",
+                "z3_check_result": "unknown",
+                "content_hash": "",
+                "status": "escalation_candidate"
+            }]
+        }))
+        .expect("deserialize test certificate");
+        cert.atoms[0].escalation_reason = Some(EscalationReason::NonlinearArithmetic);
+        cert
+    }
+
+    #[test]
+    fn escalation_candidates_copy_optional_evidence_generation() {
+        let metadata = EvidenceGenerationMetadata::new(ProofEncoding::Int, false, false, false);
+        let mut cert = certificate();
+        cert.atoms[0].evidence_generation = Some(metadata.clone());
+
+        let bundle = generate_escalation_bundle(&cert);
+        assert_eq!(bundle.candidates.len(), 1);
+        assert_eq!(bundle.candidates[0].evidence_generation, Some(metadata));
+
+        cert.atoms[0].evidence_generation = None;
+        let bundle = generate_escalation_bundle(&cert);
+        assert_eq!(bundle.candidates.len(), 1);
+        assert_eq!(bundle.candidates[0].evidence_generation, None);
+    }
 }

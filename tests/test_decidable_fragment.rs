@@ -615,6 +615,64 @@ body: x * y;
     std::fs::remove_dir_all(temp_dir).expect("remove escalation temp dir");
 }
 
+#[test]
+fn escalation_bundle_candidates_carry_evidence_generation() {
+    let bin = env!("CARGO_BIN_EXE_mumei");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "mumei_escalation_evidence_{}_bundle",
+        std::process::id()
+    ));
+    if temp_dir.exists() {
+        std::fs::remove_dir_all(&temp_dir).expect("clean stale escalation temp dir");
+    }
+    std::fs::create_dir_all(&temp_dir).expect("create escalation temp dir");
+    let fixture = temp_dir.join("nonlinear.mm");
+    let bundle_path = temp_dir.join("nonlinear.escalation-bundle.json");
+    std::fs::write(
+        &fixture,
+        r#"
+atom nonlinear(x: i64, y: i64) -> i64
+requires: true;
+ensures: result == x * y;
+body: x * y;
+"#,
+    )
+    .expect("write nonlinear fixture");
+
+    let output = Command::new(bin)
+        .arg("verify")
+        .arg("--emit")
+        .arg("escalation-bundle")
+        .arg("--output")
+        .arg(&bundle_path)
+        .arg(&fixture)
+        .current_dir(&temp_dir)
+        .output()
+        .unwrap_or_else(|err| panic!("failed to run mumei verify: {err}"));
+
+    assert!(
+        output.status.success(),
+        "verify should succeed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bundle: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&bundle_path).expect("read escalation bundle"),
+    )
+    .expect("parse escalation bundle");
+    assert_eq!(bundle["summary"]["candidate_count"], 1);
+    assert_eq!(
+        bundle["candidates"][0]["evidence_generation"]["schema"],
+        "mumei.evidence-generation/v1"
+    );
+    assert_eq!(
+        bundle["candidates"][0]["evidence_generation"]["semantic_model"]["integer_encoding"],
+        "int"
+    );
+
+    std::fs::remove_dir_all(temp_dir).expect("remove escalation temp dir");
+}
+
 // ---------------------------------------------------------------------------
 // P10-D / C-2: bounded low-degree nonlinear arithmetic is routed to nlsat-first
 // instead of unconditional Lean escalation.
