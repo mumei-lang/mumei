@@ -1,8 +1,8 @@
 ---
 layout: default
-title: "Mumei"
-description: "Formal verification toolchain and proof-driven programming language for existing code, natural-language specifications, and .mm modules."
-keywords: "mumei, 無銘, AI-native formal verification, Z3 theorem prover, Lean 4, compiler, proof certificate"
+title: "Mumei — Formal Verification Toolchain"
+description: "A proof-driven language and toolchain for checking .mm contracts with Z3 and producing inspectable verification evidence."
+keywords: "Mumei, formal verification, Z3, .mm language, proof certificates, verification evidence"
 ---
 
 {% include_relative README.md %}

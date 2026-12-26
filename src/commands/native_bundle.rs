@@ -18,6 +18,7 @@ use object::{
     RelocationTarget, SectionKind, SymbolKind,
 };
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::Write,
@@ -30,6 +31,7 @@ mod abi_recheck;
 pub(super) mod chain_coverage;
 mod evidence;
 mod link_closure;
+mod link_units;
 mod loan_acceptance;
 mod object_acceptance;
 
@@ -1919,6 +1921,18 @@ pub(crate) fn run(command: NativeBundleCommand) {
                 independent_semantics_mode(&independent_semantics),
             ),
         },
+        NativeBundleCommand::BuildUnit { source, output } => {
+            link_units::build_unit(Path::new(&source), Path::new(&output)).map(|id| {
+                println!("Built native link unit.\nBuild ID: {id}");
+            })
+        }
+        NativeBundleCommand::LinkUnits { unit, output } => link_units::link_units(
+            &unit.iter().map(PathBuf::from).collect::<Vec<_>>(),
+            Path::new(&output),
+        )
+        .map(|id| {
+            println!("Linked native units.\nBuild ID: {id}");
+        }),
         NativeBundleCommand::AcceptLink { bundle, source, expected_build_id, provider_contract } =>
             link_closure::run(
                 Path::new(&bundle),
@@ -4757,6 +4771,8 @@ struct ObjectRecheckData {
     object_translation: Option<ObjectTranslationRecord>,
     resolved_call_sites: usize,
     source_text: Option<String>,
+    /// LLVM IR of the other link units; empty for a whole-module bundle.
+    imported_ir: Vec<Vec<u8>>,
 }
 
 enum ObjectRecheckPipeline {
@@ -5812,6 +5828,7 @@ fn recheck_object_artifacts(
             object_translation,
             resolved_call_sites,
             source_text,
+            imported_ir: Vec::new(),
         },
     )))
 }
@@ -8269,7 +8286,9 @@ fn llvm_ir_object_equivalence_results(
             "unsupported_signature"
         } else {
             if parsed.is_none() {
-                parsed = unsafe { tv::parse_ir_module_for_comparison(&data.llvm_bytes) }.ok();
+                parsed = linked_llvm_ir(&data.llvm_bytes, &data.imported_ir).and_then(|ir| {
+                    unsafe { tv::parse_ir_module_for_comparison(ir.as_bytes()) }.ok()
+                });
             }
             let encoded = parsed.as_ref().and_then(|module| unsafe {
                 module
@@ -8308,6 +8327,36 @@ fn llvm_ir_object_equivalence_results(
     Some(outcomes)
 }
 
+/// The IR whose call graph the per-atom comparisons follow. The encoders admit
+/// a call only to a defined function, so a link unit's imports are replaced by
+/// the definitions it is linked against; other bundles use their own IR.
+fn linked_llvm_ir<'a>(llvm_ir: &'a [u8], imported_ir: &[Vec<u8>]) -> Option<Cow<'a, str>> {
+    let own = std::str::from_utf8(llvm_ir).ok()?;
+    if imported_ir.is_empty() {
+        return Some(Cow::Borrowed(own));
+    }
+    let (header, mut members) = llvm_module_members(own);
+    for ir in imported_ir {
+        for (name, member) in llvm_module_members(std::str::from_utf8(ir).ok()?).1 {
+            members.entry(name).or_insert(member);
+        }
+    }
+    let mut linked: String = header
+        .lines()
+        .filter(|line| {
+            !line.starts_with("declare ")
+                || !line
+                    .split('@')
+                    .nth(1)
+                    .and_then(|rest| rest.split('(').next())
+                    .is_some_and(|name| members.contains_key(name))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    linked.extend(members.into_values().map(|(text, _)| text));
+    Some(Cow::Owned(linked))
+}
+
 /// Per-atom `hir → llvm_ir` model-correspondence outcomes for the
 /// recheck descriptor (`docs/DESIGN_HIR_LLVM_CORRESPONDENCE.md`):
 /// each parsed atom is lowered against the same module env the emit
@@ -8330,7 +8379,8 @@ fn hir_llvm_atom_outcomes_with(
     z3_tested: bool,
 ) -> Option<BTreeMap<String, &'static str>> {
     let source = data.source_text.as_deref()?;
-    let llvm_ir = std::str::from_utf8(&data.llvm_bytes).ok()?;
+    let linked = linked_llvm_ir(&data.llvm_bytes, &data.imported_ir)?;
+    let llvm_ir = linked.as_ref();
     let mut env = verification::ModuleEnv::default();
     let mut atoms = Vec::new();
     let mut struct_defs = Vec::new();
@@ -8397,6 +8447,10 @@ fn hir_llvm_atom_outcomes_with(
         } else {
             (atom.name.clone(), atom.clone())
         };
+        // A link unit's imports are compared by their own unit.
+        if !data.imported_ir.is_empty() && !data.ir_surface.defined.contains(&member_name) {
+            continue;
+        }
         // `check_module` gates every member it sees; the per-atom
         // comparison only owes the atom's own call graph. Slice the
         // emitted module down to that closure so an unrelated member
@@ -10338,6 +10392,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
 
         // IR edges agree with the machine code.
@@ -10425,6 +10480,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
         let default = evaluate_machine_tv_default(&data).unwrap();
         assert!(default.independent_semantics.is_empty());
@@ -10623,6 +10679,7 @@ entry:
             object_translation: None,
             resolved_call_sites: 0,
             source_text: Some(source.to_owned()),
+            imported_ir: Vec::new(),
         };
         let outcomes = hir_llvm_atom_outcomes_with(&data, true).unwrap();
         assert_eq!(outcomes.get("main"), Some(&"checked"));

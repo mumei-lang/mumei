@@ -37,6 +37,20 @@
         ]
       },
       {
+        "canonical_id": "mumei.cli.native_bundle.build_unit.output",
+        "canonical_spelling": "--output",
+        "alias_spellings": [
+          "-o"
+        ]
+      },
+      {
+        "canonical_id": "mumei.cli.native_bundle.link_units.output",
+        "canonical_spelling": "--output",
+        "alias_spellings": [
+          "-o"
+        ]
+      },
+      {
         "canonical_id": "mumei.cli.root.output",
         "canonical_spelling": "--output",
         "alias_spellings": [
@@ -8143,6 +8157,281 @@
       }
     },
     {
+      "surface_id": "cli:native-bundle build-unit",
+      "canonical_id": "mumei.cli.native_bundle.build_unit",
+      "surface_kind": "cli_command",
+      "spelling": "mumei native-bundle build-unit",
+      "surface_spellings": [
+        "mumei native-bundle build-unit"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.verification_execution",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "builds one independently compiled scalar-i64 module with a pinned interface record",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command native-bundle build-unit"
+      },
+      "command_path": "native-bundle build-unit"
+    },
+    {
+      "surface_id": "cli:native-bundle build-unit:positional:source",
+      "canonical_id": "mumei.cli.native_bundle.build_unit.source",
+      "surface_kind": "cli_positional",
+      "spelling": "SOURCE",
+      "surface_spellings": [
+        "SOURCE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle build-unit source"
+      },
+      "command_path": "native-bundle build-unit",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle build-unit:option:output",
+      "canonical_id": "mumei.cli.native_bundle.build_unit.output",
+      "surface_kind": "cli_option",
+      "spelling": "--output",
+      "surface_spellings": [
+        "--output",
+        "-o"
+      ],
+      "aliases": [
+        "-o"
+      ],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle build-unit output"
+      },
+      "command_path": "native-bundle build-unit",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle link-units",
+      "canonical_id": "mumei.cli.native_bundle.link_units",
+      "surface_kind": "cli_command",
+      "spelling": "mumei native-bundle link-units",
+      "surface_spellings": [
+        "mumei native-bundle link-units"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.compilation"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "links pinned independently built units without judging coherence",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "command native-bundle link-units"
+      },
+      "command_path": "native-bundle link-units"
+    },
+    {
+      "surface_id": "cli:native-bundle link-units:option:unit",
+      "canonical_id": "mumei.cli.native_bundle.link_units.unit",
+      "surface_kind": "cli_option",
+      "spelling": "--unit",
+      "surface_spellings": [
+        "--unit"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_read"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "pinned unit directory supplying one object to the link",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle link-units unit"
+      },
+      "command_path": "native-bundle link-units",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Append",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
+      "surface_id": "cli:native-bundle link-units:option:output",
+      "canonical_id": "mumei.cli.native_bundle.link_units.output",
+      "surface_kind": "cli_option",
+      "spelling": "--output",
+      "surface_spellings": [
+        "--output",
+        "-o"
+      ],
+      "aliases": [
+        "-o"
+      ],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [
+        "native_bundle_build"
+      ],
+      "effect_facets": [
+        "artifact_output.path_selection",
+        "execution_behavior.filesystem_write"
+      ],
+      "evidence_identity_roles": [
+        "artifact_shape",
+        "execution_behavior"
+      ],
+      "applicability": {
+        "state": "applicable",
+        "condition": "applies whenever the owning capability executes",
+        "applicable_capabilities": [
+          "native_bundle_build"
+        ],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "explicit_cli"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "clap_introspection",
+        "detail": "native-bundle link-units output"
+      },
+      "command_path": "native-bundle link-units",
+      "value_shape": {
+        "required": true,
+        "takes_value": true,
+        "action": "Set",
+        "default_values": [],
+        "possible_values": []
+      }
+    },
+    {
       "surface_id": "cli:native-bundle accept-link",
       "canonical_id": "mumei.cli.native_bundle.accept_link",
       "surface_kind": "cli_command",
@@ -8167,7 +8456,7 @@
       ],
       "applicability": {
         "state": "applicable",
-        "condition": "opt-in bounded link closure on a pinned multifile bundle with optional trusted provider contract",
+        "condition": "opt-in bounded link closure on a pinned multifile or linked-unit bundle; the optional trusted provider contract applies to multifile bundles only",
         "applicable_capabilities": [
           "native_bundle_recheck"
         ],

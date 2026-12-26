@@ -11,6 +11,9 @@ const ERROR_PROFILE: &str = include_str!("fixtures/effect_trace/world_error_prof
 const ERROR_TRACE: &str = include_str!("fixtures/effect_trace/world_error_trace.json");
 const KILL_PROFILE: &str = include_str!("fixtures/effect_trace/world_kill_profile.json");
 const KILL_TRACE: &str = include_str!("fixtures/effect_trace/world_kill_trace.json");
+// Byte-identical to mumei-lean's tests/fixtures/effect_trace_world/corpus.json,
+// which its independent Lean model replays (#2117).
+const LEAN_CORPUS: &str = include_str!("fixtures/effect_trace/world_lean_corpus.json");
 
 fn profile_value() -> Value {
     serde_json::from_str(PROFILE).unwrap()
@@ -57,6 +60,45 @@ fn check_with_profile(trace: Value, profile: Value) -> (Output, Value) {
 
 fn parse_fixture(fixture: &str) -> Value {
     serde_json::from_str(fixture).unwrap()
+}
+
+fn overlay(base: &Value, overrides: &Value) -> Value {
+    let mut value = base.clone();
+    for (key, replacement) in overrides.as_object().unwrap() {
+        value[key] = replacement.clone();
+    }
+    value
+}
+
+#[test]
+fn lean_conformance_corpus_matches_the_checker() {
+    let corpus = parse_fixture(LEAN_CORPUS);
+    let cases = corpus["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let traces = &corpus["traces"][case["trace"].as_str().unwrap()];
+        let (_, report) = check_with_profile(
+            overlay(&corpus["base_trace"], traces),
+            overlay(&corpus["base_profile"], &case["profile"]),
+        );
+        let failures: Vec<&Value> = report["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|failure| &failure["kind"])
+            .collect();
+        let actual = json!({
+            "status": report["status"],
+            "failures": failures,
+            "runtime_observation_present": report["runtime_observation_present"],
+            "total_event_count": report["total_event_count"],
+            "observable_event_count": report["observable_event_count"],
+            "internal_event_count": report["internal_event_count"],
+            "world": report["world"],
+        });
+        assert_eq!(actual, case["expected"], "{name}");
+    }
 }
 
 #[test]

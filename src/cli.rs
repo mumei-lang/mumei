@@ -1088,12 +1088,29 @@ pub(crate) enum NativeBundleCommand {
         #[command(flatten)]
         output: ObjectDescriptorOutputArgs,
     },
-    /// Report bounded semantic closure for a pinned multifile native link
+    /// Verify and compile one module as an independently built link unit
+    BuildUnit {
+        /// Module source; imports are resolved only for their contracts
+        source: String,
+        /// New unit directory
+        #[arg(short, long)]
+        output: String,
+    },
+    /// Link independently built units into a pinned executable bundle
+    LinkUnits {
+        /// Unit directory produced by build-unit; repeat once per unit
+        #[arg(long, value_name = "DIR", required = true)]
+        unit: Vec<String>,
+        /// New bundle directory
+        #[arg(short, long)]
+        output: String,
+    },
+    /// Report bounded semantic closure for a pinned multifile or linked-unit native bundle
     AcceptLink {
         bundle: String,
         /// Root source in the current dependency tree
         source: String,
-        /// SHA-256 of native-bundle.json obtained through a separately trusted channel
+        /// SHA-256 of native-bundle.json (native-unit-link.json for linked units) obtained through a separately trusted channel
         #[arg(long)]
         expected_build_id: String,
         /// Trusted JSON contract for host/runtime providers and optional region isolation

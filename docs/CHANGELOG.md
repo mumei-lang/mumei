@@ -6,6 +6,16 @@
   was checked against, and inclusion and narrow closure are judged per
   instruction family (finite ALU, memory access, branch, call boundary) over
   the instructions of that function. Verdicts and acceptance are unchanged.
+- **Lean cross-check of the line-read classifier** (#2117): mumei-lean models
+  the effect trace classifier and its world parameters in Lean, and
+  `tests/effect_trace_cli.rs` replays the shared conformance corpus against the
+  Rust checker. No checker behavior or verdict changes.
+- **Link closure for independently built objects** (#2124):
+  `mumei native-bundle build-unit` and `link-units` produce per-module objects
+  with pinned interface records, and `accept-link` checks their type and
+  contract coherence and a static loader model under
+  `mumei.native-independent-units/v1`. Merged multifile reports and verifier
+  verdicts are unchanged.
 - **Wake debt accounting** (#2110): compiled programs can record channel and
   `task_group:any` wait events with `MUMEI_WAIT_TRACE`, and
   `wake_debt::reconcile_trace` accounts for each invocation. The model adds

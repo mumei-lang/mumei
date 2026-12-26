@@ -5,9 +5,11 @@ description: "Strategic roadmap for Mumei language, runtime portability, develop
 keywords: "mumei roadmap, formal verification roadmap, Z3, Lean4, LLVM, proof-driven programming"
 ---
 
-# 🗺️ Strategic Roadmap — Mumei v0.3.0+
+# Mumei Roadmap
 
-> Three strategic roadmap priorities to evolve Mumei from an experimental language to a practical tool.
+## Current status (v0.7.7 + Unreleased)
+
+The v0.7.7 release strengthens contract-checking soundness and adds scoped inspection and evidence checks. Unreleased work adds wake-debt accounting and fail-closed handling for malformed higher-order contracts; the canonical cross-repository priorities and current status are in the [Cross-Project Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md).
 
 ## Cross-project source of truth
 

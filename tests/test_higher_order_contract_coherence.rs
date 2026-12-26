@@ -182,6 +182,264 @@ fn text(output: &Output) -> String {
     )
 }
 
+const COHERENT: &str = "metadata_coherent";
+const INCOMPATIBLE: &str = "incompatible";
+const UNRESOLVED: &str = "unresolved";
+
+fn tracked_source(body: &str) -> String {
+    format!(
+        "{}
+         atom bad(n: i64) -> i64 requires: n >= 0; ensures: result == n; decreases: n; body: n;
+         atom outer(n: i64) -> i64 ensures: result == n; body: n;
+         atom tracked(x: i64, input: atom_ref(i64) -> i64) -> i64
+             requires: x >= 0;
+             ensures: result == x;
+             body: {body};",
+        pure_fixture()
+    )
+}
+
+fn assert_inspected_transfers(source: &str, body: &str, expected: &[&str]) {
+    let inspected = run("inspect-contract", source);
+    assert!(inspected.status.success(), "{body}: {}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let tracked = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "tracked")
+        .unwrap();
+    let rows = tracked["higher_order_transfers"].as_array();
+    let rows = rows.map_or(&[][..], Vec::as_slice);
+    assert_eq!(rows.len(), expected.len(), "{body}: {tracked}");
+    for (row, status) in rows.iter().zip(expected) {
+        assert_eq!(row["parameter"], 0, "{body}: {row}");
+        assert_eq!(row["status"], *status, "{body}: {row}");
+        match *status {
+            COHERENT => assert!(row["actual"].is_object(), "{body}: {row}"),
+            INCOMPATIBLE => assert_eq!(
+                row["reason"], "termination component has no callback type representation",
+                "{body}"
+            ),
+            UNRESOLVED => {
+                assert!(row["actual"].is_null(), "{body}: {row}");
+                assert_eq!(row["reason"], "a concrete atom_ref is required", "{body}");
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn assert_tracked_transfer(body: &str, expected: &[&str]) {
+    let source = tracked_source(body);
+    assert_inspected_transfers(&source, body, expected);
+    let verified = run("verify", &source);
+    let output = text(&verified);
+    if let Some(status) = expected.iter().find(|&&status| status != COHERENT) {
+        let reason = if *status == UNRESOLVED {
+            "a concrete atom_ref is required"
+        } else {
+            "termination component"
+        };
+        assert_eq!(verified.status.code(), Some(1), "{body}: {output}");
+        assert!(
+            output.contains(&format!(
+                "Callback contract coherence for apply.f: {reason}"
+            )),
+            "{body}: {output}"
+        );
+    } else {
+        assert!(verified.status.success(), "{body}: {output}");
+        assert!(output.contains("'tracked': verified"), "{body}: {output}");
+    }
+}
+
+#[test]
+fn tracks_local_and_nested_callback_transfers() {
+    for (body, count) in [
+        ("x", 0),
+        ("{ let f = atom_ref(publish); apply(f, x) }", 1),
+        ("{ let f = atom_ref(publish); let g = f; apply(g, x) }", 1),
+        (
+            "{ let f = atom_ref(publish); let g = atom_ref(publish); apply(f, apply(g, x)) }",
+            2,
+        ),
+        ("{ let f = atom_ref(publish); outer(apply(f, x)) }", 1),
+        (
+            "{ let f = atom_ref(publish); if x == 0 { apply(f, x) } else { apply(f, x) } }",
+            2,
+        ),
+        (
+            "{ let f = atom_ref(publish); match x { 0 => apply(f, x), _ => apply(f, x) } }",
+            2,
+        ),
+        (
+            "{ let f = atom_ref(publish); call(atom_ref(apply), f, x) }",
+            1,
+        ),
+        (
+            "{ let f = atom_ref(publish); let ap = atom_ref(apply); call(ap, f, x) }",
+            1,
+        ),
+        ("apply({ let f = atom_ref(publish); f }, x)", 1),
+        (
+            "apply(if x == 0 { atom_ref(publish) } else { atom_ref(publish) }, x)",
+            1,
+        ),
+        (
+            "apply(match x { 0 => atom_ref(publish), _ => atom_ref(publish) }, x)",
+            1,
+        ),
+    ] {
+        assert_tracked_transfer(body, &vec![COHERENT; count]);
+    }
+}
+
+#[test]
+fn local_lambda_calls_do_not_report_transfers_to_the_shadowed_atom() {
+    assert_tracked_transfer("{ let apply = |f: i64, n: i64| n; apply(0, x) }", &[]);
+    assert_tracked_transfer(
+        "{ let identity = |f: i64, n: i64| n; let apply = identity; apply(0, x) }",
+        &[],
+    );
+    assert_tracked_transfer(
+        "{ let apply = |f: i64, n: i64| n; let f = atom_ref(publish); apply(0, call(atom_ref(apply), f, x)) }",
+        &[COHERENT],
+    );
+    assert_tracked_transfer(
+        "{ let apply = |f: i64, n: i64| n; if x == 0 { apply = |f: i64, n: i64| 0; x } else { apply = |f: i64, n: i64| n; x }; apply(0, x) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn verifier_prefers_local_lambdas_over_contracted_atoms() {
+    for body in [
+        "{ { let apply = |f: i64, n: i64| n; x }; apply(0, x) }",
+        "{ let apply = |f: i64, n: i64| n; match x { apply => apply(0, x) } }",
+        "{ let apply = |f: i64, n: i64| n; match x { _ => { apply = atom_ref(publish); x } }; apply(0, x) }",
+        "{ if x == 0 { let apply = |f: i64, n: i64| n; x } else { x }; apply(0, x) }",
+        "{ let invoke = |apply, n: i64| apply(0, n); invoke(|f: i64, n: i64| n, x) }",
+    ] {
+        let source = tracked_source(body);
+        let verified = run("verify", &source);
+        assert!(verified.status.success(), "{body}: {}", text(&verified));
+        assert!(text(&verified).contains("'tracked': verified"), "{body}: {}", text(&verified));
+        assert_inspected_transfers(&source, body, &[UNRESOLVED]);
+    }
+}
+
+#[test]
+fn aggregate_binders_shadow_callback_aliases() {
+    assert_tracked_transfer(
+        "{ let f = atom_ref(publish); sum(f, 0, 1, apply(f, x)) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn loop_condition_assignments_do_not_escape_the_condition() {
+    assert_tracked_transfer(
+        "{ let f = atom_ref(publish); let i = 0; while ({ f = atom_ref(publish); i < x }) invariant: i >= 0 decreases: x - i { i = i + 1; }; apply(f, x) }",
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn aliased_recursive_atom_refs_check_termination() {
+    let verified = run(
+        "verify",
+        "atom recur(n: i64) -> i64 ensures: result == 0;
+         body: { let f = atom_ref(recur); call(f, n) };",
+    );
+    assert!(!verified.status.success(), "{}", text(&verified));
+    assert!(
+        text(&verified).contains("members are missing `decreases`"),
+        "{}",
+        text(&verified)
+    );
+
+    for (arg, terminates) in [("n - 1", true), ("n", false)] {
+        let source = format!(
+            "atom recur(n: i64) -> i64
+                 requires: n >= 0;
+                 ensures: result == 0;
+                 decreases: n;
+                 body: if n == 0 {{ 0 }} else {{ let f = atom_ref(recur); call(f, {arg}) }};"
+        );
+        let verified = run("verify", &source);
+        assert_eq!(verified.status.success(), terminates, "{}", text(&verified));
+        if !terminates {
+            assert!(text(&verified).contains("Termination measure violation"));
+        }
+    }
+}
+
+#[test]
+fn callback_transfers_respect_shadowing() {
+    for (body, status) in [
+        (
+            "{ let f = atom_ref(publish); { let f = atom_ref(bad); apply(f, x) } }",
+            INCOMPATIBLE,
+        ),
+        (
+            "{ let f = atom_ref(bad); { let f = atom_ref(publish); x }; apply(f, x) }",
+            INCOMPATIBLE,
+        ),
+        (
+            "{ let f = atom_ref(publish); { let f = input; apply(f, x) } }",
+            UNRESOLVED,
+        ),
+        (
+            "{ let f = atom_ref(publish); { let f = atom_ref(bad); x }; apply(f, x) }",
+            COHERENT,
+        ),
+        (
+            "{ let f = atom_ref(publish); match x { f => apply(f, x) } }",
+            UNRESOLVED,
+        ),
+        (
+            "{ let f = atom_ref(publish); if forall(f, 0, 1, apply(f, x) >= 0) { x } else { x } }",
+            UNRESOLVED,
+        ),
+    ] {
+        assert_tracked_transfer(body, &[status]);
+    }
+}
+
+#[test]
+fn callback_transfers_respect_reassignment_and_joins() {
+    for (body, status) in [
+        ("{ let f = atom_ref(publish); f = atom_ref(bad); apply(f, x) }", INCOMPATIBLE),
+        ("{ let f = atom_ref(bad); f = atom_ref(publish); apply(f, x) }", COHERENT),
+        ("{ let f = atom_ref(publish); { f = atom_ref(bad); x }; apply(f, x) }", INCOMPATIBLE),
+        ("{ let f = atom_ref(publish); if x == 0 { f = atom_ref(bad); x } else { x }; apply(f, x) }", UNRESOLVED),
+        ("{ let f = atom_ref(bad); if x == 0 { f = atom_ref(publish); x } else { f = atom_ref(publish); x }; apply(f, x) }", COHERENT),
+        ("{ let f = atom_ref(publish); match x { 0 => { f = atom_ref(bad); x }, _ => x }; apply(f, x) }", UNRESOLVED),
+        ("{ let f = atom_ref(bad); match x { 0 => { f = atom_ref(publish); x }, _ => { f = atom_ref(publish); x } }; apply(f, x) }", COHERENT),
+        ("{ let f = atom_ref(publish); let g = atom_ref(publish); let m = match { f = g; g = atom_ref(bad); x } { _ => x }; apply(f, x) }", COHERENT),
+        ("{ let f = atom_ref(publish); let i = 0; while i < x invariant: i >= 0 decreases: x - i { f = atom_ref(bad); i = i + 1; }; apply(f, x) }", UNRESOLVED),
+        ("{ let f = atom_ref(publish); let i = 0; while i < x invariant: i >= 0 decreases: x - i { let f = atom_ref(publish); f = atom_ref(bad); i = i + 1; }; apply(f, x) }", COHERENT),
+        ("{ let f = atom_ref(bad); let skipped = x == 0 && { f = atom_ref(publish); true }; apply(f, x) }", UNRESOLVED),
+        ("{ let f = atom_ref(publish); match x { _ if { f = atom_ref(bad); false } => x, _ => apply(f, x) } }", UNRESOLVED),
+    ] {
+        assert_tracked_transfer(body, &[status]);
+    }
+}
+
+#[test]
+fn unresolved_callback_targets_fail_closed() {
+    for body in [
+        "apply(input, x)",
+        "{ let f = |n: i64| n; apply(f, x) }",
+        "apply(call(atom_ref(publish), x), x)",
+        "apply(if x == 0 { atom_ref(publish) } else { atom_ref(bad) }, x)",
+        "{ let ap = atom_ref(apply); call(ap, input, x) }",
+    ] {
+        assert_tracked_transfer(body, &[UNRESOLVED]);
+    }
+}
+
 #[test]
 fn a_callback_transfer_in_a_match_guard_needs_no_ambient_solver() {
     let source = pure_fixture().replace(
@@ -576,7 +834,7 @@ fn incompatible_branches_do_not_verify() {
         (
             "unresolved value",
             "body: apply(atom_ref(publish), x);",
-            "body: { let f = atom_ref(publish); apply(f, x) };",
+            "body: { let f = |n: i64| n; apply(f, x) };",
             "concrete atom_ref is required",
         ),
         (

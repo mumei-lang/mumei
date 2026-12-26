@@ -208,7 +208,9 @@ use std::path::Path;
 /// Version 101 rejects non-boolean callback preconditions at indirect call sites,
 /// encodes boolean callback results as booleans and applies callback contracts
 /// through local aliases.
-pub const VERIFIER_POLICY_VERSION: u32 = 101;
+/// Version 102 tracks concrete callbacks across lexical bindings and joins,
+/// and checks transfers at calls through a resolved local atom reference.
+pub const VERIFIER_POLICY_VERSION: u32 = 102;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3854,7 +3856,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "c6233e2902718302bc4c1a42dc4ca1adbe1d19f71297d18cfd491df0e4251752"
+            "232b1ad0973cd7caae1a60474985c5f12590803bd27efcde4176852212beb684"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3906,7 +3908,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_101() {
+    fn effect_free_proof_hash_matches_policy_version_102() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3915,7 +3917,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "22975df7487fb013c523c7e05dfffc922af2eae65eb0aa618eb4039428dbd955"
+            "4bd9910abd9d87d33d24e1718f3909fe7313e69203959d674b896598e17c8498"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

@@ -2774,7 +2774,85 @@
       "path": "native-bundle accept-object"
     },
     {
-      "about": "Report bounded semantic closure for a pinned multifile native link",
+      "about": "Verify and compile one module as an independently built link unit",
+      "arguments": [
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "Module source; imports are resolved only for their contracts",
+          "help_heading": null,
+          "id": "source",
+          "kind": "positional",
+          "long": null,
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "SOURCE"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "New unit directory",
+          "help_heading": null,
+          "id": "output",
+          "kind": "option",
+          "long": "output",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": "o",
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "OUTPUT"
+        }
+      ],
+      "name": "build-unit",
+      "path": "native-bundle build-unit"
+    },
+    {
+      "about": "Link independently built units into a pinned executable bundle",
+      "arguments": [
+        {
+          "action": "Append",
+          "default_values": [],
+          "help": "Unit directory produced by build-unit; repeat once per unit",
+          "help_heading": null,
+          "id": "unit",
+          "kind": "option",
+          "long": "unit",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "DIR"
+        },
+        {
+          "action": "Set",
+          "default_values": [],
+          "help": "New bundle directory",
+          "help_heading": null,
+          "id": "output",
+          "kind": "option",
+          "long": "output",
+          "long_aliases": [],
+          "possible_values": [],
+          "required": true,
+          "short": "o",
+          "short_aliases": [],
+          "takes_value": true,
+          "value_name": "OUTPUT"
+        }
+      ],
+      "name": "link-units",
+      "path": "native-bundle link-units"
+    },
+    {
+      "about": "Report bounded semantic closure for a pinned multifile or linked-unit native bundle",
       "arguments": [
         {
           "action": "Set",
@@ -2811,7 +2889,7 @@
         {
           "action": "Set",
           "default_values": [],
-          "help": "SHA-256 of native-bundle.json obtained through a separately trusted channel",
+          "help": "SHA-256 of native-bundle.json (native-unit-link.json for linked units) obtained through a separately trusted channel",
           "help_heading": null,
           "id": "expected_build_id",
           "kind": "option",
