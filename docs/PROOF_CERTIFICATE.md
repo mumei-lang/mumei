@@ -520,10 +520,12 @@ termination requires regenerating current v2 assurance evidence.
 For a declared known no-return FFI call in the static call closure,
 `panic_abort` is classified as `allowed`. A cover witness that otherwise yields
 `success_witness=exists` is downgraded to `unknown` because the extern model
-assumes the call returns. A direct unconditional top-level call is rejected as
-vacuous before solver verification; conditional or nested calls warn and
-continue. These classifications do not themselves change the solver's
-acceptance policy.
+assumes the call returns. The CLI rejects a proven unconditional no-return
+call as vacuous before solver verification, including all-branch joins and
+bounded propagation through non-recursive helpers. A known no-return call
+found in the static closure without that evidence warns and verification
+continues. See [`panic_abort`](ASSURANCE_CLASSIFICATION.md#panic_abort) for the
+analysis boundary.
 
 Dependency freshness remains contract-oriented: it does not claim that every
 callee body byte is part of the caller's proof dependency. Positive structural

@@ -649,7 +649,7 @@ fn rule_description(rule_id: &str) -> &'static str {
         "assumed_clause" => "The clause is trusted rather than proved.",
         "noreturn_ffi_call" => "A known no-return FFI call occurs in the atom closure.",
         "unconditional_noreturn_ffi_call" => {
-            "An unconditional no-return FFI call makes the atom return point unreachable."
+            "Every path to the atom's return point calls a known no-return FFI function."
         }
         "axiom_rejected" => "Lean rejected the proof during kernel axiom audit.",
         "trait_law_violated" => "The trait implementation does not satisfy an algebraic law.",

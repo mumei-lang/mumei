@@ -1,7 +1,10 @@
-use crate::parser::{parse_atom_body_checked, Atom, Expr, Stmt};
-use crate::structural_termination::assess_structural_termination;
+use crate::parser::{parse_atom_body_checked, Atom, Expr, MatchArm, Op, Pattern, Stmt, TrustLevel};
+use crate::structural_termination::{
+    assess_structural_termination, body_static_call_surface, unconditionally_primitive_call,
+};
 use crate::trust_boundary::is_alias_of_extern;
 use crate::verification::ModuleEnv;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const KNOWN_NORETURN_FFI: &[&str] = &[
     "abort",
@@ -45,29 +48,250 @@ pub fn noreturn_ffi_in_closure(atom: &Atom, env: &ModuleEnv) -> Vec<String> {
     names
 }
 
-fn direct_noreturn_call(expr: &Expr, env: &ModuleEnv) -> Option<String> {
-    match expr {
-        Expr::Call(name, _) => is_known_noreturn_extern(name, env),
-        _ => None,
-    }
+const MAX_HELPER_DEPTH: usize = 32;
+type NoReturn = Option<BTreeSet<String>>;
+
+struct Body<'a> {
+    atom: &'a Atom,
+    stmt: Stmt,
+    binders: BTreeSet<String>,
 }
 
-fn top_level_noreturn_call(stmt: &Stmt, env: &ModuleEnv) -> Option<String> {
-    match stmt {
-        Stmt::Let { value, .. } => direct_noreturn_call(value, env),
-        Stmt::Expr(expr, _) => direct_noreturn_call(expr, env),
-        _ => None,
+impl Body<'_> {
+    fn shadows_call(&self, name: &str) -> bool {
+        let base = name.split(['.', ':']).next().unwrap_or(name);
+        self.binders.contains(base)
+            || self.atom.params.iter().any(|param| param.name == base)
+            || self.stmt.binds_name(base)
     }
-}
 
-pub fn unconditional_noreturn_ffi_call(atom: &Atom, env: &ModuleEnv) -> Option<String> {
-    let body = parse_atom_body_checked(atom).ok()?;
-    match &body {
-        Stmt::Block(statements, _) => statements
+    fn covers_match(&self, target: &Expr, arms: &[MatchArm], env: &ModuleEnv) -> bool {
+        let unguarded = || arms.iter().filter(|arm| arm.guard.is_none());
+        if unguarded().any(|arm| irrefutable(&arm.pattern)) {
+            return true;
+        }
+        let Expr::Variable(name) = target else {
+            return false;
+        };
+        if self.binders.contains(name) || self.stmt.binds_name(name) {
+            return false;
+        }
+        let Some(enum_def) = self
+            .atom
+            .params
             .iter()
-            .find_map(|stmt| top_level_noreturn_call(stmt, env)),
-        stmt => top_level_noreturn_call(stmt, env),
+            .find(|param| param.name == *name)
+            .and_then(|param| {
+                let ty = param.type_name.as_deref()?;
+                (!self.atom.type_params.iter().any(|name| name == ty))
+                    .then(|| env.get_enum(ty))
+                    .flatten()
+            })
+        else {
+            return false;
+        };
+        !enum_def.variants.is_empty()
+            && enum_def.variants.iter().all(|variant| {
+                let qualified = format!("{}::{}", enum_def.name, variant.name);
+                unguarded().any(|arm| {
+                    matches!(&arm.pattern, Pattern::Variant { variant_name, fields }
+                        if (variant_name == &variant.name || variant_name == &qualified)
+                            && fields.len() == variant.fields.len()
+                            && fields.iter().all(irrefutable))
+                })
+            })
     }
+}
+
+fn irrefutable(pattern: &Pattern) -> bool {
+    matches!(pattern, Pattern::Wildcard | Pattern::Variable(_))
+}
+
+struct Analysis<'a> {
+    env: &'a ModuleEnv,
+    visiting: HashSet<&'a str>,
+    acyclic: HashMap<(&'a str, usize), bool>,
+    summaries: HashMap<(&'a str, usize), NoReturn>,
+}
+
+impl<'a> Analysis<'a> {
+    fn atom(&self, name: &str) -> Option<&'a Atom> {
+        self.env
+            .get_atom(name)
+            .or_else(|| self.env.get_atom(&name.replace('.', "::")))
+    }
+
+    fn has_acyclic_body(&mut self, atom: &'a Atom, depth: usize) -> bool {
+        if depth > MAX_HELPER_DEPTH || self.visiting.contains(atom.name.as_str()) {
+            return false;
+        }
+        let key = (atom.name.as_str(), depth);
+        if let Some(&acyclic) = self.acyclic.get(&key) {
+            return acyclic;
+        }
+        self.visiting.insert(&atom.name);
+        // Include conditional calls: the must walk can skip an edge and still
+        // find an abort elsewhere in a recursive helper.
+        let acyclic = parse_atom_body_checked(atom).is_ok_and(|stmt| {
+            let (calls, _, is_static) = body_static_call_surface(&stmt);
+            is_static
+                && calls.into_iter().all(|name| {
+                    self.atom(&name).is_none_or(|callee| {
+                        callee.body_expr.trim().is_empty()
+                            || self.has_acyclic_body(callee, depth + 1)
+                    })
+                })
+        });
+        self.visiting.remove(atom.name.as_str());
+        self.acyclic.insert(key, acyclic);
+        acyclic
+    }
+
+    fn helper(&mut self, atom: &'a Atom, depth: usize) -> NoReturn {
+        if atom.trust_level != TrustLevel::Verified
+            || atom.is_async
+            || atom.body_expr.trim().is_empty()
+            || !self.has_acyclic_body(atom, depth)
+        {
+            return None;
+        }
+        let key = (atom.name.as_str(), depth);
+        if let Some(summary) = self.summaries.get(&key) {
+            return summary.clone();
+        }
+        let summary = self.body(atom, depth);
+        self.summaries.insert(key, summary.clone());
+        summary
+    }
+
+    fn body(&mut self, atom: &Atom, depth: usize) -> NoReturn {
+        let stmt = parse_atom_body_checked(atom).ok()?;
+        let (_, binders, _) = body_static_call_surface(&stmt);
+        let body = Body {
+            atom,
+            stmt,
+            binders,
+        };
+        self.stmt(&body.stmt, &body, depth)
+    }
+
+    fn stmt(&mut self, stmt: &Stmt, body: &Body<'_>, depth: usize) -> NoReturn {
+        match stmt {
+            Stmt::Block(stmts, _) => stmts.iter().find_map(|stmt| self.stmt(stmt, body, depth)),
+            Stmt::Let { value, .. } | Stmt::Assign { value, .. } => self.expr(value, body, depth),
+            Stmt::Expr(expr, _) => self.expr(expr, body, depth),
+            Stmt::ArrayStore { index, value, .. } => self
+                .expr(index, body, depth)
+                .or_else(|| self.expr(value, body, depth)),
+            Stmt::While { .. }
+            | Stmt::Acquire { .. }
+            | Stmt::Task { .. }
+            | Stmt::TaskGroup { .. }
+            | Stmt::Cancel { .. } => None,
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr, body: &Body<'_>, depth: usize) -> NoReturn {
+        match expr {
+            Expr::Paren(inner)
+            | Expr::ArrayAccess(_, inner)
+            | Expr::FieldAccess(inner, _)
+            | Expr::Await { expr: inner }
+            | Expr::ChanRecv { channel: inner } => self.expr(inner, body, depth),
+            Expr::Block(stmt) => self.stmt(stmt, body, depth),
+            Expr::IfThenElse {
+                cond,
+                then_branch,
+                else_branch,
+            } => self.expr(cond, body, depth).or_else(|| {
+                let mut names = self.stmt(then_branch, body, depth)?;
+                names.extend(self.stmt(else_branch, body, depth)?);
+                Some(names)
+            }),
+            Expr::Match { target, arms } => self.expr(target, body, depth).or_else(|| {
+                // The verifier has not checked exhaustiveness yet, and LLVM
+                // can fall through to a value when no arm matches.
+                if !body.covers_match(target, arms, self.env) {
+                    return None;
+                }
+                let mut names = BTreeSet::new();
+                for arm in arms {
+                    names.extend(self.stmt(&arm.body, body, depth)?);
+                }
+                Some(names)
+            }),
+            Expr::BinaryOp(left, op, right) => self.expr(left, body, depth).or_else(|| {
+                if matches!(op, Op::And | Op::Or | Op::Implies) {
+                    None
+                } else {
+                    self.expr(right, body, depth)
+                }
+            }),
+            Expr::Call(name, args) => {
+                if unconditionally_primitive_call(name)
+                    || matches!(name.as_str(), "alloc_raw" | "dealloc_raw")
+                {
+                    return None;
+                }
+                let callee = self.atom(name);
+                let ffi = if callee.is_none_or(|atom| atom.body_expr.trim().is_empty()) {
+                    is_known_noreturn_extern(name, self.env)
+                } else {
+                    None
+                };
+                if (callee.is_none() && ffi.is_none())
+                    || callee.is_some_and(|atom| atom.params.len() != args.len())
+                    || body.shadows_call(name)
+                {
+                    return None;
+                }
+                args.iter()
+                    .find_map(|arg| self.expr(arg, body, depth))
+                    .or_else(|| ffi.map(|name| BTreeSet::from([name])))
+                    .or_else(|| self.helper(callee?, depth + 1))
+            }
+            Expr::ArrayLit(args) | Expr::Perform { args, .. } => {
+                args.iter().find_map(|arg| self.expr(arg, body, depth))
+            }
+            Expr::StructInit { fields, .. } => fields
+                .iter()
+                .find_map(|(_, value)| self.expr(value, body, depth)),
+            Expr::ChanSend { channel, value } => self
+                .expr(channel, body, depth)
+                .or_else(|| self.expr(value, body, depth)),
+            Expr::CallRef { callee, args } => self
+                .expr(callee, body, depth)
+                .or_else(|| args.iter().find_map(|arg| self.expr(arg, body, depth))),
+            Expr::Lambda { .. }
+            | Expr::Async { .. }
+            | Expr::AtomRef { .. }
+            | Expr::Number(_)
+            | Expr::Float(_)
+            | Expr::StringLit(_)
+            | Expr::Variable(_) => None,
+        }
+    }
+}
+
+/// Return the known no-return extern found on every path to a return,
+/// or a disjunction of extern names when different branches call different externs.
+pub fn unconditional_noreturn_ffi_call(atom: &Atom, env: &ModuleEnv) -> Option<String> {
+    if !env
+        .extern_blocks
+        .iter()
+        .flat_map(|block| &block.functions)
+        .any(|function| KNOWN_NORETURN_FFI.contains(&function.name.as_str()))
+    {
+        return None;
+    }
+    Analysis {
+        env,
+        visiting: HashSet::from([atom.name.as_str()]),
+        acyclic: HashMap::new(),
+        summaries: HashMap::new(),
+    }
+    .body(atom, 0)
+    .map(|names| names.into_iter().collect::<Vec<_>>().join(" or "))
 }
 
 #[cfg(test)]
@@ -150,6 +374,102 @@ mod tests {
         register_extern(&mut env, "abort");
 
         assert_eq!(unconditional_noreturn_ffi_call(&atom, &env), None);
+    }
+
+    fn with_body(name: &str, body: &str) -> Atom {
+        parse_atom(&format!(
+            "atom {name}(x: i64) -> i64\nrequires: true;\nensures: true;\nbody: {body};"
+        ))
+    }
+
+    #[test]
+    fn branch_join_requires_every_path_to_call_a_noreturn_extern() {
+        let mut env = ModuleEnv::new();
+        register_extern(&mut env, "abort");
+        register_extern(&mut env, "exit");
+        for (source, expected) in [
+            ("if x > 0 { abort(); x } else { abort(); x }", Some("abort")),
+            (
+                "if x > 0 { abort(); x } else { exit(); x }",
+                Some("abort or exit"),
+            ),
+            (
+                "match x { 0 => { abort(); x }, _ => { abort(); x } }",
+                Some("abort"),
+            ),
+            ("match x { 0 => { abort(); x }, _ => x }", None),
+            ("match x { 0 => { abort(); x } }", None),
+            ("match x {}", None),
+            ("match x { _ if x > 0 => { abort(); x } }", None),
+            ("match x { _ if { abort(); x > 0 } => x, _ => x }", None),
+            ("{ while x > 0 invariant: true { abort(); }; x }", None),
+            ("{ let b = x > 0 && { abort(); true }; x }", None),
+            ("{ let b = x > 0 || { abort(); true }; x }", None),
+        ] {
+            let atom = with_body("root", source);
+            assert!(parse_atom_body_checked(&atom).is_ok(), "{source}");
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&atom, &env).as_deref(),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn helper_analysis_is_bounded_and_rejects_recursive_or_shadowed_calls() {
+        let mut env = ModuleEnv::new();
+        register_extern(&mut env, "abort");
+        for (name, source) in [
+            ("stop", "{ abort(); x }"),
+            ("relay", "stop(x)"),
+            (
+                "self_cycle",
+                "{ if x > 0 { self_cycle(x - 1) } else { x }; abort(); x }",
+            ),
+            (
+                "first",
+                "{ if x > 0 { second(x - 1) } else { x }; abort(); x }",
+            ),
+            ("second", "first(x)"),
+        ] {
+            env.register_atom(&with_body(name, source));
+        }
+        for source in ["stop(x)", "relay(x)"] {
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&with_body("root", source), &env).as_deref(),
+                Some("abort"),
+                "{source}"
+            );
+        }
+        for source in [
+            "self_cycle(x)",
+            "first(x)",
+            "second(x)",
+            "{ let stop = |y: i64| y; stop(x) }",
+        ] {
+            assert_eq!(
+                unconditional_noreturn_ffi_call(&with_body("root", source), &env),
+                None,
+                "{source}"
+            );
+        }
+        for i in 1..=MAX_HELPER_DEPTH {
+            let next = if i == MAX_HELPER_DEPTH {
+                "stop".to_string()
+            } else {
+                format!("hop{}", i + 1)
+            };
+            env.register_atom(&with_body(&format!("hop{i}"), &format!("{next}(x)")));
+        }
+        assert_eq!(
+            unconditional_noreturn_ffi_call(&with_body("root", "hop1(x)"), &env),
+            None
+        );
+        assert_eq!(
+            unconditional_noreturn_ffi_call(&with_body("root", "hop2(x)"), &env).as_deref(),
+            Some("abort")
+        );
     }
 
     #[test]
