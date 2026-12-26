@@ -31,30 +31,31 @@ the v0.7.8 candidate and changelog have not been finalized.
   the tagged commit alone; missing or untrusted keys fail closed. The public
   allowlist is on `main`; it does not establish current key custody.
 - [ ] **Release candidate preparation.** Confirm the candidate scope before
-  finalizing the changelog, bumping release versions (workspace, versioned
-  members, lockfile and version-pinned examples/fixtures), and synchronizing
-  the candidate to `main` via reviewed PRs. The v0.7.7 version bump went to
-  `develop` in [#2341](https://github.com/mumei-lang/mumei/pull/2341) before
-  the initial `main` sync in [#2342](https://github.com/mumei-lang/mumei/pull/2342).
+  finalizing the changelog, bumping the root package and versioned workspace
+  members, updating the lockfile and version-pinned examples/fixtures, and
+  synchronizing the candidate to `main` via reviewed PRs. For v0.7.7, the
+  [version bump](https://github.com/mumei-lang/mumei/pull/2341) went to
+  `develop` before the [initial `main` sync](https://github.com/mumei-lang/mumei/pull/2342).
 - [ ] **Release candidate validation.** Confirm the candidate commit is on
   `main`, reports version `0.7.8`, and passes the required CI checks. Run
   the [release workflow](../.github/workflows/release.yml) in dry-run mode
-  against the candidate to check the build matrix without uploading a GitHub
-  Release. Dry-run does not exercise the tag signature or publication gates.
+  against the exact candidate commit. Require the build matrix and the
+  packaged-artifact smoke job to pass. Dry-run does not exercise the tag
+  signature or publication gates.
 - [ ] **Claim-graph TCB baseline.** Run
   `python3 scripts/measure_claim_graph_tcb.py --format text` and
   `python3 scripts/measure_claim_graph_tcb.py --check-schema-budget` on the
   candidate. Record the per-edge totals, active schema count and `max_active`
-  in the release notes (34 active against a ceiling of 34 on `develop`).
+  in the release notes (34 active against a ceiling of 34 at `develop` commit
+  [`10a8a3dd`](https://github.com/mumei-lang/mumei/commit/10a8a3dd007bde4dd12bbe4ae8f5e39cb0bf9fda)).
   Use v0.7.8 as the first per-edge baseline; v0.7.7 did not ship the inventory.
 - [ ] **Final go/no-go and tag.** Record the maintainer's decision and the
   exact commit approved for release. Prepare and validate a decision packet
   and sheet pinned to v0.7.8; the existing
   [decision tooling](https://github.com/mumei-lang/mumei-demo/blob/main/docs/analysis/2026-12-23-v077-release-decision-tooling.md)
-  supports v0.7.7 and earlier profiles, not v0.7.8. Do not reuse a historical
-  packet. Record an explicit `accept` (proceed with the item
-  unresolved) or `defer` and a reason for each unresolved item on the
-  decision sheet, and an overall `go` or `defer` with a reason. Only after
+  must first support the v0.7.8 profile. Do not reuse a historical packet.
+  On the decision sheet, record `accept` or `defer` with a reason for each
+  unresolved item, and an overall `go` or `defer` with a reason. Only after
   an explicit go should the maintainer create and push the annotated
   SSH-signed `v0.7.8` tag for that commit. Follow the
   [release verification guide](RELEASE_VERIFICATION.md) to verify the
@@ -62,17 +63,17 @@ the v0.7.8 candidate and changelog have not been finalized.
 
 ## Non-blocking deferrals
 
-Completion of these items is not required to publish v0.7.8. They remain
-unresolved; this policy does not bypass the maintainer's go/no-go, the signing
-workflow, or the decision sheet's validation.
+Completion of these items is not required to publish v0.7.8. For any item
+below, `accept` means proceeding while it remains unresolved, not claiming
+completion. A reasoned `defer` does not by itself prevent an overall `go`.
+The maintainer's go/no-go, signing workflow, and decision sheet validation
+still apply.
 
-- **T7 C2 / Track A (including W8-1):** The private cohort, independent
-  human review and adjudication are deferred. Track A stage 1 remains open in
+- **T7 C2 / Track A:** The T7 C2 private cohort and human verdicts, Track A
+  stage 1 independent review (W8-1), and stage 2 adjudication are deferred.
+  Track A stage 1 remains open in
   [mumei-demo#938](https://github.com/mumei-lang/mumei-demo/issues/938).
-  Rehearsal data does not substitute for human judgment. Recording `accept`
-  means proceeding with these unresolved, not claiming they are complete.
-  Recording `defer` for this non-blocking item does not prevent an overall
-  `go`, but the reason for deferral must still be recorded.
+  Rehearsal data does not substitute for human judgment.
 - **Live Sigsum:** DNS registration and submission-token provisioning
   ([mumei-demo#468](https://github.com/mumei-lang/mumei-demo/issues/468))
   are deferred. Fixture evidence is not live witnessing.
