@@ -151,6 +151,8 @@ pub struct IndependentSemanticsReport {
     /// Transition relation each checked offset was compared against. An
     /// offset without an entry supports no profile claim.
     pub relations: BTreeMap<u64, StepRelation>,
+    /// Offsets of jumps relocated to another function, which leave this one.
+    pub relocated_jumps: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -794,6 +796,13 @@ fn double_check_decoded(
     };
     let tamper = tampers.window;
     let mut report = IndependentSemanticsReport::default();
+    if let Some(input) = boundary_input {
+        report.relocated_jumps = instructions
+            .iter()
+            .filter(|instruction| is_relocated_jump(instruction, input.call_targets))
+            .map(|instruction| instruction.offset)
+            .collect();
+    }
     let f0_memory_class_lane = matches!(
         layout.return_shape,
         ReturnShape::Sret {
@@ -894,7 +903,7 @@ fn double_check_decoded(
         report.record_step(instruction, &form, verdict);
         // A relocated jump is checked as a local jump, which is not the
         // transition the object performs.
-        if boundary_input.is_some_and(|input| is_relocated_jump(instruction, input.call_targets)) {
+        if report.relocated_jumps.contains(&instruction.offset) {
             report.relations.remove(&instruction.offset);
         }
     }

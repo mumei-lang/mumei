@@ -102,12 +102,23 @@ pub struct ObservedProfileJudgment {
 fn observed_steps(
     report: &IndependentSemanticsReport,
 ) -> BTreeMap<u64, (ProfileInstructionFamily, Option<StepRelation>)> {
+    let family = |offset, mnemonic: &str, operands: &str| {
+        if report.relocated_jumps.contains(&offset) {
+            ProfileInstructionFamily::CallBoundary
+        } else {
+            ProfileInstructionFamily::of(mnemonic, operands)
+        }
+    };
     let mut steps = BTreeMap::new();
     for instruction in &report.checked {
         steps.insert(
             instruction.offset,
             (
-                ProfileInstructionFamily::of(&instruction.mnemonic, &instruction.operands),
+                family(
+                    instruction.offset,
+                    &instruction.mnemonic,
+                    &instruction.operands,
+                ),
                 report.relations.get(&instruction.offset).copied(),
             ),
         );
@@ -123,10 +134,7 @@ fn observed_steps(
                 .map(|i| (i.offset, &i.mnemonic, &i.operands)),
         );
     for (offset, mnemonic, operands) in failed {
-        steps.insert(
-            offset,
-            (ProfileInstructionFamily::of(mnemonic, operands), None),
-        );
+        steps.insert(offset, (family(offset, mnemonic, operands), None));
     }
     steps
 }

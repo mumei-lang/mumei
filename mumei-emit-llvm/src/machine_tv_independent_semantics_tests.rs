@@ -4480,11 +4480,18 @@ fn relocated_jumps_support_no_profile_claim() {
         report.checked.iter().any(|c| c.mnemonic == "jmp"),
         "{report:?}"
     );
-    let branch = BTreeSet::from([ProfileInstructionFamily::Branch]);
+    // The tail jump is a call boundary, so the agreeing `retq` cannot
+    // carry that family alone.
+    let families = observed_profile_families(&report);
     assert_eq!(
-        judge_observed_profile_extension(&report, &branch, &branch)
-            .conformance
-            .claim,
+        families,
+        BTreeSet::from([ProfileInstructionFamily::CallBoundary]),
+        "{report:?}"
+    );
+    let judgment = judge_observed_profile_extension(&report, &families, &families);
+    assert_eq!(judgment.narrow_instructions, 2);
+    assert_eq!(
+        judgment.conformance.claim,
         ProfileTransferClaim::NotEstablished
     );
 }

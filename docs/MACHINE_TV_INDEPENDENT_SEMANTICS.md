@@ -223,6 +223,8 @@ come from the relation each instruction was checked against:
 | unconstrained state: calls, popping a released argument word | `unbounded` | `assumed` | no |
 | mismatch, unchecked, or relocated jump | `unbounded` | `unverified` | no, and no inclusion |
 
+A relocated jump leaves the function, so it belongs to `call_boundary`.
+
 A judgment covers only the instructions of that function and does not change
 verdicts or acceptance.
 
