@@ -955,6 +955,12 @@ fn valid_definedness_obligations(value: &Value) -> bool {
 }
 
 fn is_valid_higher_order_transfer(value: &Value) -> bool {
+    let schema = value["schema"].as_str();
+    let v2 = match schema {
+        Some("mumei.higher-order-contract/v1") => false,
+        Some("mumei.higher-order-contract/v2") => true,
+        _ => return false,
+    };
     has_exact_keys(
         value,
         &[
@@ -967,13 +973,13 @@ fn is_valid_higher_order_transfer(value: &Value) -> bool {
         ],
     ) && value["schema"].is_string()
         && value["parameter"].is_u64()
-        && is_valid_higher_order_contract(&value["expected"])
-        && (value["actual"].is_null() || is_valid_higher_order_contract(&value["actual"]))
+        && is_valid_higher_order_contract(&value["expected"], v2)
+        && (value["actual"].is_null() || is_valid_higher_order_contract(&value["actual"], v2))
         && value["status"].is_string()
         && (value["reason"].is_null() || value["reason"].is_string())
 }
 
-fn is_valid_higher_order_contract(value: &Value) -> bool {
+fn is_valid_higher_order_contract(value: &Value, v2: bool) -> bool {
     has_exact_keys(
         value,
         &[
@@ -995,8 +1001,8 @@ fn is_valid_higher_order_contract(value: &Value) -> bool {
             .as_array()
             .is_some_and(|inputs| inputs.iter().all(Value::is_string))
         && value["output"].is_string()
-        && is_valid_higher_order_clause(&value["requires"])
-        && is_valid_higher_order_clause(&value["ensures"])
+        && is_valid_higher_order_clause(&value["requires"], v2)
+        && is_valid_higher_order_clause(&value["ensures"], v2)
         && (value["effects"].is_null()
             || value["effects"]
                 .as_array()
@@ -1009,11 +1015,28 @@ fn is_valid_higher_order_contract(value: &Value) -> bool {
         && value["cancellation"].is_string()
 }
 
-fn is_valid_higher_order_clause(value: &Value) -> bool {
-    has_exact_keys(value, &["origin", "source", "query", "query_id"])
+fn is_valid_higher_order_clause(value: &Value, v2: bool) -> bool {
+    let keys = if v2 {
+        &["origin", "source", "query", "query_status", "query_id"][..]
+    } else {
+        &["origin", "source", "query", "query_id"][..]
+    };
+    let query = value.get("query").is_some_and(|query| !query.is_null());
+    let query_id = value
+        .get("query_id")
+        .is_some_and(|query_id| !query_id.is_null());
+    has_exact_keys(value, keys)
         && value["origin"].is_string()
         && (value["source"].is_null() || value["source"].is_string())
         && (value["query_id"].is_null() || value["query_id"].is_string())
+        && (!v2
+            || match value["query_status"].as_str() {
+                Some("lowered") => query && query_id,
+                Some("not_int_semantics" | "parse_error" | "unsupported_expression") => {
+                    !query && !query_id
+                }
+                _ => false,
+            })
 }
 
 fn has_exact_keys(value: &Value, keys: &[&str]) -> bool {
@@ -1555,5 +1578,75 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(codes.contains(&"trivially_true_ensures"));
         assert!(codes.contains(&"quantifier_binder_shadows_parameter"));
+    }
+
+    fn baseline_transfer(schema: &str, v2: bool) -> Value {
+        let clause = if v2 {
+            serde_json::json!({
+                "origin": "annotation",
+                "source": "true",
+                "query": ["bool", true],
+                "query_status": "lowered",
+                "query_id": "stable-id"
+            })
+        } else {
+            serde_json::json!({
+                "origin": "annotation",
+                "source": "true",
+                "query": ["bool", true],
+                "query_id": "stable-id"
+            })
+        };
+        let contract = serde_json::json!({
+            "owner": "apply",
+            "parameter": 0,
+            "inputs": ["i64"],
+            "output": "i64",
+            "requires": clause.clone(),
+            "ensures": clause,
+            "effects": null,
+            "ownership": ["value"],
+            "termination": null,
+            "termination_status": "not_declared",
+            "cancellation": "not_declared"
+        });
+        serde_json::json!({
+            "schema": schema,
+            "parameter": 0,
+            "expected": contract,
+            "actual": null,
+            "status": "unresolved",
+            "reason": null
+        })
+    }
+
+    #[test]
+    fn higher_order_baseline_accepts_legacy_v1_transfer() {
+        let transfer = baseline_transfer("mumei.higher-order-contract/v1", false);
+        assert!(is_valid_higher_order_transfer(&transfer));
+    }
+
+    #[test]
+    fn higher_order_baseline_accepts_valid_v2_transfer() {
+        let transfer = baseline_transfer("mumei.higher-order-contract/v2", true);
+        assert!(is_valid_higher_order_transfer(&transfer));
+    }
+
+    #[test]
+    fn higher_order_baseline_rejects_invalid_v2_query_status() {
+        let mut missing_status = baseline_transfer("mumei.higher-order-contract/v2", true);
+        missing_status["expected"]["requires"]
+            .as_object_mut()
+            .unwrap()
+            .remove("query_status");
+        assert!(!is_valid_higher_order_transfer(&missing_status));
+
+        let mut lowered_without_query = baseline_transfer("mumei.higher-order-contract/v2", true);
+        lowered_without_query["expected"]["requires"]["query"] = Value::Null;
+        assert!(!is_valid_higher_order_transfer(&lowered_without_query));
+
+        let mut unknown_schema = baseline_transfer("mumei.higher-order-contract/v2", true);
+        unknown_schema["schema"] = "mumei.higher-order-contract/v3".into();
+        assert!(!is_valid_higher_order_transfer(&unknown_schema));
     }
 }

@@ -36,6 +36,7 @@ struct Clause {
     origin: &'static str,
     source: Option<String>,
     query: Option<Value>,
+    query_status: &'static str,
     query_id: Option<String>,
 }
 
@@ -48,20 +49,18 @@ impl Clause {
         slot: impl Fn(&str) -> Option<usize>,
         int_semantics: bool,
     ) -> Self {
-        let query = if int_semantics {
-            source
-                .as_deref()
-                .map(parse_expression_checked)
-                .transpose()
-                .ok()
-                .and_then(|expr| {
-                    expr.as_ref().map_or_else(
-                        || Some(json!(["bool", true])),
-                        |expr| query_expr(expr, inputs, output, &slot),
-                    )
-                })
+        let (query, query_status) = if !int_semantics {
+            (None, "not_int_semantics")
+        } else if let Some(source) = source.as_deref() {
+            match parse_expression_checked(source) {
+                Err(_) => (None, "parse_error"),
+                Ok(expr) => match query_expr(&expr, inputs, output, &slot) {
+                    Some(query) => (Some(query), "lowered"),
+                    None => (None, "unsupported_expression"),
+                },
+            }
         } else {
-            None
+            (Some(json!(["bool", true])), "lowered")
         };
         let query_id = query
             .as_ref()
@@ -70,8 +69,15 @@ impl Clause {
             origin,
             source,
             query,
+            query_status,
             query_id,
         }
+    }
+}
+
+impl Contract {
+    fn has_parse_error(&self) -> bool {
+        self.requires.query_status == "parse_error" || self.ensures.query_status == "parse_error"
     }
 }
 
@@ -330,22 +336,27 @@ pub(crate) fn transfer<'a>(
         Expr::AtomRef { name } => env.get_atom(name),
         _ => None,
     };
-    let (actual, status, reason) = match atom {
-        Some(atom) => {
-            let actual = actual_contract(atom, env);
-            let reason = mismatch(env, &expected, &actual, atom);
-            let status = match reason {
-                None => "metadata_coherent",
-                Some("unresolved effect") => "unresolved",
-                Some(_) => "incompatible",
-            };
-            (Some(actual), status, reason)
-        }
-        None => (None, "unresolved", Some("a concrete atom_ref is required")),
-    };
+    let actual = atom.map(|atom| actual_contract(atom, env));
+    let (status, reason) =
+        if expected.has_parse_error() || actual.as_ref().is_some_and(Contract::has_parse_error) {
+            ("unresolved", Some("contract clause does not parse"))
+        } else {
+            match (atom, actual.as_ref()) {
+                (Some(atom), Some(actual)) => {
+                    let reason = mismatch(env, &expected, actual, atom);
+                    let status = match reason {
+                        None => "metadata_coherent",
+                        Some("unresolved effect") => "unresolved",
+                        Some(_) => "incompatible",
+                    };
+                    (status, reason)
+                }
+                _ => ("unresolved", Some("a concrete atom_ref is required")),
+            }
+        };
     Some((
         Transfer {
-            schema: "mumei.higher-order-contract/v1",
+            schema: "mumei.higher-order-contract/v2",
             parameter: index,
             expected,
             actual,
@@ -379,4 +390,25 @@ pub(crate) fn inspect(env: &ModuleEnv, body: &Stmt) -> Vec<Transfer> {
         .enumerate()
         .filter_map(|(index, arg)| transfer(env, callee, index, arg).map(|(row, _)| row))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clause_marks_unparsable_source() {
+        let clause = Clause::new(
+            Some("result >= 0 0".to_string()),
+            "annotation",
+            &["i64".to_string()],
+            Some("i64"),
+            callback_slot,
+            true,
+        );
+
+        assert_eq!(clause.query_status, "parse_error");
+        assert!(clause.query.is_none());
+        assert!(clause.query_id.is_none());
+    }
 }

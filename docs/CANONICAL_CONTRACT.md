@@ -89,10 +89,21 @@ termination, cancellation, or resource behavior.
 
 Boolean literals and comparisons over `i64` slots in integer semantics carry
 a query and a query ID. The slot is stable across renaming, and the origin
-distinguishes an omitted clause from an explicit `true`. Other predicates
-carry no query ID. `metadata_coherent` is not a solver verdict: verification
-still checks both directions of contract subsumption, and equal query IDs do
-not make declarations or proofs interchangeable.
+distinguishes an omitted clause from an explicit `true`. `query_status` records
+whether the clause was lowered, excluded by non-integer semantics, rejected by
+checked parsing (`parse_error`), or parsed but outside the inspection query
+subset (`unsupported_expression`). A query and query ID are present exactly
+when the status is `lowered`; the absent-source default is lowered as
+`["bool", true]`.
+
+New rows use the `mumei.higher-order-contract/v2` schema. Baseline validation
+continues to accept legacy v1 rows with the previous clause keys, and validates
+the v2 `query_status`/query consistency. A `parse_error` clause makes the
+transfer `unresolved` with reason `contract clause does not parse`. Other
+unsupported inspection expressions do not replace solver checking:
+`metadata_coherent` is not a solver verdict, verification still checks both
+directions of contract subsumption, and equal query IDs do not make
+declarations or proofs interchangeable.
 
 ### Type contracts
 

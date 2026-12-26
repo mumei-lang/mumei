@@ -29,6 +29,55 @@ fn run_in(root: &std::path::Path, command: &str, source: &str) -> Output {
 }
 
 #[test]
+fn malformed_callback_clause_is_rejected_by_item_parser() {
+    let source = "atom apply(f: atom_ref(i64) -> i64) -> i64\n\
+                 contract(f): ensures: result >= 0 0;\n\
+                 body: call(f, 0);\n";
+    let result = run("verify", source);
+    assert_eq!(result.status.code(), Some(4), "{}", text(&result));
+    assert!(
+        text(&result).contains("invalid callback contract"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn trailing_garbage_in_concrete_ensures_does_not_verify_callback_callers() {
+    let source = "atom concrete(x: i64) -> i64\n\
+                 ensures: result >= x 0;\n\
+                 body: x;\n\
+                 atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 contract(f): ensures: result >= arg0;\n\
+                 body: call(f, x);\n\
+                 atom run(x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 body: apply(atom_ref(concrete), x);\n";
+    let result = run("verify", source);
+    assert!(!result.status.success(), "{}", text(&result));
+    assert!(
+        text(&result).contains("contract clause does not parse"),
+        "{}",
+        text(&result)
+    );
+
+    let inspected = run("inspect-contract", source);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let caller = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "run")
+        .unwrap();
+    let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(transfer["status"], "unresolved");
+    assert_eq!(transfer["reason"], "contract clause does not parse");
+    assert_eq!(transfer["actual"]["ensures"]["query_status"], "parse_error");
+}
+
+#[test]
 fn callback_edits_invalidate_a_verified_caller() {
     let root = tempfile::tempdir().unwrap();
     let warm = run_in(root.path(), "verify", FIXTURE);
@@ -298,6 +347,7 @@ fn compatible_callback_retains_each_component() {
         .find(|atom| atom["name"] == "run")
         .unwrap();
     let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(transfer["schema"], "mumei.higher-order-contract/v2");
     assert_eq!(transfer["status"], "metadata_coherent");
     assert_eq!(transfer["expected"]["owner"], "apply");
     assert_eq!(transfer["actual"]["owner"], "publish");
@@ -313,7 +363,89 @@ fn compatible_callback_retains_each_component() {
         assert_eq!(transfer[side]["ownership"], serde_json::json!(["value"]));
         assert_eq!(transfer[side]["termination_status"], "not_declared");
         assert_eq!(transfer[side]["cancellation"], "not_declared");
+        for key in ["requires", "ensures"] {
+            assert_eq!(transfer[side][key]["query_status"], "lowered");
+        }
     }
+}
+
+#[test]
+fn unsupported_callback_predicates_remain_solver_checked() {
+    let passing = "atom target(x: i64) -> i64\n\
+                   ensures: result >= x + 1;\n\
+                   body: x + 1;\n\
+                   atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+                   ensures: result >= x + 1;\n\
+                   contract(f): ensures: result >= arg0 + 1;\n\
+                   body: call(f, x);\n\
+                   atom run(x: i64) -> i64\n\
+                   ensures: result >= x + 1;\n\
+                   body: apply(atom_ref(target), x);\n";
+    let passing_result = run("verify", passing);
+    assert!(passing_result.status.success(), "{}", text(&passing_result));
+
+    let inspected = run("inspect-contract", passing);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let caller = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "run")
+        .unwrap();
+    let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(transfer["schema"], "mumei.higher-order-contract/v2");
+    assert_eq!(transfer["status"], "metadata_coherent");
+    assert!(transfer["expected"]["ensures"]["query"].is_null());
+    assert_eq!(
+        transfer["expected"]["ensures"]["query_status"],
+        "unsupported_expression"
+    );
+
+    let failing = passing
+        .replace("ensures: result >= x + 1;", "ensures: result >= x;")
+        .replace("body: x + 1;", "body: x;");
+    let failing_result = run("verify", &failing);
+    assert!(
+        !failing_result.status.success(),
+        "{}",
+        text(&failing_result)
+    );
+    assert!(
+        text(&failing_result).contains("does not imply contract ensures"),
+        "{}",
+        text(&failing_result)
+    );
+}
+
+#[test]
+fn bitvec_semantics_marks_callback_queries_as_not_int_semantics() {
+    let source = "atom target(x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 body: x;\n\
+                 atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+                 semantics: bitvec;\n\
+                 ensures: result >= x;\n\
+                 contract(f): ensures: result >= arg0;\n\
+                 body: call(f, x);\n\
+                 atom run(x: i64) -> i64\n\
+                 ensures: result >= x;\n\
+                 body: apply(atom_ref(target), x);\n";
+    let inspected = run("inspect-contract", source);
+    assert!(inspected.status.success(), "{}", text(&inspected));
+    let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    let caller = report["atoms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|atom| atom["name"] == "run")
+        .unwrap();
+    let transfer = &caller["higher_order_transfers"][0];
+    assert_eq!(
+        transfer["expected"]["ensures"]["query_status"],
+        "not_int_semantics"
+    );
+    assert!(transfer["expected"]["ensures"]["query"].is_null());
 }
 
 #[test]
@@ -332,6 +464,7 @@ fn default_and_explicit_true_share_a_query_but_not_provenance() {
         let actual = &caller["higher_order_transfers"][0]["actual"]["requires"];
         assert_eq!(actual["origin"], origin);
         assert_eq!(actual["query"], serde_json::json!(["bool", true]));
+        assert_eq!(actual["query_status"], "lowered");
     }
 }
 

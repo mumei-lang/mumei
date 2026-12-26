@@ -201,7 +201,8 @@ use std::path::Path;
 /// (duplicate transition / undeclared state) temporal effect state machines.
 /// Version 97 checks signed division overflow (`i64::MIN / -1`) under `--check-i64-overflow`
 /// in the `Int` verifier encoding.
-pub const VERIFIER_POLICY_VERSION: u32 = 97;
+/// Version 98 fails closed on malformed higher-order contract expressions.
+pub const VERIFIER_POLICY_VERSION: u32 = 98;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3738,7 +3739,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "6a790d0b7fd381ee2325a1846ec143803dbc664c54f3435eab1fdc0a31c1c374"
+            "a1292f2de292195cb82d52ac650b4a67c6144a37c45faeb98ce9e93fc9a3ec56"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3790,7 +3791,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_97() {
+    fn effect_free_proof_hash_matches_policy_version_98() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3799,7 +3800,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "ba99d03b71da792100161560fd60ff91a1f9eab3a1cc4249b504ee048905ca08"
+            "56d013e65bdde9ea9e3628fd897ccaf2041ac93d204ba6fe3e4479af978227b4"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
