@@ -55,7 +55,7 @@ def test_register_only_instructions_are_runnable(instruction):
         "movq %rdi, %rax; syscall",
         "movq %rdi, %rax\nsyscall",
         "movq $sym, %rax",
-        ".incbin \"/etc/passwd\"",
+        '.incbin "/etc/passwd"',
         "",
     ],
 )

@@ -22,13 +22,27 @@ from pathlib import Path
 
 SCHEMA = "mumei.hardware-observation/v1"
 # GPR number order with %rsp left out.
-REGISTERS = "rax rcx rdx rbx rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15".split()
+REGISTERS = [
+    "rax",
+    "rcx",
+    "rdx",
+    "rbx",
+    "rbp",
+    "rsi",
+    "rdi",
+    "r8",
+    "r9",
+    "r10",
+    "r11",
+    "r12",
+    "r13",
+    "r14",
+    "r15",
+]
 FLAG_BITS = {"cf": 0, "zf": 6, "sf": 7, "of": 11}
 CONDITIONS = "e|ne|s|ns|l|ge|le|g|b|ae|be|a"
 
-_REG = (
-    r"%(?:[re]?(?:ax|bx|cx|dx|si|di|bp)|[abcd]l|[sd]il|bpl|r(?:8|9|1[0-5])[bdw]?)"
-)
+_REG = r"%(?:[re]?(?:ax|bx|cx|dx|si|di|bp)|[abcd]l|[sd]il|bpl|r(?:8|9|1[0-5])[bdw]?)"
 _NUMBER = r"-?(?:0x[0-9a-fA-F]+|[0-9]+)"
 _OPERAND = rf"(?:{_REG}|\${_NUMBER})"
 _ADDRESS = rf"(?:{_NUMBER})?\((?:{_REG})?(?:,\s*{_REG}(?:,\s*[1248])?)?\)"
@@ -132,9 +146,7 @@ def driver(cases):
 
 def state_json(registers, flags):
     return {
-        "registers": {
-            name: f"{value:#x}" for name, value in zip(REGISTERS, registers)
-        },
+        "registers": {name: f"{value:#x}" for name, value in zip(REGISTERS, registers)},
         "flags": flags,
     }
 
