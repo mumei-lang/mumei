@@ -606,3 +606,44 @@ fn a_boolean_callback_result_is_a_boolean_in_a_chained_callback() {
         }
     }
 }
+
+#[test]
+fn an_aliased_callback_keeps_its_contract_and_result_type() {
+    for (case, requires, body, expected) in [
+        (
+            "branches",
+            "arg0",
+            "if c { call(f, b) } else { let g = f; call(g, b) }",
+            true,
+        ),
+        (
+            "alias_of_alias",
+            "arg0",
+            "{ let g = f; let h = g; call(h, b) }",
+            true,
+        ),
+        ("precondition", "!arg0", "{ let g = f; call(g, b) }", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(bool) -> bool, b: bool, c: bool) -> bool\n\
+             requires: b;\n\
+             contract(f): requires: {requires}, ensures: result;\n\
+             ensures: result;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("precondition '! arg0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}

@@ -2223,6 +2223,24 @@ fn function_type_of_param(
         })
 }
 
+/// The parameter a callee name stands for: the parameter itself, or the
+/// function-typed one whose value a local such as `let g = f;` holds.
+fn callback_param_of_local<'p, 'a>(
+    vc: &VCtx<'a>,
+    atom: &'p Atom,
+    name: &str,
+    env: &Env<'a>,
+) -> Option<&'p crate::parser::ast::Param> {
+    if let Some(param) = atom.params.iter().find(|p| p.name == name) {
+        return Some(param);
+    }
+    let value = env.get(name)?;
+    atom.params.iter().find(|p| {
+        function_type_of_param(vc, p).is_some()
+            && *value == datatype::param_z3_value_for_vc(vc, &p.name, p.type_name.as_deref())
+    })
+}
+
 fn bind_pattern_int_types(
     vc: &VCtx,
     pattern: &Pattern,
@@ -9782,10 +9800,8 @@ pub(crate) fn expr_to_z3<'a>(
             // callee が Variable の場合、current_atom のパラメータから contract 情報を取得
             if let Expr::Variable(callee_var_name) = callee.as_ref() {
                 if let Some(current_atom) = vc.current_atom {
-                    if let Some(param) = current_atom
-                        .params
-                        .iter()
-                        .find(|p| p.name == *callee_var_name)
+                    if let Some(param) =
+                        callback_param_of_local(vc, current_atom, callee_var_name, env)
                     {
                         let return_type_name = function_type_of_param(vc, param)
                             .and_then(|ty| ty.fn_return_type().map(|ty| ty.display_name()));
