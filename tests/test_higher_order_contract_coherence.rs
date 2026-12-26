@@ -614,3 +614,281 @@ fn incompatible_branches_do_not_verify() {
         }
     }
 }
+
+fn callback_shape(clause: &str, with_caller: bool) -> Output {
+    let mut source = format!(
+        "atom target(n: i64) -> i64 ensures: result == n; body: n;\n\
+         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+         {clause};\n\
+         body: call(f, x);\n"
+    );
+    if with_caller {
+        source.push_str("atom run(x: i64) -> i64 body: apply(atom_ref(target), x);\n");
+    }
+    run("verify", &source)
+}
+
+fn assert_rejected(clause: &str, with_caller: bool, code: i32, diagnostic: &str) {
+    let result = callback_shape(clause, with_caller);
+    assert_eq!(
+        result.status.code(),
+        Some(code),
+        "{clause} (caller: {with_caller}): {}",
+        text(&result)
+    );
+    assert!(
+        text(&result).contains(diagnostic),
+        "{clause} (caller: {with_caller}): {}",
+        text(&result)
+    );
+}
+
+#[test]
+fn a_well_formed_callback_shape_verifies() {
+    for with_caller in [false, true] {
+        let result = callback_shape(
+            "contract(f): requires: arg0 == arg0, ensures: result == arg0",
+            with_caller,
+        );
+        assert!(result.status.success(), "{}", text(&result));
+    }
+}
+
+#[test]
+fn malformed_callback_contracts_are_syntax_errors() {
+    let invalid = "invalid callback contract for 'f' in 'apply'";
+    for (clause, diagnostic) in [
+        ("contract(f): requires: arg0 >= , ensures: true", invalid),
+        ("contract(f): ensures: result >= (", invalid),
+        ("contract(f): requires: true, ensures: ", invalid),
+        ("contract(f): requires: true, ensure: false", invalid),
+        ("contract(f): ensures: true, ensures: false", invalid),
+        (
+            "contract(f): requires: true ensures: false",
+            "missing its terminating `;`",
+        ),
+        ("contract(f): bogus", "missing callback contract clauses"),
+        (
+            "contract(x): ensures: true",
+            "requires a unique atom_ref parameter",
+        ),
+        (
+            "contract(g): ensures: true",
+            "requires a unique atom_ref parameter",
+        ),
+    ] {
+        for with_caller in [false, true] {
+            assert_rejected(clause, with_caller, 4, diagnostic);
+        }
+    }
+}
+
+#[test]
+fn unsupported_callback_clauses_fail_verification() {
+    for (clause, alone, transferred) in [
+        (
+            "contract(f): requires: arg0 + 1",
+            "requires 'arg0 + 1' must be boolean",
+            "contract requires 'arg0 + 1' must be boolean",
+        ),
+        (
+            "contract(f): requires: nosuch(arg0)",
+            "Unknown function: nosuch",
+            "Unknown function: nosuch",
+        ),
+        (
+            "contract(f): ensures: nosuch(result)",
+            "Unknown function: nosuch",
+            "Unknown function: nosuch",
+        ),
+        (
+            "contract(f): requires: nosuch >= 0",
+            "precondition 'nosuch >= 0' may not hold",
+            "precondition 'nosuch >= 0' may not hold",
+        ),
+    ] {
+        assert_rejected(clause, false, 1, alone);
+        assert_rejected(clause, true, 1, transferred);
+    }
+}
+
+#[test]
+fn an_unsupported_callback_guarantee_rejects_the_transfer() {
+    for (clause, diagnostic) in [
+        ("contract(f): ensures: arg0 + 1", "ensures must be boolean"),
+        (
+            "contract(f): ensures: nosuch >= 0",
+            "does not imply contract ensures",
+        ),
+    ] {
+        assert_rejected(clause, true, 1, diagnostic);
+    }
+}
+
+#[test]
+fn a_boolean_callback_guarantee_naming_only_the_result_verifies() {
+    let source = "atom target(b: bool) -> bool ensures: result; body: true;\n\
+        atom apply(f: atom_ref(bool) -> bool, b: bool) -> bool\n\
+        requires: b;\n\
+        contract(f): requires: arg0, ensures: result;\n\
+        body: call(f, b);\n\
+        atom run(b: bool) -> bool requires: b; body: apply(atom_ref(target), b);\n";
+    let result = run("verify", source);
+    assert!(result.status.success(), "{}", text(&result));
+}
+
+#[test]
+fn a_boolean_callback_result_is_a_boolean_in_a_chained_callback() {
+    for (case, first_guarantee, body, expected) in [
+        ("nested", ", ensures: result", "call(g, call(f, b))", true),
+        (
+            "let_bound",
+            ", ensures: result",
+            "{ let first = call(f, b); call(g, first) }",
+            true,
+        ),
+        ("unguaranteed", "", "call(g, call(f, b))", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(bool) -> bool, g: atom_ref(bool) -> bool, b: bool) -> bool\n\
+             requires: b;\n\
+             contract(f): requires: arg0{first_guarantee};\n\
+             contract(g): requires: arg0, ensures: result;\n\
+             ensures: result;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("call_with_contract(g): precondition 'arg0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_aliased_callback_keeps_its_contract_and_result_type() {
+    for (case, requires, body, expected) in [
+        (
+            "branches",
+            "arg0",
+            "if c { call(f, b) } else { let g = f; call(g, b) }",
+            true,
+        ),
+        (
+            "alias_of_alias",
+            "arg0",
+            "{ let g = f; let h = g; call(h, b) }",
+            true,
+        ),
+        ("precondition", "!arg0", "{ let g = f; call(g, b) }", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(bool) -> bool, b: bool, c: bool) -> bool\n\
+             requires: b;\n\
+             contract(f): requires: {requires}, ensures: result;\n\
+             ensures: result;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("precondition '! arg0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_aliased_callback_keeps_its_argument_domains() {
+    for (case, requires, expected) in [
+        ("in_range", "n >= 0 && n <= 4294967295", true),
+        ("above_u32_max", "n >= 0", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(u32) -> u32, n: i64) -> i64\n\
+             requires: {requires};\n\
+             contract(f): ensures: result >= 0;\n\
+             ensures: result >= 0;\n\
+             body: {{ let g = f; call(g, n) }};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("may be outside the 'u32' domain"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_callee_is_resolved_before_its_arguments_reassign_it() {
+    for (case, first, second, expected) in [
+        ("callee_accepts", "arg0 >= 0", "arg0 > 0", true),
+        ("callee_rejects", "arg0 > 0", "arg0 >= 0", false),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref(i64) -> i64, h: atom_ref(i64) -> i64) -> i64\n\
+             requires: true;\n\
+             contract(f): requires: {first};\n\
+             contract(h): requires: {second};\n\
+             ensures: true;\n\
+             body: {{ let g = f; call(g, {{ g = h; 0 }}) }};\n"
+        );
+        let output = run("verify", &source);
+        assert_eq!(
+            output.status.success(),
+            expected,
+            "{case}: {}",
+            text(&output)
+        );
+        if !expected {
+            assert!(
+                text(&output).contains("precondition 'arg0 > 0' may not hold"),
+                "{case}: {}",
+                text(&output)
+            );
+        }
+    }
+}
+
+#[test]
+fn callback_argument_names_do_not_clobber_the_callers() {
+    for (case, body) in [
+        ("direct", "call(f, [0, 0], arg0)"),
+        ("aliased", "{ let g = f; call(g, [0, 0], arg0) }"),
+    ] {
+        let source = format!(
+            "atom apply(f: atom_ref([u32], [u32]) -> i64, arg0: [u32]) -> i64\n\
+             requires: len(arg0) == 1 && arg0[0] >= 0 && arg0[0] <= 10;\n\
+             ensures: true;\n\
+             body: {body};\n"
+        );
+        let output = run("verify", &source);
+        assert!(output.status.success(), "{case}: {}", text(&output));
+    }
+}

@@ -205,7 +205,10 @@ use std::path::Path;
 /// Version 99 resolves capability performs with lexical scope, not textual substitution.
 /// Version 100 rejects vacuous contracts when all branches or non-recursive
 /// helper calls establish an unconditional no-return FFI call.
-pub const VERIFIER_POLICY_VERSION: u32 = 100;
+/// Version 101 rejects non-boolean callback preconditions at indirect call sites,
+/// encodes boolean callback results as booleans and applies callback contracts
+/// through local aliases.
+pub const VERIFIER_POLICY_VERSION: u32 = 101;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3851,7 +3854,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "3c0ae848eae06317b458955b48d220ef03554f6ad2103feb1233b08d49bd5f04"
+            "c6233e2902718302bc4c1a42dc4ca1adbe1d19f71297d18cfd491df0e4251752"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3903,7 +3906,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_100() {
+    fn effect_free_proof_hash_matches_policy_version_101() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3912,7 +3915,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "df3baaca228e769ab73792c1e1dda3021e4ef51082e39f782eba9004dd1ada37"
+            "22975df7487fb013c523c7e05dfffc922af2eae65eb0aa618eb4039428dbd955"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
