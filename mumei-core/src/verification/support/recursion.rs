@@ -3,6 +3,7 @@ use super::super::types::Diagnostic;
 use crate::ast::TypeRef;
 use crate::lowering::{lower, LoweredType};
 use crate::parser::*;
+use crate::verification::higher_order;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -383,6 +384,9 @@ fn contract_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
             continue;
         }
         let ast = parse_expression(text);
+        edges.extend(higher_order::ref_call_targets_in_expr(
+            module_env, atom, &ast,
+        ));
         for name in collect_call_edges_expr(&ast) {
             if let Some(resolved) = resolve_edge_name(module_env, &name) {
                 edges.push(resolved);
@@ -396,6 +400,7 @@ fn contract_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
 fn all_call_edges(module_env: &ModuleEnv, atom: &Atom) -> Vec<String> {
     let mut edges = contract_call_edges(module_env, atom);
     let body = parse_atom_body(atom);
+    edges.extend(higher_order::ref_call_targets(module_env, atom, &body));
     for name in collect_call_edges_stmt(&body) {
         if let Some(resolved) = resolve_edge_name(module_env, &name) {
             edges.push(resolved);
@@ -1574,6 +1579,13 @@ pub fn structural_descent_position(module_env: &ModuleEnv, scc: &RecursiveScc) -
         let atom = module_env.get_atom(member)?;
         min_arity = min_arity.min(atom.params.len());
         let body = parse_atom_body(atom);
+        // Structural descent does not analyze the arguments of reference calls.
+        if higher_order::ref_call_targets(module_env, atom, &body)
+            .iter()
+            .any(|target| members.contains(target))
+        {
+            return None;
+        }
         let mut sites = Vec::new();
         collect_recursive_calls_stmt(
             &body,

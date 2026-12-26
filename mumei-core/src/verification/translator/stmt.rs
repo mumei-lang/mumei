@@ -55,6 +55,18 @@ fn collect_array_shared_markers<'a>(env: &Env<'a>) -> Env<'a> {
 // obligations or mutate effect/linear state. The loop invariant is part of
 // the retranslation path: solver-backed facts and any repeated obligation
 // probes may rely on it, but facts they import stay conditional on it.
+fn loop_expr_to_z3<'a>(
+    vc: &VCtx<'a>,
+    expr: &Expr,
+    env: &mut Env<'a>,
+    solver: Option<&Solver<'a>>,
+) -> MumeiResult<Dynamic<'a>> {
+    // Loop expressions and the body each start with the same conservative
+    // callback state; do not carry condition writes into the body or exit.
+    let _callback_frame = vc.isolated_callback_frame();
+    expr_to_z3(vc, expr, env, solver)
+}
+
 fn repeated_loop_condition_to_z3<'a>(
     vc: &VCtx<'a>,
     cond: &Expr,
@@ -67,7 +79,7 @@ fn repeated_loop_condition_to_z3<'a>(
     vc.path_cond_stack
         .borrow_mut()
         .push(loop_assumption.clone());
-    let result = expr_to_z3(vc, cond, env, Some(solver));
+    let result = loop_expr_to_z3(vc, cond, env, Some(solver));
     vc.path_cond_stack.borrow_mut().truncate(path_len);
     vc.in_match_guard_coverage.set(coverage_mode);
     result
@@ -515,10 +527,11 @@ fn check_while_invariant<'a>(
     let recorder_len_at_trial_start = vc.body_obligation_failures.borrow().len();
     vc.suppress_obligation_assume.set(true);
     let result = (|| -> MumeiResult<bool> {
-        let inv =
-            with_array_shared_markers_restored(env, |env| expr_to_z3(vc, invariant, env, None))?
-                .as_bool()
-                .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
+        let inv = with_array_shared_markers_restored(env, |env| {
+            loop_expr_to_z3(vc, invariant, env, None)
+        })?
+        .as_bool()
+        .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
         solver.push();
         solver.assert(&Bool::and(ctx, &[&path_cond, &inv.not()]));
         let base = super::context::check_with_literal_lemmas(vc, solver);
@@ -532,7 +545,7 @@ fn check_while_invariant<'a>(
         havoc_vars(vc, &mut step_env, &modified_set, Some(solver));
         let step = (|| -> MumeiResult<SatResult> {
             let inv_h = with_array_shared_markers_restored(&mut step_env, |env| {
-                expr_to_z3(vc, invariant, env, None)
+                loop_expr_to_z3(vc, invariant, env, None)
             })?
             .as_bool()
             .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -540,17 +553,20 @@ fn check_while_invariant<'a>(
             let result = (|| -> MumeiResult<SatResult> {
                 solver.assert(&path_cond);
                 solver.assert(&inv_h);
-                let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                let c_h = loop_expr_to_z3(vc, cond, &mut step_env, Some(solver))?
                     .as_bool()
                     .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                 solver.assert(&c_h);
-                stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                {
+                    let _callback_frame = vc.isolated_callback_frame();
+                    stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                }
                 if vc.body_obligation_failures.borrow().len() > recorder_len_at_trial_start {
                     return Ok(SatResult::Sat);
                 }
                 loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                 let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
-                    expr_to_z3(vc, invariant, env, None)
+                    loop_expr_to_z3(vc, invariant, env, None)
                 })?
                 .as_bool()
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -1431,6 +1447,8 @@ fn record_binding_lambda<'a>(
     env: &mut Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) {
+    // Lambda-shape inference can retranslate a condition or scrutinee.
+    let _callback_frame = vc.isolated_callback_frame();
     match resolve_lambda_expr(vc, value, env, solver_opt) {
         Some(lambda) => vc
             .local_lambdas
@@ -2535,6 +2553,10 @@ pub(crate) fn stmt_to_z3<'a>(
                     )));
                 }
             }
+            let callback_target = vc
+                .callback_bindings
+                .borrow()
+                .eval_expr(value, vc.module_env);
             let val = match value.as_ref() {
                 Expr::ArrayAccess(array, index) => {
                     super::expr::bind_struct_array_element(vc, var, array, index, env, solver_opt)?
@@ -2557,6 +2579,9 @@ pub(crate) fn stmt_to_z3<'a>(
                 super::z3_types::mark_array_shared(ctx, env, var);
             }
             profile_solver_assertion(vc, &format!("let_{}", var), None);
+            vc.callback_bindings
+                .borrow_mut()
+                .bind_let(var, callback_target);
             Ok(val)
         }
         Stmt::Assign { var, value, .. } => {
@@ -2605,6 +2630,10 @@ pub(crate) fn stmt_to_z3<'a>(
                 return Ok(val);
             }
             reject_struct_projection_slot_collisions(vc, var, value, env)?;
+            let callback_target = vc
+                .callback_bindings
+                .borrow()
+                .eval_expr(value, vc.module_env);
             let val = match value.as_ref() {
                 Expr::ArrayAccess(array, index) => {
                     super::expr::bind_struct_array_element(vc, var, array, index, env, solver_opt)?
@@ -2627,6 +2656,9 @@ pub(crate) fn stmt_to_z3<'a>(
                 super::z3_types::mark_array_shared(ctx, env, var);
             }
             profile_solver_assertion(vc, &format!("assign_{}", var), None);
+            vc.callback_bindings
+                .borrow_mut()
+                .assign(var, callback_target);
             Ok(val)
         }
         Stmt::ArrayStore {
@@ -2916,11 +2948,14 @@ pub(crate) fn stmt_to_z3<'a>(
             Ok(stored_val)
         }
         Stmt::Block(stmts, _) => {
-            let mut last: Dynamic = Int::from_i64(ctx, 0).into();
-            for s in stmts {
-                last = stmt_to_z3(vc, s, env, solver_opt)?;
-            }
-            Ok(last)
+            vc.callback_bindings.borrow_mut().push_scope();
+            let result = stmts
+                .iter()
+                .try_fold(Int::from_i64(ctx, 0).into(), |_, stmt| {
+                    stmt_to_z3(vc, stmt, env, solver_opt)
+                });
+            vc.callback_bindings.borrow_mut().pop_scope();
+            result
         }
         Stmt::While {
             cond,
@@ -2929,6 +2964,9 @@ pub(crate) fn stmt_to_z3<'a>(
             body,
             span,
         } => {
+            vc.callback_bindings
+                .borrow_mut()
+                .invalidate_assigned_in_stmt(stmt, vc.module_env);
             // Loop Invariant 検証ロジック
             if let Some(solver) = solver_opt {
                 let mut loop_shared_markers = std::collections::HashMap::new();
@@ -3076,7 +3114,7 @@ pub(crate) fn stmt_to_z3<'a>(
 
                 let marks = obligation_marks(vc);
                 let inv = with_array_shared_markers_restored(env, |env| {
-                    expr_to_z3(vc, &effective_invariant, env, None)
+                    loop_expr_to_z3(vc, &effective_invariant, env, None)
                 })?
                 .as_bool()
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -3115,7 +3153,7 @@ pub(crate) fn stmt_to_z3<'a>(
                     havoc_vars(vc, &mut step_env, &modified, Some(solver));
                     let marks = obligation_marks(vc);
                     let inv_h = with_array_shared_markers_restored(&mut step_env, |env| {
-                        expr_to_z3(vc, &effective_invariant, env, None)
+                        loop_expr_to_z3(vc, &effective_invariant, env, None)
                     })?
                     .as_bool()
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -3125,7 +3163,7 @@ pub(crate) fn stmt_to_z3<'a>(
                     let result = (|| -> MumeiResult<Result<SatResult, MumeiError>> {
                         solver.assert(&path_cond);
                         solver.assert(&inv_h);
-                        let c_h = expr_to_z3(vc, cond, &mut step_env, Some(solver))?
+                        let c_h = loop_expr_to_z3(vc, cond, &mut step_env, Some(solver))?
                             .as_bool()
                             .ok_or(MumeiError::type_error("While condition must be boolean"))?;
                         rebind_deferred_obligations(vc, marks, &inv_h);
@@ -3136,13 +3174,16 @@ pub(crate) fn stmt_to_z3<'a>(
                         // translation pass, so they must not duplicate into the
                         // recorder.
                         let recorder_len_before_step = vc.body_obligation_failures.borrow().len();
-                        stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                        {
+                            let _callback_frame = vc.isolated_callback_frame();
+                            stmt_to_z3(vc, body, &mut step_env, Some(solver))?;
+                        }
                         vc.body_obligation_failures
                             .borrow_mut()
                             .truncate(recorder_len_before_step);
                         loop_shared_markers.extend(collect_array_shared_markers(&step_env));
                         let inv_after = with_array_shared_markers_restored(&mut step_env, |env| {
-                            expr_to_z3(vc, &effective_invariant, env, None)
+                            loop_expr_to_z3(vc, &effective_invariant, env, None)
                         })?
                         .as_bool()
                         .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -3184,7 +3225,7 @@ pub(crate) fn stmt_to_z3<'a>(
                     havoc_vars(vc, &mut term_env, &modified, Some(solver));
                     let marks = obligation_marks(vc);
                     let inv_h = with_array_shared_markers_restored(&mut term_env, |env| {
-                        expr_to_z3(vc, invariant, env, None)
+                        loop_expr_to_z3(vc, invariant, env, None)
                     })?
                     .as_bool()
                     .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -3198,7 +3239,7 @@ pub(crate) fn stmt_to_z3<'a>(
                     let marks = obligation_marks(vc);
                     let v_before =
                         as_int_like(&with_array_shared_markers_restored(&mut term_env, |env| {
-                            expr_to_z3(vc, dec_expr, env, None)
+                            loop_expr_to_z3(vc, dec_expr, env, None)
                         })?)
                         .ok_or(MumeiError::type_error(
                             "decreases expression must be integer",
@@ -3239,14 +3280,17 @@ pub(crate) fn stmt_to_z3<'a>(
                     solver.assert(&c_h);
                     // Same isolation for the termination-step re-translation.
                     let recorder_len_before_term = vc.body_obligation_failures.borrow().len();
-                    stmt_to_z3(vc, body, &mut term_env, Some(solver))?;
+                    {
+                        let _callback_frame = vc.isolated_callback_frame();
+                        stmt_to_z3(vc, body, &mut term_env, Some(solver))?;
+                    }
                     vc.body_obligation_failures
                         .borrow_mut()
                         .truncate(recorder_len_before_term);
                     loop_shared_markers.extend(collect_array_shared_markers(&term_env));
                     let v_after =
                         as_int_like(&with_array_shared_markers_restored(&mut term_env, |env| {
-                            expr_to_z3(vc, dec_expr, env, None)
+                            loop_expr_to_z3(vc, dec_expr, env, None)
                         })?)
                         .ok_or(MumeiError::type_error(
                             "decreases expression must be integer",
@@ -3290,7 +3334,7 @@ pub(crate) fn stmt_to_z3<'a>(
                 havoc_vars(vc, &mut post_env, &modified, Some(solver));
                 let marks = obligation_marks(vc);
                 let inv_post = with_array_shared_markers_restored(&mut post_env, |env| {
-                    expr_to_z3(vc, invariant, env, None)
+                    loop_expr_to_z3(vc, invariant, env, None)
                 })?
                 .as_bool()
                 .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
@@ -3310,11 +3354,11 @@ pub(crate) fn stmt_to_z3<'a>(
             }
 
             let inv = with_array_shared_markers_restored(env, |env| {
-                expr_to_z3(vc, invariant, env, None)
+                loop_expr_to_z3(vc, invariant, env, None)
             })?
             .as_bool()
             .ok_or(MumeiError::type_error("Invariant must be boolean"))?;
-            let c_not = expr_to_z3(vc, cond, env, None)?
+            let c_not = loop_expr_to_z3(vc, cond, env, None)?
                 .as_bool()
                 .ok_or(MumeiError::type_error("While condition must be boolean"))?
                 .not();

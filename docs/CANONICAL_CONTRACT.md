@@ -72,9 +72,12 @@ This is the main surface-vs-elaborated diff in the first implementation slice. F
 
 ### Higher-order transfers
 
-A JSON inspection row in `higher_order_transfers` describes a root call that
-passes a value to a typed parameter with a `contract(...)` annotation. The
-row compares the parameter and the concrete `atom_ref` target: their
+A JSON inspection row in `higher_order_transfers` describes a call in the atom
+body, including nested calls, that passes a value to a typed parameter with a
+`contract(...)` annotation. Local aliases of a concrete `atom_ref` are tracked
+lexically. A join retains a target only if all alternatives agree; a loop
+invalidates references that it may reassign. The row compares the parameter
+and the concrete `atom_ref` target: their
 signatures, clause origins, flat effect sets, ownership modes, and declared
 termination or cancellation components. An omitted effect set on the type is
 shown as `null`, not an explicit empty list. `not_declared` makes no

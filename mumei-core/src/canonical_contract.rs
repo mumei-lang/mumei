@@ -524,7 +524,7 @@ fn build_canonical_contract_atom(
         Vec::new()
     };
     let higher_order_transfers = if include_obligation_ids {
-        crate::verification::higher_order::inspect(module_env, &hir.body_stmt)
+        crate::verification::higher_order::inspect(module_env, atom, &hir.body_stmt)
     } else {
         Vec::new()
     };
