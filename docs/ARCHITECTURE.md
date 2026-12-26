@@ -3,9 +3,96 @@ layout: default
 title: "Compiler Architecture — Mumei"
 description: "Mumei compiler architecture, verification pipeline, HIR/MIR lowering, Z3 checking, LLVM emission, and proof certificate flow."
 keywords: "mumei, compiler architecture, formal verification, Z3, LLVM, proof certificates"
+mermaid: true
 ---
 
 # 🏗️ Mumei Compiler Architecture
+
+## C4 views
+
+Three zoom levels: the ecosystem in context, its containers (repositories), and the components inside `mumei`.
+
+### Level 1: System context
+
+```mermaid
+flowchart LR
+  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
+  eco["<b>Mumei ecosystem</b><br/>[Software System]<br/>Checks code against contracts<br/>and issues evidence"]
+  llm["<b>LLM provider</b><br/>[External System, optional]"]
+  ci["<b>Consumer or CI</b><br/>[External System]<br/>Accepts or rejects evidence"]
+  dev -- "existing code, specs, .mm" --> eco
+  eco -- "counterexamples, certificates" --> dev
+  eco -. "generation, repair" .-> llm
+  eco -- "proof certificates" --> ci
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#fff
+  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
+  class dev person
+  class eco system
+  class llm,ci ext
+```
+
+### Level 2: Containers
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+  dev["<b>Developer or AI coding agent</b><br/>[Person]"]
+  subgraph eco["Mumei ecosystem [Software System]"]
+    agent["<b>mumei-agent</b><br/>[Container: Python CLI, MCP]<br/>Proposes: audit, extract-spec, migrate, heal"]
+    core["<b>mumei</b><br/>[Container: Rust CLI, Z3]<br/>Decides .mm contracts"]
+    lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]<br/>Decides selected Z3 unknowns"]
+    demo["<b>mumei-demo</b><br/>[Container: scenarios, benchmarks]<br/>Measures; never strengthens evidence"]
+  end
+  llm["<b>LLM provider</b><br/>[External System, optional]"]
+  ci["<b>Consumer or CI</b><br/>[External System]<br/>verify-cert, claims"]
+  dev -- "existing code or spec" --> agent
+  dev -- ".mm contracts" --> core
+  agent -- "candidate .mm" --> core
+  agent -. "generation, repair" .-> llm
+  core -- "unknown obligations" --> lean
+  lean -- "lean_verified" --> core
+  core -- "counterexample → heal" --> agent
+  core -- "proof certificate" --> ci
+  demo -. "measures" .-> core
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+  classDef ext fill:#999999,stroke:#8a8a8a,color:#fff
+  class dev person
+  class agent,core,lean,demo container
+  class llm,ci ext
+  style eco fill:none,stroke:#444,stroke-dasharray:5 5
+```
+
+### Level 3: Components of `mumei`
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 240}}}%%
+flowchart TB
+  user["<b>Developer, mumei-agent or CI</b><br/>[Person / Container]"]
+  subgraph core["mumei [Container: Rust CLI, Z3]"]
+    cli["<b>CLI commands</b><br/>[Component: src/commands]<br/>verify, build, verify-cert"]
+    front["<b>Front end</b><br/>[Component: mumei-core]<br/>parse, resolve, monomorphize, lower to HIR"]
+    verifier["<b>Verifier</b><br/>[Component: mumei-core, Z3]<br/>proves requires / ensures / effects"]
+    cert["<b>Proof certificates</b><br/>[Component: mumei-core proof_cert]<br/>certificates, escalation bundles"]
+    emit["<b>Emitters</b><br/>[Component: mumei-emit-*]<br/>LLVM IR, Rust, Python, JSON, proofbook"]
+  end
+  lean["<b>mumei-lean</b><br/>[Container: Python, Lean 4]"]
+  user -- ".mm source" --> cli
+  cli --> front --> verifier
+  verifier -- "verified / counterexample / unknown" --> cert
+  verifier -- "verified only" --> emit
+  cert -- "unknown obligations" --> lean
+  lean -- "lean_verified" --> cert
+  cert -- "certificate or counterexample" --> user
+  classDef person fill:#08427b,stroke:#073b6f,color:#fff
+  classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef container fill:#438dd5,stroke:#3c7fc0,color:#fff
+  class user person
+  class cli,front,verifier,cert,emit component
+  class lean container
+  style core fill:none,stroke:#444,stroke-dasharray:5 5
+```
 
 ## Pipeline
 
