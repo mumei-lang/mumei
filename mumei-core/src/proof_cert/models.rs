@@ -621,6 +621,13 @@ pub struct EscalationCandidate {
     pub body_summary: String,
     #[serde(default)]
     pub encoding: ProofEncoding,
+    /// Evidence-generation metadata for this escalation candidate.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_evidence_generation"
+    )]
+    pub evidence_generation: Option<EvidenceGenerationMetadata>,
     pub escalation_reason: EscalationReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logic_fragment_tag: Option<LogicFragment>,

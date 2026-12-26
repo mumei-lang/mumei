@@ -5815,6 +5815,7 @@ impl S {
                 body_expr: "0".to_string(),
                 body_summary: "0".to_string(),
                 encoding: proof_cert::ProofEncoding::Int,
+                evidence_generation: None,
                 escalation_reason: proof_cert::EscalationReason::NonlinearArithmetic,
                 logic_fragment_tag: None,
                 logic_fragment_tags: Vec::new(),

@@ -35,6 +35,23 @@
       "body_expr": "{ 0 }",
       "body_summary": "{ 0 }",
       "encoding": "int",
+      "evidence_generation": {
+        "schema": "mumei.evidence-generation/v1",
+        "semantic_model": {
+          "integer_encoding": "int",
+          "f64_model": "exact_rational"
+        },
+        "additional_checks": {
+          "fixed_width_overflow_check": false
+        },
+        "assurance_checks": {
+          "vacuity_check": false
+        },
+        "execution_envelope": {
+          "status": "deferred",
+          "detail": "execution-envelope provenance is operational policy, not semantic evidence identity; solver timeout/resource bounds are not represented as semantic evidence strength in v1"
+        }
+      },
       "escalation_reason": "nonlinear_arithmetic",
       "logic_fragment_tag": "nonlinear_arithmetic",
       "logic_fragment_tags": [
