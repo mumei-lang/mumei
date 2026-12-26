@@ -99,7 +99,12 @@
       }
     },
     {
-      "if": { "properties": { "reason": { "const": "region_isolation_violation" } } },
+      "if": {
+        "properties": {
+          "profile": { "const": "mumei.native-multifile-provided-effects/v1" },
+          "reason": { "const": "region_isolation_violation" }
+        }
+      },
       "then": { "properties": { "runtime_region_isolation": { "const": "inconsistent" } } }
     }
   ],

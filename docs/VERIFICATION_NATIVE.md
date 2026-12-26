@@ -3775,8 +3775,10 @@ make generated `perform` stubs into host calls.
 
 If the contract includes `region_isolation`, the command checks the reproduced
 `program.o` for reserved sections, definitions and text relocations, and
-disallows writable data and BSS unless explicitly permitted. It does not check
-runtime memory accesses. Without a policy, isolation remains `unchecked`.
+disallows writable static storage (including BSS, thread-local storage and common
+symbols) unless explicitly permitted. Policy names are matched exactly as stored
+in the object, including any leading underscores. This does not check runtime
+memory accesses. Without a policy, isolation remains `unchecked`.
 Type/contract coherence across independently built modules is always
 `unchecked`.
 

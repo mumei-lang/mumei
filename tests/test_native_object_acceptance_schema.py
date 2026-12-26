@@ -131,6 +131,10 @@ def test_link_closure_region_isolation(profile: str, isolation: str) -> None:
         assert not validator.is_valid(
             dict(report, profile="mumei.native-multifile-no-external-effects/v1")
         )
+    elif profile == "no-external-effects":
+        validator.validate(
+            dict(report, outcome="rejected", linked_verified=False, reason="region_isolation_violation")
+        )
 
 
 PROVIDER_SCHEMA = json.loads(

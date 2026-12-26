@@ -14,7 +14,8 @@ use mumei_core::native_bundle::{
 };
 use mumei_core::parser::Atom;
 use object::{
-    Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionKind, SymbolKind, SymbolSection,
+    Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionFlags, SectionKind, SymbolKind,
+    SymbolSection,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -124,7 +125,19 @@ fn region_isolated(bytes: &[u8], policy: &RegionIsolationPolicy) -> Result<bool,
                 .iter()
                 .any(|prefix| name.starts_with(prefix))
     };
-    let writable_data = |kind| matches!(kind, SectionKind::Data | SectionKind::UninitializedData);
+    let writable_storage = |section: &object::Section<'_, '_>| match section.flags() {
+        SectionFlags::Elf { sh_flags, .. } => {
+            sh_flags.contains(object::elf::SHF_WRITE | object::elf::SHF_ALLOC)
+        }
+        _ => matches!(
+            section.kind(),
+            SectionKind::Data
+                | SectionKind::UninitializedData
+                | SectionKind::Tls
+                | SectionKind::UninitializedTls
+                | SectionKind::TlsVariables
+        ),
+    };
     let relocation_symbol_is_reserved = |index| -> Result<bool, object::Error> {
         let symbol = file.symbol_by_index(index)?;
         if reserved_symbol(symbol.name()?) {
@@ -139,7 +152,7 @@ fn region_isolated(bytes: &[u8], policy: &RegionIsolationPolicy) -> Result<bool,
     for section in file.sections() {
         if owned_sections.contains(section.name()?)
             || (!policy.allow_module_writable_data
-                && writable_data(section.kind())
+                && writable_storage(&section)
                 && section.size() > 0)
         {
             return Ok(false);
@@ -180,10 +193,15 @@ fn region_isolated(bytes: &[u8], policy: &RegionIsolationPolicy) -> Result<bool,
         if reserved_symbol(symbol.name()?) {
             return Ok(false);
         }
-        if !policy.allow_module_writable_data && symbol.kind() == SymbolKind::Data {
-            if let Some(index) = symbol.section_index() {
-                if writable_data(file.section_by_index(index)?.kind()) {
-                    return Ok(false);
+        if !policy.allow_module_writable_data {
+            if symbol.section() == SymbolSection::Common {
+                return Ok(false);
+            }
+            if symbol.kind() == SymbolKind::Data {
+                if let Some(index) = symbol.section_index() {
+                    if writable_storage(&file.section_by_index(index)?) {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -312,6 +330,10 @@ fn evaluate(
                         contract
                             .provided_effects
                             .iter()
+                            .filter(|provider| {
+                                provider.provider_kind == ProviderKind::Host
+                                    || record.link_build.runtime_source_sha256.is_some()
+                            })
                             .flat_map(|provider| &provider.symbols),
                     )
                     .map(String::as_str)
@@ -490,6 +512,9 @@ mod tests {
         for source in [
             ".data\n.byte 1",
             ".bss\n.space 1",
+            ".section .tdata,\"awT\",@progbits\n.byte 1",
+            ".section .tbss,\"awT\",@nobits\n.space 1",
+            ".comm storage,8,8",
             ".data\n.globl storage\n.type storage,@object\nstorage:",
         ] {
             let obj = assembled(source);

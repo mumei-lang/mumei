@@ -8996,6 +8996,16 @@ fn accept_link_covers_backend_symbols_but_rejects_reserved_text_relocations() {
     assert_eq!(missing["runtime_region_isolation"], "unchecked");
     assert_eq!(missing["reason"], "unprovided_effect");
 
+    contract.as_object_mut().unwrap().remove("provided_symbols");
+    contract["provided_effects"] = serde_json::json!([
+        {"effect": "Arithmetic", "provider_kind": "embedded_runtime", "symbols": ["__divti3"]}
+    ]);
+    contract["runtime_source_sha256"] = serde_json::json!("0".repeat(64));
+    let missing_runtime = provided_link_report(&source, &bundle, &id, &contract, 1);
+    assert_eq!(missing_runtime["effect_closure"], "inconsistent");
+    assert_eq!(missing_runtime["reason"], "unprovided_effect");
+
+    contract = provider_contract();
     contract["provided_symbols"] = serde_json::json!(["__divti3"]);
     let admitted = provided_link_report(&source, &bundle, &id, &contract, 0);
     assert_eq!(admitted["effect_closure"], "checked");
@@ -9096,6 +9106,26 @@ fn accept_link_rejects_invalid_provider_contract_input_without_a_report() {
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+
+    let mut input = provider_contract().to_string();
+    input.extend(std::iter::repeat_n(' ', 1024 * 1024 - input.len()));
+    fs::write(&path, input).unwrap();
+    let output = accept_link_with_provider(&source, &bundle, &id, &path);
+    assert_eq!(output.status.code(), Some(0));
+
+    #[cfg(unix)]
+    {
+        let symlink = root.path().join("provider-link.json");
+        std::os::unix::fs::symlink(&path, &symlink).unwrap();
+        let output = accept_link_with_provider(&source, &bundle, &id, &symlink);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("cannot read native link provider contract"),
+            "{stderr}"
+        );
     }
 }
 
