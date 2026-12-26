@@ -14,7 +14,7 @@ Mumei verifies `.mm` contracts with Z3 against modeled semantics and emits machi
 
 ![Mumei ecosystem: mumei-agent proposes, mumei and mumei-lean decide, mumei-demo measures](docs/assets/ecosystem.svg)
 
-Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explicit acceptance rules decide; the demo measures results and never strengthens evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
+Agents propose; Core + Z3, Lean, and explicit acceptance rules decide; the demo measures without strengthening evidence. See the canonical [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
 | Repository | Role | Authority | Start here when |
 | --- | --- | --- | --- |
@@ -25,9 +25,9 @@ Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the L
 
 ## Trust boundary
 
-**Guarantees:** supported `.mm` contracts are checked against the verifier's modeled semantics, with outcomes and limitations represented in reports and certificates.
+**Guarantees:** Supported `.mm` contracts are checked against modeled semantics; reports and certificates record outcomes and limits.
 
-**Does not guarantee:** arbitrary program correctness, complete modeling of runtime/FFI behavior, or semantic equivalence merely because an artifact or external proof is present. Review the [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) before treating evidence as trusted.
+**Does not guarantee:** arbitrary program correctness, full runtime/FFI modeling, or semantic equivalence from an artifact or external proof. See the [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md).
 
 ## Try it
 
@@ -50,47 +50,26 @@ counter_example: {"amount": Number(1), "balance": Number(0)}
 ❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)
 ```
 
-Add only `amount <= balance` to `requires`, then rerun:
-
-```mumei
-atom withdraw(balance: i64, amount: i64) -> i64
-    requires: balance >= 0 && amount >= 0 && amount <= balance;
-    ensures: result >= 0;
-    effects: [];
-    body: balance - amount;
-```
-
-```bash
-mumei verify withdraw.mm
-```
+Add `amount <= balance` to `requires` and rerun:
 
 ```text
 ✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)
 ```
 
-An atom with `ensures: false;` is rejected as `ensures_unsat` before a proof attempt. Exit codes: buggy `withdraw` 1; fixed `withdraw` 0; `ensures: false` 1.
+`ensures: false;` is rejected as `ensures_unsat` before any proof attempt.
 
-```mumei
-atom impossible(n: i64) -> i64
-    requires: n >= 0;
-    ensures: false;
-    effects: [];
-    body: n + 1;
-```
-
-```bash
-mumei verify impossible.mm
-```
-
-**Start from existing code with mumei-agent:** use the [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) and [the full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
+**Start from existing code with mumei-agent:** with `mumei` on `PATH`, save the [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go) as `nth.go`; see the [full flow](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md).
 
 ```bash
 git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
-MUMEI_BIN="$HOME/repos/mumei/target/debug/mumei" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
-python -c 'import json; r=json.load(open("report.json")); print("verification_status=" + r["verification_status"] + "; verification_violations=" + str(r["verification_violations"]))'
+MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
+jq -r '.verification_status, .verification_violations[]' report.json
 ```
 
-``verification_status=refuted; verification_violations=['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']``
+```text
+refuted
+Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+```
 
 ## Install
 
@@ -121,13 +100,9 @@ cargo install --path .
 
 ## Documentation
 
-- **Start:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md)
-- **Use:** [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
-- **Reference:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md)
-- **Trust & design:** [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
-- **Project:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md)
-
-The complete categorized guide is in [docs/README.md](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md).
+- **Start/use:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) · [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **Reference/trust:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **Project:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md) · [Complete docs guide](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md)
 
 ## License
 

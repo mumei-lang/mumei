@@ -14,7 +14,7 @@ Mumei はモデル化された意味論に基づき `.mm` 契約を Z3 で検証
 
 ![Mumei ecosystem: mumei-agentが提案し、mumeiとmumei-leanが判断し、mumei-demoが測定する](docs/assets/ecosystem.svg)
 
-エコシステムでは LLM・agent・adapter が候補を提案し、Mumei Core + Z3、Lean kernel、明示的な受け入れ規則が判断します。demo は結果を測定するだけで evidence を強化しません。正規の境界は [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
+agent は提案し、Core + Z3、Lean、明示的な受け入れ規則が判断します。demo は evidence を強化せずに測定します。正規の境界は [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
 
 | リポジトリ | 役割 | 権限 | こんな場合に |
 | --- | --- | --- | --- |
@@ -25,9 +25,9 @@ Mumei はモデル化された意味論に基づき `.mm` 契約を Z3 で検証
 
 ## 信頼境界
 
-**保証すること:** 対応する `.mm` 契約を verifier がモデル化する意味論に基づいて検査し、結果と制約を report と certificate に記録します。
+**保証すること:** 対応する `.mm` 契約をモデル化された意味論に基づいて検査し、結果と制約を report と certificate に記録します。
 
-**保証しないこと:** 任意のプログラムの正しさ、runtime/FFI 動作の完全なモデル化、artifact や外部証明が存在するだけで成立する意味的同値性です。evidence を信頼する前に [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を確認してください。
+**保証しないこと:** 任意のプログラムの正しさ、runtime/FFI の完全なモデル化、artifact や外部証明だけに基づく意味的同値性です。[acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を参照してください。
 
 ## 試してみる
 
@@ -50,47 +50,26 @@ counter_example: {"amount": Number(1), "balance": Number(0)}
 ❌ Verification: 0 passed, 1 failed, 0 unverifiable, 0 skipped (cached), 0 Lean escalation candidate(s)
 ```
 
-`requires` に `amount <= balance` だけを追加して再実行します。
-
-```mumei
-atom withdraw(balance: i64, amount: i64) -> i64
-    requires: balance >= 0 && amount >= 0 && amount <= balance;
-    ensures: result >= 0;
-    effects: [];
-    body: balance - amount;
-```
-
-```bash
-mumei verify withdraw.mm
-```
+`requires` に `amount <= balance` を追加して再実行します。
 
 ```text
 ✅ Verification passed: 1 item(s) verified, 0 Lean escalation candidate(s)
 ```
 
-`ensures: false;` は証明前に `ensures_unsat` として拒否されます。exit code は buggy `withdraw` が 1、修正版が 0、`ensures: false` が 1 です。
+`ensures: false;` は証明を試みる前に `ensures_unsat` として拒否されます。
 
-```mumei
-atom impossible(n: i64) -> i64
-    requires: n >= 0;
-    ensures: false;
-    effects: [];
-    body: n + 1;
-```
-
-```bash
-mumei verify impossible.mm
-```
-
-**既存コードからmumei-agentで試す:** [Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go)を使い、[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)を参照してください。
+**既存コードからmumei-agentで試す:** `mumei` を `PATH` に置き、[Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go)を `nth.go` として保存します。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
 
 ```bash
 git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
-MUMEI_BIN="$HOME/repos/mumei/target/debug/mumei" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
-python -c 'import json; r=json.load(open("report.json")); print("verification_status=" + r["verification_status"] + "; verification_violations=" + str(r["verification_violations"]))'
+MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
+jq -r '.verification_status, .verification_violations[]' report.json
 ```
 
-``verification_status=refuted; verification_violations=['Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)']``
+```text
+refuted
+Go function `nth` can index `values[idx]` without a bounds contract (Z3 counterexample: idx=-1, len_values=0)
+```
 
 ## インストール
 
@@ -121,13 +100,9 @@ cargo install --path .
 
 ## ドキュメント
 
-- **開始:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md)
-- **利用:** [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
-- **リファレンス:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [生成 CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md)
-- **信頼性と設計:** [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
-- **プロジェクト:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md)
-
-分類済みの全ガイドは [docs/README.md](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md) を参照してください。
+- **開始・利用:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md) · [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **参照・信頼:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md) · [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **プロジェクト:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md) · [全ガイド](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md)
 
 ## ライセンス
 
