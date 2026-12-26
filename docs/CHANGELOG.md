@@ -1,3 +1,13 @@
+## Unreleased
+
+- **Higher-order contract fail-closed handling**: callback contract parsing now
+  rejects trailing or malformed expressions as inconclusive instead of
+  accepting a truncated formula. Inspection rows use
+  `mumei.higher-order-contract/v2` with `query_status`; malformed clauses are
+  reported as unresolved, and baseline readers continue accepting v1 rows.
+  Verifier policy version 98 invalidates verdicts affected by the stricter
+  contract handling.
+
 ### v0.7.7 release
 
 - **Contract-checking soundness**: solver-backed checks now cover while-condition
