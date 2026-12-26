@@ -175,6 +175,13 @@ and a kill after a commit with a later request still pending. Compare them
 using the same `mumei evidence check-effect-trace <trace> --profile <profile> --json`
 command.
 
+mumei-lean has an independent Lean model of this classifier
+([`EFFECT_TRACE_WORLD_MODEL.md`](https://github.com/mumei-lang/mumei-lean/blob/develop/docs/EFFECT_TRACE_WORLD_MODEL.md)).
+`tests/fixtures/effect_trace/world_lean_corpus.json` is replayed by both
+checkers. When a rule, failure kind or report field changes here, change the
+model and regenerate the corpus there, then copy it back. Agreement on the
+corpus is testing, not a proof that the two checkers are equivalent.
+
 ## Failure classes and fail-closed behavior
 
 Machine-readable failure kinds include:
