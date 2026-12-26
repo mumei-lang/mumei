@@ -246,6 +246,22 @@ fn hierarchy_uses_normalized_leaves_and_parent_subsumption() {
         inspected_transfer(&stateful_leaf)["reason"],
         "non-flat effect has no callback type representation"
     );
+
+    let root = tempfile::tempdir().unwrap();
+    let warm = run_in(root.path(), "verify", &source);
+    assert!(warm.status.success(), "{}", text(&warm));
+    let cached = run_in(root.path(), "verify", &source);
+    assert!(text(&cached).contains("'run': skipped (unchanged, cached)"));
+    let unlinked = source.replace("effect Audit parent: Root;", "effect Audit;");
+    let edited = run_in(root.path(), "verify", &unlinked);
+    assert_eq!(edited.status.code(), Some(1), "{}", text(&edited));
+    assert!(!text(&edited).contains("'run': skipped (unchanged, cached)"));
+    let unknown_parent = source.replace("parent: Root;", "parent: [Root, Missing];");
+    assert_eq!(
+        inspected_transfer(&unknown_parent)["reason"],
+        "unresolved effect"
+    );
+    assert_verification(&unknown_parent, Some("unresolved effect"));
 }
 
 #[test]
@@ -281,6 +297,19 @@ fn resource_allowance_is_checked_on_both_sides_of_transfer() {
     let root = tempfile::tempdir().unwrap();
     let initial = run_in(root.path(), "verify", &source);
     assert!(initial.status.success(), "{}", text(&initial));
+    let cached = run_in(root.path(), "verify", &source);
+    assert!(text(&cached).contains("'run': skipped (unchanged, cached)"));
+    let without_declaration = run_in(root.path(), "verify", &hidden);
+    assert_eq!(without_declaration.status.code(), Some(1));
+    let output = text(&without_declaration);
+    assert!(
+        output.contains("allows resource 'Log' not declared by the atom"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("'run': skipped (unchanged, cached)"),
+        "{output}"
+    );
     let edited = run_in(
         root.path(),
         "verify",
@@ -351,6 +380,77 @@ fn callback_resource_allowance_covers_reachable_atoms() {
 }
 
 #[test]
+fn an_unresolved_indirect_call_cannot_hide_callback_resources() {
+    let source = "resource Db priority: 1 mode: exclusive;\n\
+        atom helper(n: i64) -> i64 resources: [Db]; body: n;\n\
+        atom pure(n: i64) -> i64 body: n;\n\
+        atom target(n: i64) -> i64 body: { let f = atom_ref(pure); call(f, n) };\n\
+        atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
+        contract(f): resources: []; body: call(f, x);\n\
+        atom run(x: i64) -> i64 body: apply(atom_ref(target), x);";
+    assert_verification(source, None);
+    let shadow = source.replace(
+        "let f = atom_ref(pure); call(f, n)",
+        "let helper = |x| x; helper(n)",
+    );
+    assert_verification(&shadow, None);
+    let ambiguous = source.replace(
+        "atom_ref(pure); call(f, n)",
+        "if n > 0 { atom_ref(helper) } else { atom_ref(pure) }; call(f, n)",
+    );
+    for src in [
+        ambiguous,
+        source.replace("atom_ref(pure);", "atom_ref(missing);"),
+    ] {
+        let row = inspected_transfer(&src);
+        assert_eq!(row["status"], "unresolved");
+        assert_eq!(
+            row["reason"],
+            "cannot determine resources of an unresolved indirect call"
+        );
+    }
+    assert_verification(
+        &source.replace(
+            "atom_ref(pure); call(f, n)",
+            "if n > 0 { atom_ref(helper) } else { atom_ref(pure) }; call(f, n)",
+        ),
+        Some("cannot determine resources of an unresolved indirect call"),
+    );
+}
+
+#[test]
+fn callback_resource_order_checks_the_evaluated_callee_under_a_lock() {
+    let source = "resource Db priority: 1 mode: exclusive;\n\
+        resource Log priority: 2 mode: exclusive;\n\
+        atom target(x: i64) -> i64 resources: [Db]; body: { acquire Db { x } };\n\
+        atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64 resources: [Db, Log];\n\
+        contract(f): resources: [Db]; body: { acquire Log { call({ f }, x) } };\n\
+        atom run(x: i64) -> i64 body: apply(atom_ref(target), x);";
+    assert_verification(source, Some("may acquire 'Db' while 'Log' is held"));
+    assert_verification(
+        &source.replace("call({ f }, x)", "call(if x >= 0 { f } else { f }, x)"),
+        Some("Callback resource hierarchy violation"),
+    );
+    assert_verification(
+        &source
+            .replace("acquire Log", "acquire Db")
+            .replace(
+                "contract(f): resources: [Db];",
+                "contract(f): resources: [Log];",
+            )
+            .replace(
+                "resources: [Db]; body: { acquire Db",
+                "resources: [Log]; body: { acquire Log",
+            ),
+        None,
+    );
+    assert_verification(
+        &source.replace("contract(f): resources: [Db]; ", ""),
+        Some("indirect call has no known resource allowance"),
+    );
+}
+
+#[test]
 fn component_only_contracts_enable_transfer_checks() {
     let source = "atom target(n: i64) -> i64 body: n;\n\
         atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64\n\
@@ -388,6 +488,23 @@ fn termination_total_admits_measures_but_not_unmeasured_loops() {
     assert_verification(
         &measured.replace("termination: total, ", ""),
         Some("termination component"),
+    );
+    let root = tempfile::tempdir().unwrap();
+    let base = source.replace("termination: total, ", "");
+    let warm = run_in(root.path(), "verify", &base);
+    assert!(warm.status.success(), "{}", text(&warm));
+    let cached = run_in(root.path(), "verify", &base);
+    assert!(text(&cached).contains("'run': skipped (unchanged, cached)"));
+    let edited = run_in(
+        root.path(),
+        "verify",
+        &base.replace("body: n;", "decreases: n; body: n;"),
+    );
+    assert_eq!(edited.status.code(), Some(1), "{}", text(&edited));
+    assert!(
+        text(&edited).contains("termination component"),
+        "{}",
+        text(&edited)
     );
     let looping = source.replace(
         "body: n;",
@@ -1191,6 +1308,14 @@ fn malformed_callback_contracts_are_syntax_errors() {
         ("contract(f): termination: partial", invalid),
         ("contract(f): resources: Db", invalid),
         ("contract(f): resources: [Db Log]", invalid),
+        (
+            "contract(f): resources: [Db,]",
+            "expected resources: [Name, ...]",
+        ),
+        (
+            "contract(f): termination: total, typo: true",
+            "unknown clause 'typo'",
+        ),
         ("contract(f): effect_pre: { Door: Open }", invalid),
         ("contract(f): effect_post: { Door: Closed }", invalid),
         (

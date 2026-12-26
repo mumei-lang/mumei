@@ -274,6 +274,9 @@ impl CallbackEnv {
                     }
                 }
                 let is_local_lambda = matches!(self.lookup(name), CallbackTarget::LocalLambda(_));
+                if !is_local_lambda {
+                    visit.direct_call(name);
+                }
                 for (index, arg) in args.iter().enumerate() {
                     if !is_local_lambda {
                         visit.argument(name, index, arg, self);
@@ -283,9 +286,7 @@ impl CallbackEnv {
             }
             Expr::CallRef { callee, args } => {
                 let target = self.walk_expr(callee, visit);
-                if let CallbackTarget::AtomRef(name) = &target {
-                    visit.ref_call(name);
-                }
+                visit.ref_call(&target);
                 for (index, arg) in args.iter().enumerate() {
                     if let CallbackTarget::AtomRef(name) = &target {
                         visit.argument(name, index, arg, self);
@@ -373,7 +374,8 @@ fn joined_expression_target(targets: &[CallbackTarget]) -> CallbackTarget {
 trait Visit {
     fn module_env(&self) -> &ModuleEnv;
     fn argument(&mut self, _: &str, _: usize, _: &Expr, _: &CallbackEnv) {}
-    fn ref_call(&mut self, _: &str) {}
+    fn direct_call(&mut self, _: &str) {}
+    fn ref_call(&mut self, _: &CallbackTarget) {}
     fn write(&mut self, _: usize, _: &str) {}
     fn writes_only(&self) -> bool {
         false
@@ -381,28 +383,56 @@ trait Visit {
 }
 
 pub(crate) fn ref_call_targets(env: &ModuleEnv, atom: &Atom, body: &Stmt) -> Vec<String> {
-    let mut calls = RefCalls(env, Vec::new());
+    classify_ref_calls(env, atom, body).targets
+}
+
+fn classify_ref_calls<'a>(env: &'a ModuleEnv, atom: &Atom, body: &Stmt) -> RefCalls<'a> {
+    let mut calls = RefCalls::new(env);
     CallbackEnv::for_atom(atom).walk_stmt(body, &mut calls);
-    calls.1
+    calls
 }
 
 pub(crate) fn ref_call_targets_in_expr(env: &ModuleEnv, atom: &Atom, expr: &Expr) -> Vec<String> {
-    let mut calls = RefCalls(env, Vec::new());
+    let mut calls = RefCalls::new(env);
     CallbackEnv::for_atom(atom).walk_expr(expr, &mut calls);
-    calls.1
+    calls.targets
 }
 
-struct RefCalls<'a>(&'a ModuleEnv, Vec<String>);
+struct RefCalls<'a> {
+    env: &'a ModuleEnv,
+    targets: Vec<String>,
+    direct_targets: Vec<String>,
+    unresolved: bool,
+}
+
+impl<'a> RefCalls<'a> {
+    fn new(env: &'a ModuleEnv) -> Self {
+        Self {
+            env,
+            targets: Vec::new(),
+            direct_targets: Vec::new(),
+            unresolved: false,
+        }
+    }
+}
 
 impl Visit for RefCalls<'_> {
     fn module_env(&self) -> &ModuleEnv {
-        self.0
+        self.env
     }
 
-    fn ref_call(&mut self, name: &str) {
-        if self.0.get_atom(name).is_some() {
-            self.1.push(name.to_owned());
+    fn ref_call(&mut self, target: &CallbackTarget) {
+        match target {
+            CallbackTarget::AtomRef(name) if self.env.get_atom(name).is_some() => {
+                self.targets.push(name.clone());
+            }
+            CallbackTarget::LocalLambda(_) => {}
+            _ => self.unresolved = true,
         }
+    }
+
+    fn direct_call(&mut self, name: &str) {
+        self.direct_targets.push(name.to_owned());
     }
 }
 
@@ -460,6 +490,8 @@ struct Contract {
     effects: Option<Vec<String>>,
     resolved_effects: Vec<String>,
     resources: Vec<String>,
+    #[serde(skip)]
+    unresolved_resource_calls: bool,
     ownership: Vec<&'static str>,
     termination: Option<String>,
     termination_status: &'static str,
@@ -678,6 +710,7 @@ fn expected_contract(
         effects: ty.effect_set.clone(),
         resolved_effects: resolved_effects(env, ty.effect_set.as_deref().unwrap_or_default()),
         resources: param.fn_contract_resources.clone().unwrap_or_default(),
+        unresolved_resource_calls: false,
         // Indirect MIR/LLVM calls do not carry the borrow/consume ABI.
         ownership: vec!["value"; inputs.len()],
         termination: param.fn_contract_termination.clone(),
@@ -692,8 +725,9 @@ fn expected_contract(
     })
 }
 
-pub(crate) fn reachable_resources(atom: &Atom, env: &ModuleEnv) -> BTreeSet<String> {
+pub(crate) fn reachable_resources(atom: &Atom, env: &ModuleEnv) -> (BTreeSet<String>, bool) {
     let mut resources = BTreeSet::new();
+    let mut unresolved = false;
     let mut visited = HashSet::new();
     let mut pending = vec![atom];
     while let Some(callee) = pending.pop() {
@@ -703,21 +737,24 @@ pub(crate) fn reachable_resources(atom: &Atom, env: &ModuleEnv) -> BTreeSet<Stri
         resources.extend(callee.resources.iter().cloned());
         let body = parse_atom_body(callee);
         collect_acquired_resource_names_stmt(&body, &mut resources);
-        let direct = super::support::recursion::collect_call_edges_stmt(&body);
+        let calls = classify_ref_calls(env, callee, &body);
+        unresolved |= calls.unresolved;
         pending.extend(
-            direct
+            calls
+                .direct_targets
                 .into_iter()
-                .chain(ref_call_targets(env, callee, &body))
+                .chain(calls.targets)
                 .filter_map(|name| {
                     env.get_atom(&name)
                         .or_else(|| env.get_atom(&name.replace('.', "::")))
                 }),
         );
     }
-    resources
+    (resources, unresolved)
 }
 
 fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
+    let (resources, unresolved_resource_calls) = reachable_resources(atom, env);
     let inputs: Vec<_> = atom
         .params
         .iter()
@@ -786,7 +823,8 @@ fn actual_contract(atom: &Atom, env: &ModuleEnv) -> Contract {
         ensures: clause(Atom::DECLARED_ENSURES, &atom.ensures, ensures),
         resolved_effects: resolved_effects(env, &effects),
         effects: Some(effects),
-        resources: reachable_resources(atom, env).into_iter().collect(),
+        resources: resources.into_iter().collect(),
+        unresolved_resource_calls,
         ownership: atom
             .params
             .iter()
@@ -833,6 +871,8 @@ fn mismatch(
     // Cancellation is not modeled in Z3, even when the callback promises totality.
     } else if actual.cancellation == "unsupported" {
         Some("cancellation/concurrency has no callback type representation")
+    } else if actual.unresolved_resource_calls {
+        Some("cannot determine resources of an unresolved indirect call")
     } else if actual
         .resources
         .iter()
@@ -914,7 +954,10 @@ pub(crate) fn transfer_with_bindings<'a>(
                     let reason = mismatch(env, &expected, actual, atom);
                     let status = match reason {
                         None => "metadata_coherent",
-                        Some("unresolved effect") => "unresolved",
+                        Some(
+                            "unresolved effect"
+                            | "cannot determine resources of an unresolved indirect call",
+                        ) => "unresolved",
                         Some(_) => "incompatible",
                     };
                     (status, reason)
@@ -985,7 +1028,7 @@ mod tests {
         }
         assert_eq!(
             reachable_resources(env.get_atom("first").unwrap(), &env),
-            BTreeSet::from(["Db".to_string()])
+            (BTreeSet::from(["Db".to_string()]), false)
         );
     }
 
@@ -1011,7 +1054,7 @@ mod tests {
             ["int", "sub", ["i64", "2"], int]
         ]);
         for (source, output, expected) in [
-            ("((x))", None, arg),
+            ("((x))", None, arg.clone()),
             (
                 "(x && !x) => ((result == false) || (x != true))",
                 Some("bool"),
@@ -1027,6 +1070,25 @@ mod tests {
             ("y <= 0", None, json!(["int", "le", int, zero])),
             ("y > 0", None, json!(["int", "gt", int, zero])),
             ("y >= 0", None, json!(["int", "ge", int, zero])),
+            (
+                "!x || x && y > 0 => y + 1 * 2 >= 0",
+                None,
+                json!([
+                    "implies",
+                    ["or", ["not", arg], ["and", arg, ["int", "gt", int, zero]]],
+                    [
+                        "int",
+                        "ge",
+                        [
+                            "int",
+                            "add",
+                            int,
+                            ["int", "mul", ["i64", "1"], ["i64", "2"]]
+                        ],
+                        zero
+                    ]
+                ]),
+            ),
         ] {
             let expr = parse_expression_checked(source).unwrap();
             assert_eq!(

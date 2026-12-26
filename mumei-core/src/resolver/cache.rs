@@ -212,7 +212,10 @@ use std::path::Path;
 /// and checks transfers at calls through a resolved local atom reference.
 /// Version 103 checks callback resource and termination allowances and
 /// supports hierarchical effects at callback transfers.
-pub const VERIFIER_POLICY_VERSION: u32 = 103;
+/// Version 104 refuses unknown indirect-call resource footprints at callback
+/// transfers, checks indirect calls under a lock, and tracks callee resource
+/// declarations in callers' proof hashes.
+pub const VERIFIER_POLICY_VERSION: u32 = 104;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -850,7 +853,12 @@ fn hash_atom_reference_target(hasher: &mut Sha256, target: &Atom, module_env: &M
     for resource in &target.resources {
         hash_field(hasher, "atom_ref.resource", resource);
     }
-    for resource in crate::verification::higher_order::reachable_resources(target, module_env) {
+    let (resources, unresolved) =
+        crate::verification::higher_order::reachable_resources(target, module_env);
+    if unresolved {
+        hash_field(hasher, "atom_ref.unresolved_resource_calls", "true");
+    }
+    for resource in resources {
         if !target.resources.contains(&resource) {
             hash_field(hasher, "atom_ref.reachable_resource", &resource);
         }
@@ -1009,6 +1017,9 @@ fn hash_callee_contract(
     hasher.update(callee_atom.requires.as_bytes());
     hasher.update(b":");
     hasher.update(callee_atom.ensures.as_bytes());
+    for resource in &callee_atom.resources {
+        hash_field(hasher, "callee.resource", resource);
+    }
     if let Some(ref dec) = callee_atom.decreases {
         hasher.update(b"|decreases:");
         hasher.update(dec.as_bytes());
@@ -3883,7 +3894,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "fecc9cb48d4c4da2d1947cde760916bc6b9ee347dce77da933de7ff27a419aae"
+            "7b5f1b5f5bc42d803f2f2d07fdfb4d53921bab40081204f854da2f73b1aaa949"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3935,7 +3946,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_103() {
+    fn effect_free_proof_hash_matches_policy_version_104() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3944,7 +3955,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "086371c7ea470231206bade40ad95f19360b58a1960e3d97dcbafcdcfc4fa37f"
+            "2778cbf2932ec9e53d91fbab60475e0464dbdba940f98e4d978d67e6fca84c8e"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()

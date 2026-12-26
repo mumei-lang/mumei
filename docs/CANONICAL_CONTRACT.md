@@ -90,6 +90,9 @@ supports by-value inputs and unconstrained effects, including hierarchies.
 receiving atom also declares it. An omitted resource allowance is empty.
 The target's resource set includes declarations and acquisitions in its own
 body and in reachable direct calls and statically resolved indirect calls.
+An indirect call whose resource footprint cannot be determined prevents the
+transfer. Calling a callback while holding a resource requires a known
+allowance and strictly higher priorities for all resources in that allowance.
 `termination: total` permits targets with atom-level termination measures;
 it does not make loop termination or transitive termination available as a
 proof fact. Borrowing, consumption, stateful and qualified effects, and
