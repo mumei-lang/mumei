@@ -2929,9 +2929,12 @@ pub(crate) fn expr_to_z3_with_domain_obligations<'a>(
     env: &mut Env<'a>,
     solver_opt: Option<&Solver<'a>>,
 ) -> MumeiResult<Dynamic<'a>> {
+    // Calls in specification clauses do not run under the caller's locks.
+    let held_resources = vc.held_resources.take();
     vc.begin_spec_domain_clause();
     let lowered = expr_to_z3(vc, expr, env, solver_opt);
     let obligations = vc.finish_spec_domain_clause();
+    vc.held_resources.replace(held_resources);
     let value = lowered?;
     if obligations.is_empty() {
         return Ok(value);

@@ -477,6 +477,35 @@ fn callback_allowances_follow_lock_order_at_calls_to_higher_order_atoms() {
 }
 
 #[test]
+fn higher_order_calls_in_specifications_do_not_acquire_caller_locks() {
+    let source = "resource Db priority: 1 mode: exclusive;\n\
+        atom target(x: i64) -> i64 resources: [Db]; ensures: result == x;\n\
+        body: { acquire Db { x } };\n\
+        atom apply(f: atom_ref(i64) -> i64, x: i64) -> i64 resources: [Db];\n\
+        contract(f): resources: [Db], ensures: result == arg0;\n\
+        ensures: result == x; body: call(f, x);\n\
+        atom spec(x: i64) -> i64 CLAUSES body: x;\n\
+        atom run(x: i64) -> i64 resources: [Db];\n\
+        body: { acquire Db { CALL } };";
+    for clauses in [
+        "ensures: result == apply(atom_ref(target), x);",
+        "requires: apply(atom_ref(target), x) == x || true; ensures: result == x;",
+    ] {
+        for call in ["spec(x)", "call(atom_ref(spec), x)"] {
+            let source = source.replace("CLAUSES", clauses);
+            assert_verification(&source.replace("CALL", call), None);
+            assert_verification(
+                &source.replace(
+                    "CALL",
+                    &format!("let y = {call}; apply(atom_ref(target), y)"),
+                ),
+                Some("'apply.f' may acquire 'Db' while 'Db' is held"),
+            );
+        }
+    }
+}
+
+#[test]
 fn callback_resources_accept_keyword_names() {
     let source = "resource shared priority: 1 mode: exclusive;\n\
         atom target(x: i64) -> i64 resources: [shared]; body: { acquire shared { x } };\n\

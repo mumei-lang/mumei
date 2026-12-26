@@ -217,7 +217,8 @@ use std::path::Path;
 /// declarations in callers' proof hashes.
 /// Version 105 checks callback allowances against locks held at calls to
 /// higher-order atoms.
-pub const VERIFIER_POLICY_VERSION: u32 = 105;
+/// Version 106 excludes caller locks when translating specification clauses.
+pub const VERIFIER_POLICY_VERSION: u32 = 106;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3896,7 +3897,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "5f10ec6a950a48f7afce255ec96679b53c7c7368c3929b95b68916694b873905"
+            "f46b88c5315a2baad5d6d7bb54ce1f58bbdacc155b402eae1fe9813a49c41f74"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3948,7 +3949,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_105() {
+    fn effect_free_proof_hash_matches_policy_version_106() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3957,7 +3958,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "6aff21362e0d79e5c2a1eb9f02d444c4b29144218d4596a6862e0db3b8ed0fa9"
+            "fdc7ecddefdba75c85d98dbf01e0b559eb19481d596ffa7520bb587dad149bdb"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
