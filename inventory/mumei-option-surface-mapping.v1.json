@@ -21313,6 +21313,46 @@
       }
     },
     {
+      "surface_id": "env:MUMEI_WAIT_TRACE",
+      "canonical_id": "mumei.env.MUMEI_WAIT_TRACE",
+      "surface_kind": "environment_variable",
+      "spelling": "MUMEI_WAIT_TRACE",
+      "surface_spellings": [
+        "MUMEI_WAIT_TRACE"
+      ],
+      "aliases": [],
+      "lifecycle_state": "active",
+      "stability_state": "stable",
+      "inventory_state": "inventoried",
+      "capabilities": [],
+      "effect_facets": [
+        "operational.general"
+      ],
+      "evidence_identity_roles": [
+        "operational_only"
+      ],
+      "applicability": {
+        "state": "conditionally_applicable",
+        "condition": "static surface existence; verify --proof-cert emits runtime provenance via mumei.runtime-effective-configuration/v1",
+        "applicable_capabilities": [],
+        "not_applicable_capabilities": []
+      },
+      "provenance_kinds": [
+        "environment"
+      ],
+      "secret_value_policy": "not_sensitive",
+      "source": {
+        "kind": "env_registry",
+        "detail": "src/env_registry.rs"
+      },
+      "env_registry": {
+        "category": "user",
+        "default": "unset",
+        "sensitive": false,
+        "description": "Read by the C runtime of compiled Mumei programs, not by the `mumei` CLI: appends channel and `task_group:any` wait events (ids only, no payloads) as JSON lines to this regular file (owned by the running user, not a symlink)."
+      }
+    },
+    {
       "surface_id": "env:MUMEI_PROOF_BUNDLE",
       "canonical_id": "mumei.env.MUMEI_PROOF_BUNDLE",
       "surface_kind": "environment_variable",
