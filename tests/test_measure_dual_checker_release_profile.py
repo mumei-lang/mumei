@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -50,6 +51,40 @@ def trial(report, outcome, total=30, live=False, count=None):
 
 def module(*runs):
     return {"runs": runs, "timing": measure.timings(runs)}
+
+
+def test_linked_z3_probe_ignores_different_path_z3(tmp_path, monkeypatch):
+    binary = tmp_path / "mumei"
+    env = {"PATH": "/path/to/z3-4.8.12", "LD_LIBRARY_PATH": "/path/to/libz3-4.14.1"}
+    native = (str(binary), "native-bundle", "observe-toolchain", "--json")
+    versions = {
+        ("z3", "--version"): "Z3 version 4.8.12 - 64 bit",
+        native: json.dumps({
+            "schema_version": "mumei.native-toolchain-observation/v1",
+            "solvers": {"z3": {"binding": "linked", "version": "4.14.1.0"}},
+        }),
+    }
+    calls = []
+
+    def probe(args, cwd, effective_env):
+        assert cwd == tmp_path
+        assert effective_env == env
+        calls.append(args)
+        return versions[args]
+
+    monkeypatch.setattr(measure, "probe", probe)
+    assert measure.probe_linked_z3(binary, tmp_path, env) == "4.14.1.0"
+    assert calls == [native]
+
+
+@pytest.mark.parametrize("solver", [{}, {"binding": "external", "version": "4.8.12.0"},
+                                    {"binding": "linked", "version": "unknown"}])
+def test_linked_z3_probe_rejects_unusable_observation(solver, tmp_path, monkeypatch):
+    monkeypatch.setattr(measure, "probe", lambda *_: json.dumps({
+        "schema_version": "mumei.native-toolchain-observation/v1", "solvers": {"z3": solver},
+    }))
+    with pytest.raises(ValueError, match="linked Z3 version unavailable"):
+        measure.probe_linked_z3(tmp_path / "mumei", tmp_path, {})
 
 
 def test_first_runs_count_once_and_repeats_bound_cost():

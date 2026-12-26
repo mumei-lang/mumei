@@ -58,8 +58,8 @@ LEAN_PREP_TIMEOUT_SECONDS = 180
 COVERAGE_FLOOR = 0.5
 COST_MS = 30_000
 COST_RATIO = 5
+Z3_VERSION_SOURCE = "mumei native-bundle observe-toolchain --json: solvers.z3.version (linked)"
 TOOL_VERSIONS = {
-    "z3": ("z3", "--version"),
     "lean": ("lean", "--version"),
     "lake": ("lake", "--version"),
 }
@@ -450,6 +450,23 @@ def probe(args: tuple, cwd: Path, env: dict) -> str:
                                    text=True, timeout=TIMEOUT_SECONDS).strip()
 
 
+def probe_linked_z3(binary: Path, cwd: Path, env: dict) -> str:
+    observation = json.loads(probe((str(binary), "native-bundle", "observe-toolchain", "--json"), cwd, env))
+    try:
+        z3 = observation["solvers"]["z3"]
+        version = z3["version"]
+        if (
+            observation["schema_version"] == "mumei.native-toolchain-observation/v1"
+            and z3["binding"] == "linked"
+            and isinstance(version, str)
+            and re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version)
+        ):
+            return version
+    except (KeyError, TypeError):
+        pass
+    raise ValueError("linked Z3 version unavailable")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lean-repo", type=Path, required=True)
@@ -474,7 +491,9 @@ def main() -> int:
             "commits": {name: probe(("git", "rev-parse", "HEAD"), repo, env)
                         for name, repo in (("mumei", ROOT), ("mumei_lean", lean))},
             "versions": {"mumei": probe((str(binary), "--version"), ROOT, env),
+                         "z3": probe_linked_z3(binary, ROOT, env),
                          **{name: probe(cmd, lean, env) for name, cmd in TOOL_VERSIONS.items()}},
+            "z3_version_source": Z3_VERSION_SOURCE,
             "binary_sha256": digest(binary),
             "script_sha256": digest(Path(__file__)),
             "platform": {"system": platform.system(), "machine": platform.machine(),
