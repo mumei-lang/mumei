@@ -206,6 +206,8 @@ pub struct TransformationCellSummary {
     pub cell: String,
     pub status: String,
     pub detail: String,
+    #[serde(skip)]
+    recorded_machine_unknown: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transformation_edge_schema_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,6 +259,12 @@ impl TransformationCellSummary {
             cell: cell.to_string(),
             status: status.to_string(),
             detail,
+            recorded_machine_unknown: edge.projection.legacy.status.as_deref() == Some("unknown")
+                && cell == "machine_lift"
+                && edge
+                    .evidence
+                    .as_ref()
+                    .is_some_and(|evidence| evidence.kind == "machine_tv"),
             transformation_edge_schema_version: Some(edge.schema_version),
             edge_id: Some(edge.edge_id),
             relation_kind: Some(edge.relation_kind.as_str().to_string()),
@@ -289,6 +297,7 @@ impl TransformationCellSummary {
             detail: format!(
                 "projection failed closed as {kind}; the cell is not treated as transformation evidence"
             ),
+            recorded_machine_unknown: false,
             transformation_edge_schema_version: None,
             edge_id: None,
             relation_kind: None,
@@ -2948,6 +2957,7 @@ mod tests {
             cell: cell.to_string(),
             status: status.to_string(),
             detail: "test projection".to_string(),
+            recorded_machine_unknown: false,
             transformation_edge_schema_version: None,
             edge_id: None,
             relation_kind: None,

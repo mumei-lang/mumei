@@ -15,6 +15,8 @@ The object contains `schema`, `rows`, `by_state`, and the Claim Book
 Subjects are atom names, native-chain row keys, or the module for stage-wide
 gaps. The same subject can have several claims. `by_state` counts **rows**,
 includes zero entries, and is not a score or verdict.
+Markdown's Scope column includes semantic profiles and correspondence limits,
+including in Markdown-only reports.
 
 | State | Meaning |
 | --- | --- |
@@ -25,10 +27,10 @@ includes zero entries, and is not a score or verdict.
 | `assumed` | Trusted declaration or disclosed premise/boundary, not independently established. |
 | `identity_only` | Byte/fingerprint equality or matching input hashes for a self-reported external check. Neither implies semantic agreement or validates tool completion. |
 | `inconsistent` | Negative evidence within the indicated scope; e.g. a solver counterexample is not a runtime reproduction. |
-| `unknown` | Inconclusive result, including timeout and resource exhaustion. |
+| `unknown` | Inconclusive solver or recorded Machine TV result, including timeout and resource exhaustion. |
 | `unsupported` | Source profile or correspondence not supported. |
 | `stale` | Recorded evidence no longer matches current inputs, including source changes, orphaned entries and stale external checks. |
-| `unchecked` | Missing or incomplete evidence, including atoms with no samples in an attached harvest, or a correspondence that was not evaluated. |
+| `unchecked` | Missing or incomplete evidence, including atoms without samples or tested mutations, or a correspondence that was not evaluated. |
 
 Optional row fields carry the underlying evidence scope: `semantic_profile`
 uses Proof Certificate evidence-generation metadata; `correspondence` carries

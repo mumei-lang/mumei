@@ -65,8 +65,6 @@ deductively_established=0, bounded=0, heuristic=0, observational=0, assumed=2, i
 | module | object_to_native_executable | `unchecked` | no linked correspondence at this stage |
 | module | native_executable_to_runtime_observation | `unchecked` | runtime observations do not establish artifact correspondence |
 
-See the JSON matrix for semantic profiles and correspondence bounds.
-
 ## Summary
 
 | Effective grade | Count |

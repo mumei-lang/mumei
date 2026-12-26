@@ -159,6 +159,40 @@ fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
     std::fs::write(
         &source,
         "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x + 1;
+         atom refuted(x: i64) -> i64 ensures: result == x; body: increment(x);",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["verify", "--proof-cert", "main.mm"]);
+    assert!(!output.status.success(), "{output:?}");
+    let matrix = report();
+    assert_eq!(
+        matrix_row(&matrix, "refuted", proof_row)["state"],
+        "inconsistent"
+    );
+    assert_eq!(
+        matrix_row(&matrix, "increment", proof_row)["state"],
+        "deductively_established"
+    );
+    let output = claims(
+        &dir,
+        &source,
+        &["--format", "md", "--out-dir", "markdown-only"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let markdown_dir = dir.join("markdown-only");
+    assert!(!markdown_dir.join("claimbook.json").exists());
+    let markdown = std::fs::read_to_string(markdown_dir.join("CLAIMBOOK.md")).unwrap();
+    let established = markdown
+        .lines()
+        .find(|line| line.starts_with("| increment | source_to_solver_or_kernel_obligation |"))
+        .unwrap();
+    assert!(established.contains("integer encoding: int"));
+    assert!(established.contains("f64 model: exact_rational"));
+    assert!(!markdown.contains("See the JSON matrix"));
+
+    std::fs::write(
+        &source,
+        "atom increment(x: i64) -> i64 ensures: result == x + 1; body: x + 1;
          atom limited(x: i64) -> i64 ensures: result == x + 1; body: increment(x);",
     )
     .unwrap();
@@ -185,14 +219,20 @@ fn assurance_matrix_reports_current_stale_unknown_and_missing_evidence() {
 }
 
 #[test]
-fn assurance_matrix_only_reports_linked_samples_as_observational() {
+fn assurance_matrix_does_not_count_missing_samples_or_skipped_controls() {
     let dir = fresh_dir("matrix_observations");
     let source = copy_fixture(&dir, "claimbook_atoms.mm", "main.mm");
     write_harvest(&dir, "harvest.json", "verified_value", 3);
     let output = claims(
         &dir,
         &source,
-        &["--observations", "harvest.json", "--out-dir", "report"],
+        &[
+            "--observations",
+            "harvest.json",
+            "--controls",
+            "--out-dir",
+            "report",
+        ],
     );
     assert!(output.status.success(), "{output:?}");
     let matrix = &json_report(&dir.join("report/claimbook.json"))["assurance_matrix"];
@@ -202,6 +242,11 @@ fn assurance_matrix_only_reports_linked_samples_as_observational() {
     let missing = matrix_row(matrix, "failing_value", "runtime_observation");
     assert_eq!(missing["state"], "unchecked");
     assert_eq!(missing["observation"]["status"], "not_observed");
+    let skipped = matrix_row(matrix, "trusted_value", "negative_controls");
+    assert_eq!(skipped["state"], "unchecked");
+    assert_eq!(skipped["negative_controls"]["status"], "not_checked");
+    assert_eq!(skipped["negative_controls"]["tested"], 0);
+    assert_eq!(matrix["by_state"]["heuristic"], 0);
 }
 
 fn dual_checker_pin(path: &Path) -> String {

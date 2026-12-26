@@ -1,3 +1,4 @@
+use super::trust_inventory::markdown_cell;
 use super::{
     dependency_state_for_claim, CertificateIntegrity, Claim, ClaimBook, ClaimDiscrimination,
     ClaimObservation, Freshness, LimitingPremise, SealGrade, TransformationCellSummary,
@@ -150,6 +151,13 @@ fn source_obligation(book: &ClaimBook, claim: &Claim) -> Row {
         )
     }) {
         (State::Unknown, "inconclusive solver result")
+    } else if evidence.and_then(|evidence| evidence.solver_result.as_deref())
+        == Some(status::Z3_SAT)
+    {
+        (
+            State::Inconsistent,
+            "recorded solver model conflicts with an obligation; not a runtime reproduction",
+        )
     } else if !matches!(dep, "fresh" | "not_applicable") || !claim.effective_grade_complete {
         (State::Unchecked, "dependency closure is incomplete")
     } else if let Some(evidence) = evidence {
@@ -159,8 +167,6 @@ fn source_obligation(book: &ClaimBook, claim: &Claim) -> Row {
             {
                 (State::DeductivelyEstablished, "current recorded solver discharge for the source contract only; not independent revalidation")
             }
-            (_, Some(status::Z3_SAT)) =>
-                (State::Inconsistent, "recorded solver model conflicts with an obligation; not a runtime reproduction"),
             _ => (State::Unchecked, "no supported, profile-bound discharge projected"),
         }
     } else {
@@ -216,6 +222,9 @@ fn transformation(cell: &TransformationCellSummary) -> Row {
             State::Inconsistent,
             "recorded negative correspondence evidence",
         ),
+        ("unchecked", _) if cell.recorded_machine_unknown => {
+            (State::Unknown, "recorded Machine TV check was inconclusive")
+        }
         _ => (
             State::Unchecked,
             "no supported scoped correspondence evidence",
@@ -269,7 +278,10 @@ pub fn project(book: &ClaimBook) -> AssuranceMatrix {
         rows.push(boundary);
         rows.push(match claim.observation.as_ref() {
             Some(observation) => {
-                let (state, detail) = if observation.status == "not_observed" {
+                let (state, detail) = if observation.supporting == 0
+                    && observation.contradicting == 0
+                    && observation.neutral == 0
+                {
                     (State::Unchecked, "no runtime samples linked")
                 } else {
                     (
@@ -289,12 +301,19 @@ pub fn project(book: &ClaimBook) -> AssuranceMatrix {
             ),
         });
         if let Some(controls) = &claim.discrimination {
-            let mut row = Row::new(
-                &claim.atom,
-                "negative_controls",
-                State::Heuristic,
-                "tested mutations only; not contract proof",
-            );
+            let (state, detail) = if controls.tested == 0
+                || matches!(
+                    controls.status.as_str(),
+                    "not_checked" | "not_run" | "unchecked"
+                ) {
+                (State::Unchecked, "no mutations tested")
+            } else {
+                (
+                    State::Heuristic,
+                    "tested mutations only; not contract proof",
+                )
+            };
+            let mut row = Row::new(&claim.atom, "negative_controls", state, detail);
             row.negative_controls = Some(controls.clone());
             rows.push(row);
         }
@@ -377,16 +396,50 @@ impl AssuranceMatrix {
         let _ = writeln!(markdown, "{}\n", self.counts());
         markdown.push_str("| Subject | Claim | State | Scope |\n|---|---|---|---|\n");
         for row in &self.rows {
-            let subject = row.subject.replace('|', "\\|").replace(['\r', '\n'], " ");
+            let mut scope = row.detail.to_owned();
+            if let Some(profile) = &row.semantic_profile {
+                let _ = write!(
+                    scope,
+                    " ({}; integer encoding: {}; f64 model: {}; fixed-width overflow check: {}; vacuity check: {}; execution envelope: {})",
+                    profile.schema,
+                    profile.semantic_model.integer_encoding.as_str(),
+                    profile.semantic_model.f64_model.as_str(),
+                    profile.additional_checks.fixed_width_overflow_check,
+                    profile.assurance_checks.vacuity_check,
+                    profile.execution_envelope.status,
+                );
+            }
+            if let Some(cell) = &row.correspondence {
+                if let (Some(from), Some(to)) = (&cell.from, &cell.to) {
+                    let _ = write!(scope, "; {from} → {to}");
+                }
+                for (label, value) in [
+                    ("profile", cell.bounded_profile.as_deref()),
+                    ("input domain", cell.input_domain.as_deref()),
+                    ("consumer recheck", cell.consumer_recheck_reason.as_deref()),
+                ] {
+                    if let Some(value) = value {
+                        let _ = write!(scope, "; {label}: {value}");
+                    }
+                }
+                for (label, values) in [
+                    ("exclusions", &cell.excluded_behavior),
+                    ("assumptions", &cell.assumptions),
+                ] {
+                    if !values.is_empty() {
+                        let _ = write!(scope, "; {label}: {}", values.join(", "));
+                    }
+                }
+            }
             let _ = writeln!(
                 markdown,
-                "| {subject} | {} | `{}` | {} |",
-                row.claim,
+                "| {} | {} | `{}` | {} |",
+                markdown_cell(&row.subject),
+                markdown_cell(&row.claim),
                 row.state.as_str(),
-                row.detail
+                markdown_cell(&scope),
             );
         }
-        markdown
-            .push_str("\nSee the JSON matrix for semantic profiles and correspondence bounds.\n\n");
+        markdown.push('\n');
     }
 }
