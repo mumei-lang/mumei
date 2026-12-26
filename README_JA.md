@@ -58,10 +58,11 @@ counter_example: {"amount": Number(1), "balance": Number(0)}
 
 `ensures: false;` は証明を試みる前に `ensures_unsat` として拒否されます。
 
-**既存コードからmumei-agentで試す:** `mumei` を `PATH` に置き、[Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go)を `nth.go` として保存します。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
+**既存コードからmumei-agentで試す:** `mumei` を `PATH` に置き、[Go `nth` fixture](https://github.com/mumei-lang/mumei-demo/blob/main/scenarios/no_mm_audit/buggy_nth.go)を監査します。[全体の流れ](https://github.com/mumei-lang/mumei-agent/blob/develop/README.md)も参照してください。
 
 ```bash
 git clone https://github.com/mumei-lang/mumei-agent.git && cd mumei-agent && uv sync
+curl -fsSLo nth.go https://raw.githubusercontent.com/mumei-lang/mumei-demo/main/scenarios/no_mm_audit/buggy_nth.go
 MUMEI_BIN="$(command -v mumei)" uv run python -m agent audit --code-file nth.go --language go --format json --output report.json
 jq -r '.verification_status, .verification_violations[]' report.json
 ```
