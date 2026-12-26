@@ -27,6 +27,7 @@ For end-to-end workflows that start from natural-language specifications or fore
 | `visualize_proof_graph` | Export the atom proof graph — contracts, dependencies, trust boundaries, session violations (JSON or DOT) |
 | `measure_std_health` | Measure std/ health metrics |
 | `get_proof_certificate` | Retrieve proof certificate for a module |
+| `get_assurance_matrix` | Read the [Assurance Matrix](ASSURANCE_MATRIX.md) from the module's current Claim Book |
 | `generate_doc` | Generate structured documentation (`mumei doc --format json`) |
 | `analyze_contract_conflicts` | Analyze cross-atom contract conflicts and circular dependencies (Meta-Architect) |
 | `propose_interface_refactoring` | Propose interface-level refactorings for architectural issues (Meta-Architect) |

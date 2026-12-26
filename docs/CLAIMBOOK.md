@@ -1,5 +1,8 @@
 # Claim Book
 
+See [Assurance Matrix](ASSURANCE_MATRIX.md) for the shared CLI, MCP, and report
+projection of Claim Book evidence and unchecked correspondence.
+
 The Claim Book is a read-only report of which atom contracts are machine-checked, which rest on reviewed assumptions, and whether their evidence remains current after source edits. It reads existing proof certificates and current sources; it does not change verification results.
 
 ## CLI

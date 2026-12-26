@@ -17,6 +17,7 @@ use crate::transformation_edge::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod assurance_matrix;
 pub mod dual_checker;
 pub mod external_check;
 pub mod trust_gate;
@@ -205,6 +206,8 @@ pub struct TransformationCellSummary {
     pub cell: String,
     pub status: String,
     pub detail: String,
+    #[serde(skip)]
+    recorded_machine_unknown: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transformation_edge_schema_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +259,12 @@ impl TransformationCellSummary {
             cell: cell.to_string(),
             status: status.to_string(),
             detail,
+            recorded_machine_unknown: edge.projection.legacy.status.as_deref() == Some("unknown")
+                && cell == "machine_lift"
+                && edge
+                    .evidence
+                    .as_ref()
+                    .is_some_and(|evidence| evidence.kind == "machine_tv"),
             transformation_edge_schema_version: Some(edge.schema_version),
             edge_id: Some(edge.edge_id),
             relation_kind: Some(edge.relation_kind.as_str().to_string()),
@@ -288,6 +297,7 @@ impl TransformationCellSummary {
             detail: format!(
                 "projection failed closed as {kind}; the cell is not treated as transformation evidence"
             ),
+            recorded_machine_unknown: false,
             transformation_edge_schema_version: None,
             edge_id: None,
             relation_kind: None,
@@ -411,6 +421,7 @@ pub struct ClaimBook {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ClaimBookRecomputation {
+    matrix_source: BTreeMap<String, assurance_matrix::SourceEvidence>,
     assurance_evidence: BTreeMap<String, AssuranceProjectionEvidence>,
     unsatisfiable_specs: BTreeSet<String>,
     method_name_matches: BTreeMap<String, BTreeMap<String, String>>,
@@ -1040,6 +1051,7 @@ pub fn create_claimbook(
     let mut dependency_freshness = BTreeMap::new();
     let mut unsupported_semantics = BTreeSet::new();
     let mut assurance_evidence = BTreeMap::new();
+    let mut matrix_source = BTreeMap::new();
     for (name, source_atom) in &source_atoms {
         if crate::verification::unsupported_semantics_value(source_atom).is_some() {
             unsupported_semantics.insert((*name).to_string());
@@ -1104,6 +1116,10 @@ pub fn create_claimbook(
                 ),
             }
         };
+        matrix_source.insert(
+            (*name).to_string(),
+            assurance_matrix::SourceEvidence::new(source_atom, entry, verification_result),
+        );
         assurance_evidence.insert(
             (*name).to_string(),
             assurance_projection_evidence(
@@ -1232,6 +1248,7 @@ pub fn create_claimbook(
         claims: claims.into_values().collect(),
         orphaned_entries,
         recomputation: ClaimBookRecomputation {
+            matrix_source,
             assurance_evidence,
             unsatisfiable_specs,
             method_name_matches,
@@ -2142,6 +2159,13 @@ pub fn fails_discrimination_gate(discrimination: &ClaimDiscrimination) -> bool {
 }
 
 pub fn render_markdown(book: &ClaimBook) -> String {
+    render_markdown_with_matrix(book, &assurance_matrix::project(book))
+}
+
+pub fn render_markdown_with_matrix(
+    book: &ClaimBook,
+    matrix: &assurance_matrix::AssuranceMatrix,
+) -> String {
     let mut markdown = format!("# Claim Book\n\nInput: `{}`\n\n", book.input);
     if let Some(coverage) = &book.chain_coverage {
         markdown.push_str(&format!(
@@ -2156,6 +2180,7 @@ pub fn render_markdown(book: &ClaimBook) -> String {
         report.append_markdown(&mut markdown);
     }
     append_upper_summary_markdown(&mut markdown, book);
+    matrix.append_markdown(&mut markdown);
     markdown.push_str("## Summary\n\n| Effective grade | Count |\n|---|---:|\n");
     for grade in SealGrade::all() {
         let count = book
@@ -2833,6 +2858,7 @@ mod tests {
             claims: claims.into_values().collect(),
             orphaned_entries: Vec::new(),
             recomputation: ClaimBookRecomputation {
+                matrix_source: BTreeMap::new(),
                 assurance_evidence: BTreeMap::new(),
                 unsatisfiable_specs: BTreeSet::new(),
                 method_name_matches,
@@ -2931,6 +2957,7 @@ mod tests {
             cell: cell.to_string(),
             status: status.to_string(),
             detail: "test projection".to_string(),
+            recorded_machine_unknown: false,
             transformation_edge_schema_version: None,
             edge_id: None,
             relation_kind: None,

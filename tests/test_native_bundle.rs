@@ -1599,6 +1599,17 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
         .as_array()
         .is_none_or(Vec::is_empty));
     let llvm_cell = &layers["llvm_ir"]["transformation_cells"][0];
+    let matrix_rows = book["assurance_matrix"]["rows"].as_array().unwrap();
+    let llvm_row = matrix_rows
+        .iter()
+        .find(|row| row["subject"] == "main" && row["claim"] == "llvm_tv")
+        .unwrap();
+    assert_eq!(llvm_row["state"], "bounded");
+    assert_eq!(&llvm_row["correspondence"], llvm_cell);
+    assert!(llvm_row["correspondence"]["input_domain"].is_string());
+    assert!(matrix_rows.iter().any(|row| row["claim"]
+        == "native_executable_to_runtime_observation"
+        && row["state"] == "unchecked"));
     assert_eq!(llvm_cell["row_key"], "main");
     assert_eq!(llvm_cell["cell"], "llvm_tv");
     assert_eq!(llvm_cell["status"], "checked");
@@ -1704,6 +1715,27 @@ fn chain_coverage_pins_existing_reports_and_is_referenceable() {
     assert!(markdown.contains("recheck-evidence"));
     assert!(markdown.contains("index into detailed evidence"));
     assert!(markdown.contains("source-proof cells are excluded"));
+
+    let md_only = root.path().join("md-only");
+    let mut md_claims = vec![
+        "claims",
+        source,
+        "--format",
+        "md",
+        "--out-dir",
+        md_only.to_str().unwrap(),
+    ];
+    md_claims.extend(pin);
+    assert_success(&cli(&md_claims));
+    assert!(!md_only.join("claimbook.json").exists());
+    let markdown = fs::read_to_string(md_only.join("CLAIMBOOK.md")).unwrap();
+    let bounded = markdown
+        .lines()
+        .find(|line| line.starts_with("| main | llvm_tv | `bounded` |"))
+        .unwrap();
+    assert!(bounded.contains(llvm_cell["bounded_profile"].as_str().unwrap()));
+    assert!(bounded.contains(llvm_cell["input_domain"].as_str().unwrap()));
+    assert!(bounded.contains("source_atom → llvm_ir"));
 
     let mut unsupported_matrix = matrix.clone();
     unsupported_matrix["atoms"]["main"]["machine_lift"]["status"] =
@@ -2964,6 +2996,33 @@ fn go02_d01_machine_tv_is_inconclusive_within_function_budget() {
         matrix["atoms"]["percentileAt"]["native_acceptance"]["status"],
         "unchecked"
     );
+    let coverage_file = root.path().join("coverage.json");
+    fs::write(&coverage_file, &coverage.stdout).unwrap();
+    let report_dir = root.path().join("claims");
+    assert_success(&cli(&[
+        "claims",
+        source.to_str().unwrap(),
+        "--chain-coverage",
+        coverage_file.to_str().unwrap(),
+        &native_bundle::sha256(&coverage.stdout),
+        "--format",
+        "json",
+        "--out-dir",
+        report_dir.to_str().unwrap(),
+    ]));
+    let book: serde_json::Value =
+        serde_json::from_slice(&fs::read(report_dir.join("claimbook.json")).unwrap()).unwrap();
+    let assurance = &book["assurance_matrix"];
+    let rows = assurance["rows"].as_array().unwrap();
+    let row = |claim: &str| {
+        rows.iter()
+            .find(|row| row["subject"] == "percentileAt" && row["claim"] == claim)
+            .unwrap()
+    };
+    assert_eq!(row("machine_lift")["state"], "unknown");
+    assert_eq!(row("machine_lift")["correspondence"]["status"], "unchecked");
+    assert_eq!(row("native_acceptance")["state"], "unchecked");
+    assert!(assurance["by_state"]["unknown"].as_u64().unwrap() > 0);
     assert!(recheck_elapsed < std::time::Duration::from_secs(90));
 
     let started = Instant::now();
