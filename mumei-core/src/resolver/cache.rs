@@ -199,7 +199,9 @@ use std::path::Path;
 /// repeated condition facts to the loop invariant.
 /// Version 96 fails closed on oversized (> MAX_EFFECT_STATES) and malformed
 /// (duplicate transition / undeclared state) temporal effect state machines.
-pub const VERIFIER_POLICY_VERSION: u32 = 96;
+/// Version 97 rejects non-boolean callback preconditions at indirect call sites
+/// and encodes boolean callback results as booleans.
+pub const VERIFIER_POLICY_VERSION: u32 = 97;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -3736,7 +3738,7 @@ body: { p.a };\n";
         let baseline = proof_hash_for(source, "g");
         assert_eq!(
             baseline,
-            "9b7d8ff45096c7dcaddf9814dd29ea5db6fc226e52088ecaabd35de1c91ec1de"
+            "6a790d0b7fd381ee2325a1846ec143803dbc664c54f3435eab1fdc0a31c1c374"
         );
         let changed = proof_hash_for(
             &source.replace(
@@ -3788,7 +3790,7 @@ body: { p.a };\n";
     }
 
     #[test]
-    fn effect_free_proof_hash_matches_policy_version_96() {
+    fn effect_free_proof_hash_matches_policy_version_97() {
         let source = "atom main(x: i64) -> i64\n\
                       requires: true;\n\
                       ensures: result == x;\n\
@@ -3797,7 +3799,7 @@ body: { p.a };\n";
 
         assert_eq!(
             hash,
-            "0451c6753d54f8758e6760b2a9a32ebb8f8ce002fa2caba4086e3d30e828d50a"
+            "ba99d03b71da792100161560fd60ff91a1f9eab3a1cc4249b504ee048905ca08"
         );
         assert!(!dependency_hashes_for(source, "main")
             .keys()
