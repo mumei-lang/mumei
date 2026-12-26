@@ -271,6 +271,54 @@ fn accepts_control_flow_and_intra_unit_calls() {
 }
 
 #[test]
+fn accepts_a_call_into_the_unit_that_owns_main() {
+    let project = Project::new(&[
+        (
+            "entry.mm",
+            "atom main() -> i64 requires: true; ensures: result == 3; body: { 3 };\n",
+        ),
+        (
+            "app.mm",
+            "import \"entry\" as e;\natom top() -> i64 requires: true; ensures: result == 3; body: { e::main() };\n",
+        ),
+    ]);
+    project.build("app");
+    project.build("entry");
+    assert_eq!(
+        project.json(&format!("app/{UNIT_RECORD}"))["imports"]["main"]["unit"],
+        "entry.mm"
+    );
+    let id = project.link(&["app", "entry"]);
+    project.assert_accepted(&id);
+}
+
+#[test]
+fn link_units_gives_the_linker_only_relocatable_objects() {
+    let project = Project::app();
+    project.build("app");
+    project.build("helper");
+    let script = b"INPUT(/dev/null)\n";
+    fs::write(project.path("helper/program.o"), script).unwrap();
+    let mut record = project.json(&format!("helper/{UNIT_RECORD}"));
+    record["object_sha256"] = json!(sha256(script));
+    project.write(
+        &format!("helper/{UNIT_RECORD}"),
+        &serde_json::to_string(&record).unwrap(),
+    );
+    let output = project.try_link(&["app", "helper"], "out");
+    assert!(stderr(&output).contains("link unit object is not a relocatable ELF file"));
+    assert!(!project.path("out").exists());
+}
+
+#[test]
+fn a_changed_root_is_stale_even_if_its_imports_no_longer_resolve() {
+    let (project, id) = built_app();
+    project.write("app.mm", &APP.replace("\"helper\"", "\"absent\""));
+    let report = project.assert_rejected(&id, "stale_dependency");
+    assert_eq!(report["dependency_freshness"], "inconsistent");
+}
+
+#[test]
 fn rejects_a_contract_that_does_not_survive_wrapping_arithmetic() {
     let project = Project::new(&[
         (
@@ -402,6 +450,20 @@ fn a_forged_import_cannot_hide_an_importer_that_no_longer_verifies() {
 }
 
 #[test]
+fn a_unit_from_another_toolchain_is_inconclusive() {
+    for field in ["llvm_version", "target_triple", "data_layout"] {
+        let (project, _) = built_app();
+        let id = project.forge("helper", |unit| {
+            unit["object_build"][field] = json!("other");
+        });
+        let report = project.report(&id, 3);
+        assert_eq!(report["reason"], "unit toolchain not reproduced", "{field}");
+        assert_eq!(report["module_verified"], false);
+        assert_eq!(report["contract_coherence"], "unchecked");
+    }
+}
+
+#[test]
 fn rejects_an_object_built_from_other_source() {
     let (project, _) = built_app();
     project.write(
@@ -512,6 +574,14 @@ fn build_unit_rejects_modules_outside_the_profile() {
             "source verification failed",
         ),
         (
+            "import \"helper\" as h;\natom inc(x: i64) -> i64 requires: true; ensures: true; body: { x };",
+            "unsupported or invalid module source",
+        ),
+        (
+            "import \"entry\" as e;\nimport \"helper\" as h;\natom f() -> i64 requires: true; ensures: true; body: { e::inc(5) };",
+            "qualified call names an atom its module does not define",
+        ),
+        (
             "import \"sub/dep\" as d;\natom f() -> i64 requires: true; ensures: true; body: { d::g() };",
             "link units require flat .mm member names",
         ),
@@ -521,6 +591,10 @@ fn build_unit_rejects_modules_outside_the_profile() {
         project.write(
             "sub/dep.mm",
             "atom g() -> i64 requires: true; ensures: true; body: { 0 };",
+        );
+        project.write(
+            "entry.mm",
+            "atom main() -> i64 requires: true; ensures: true; body: { 0 };",
         );
         project.write("f.mm", source);
         let output = project.try_build("f.mm", "f");

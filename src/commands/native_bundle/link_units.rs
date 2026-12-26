@@ -7,19 +7,23 @@ use super::{
 };
 use crate::linker;
 use mumei_core::native_bundle::{
+    check_qualified_calls,
     link_closure::{LinkCheck, LinkClosureReport, LinkOutcome},
     link_units::{
         check_link_edges, unit_stem, AtomInterface, LinkUnitRecord, LinkedUnit, PinnedExport,
         PinnedImport, UnitLinkRecord, UNITS_DIR, UNIT_LINK_RECORD_FILE, UNIT_LINK_SCHEMA,
         UNIT_RECORD_FILE, UNIT_SCHEMA,
     },
-    merge_unit_closure, prepare_unit_source, recheck_merged_source, sha256, BuildSettings,
-    BundleError, BundleFile, LinkBuild, SourceRecheck,
+    member_name, merge_unit_closure, prepare_unit_source, recheck_merged_source, sha256,
+    BuildSettings, BundleError, BundleFile, LinkBuild, ObjectBuild, SourceRecheck,
 };
 use mumei_core::semantic_contract::RefinedAdmission;
 use mumei_core::{hir, parser, verification};
 use mumei_emit_llvm::translation_validation as tv;
-use object::{Object, ObjectSection, ObjectSymbol, SectionKind, SymbolFlags, SymbolSection};
+use object::{
+    BinaryFormat, Object, ObjectKind, ObjectSection, ObjectSymbol, SectionFlags, SectionKind,
+    SymbolFlags, SymbolSection,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -31,11 +35,21 @@ const EXECUTABLE_FILE: &str = "program";
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const ADMISSION: RefinedAdmission = RefinedAdmission::Reject;
 
+/// Codegen emits `atom main` as `__mumei_user_main` beside the C wrapper.
+fn atom_name(symbol: &str) -> &str {
+    if symbol == "__mumei_user_main" {
+        "main"
+    } else {
+        symbol
+    }
+}
+
 struct CompiledUnit {
     record_bytes: Vec<u8>,
     merged_source: String,
     llvm: Vec<u8>,
     object: Vec<u8>,
+    object_build: ObjectBuild,
 }
 
 fn parent_dir(output: &Path) -> &Path {
@@ -77,6 +91,7 @@ fn compile_unit(
     let mut owners = BTreeMap::new();
     for member in graph.keys() {
         unit_stem(member)?;
+        check_qualified_calls(member, members, ADMISSION)?;
         for name in declared_atoms(&members[member]) {
             if owners.insert(name, member.as_str()).is_some() {
                 return Err(BundleError("atom is defined by more than one unit"));
@@ -143,17 +158,18 @@ fn compile_unit(
         .map_err(|_| BundleError("native object symbol parsing failed"))?;
     let mut imports = BTreeMap::new();
     for symbol in &surface.undefined {
+        // The bare `main` symbol is the C wrapper, not an atom.
         let atom = imported
             .iter()
-            .find(|atom| atom.name == *symbol && atom.name != "main")
+            .find(|atom| symbol != "main" && atom.name == atom_name(symbol))
             .ok_or(BundleError(
                 "unit references a symbol outside its imported atoms",
             ))?;
         let interface = AtomInterface::of(atom)?;
         imports.insert(
-            symbol.clone(),
+            atom.name.clone(),
             PinnedImport {
-                unit: owners[symbol].to_owned(),
+                unit: owners[&atom.name].to_owned(),
                 interface_sha256: interface.sha256(),
                 interface,
             },
@@ -166,7 +182,7 @@ fn compile_unit(
         source_sha256: sha256(members[unit].as_bytes()),
         exports,
         imports,
-        object_build,
+        object_build: object_build.clone(),
         llvm_sha256: sha256(&llvm),
         object_sha256: sha256(&object),
     };
@@ -177,6 +193,7 @@ fn compile_unit(
         merged_source,
         llvm,
         object,
+        object_build,
     })
 }
 
@@ -244,6 +261,14 @@ pub(super) fn link_units(units: &[PathBuf], output: &Path) -> Result<String, Bun
     let mut loaded = BTreeMap::new();
     for dir in units {
         let unit = load_unit(dir, None)?;
+        // The linker reads anything else as a script, which can name more inputs.
+        if !object::File::parse(&*unit.object).is_ok_and(|file| {
+            file.format() == BinaryFormat::Elf && file.kind() == ObjectKind::Relocatable
+        }) {
+            return Err(BundleError(
+                "link unit object is not a relocatable ELF file",
+            ));
+        }
         if loaded.insert(unit.record.unit.clone(), unit).is_some() {
             return Err(BundleError("duplicate link unit name"));
         }
@@ -298,7 +323,8 @@ struct LoaderSurface {
 /// The modeled loader binds each strong undefined symbol to exactly one strong
 /// definition at static link time and runs nothing before `main`. Anything
 /// that would let the loader choose a definition or run unit code on its own
-/// (weak, common, ifunc, TLS, constructor sections) is outside the model.
+/// (weak, unique, common, ifunc, COMDAT, TLS, constructor sections) is outside
+/// the model.
 fn loader_surface(object: &[u8]) -> Result<Option<LoaderSurface>, object::Error> {
     let file = object::File::parse(object)?;
     for section in file.sections() {
@@ -317,6 +343,15 @@ fn loader_surface(object: &[u8]) -> Result<Option<LoaderSurface>, object::Error>
             name.strip_prefix(prefix)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
         }) || matches!(
+            section.flags(),
+            SectionFlags::Elf { sh_type, .. } if [
+                object::elf::SHT_PREINIT_ARRAY,
+                object::elf::SHT_INIT_ARRAY,
+                object::elf::SHT_FINI_ARRAY,
+                object::elf::SHT_GROUP,
+            ]
+            .contains(&sh_type)
+        ) || matches!(
             section.kind(),
             SectionKind::Tls | SectionKind::UninitializedTls | SectionKind::TlsVariables
         ) {
@@ -325,11 +360,13 @@ fn loader_surface(object: &[u8]) -> Result<Option<LoaderSurface>, object::Error>
     }
     let mut surface = LoaderSurface::default();
     for symbol in file.symbols() {
-        let ifunc = matches!(
+        let loader_chosen = matches!(
             symbol.flags(),
-            SymbolFlags::Elf { st_info, .. } if st_info.st_type() == object::elf::STT_GNU_IFUNC
+            SymbolFlags::Elf { st_info, .. }
+                if st_info.st_type() == object::elf::STT_GNU_IFUNC
+                    || st_info.st_bind() == object::elf::STB_GNU_UNIQUE
         );
-        if symbol.is_weak() || symbol.section() == SymbolSection::Common || ifunc {
+        if symbol.is_weak() || symbol.section() == SymbolSection::Common || loader_chosen {
             return Ok(None);
         }
         if symbol.is_undefined() {
@@ -374,10 +411,10 @@ fn loader_closure(units: &BTreeMap<String, PinnedUnit>) -> Result<(), (bool, &'s
         {
             return Err((EFFECT, "unprovided_effect"));
         }
-        if !surface
-            .undefined
-            .iter()
-            .eq(units[*name].record.imports.keys())
+        let undefined: BTreeSet<_> = surface.undefined.iter().map(|s| atom_name(s)).collect();
+        if !undefined
+            .into_iter()
+            .eq(units[*name].record.imports.keys().map(String::as_str))
         {
             return Err((LOADER, "undeclared_import"));
         }
@@ -412,9 +449,28 @@ pub(super) fn evaluate(
         ));
     }
 
-    let current =
-        bounded_source_text(source).and_then(|text| collect_multifile_sources(&text, source));
-    let current = match current {
+    let text = match bounded_source_text(source) {
+        Ok(text) => text,
+        Err(error) => return inconclusive(error.0),
+    };
+    // A changed root is already stale, even if its new imports cannot be resolved.
+    let root_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(BundleError("invalid source member name"))
+        .and_then(member_name);
+    let root_name = match root_name {
+        Ok(name) => name,
+        Err(error) => return inconclusive(error.0),
+    };
+    if units
+        .get(&root_name)
+        .is_none_or(|unit| unit.record.source_sha256 != sha256(text.as_bytes()))
+    {
+        report.dependency_freshness = LinkCheck::Inconsistent;
+        return rejected("stale_dependency");
+    }
+    let current = match collect_multifile_sources(&text, source) {
         Ok(current) => current,
         Err(error) => return inconclusive(error.0),
     };
@@ -454,6 +510,9 @@ pub(super) fn evaluate(
             Ok(compiled) => compiled,
             Err(error) => return inconclusive(error.0),
         };
+        if compiled.object_build != unit.record.object_build {
+            return inconclusive("unit toolchain not reproduced");
+        }
         if compiled.record_bytes != unit.record_bytes || compiled.object != unit.object {
             return rejected("unit_not_reproduced");
         }
@@ -683,6 +742,11 @@ mod tests {
             ".section .ctors,\"aw\"\n.quad main\n",
             ".section .init,\"ax\"\nnop\n",
             ".section .tbss,\"awT\",@nobits\n.zero 8\n",
+            ".section renamed,\"aw\",@init_array\n.quad main\n",
+            ".section renamed,\"aw\",@fini_array\n.quad main\n",
+            ".section renamed,\"aw\",@preinit_array\n.quad main\n",
+            ".section .text.g,\"axG\",@progbits,g,comdat\n.globl g\ng:\nret\n",
+            ".data\n.globl one\n.type one,@gnu_unique_object\none:\n.quad 0\n",
         ] {
             let object = assembled(&format!("{base}{extra}"));
             assert!(loader_surface(&object).unwrap().is_none(), "{extra}");

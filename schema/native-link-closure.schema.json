@@ -27,7 +27,7 @@
     "outcome": { "enum": ["accepted", "rejected", "inconclusive"] },
     "module_verified": {
       "type": "boolean",
-      "description": "The existing bounded source postcondition recheck succeeded on the merged module, or on every independently built unit. False means no such result was established; it is not necessarily a refutation."
+      "description": "The existing bounded source postcondition recheck succeeded on the merged module, or for independently built units on the merged import closure. False means no such result was established; it is not necessarily a refutation."
     },
     "linked_verified": {
       "type": "boolean",

@@ -3792,7 +3792,8 @@ mumei native-bundle accept-link --expected-build-id <trusted-id> out app.mm
 ```
 
 `build-unit` verifies only the atoms the module defines, assumes imported atoms
-by contract, and emits one object. `native-unit.json`
+by contract, and emits one object. A qualified call such as `h::inc` must name an
+atom of that module. `native-unit.json`
 (`mumei.native-link-unit/v1`) pins the source digest, the interface (parameter
 names and types, return type, `requires` and `ensures`, with a digest) of every
 export and of every symbol the object leaves undefined, and the LLVM IR, object
@@ -3811,14 +3812,16 @@ coherence.
   attempted: rebuild the importer after changing a contract.
 - Each unit is rebuilt, and therefore re-verified, from the current sources.
   The record and object must match byte for byte (`unit_not_reproduced`), and
-  relinking must reproduce the executable (`link_not_reproduced`).
+  relinking must reproduce the executable (`link_not_reproduced`). A rebuild
+  under a different toolchain is `inconclusive` instead.
 - The merged import closure is rechecked under wrapping `i64` semantics and
   against the linked LLVM definitions, as for a multifile bundle.
 - `loader_closure` models static binding only: every undefined symbol binds to
   one strong definition (`duplicate_definition`, `unprovided_effect`), the
   object's undefined symbols are its pinned imports (`undeclared_import`), and
-  there is a `main` (`entry_point_violation`). Weak, common, ifunc, TLS and
-  constructor or destructor sections are `unsupported_loader_feature`.
+  there is a `main` (`entry_point_violation`). Weak, unique, common and ifunc
+  symbols, COMDAT groups, TLS and constructor or destructor sections are
+  `unsupported_loader_feature`.
 - Object and translation correspondence is required for every unit. A unit with
   no function in the machine-code comparison subset is `inconclusive`, even
   where the merged bundle of the same sources is accepted.

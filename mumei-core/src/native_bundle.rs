@@ -1670,6 +1670,46 @@ fn member_imports(
 /// followed by an identifier start is left alone so malformed syntax
 /// still reaches merged admission and fails closed.
 fn strip_qualifier(text: &str, qualifier: &str) -> String {
+    split_qualifier(text, qualifier).0
+}
+
+/// The merge keys callees on bare names, so a link unit checks here that each
+/// qualified call in `member` names an atom of the module qualifying it.
+pub fn check_qualified_calls(
+    member: &str,
+    sources: &BTreeMap<String, String>,
+    admission: RefinedAdmission,
+) -> Result<(), BundleError> {
+    let source = |name: &str| {
+        sources
+            .get(name)
+            .ok_or(BundleError("imported source member not pinned"))
+    };
+    let text = source(member)?;
+    let (imports, qualifiers, _) = member_imports(member, text, admission)?;
+    for (import, qualifier) in imports.iter().zip(&qualifiers) {
+        let atoms: std::collections::BTreeSet<_> = parser::parse_module(source(import)?)
+            .into_iter()
+            .filter_map(|item| match item {
+                parser::Item::Atom(atom) => Some(atom.name),
+                _ => None,
+            })
+            .collect();
+        if split_qualifier(text, qualifier)
+            .1
+            .iter()
+            .any(|callee| !atoms.contains(*callee))
+        {
+            return Err(BundleError(
+                "qualified call names an atom its module does not define",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The stripped text and the callee names that carried the qualifier.
+fn split_qualifier<'a>(text: &'a str, qualifier: &str) -> (String, Vec<&'a str>) {
     fn is_ident_byte(byte: u8) -> bool {
         !byte.is_ascii() || byte.is_ascii_alphanumeric() || byte == b'_'
     }
@@ -1685,6 +1725,7 @@ fn strip_qualifier(text: &str, qualifier: &str) -> String {
     // precedes the match in the original text.
     let mut i = 0;
     let mut j = 0;
+    let mut callees = Vec::new();
     while let Some(rel) = text[j..].find(qualifier) {
         let pos = j + rel;
         // A match inside a `//` comment is comment text, not a call:
@@ -1716,12 +1757,15 @@ fn strip_qualifier(text: &str, qualifier: &str) -> String {
             out.push_str(&text[i..pos]);
             i = pos + qualifier.len() + ws1 + "::".len() + ws2;
             j = i;
+            let rest = &text[i..];
+            let end = rest.bytes().position(|byte| !is_ident_byte(byte));
+            callees.push(&rest[..end.unwrap_or(rest.len())]);
         } else {
             j = pos + qualifier.len();
         }
     }
     out.push_str(&text[i..]);
-    out
+    (out, callees)
 }
 
 /// Pin the file-level import graph under the same canonical-JSON
