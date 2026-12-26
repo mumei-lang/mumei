@@ -152,8 +152,8 @@ body: {{
     println!();
     println!("Get started:");
     println!("  cd {}", name);
-    println!("  mumei build src/main.mm -o dist/output");
     println!("  mumei verify src/main.mm");
+    println!("  mumei build src/main.mm -o dist/output");
     println!("  mumei check src/main.mm");
     println!("  mumei inspect                           # inspect environment");
 }
