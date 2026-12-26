@@ -15,9 +15,9 @@ LLMs, agents, and adapters propose; Mumei Core + Z3, the Lean kernel, and explic
 
 ## Documentation
 
-- [Documentation hub](https://mumei-lang.github.io/mumei/docs/README)
-- [Onboarding](https://mumei-lang.github.io/mumei/docs/ONBOARDING)
-- [CLI](https://mumei-lang.github.io/mumei/docs/CLI)
-- [Language reference](https://mumei-lang.github.io/mumei/docs/LANGUAGE)
-- [Proof certificate format](https://mumei-lang.github.io/mumei/docs/PROOF_CERTIFICATE)
-- [Roadmap](https://mumei-lang.github.io/mumei/docs/CROSS_PROJECT_ROADMAP)
+- [Documentation hub](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md)
+- [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md)
+- [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md)
+- [Language reference](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md)
+- [Proof certificate format](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md)

@@ -40,7 +40,7 @@ Across the ecosystem, LLMs, agents, and adapters propose; Mumei Core + Z3, the L
 
 **Guarantees:** supported `.mm` contracts are checked against the verifier's modeled semantics, with outcomes and limitations represented in reports and certificates.
 
-**Does not guarantee:** arbitrary program correctness, complete modeling of runtime/FFI behavior, or semantic equivalence merely because an artifact or external proof is present. Review the [acceptance contract](docs/VERIFICATION_NATIVE.md) before treating evidence as trusted.
+**Does not guarantee:** arbitrary program correctness, complete modeling of runtime/FFI behavior, or semantic equivalence merely because an artifact or external proof is present. Review the [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) before treating evidence as trusted.
 
 ## Install
 
@@ -97,14 +97,14 @@ When supported source contracts are available, the deterministic extraction path
 
 ## Documentation
 
-- **Start:** [Onboarding](docs/ONBOARDING.md) · [Adoption guide](docs/ADOPTION_GUIDE.md)
-- **Use:** [CLI](docs/CLI.md) · [Examples](docs/EXAMPLES.md) · [MCP](docs/MCP.md)
-- **Reference:** [Language](docs/LANGUAGE.md) · [Generated CLI reference](docs/CLI_REFERENCE.md)
-- **Trust & design:** [Verification-Native boundary](docs/VERIFICATION_NATIVE.md) · [Proof certificates](docs/PROOF_CERTIFICATE.md)
-- **Project:** [Roadmap](docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
+- **Start:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md)
+- **Use:** [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **Reference:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [Generated CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md)
+- **Trust & design:** [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **Project:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md)
 
-The complete categorized guide is in [docs/README.md](docs/README.md).
+The complete categorized guide is in [docs/README.md](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/mumei-lang/mumei/blob/develop/LICENSE)

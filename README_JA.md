@@ -40,7 +40,7 @@ atom impossible(n: i64) -> i64
 
 **保証すること:** 対応する `.mm` 契約を verifier がモデル化する意味論に基づいて検査し、結果と制約を report と certificate に記録します。
 
-**保証しないこと:** 任意のプログラムの正しさ、runtime/FFI 動作の完全なモデル化、artifact や外部証明が存在するだけで成立する意味的同値性です。evidence を信頼する前に [acceptance contract](docs/VERIFICATION_NATIVE.md) を確認してください。
+**保証しないこと:** 任意のプログラムの正しさ、runtime/FFI 動作の完全なモデル化、artifact や外部証明が存在するだけで成立する意味的同値性です。evidence を信頼する前に [acceptance contract](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) を確認してください。
 
 ## インストール
 
@@ -97,14 +97,14 @@ cargo install --path .
 
 ## ドキュメント
 
-- **開始:** [Onboarding](docs/ONBOARDING.md) · [Adoption guide](docs/ADOPTION_GUIDE.md)
-- **利用:** [CLI](docs/CLI.md) · [Examples](docs/EXAMPLES.md) · [MCP](docs/MCP.md)
-- **リファレンス:** [Language](docs/LANGUAGE.md) · [生成 CLI reference](docs/CLI_REFERENCE.md)
-- **信頼性と設計:** [Verification-Native boundary](docs/VERIFICATION_NATIVE.md) · [Proof certificates](docs/PROOF_CERTIFICATE.md)
-- **プロジェクト:** [Roadmap](docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
+- **開始:** [Onboarding](https://github.com/mumei-lang/mumei/blob/develop/docs/ONBOARDING.md) · [Adoption guide](https://github.com/mumei-lang/mumei/blob/develop/docs/ADOPTION_GUIDE.md)
+- **利用:** [CLI](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI.md) · [Examples](https://github.com/mumei-lang/mumei/blob/develop/docs/EXAMPLES.md) · [MCP](https://github.com/mumei-lang/mumei/blob/develop/docs/MCP.md)
+- **リファレンス:** [Language](https://github.com/mumei-lang/mumei/blob/develop/docs/LANGUAGE.md) · [生成 CLI reference](https://github.com/mumei-lang/mumei/blob/develop/docs/CLI_REFERENCE.md)
+- **信頼性と設計:** [Verification-Native boundary](https://github.com/mumei-lang/mumei/blob/develop/docs/VERIFICATION_NATIVE.md) · [Proof certificates](https://github.com/mumei-lang/mumei/blob/develop/docs/PROOF_CERTIFICATE.md)
+- **プロジェクト:** [Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md) · [Changelog](https://github.com/mumei-lang/mumei/blob/develop/docs/CHANGELOG.md)
 
-分類済みの全ガイドは [docs/README.md](docs/README.md) を参照してください。
+分類済みの全ガイドは [docs/README.md](https://github.com/mumei-lang/mumei/blob/develop/docs/README.md) を参照してください。
 
 ## ライセンス
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/mumei-lang/mumei/blob/develop/LICENSE)

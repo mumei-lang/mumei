@@ -9,7 +9,7 @@ keywords: "mumei roadmap, formal verification roadmap, Z3, Lean4, LLVM, proof-dr
 
 ## Current status (v0.7.7 + Unreleased)
 
-The v0.7.7 release strengthens contract-checking soundness and adds scoped inspection and evidence checks. Unreleased work adds wake-debt accounting and fail-closed handling for malformed higher-order contracts; the canonical cross-repository priorities and current status are in the [Cross-Project Roadmap](CROSS_PROJECT_ROADMAP.md).
+The v0.7.7 release strengthens contract-checking soundness and adds scoped inspection and evidence checks. Unreleased work adds wake-debt accounting and fail-closed handling for malformed higher-order contracts; the canonical cross-repository priorities and current status are in the [Cross-Project Roadmap](https://github.com/mumei-lang/mumei/blob/develop/docs/CROSS_PROJECT_ROADMAP.md).
 
 ## Cross-project source of truth
 
